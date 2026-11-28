@@ -79,5 +79,13 @@ export const REDACTION_SAMPLES: readonly RedactionSample[] = [
     piiType: 'mixed',
     original: '订单 SC-AB12CD34EF56，7 天内换货，电话 13812345678',
     expected: '订单 SC-AB12CD34EF56，7 天内换货，电话 138****5678'
+  },
+  // 纯数字订单号是业务数字，不是手机号；紧跟编号前缀时不脱敏。
+  {
+    id: 'numeric-order-id-kept',
+    boundary: 'model_request',
+    piiType: 'mixed',
+    original: '订单 SC-13812345678 已受理，电话 13812345678',
+    expected: '订单 SC-13812345678 已受理，电话 138****5678'
   }
 ];

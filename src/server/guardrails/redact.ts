@@ -13,16 +13,32 @@
 const ID_CARD_PATTERN = /(?<![0-9])([0-9]{6})[0-9]{8}([0-9]{3}[0-9Xx])(?![0-9Xx])/gu;
 /**
  * 手机号：11 位，1 开头且第二位 3-9，保留前 3 后 4。
- * 前面不能紧跟字母或连字符：订单号（SC-13812345678）等业务编号不会被误当手机号。
+ * 前面不能紧跟字母或数字（避免长编号里的数字段），但允许连字符：
+ * 「联系电话-13812345678」照常遮盖；SC- 订单号在 redactPii 里先行保护。
  */
-const PHONE_PATTERN = /(?<![0-9A-Za-z-])(1[3-9][0-9])[0-9]{4}([0-9]{4})(?![0-9])/gu;
+const PHONE_PATTERN = /(?<![0-9A-Za-z])(1[3-9][0-9])[0-9]{4}([0-9]{4})(?![0-9])/gu;
+
+/** 订单号里的纯数字段（SC-13812345678）：脱敏前占位保护，脱敏后原样还原。 */
+const ORDER_ID_PHONE_PATTERN = /(SC-)(1[3-9][0-9][0-9]{7})/gu;
 /** 邮箱：本地部分 + @ + 域名，保留首字符与完整域名。 */
 const EMAIL_PATTERN = /([A-Za-z0-9._%+-])([A-Za-z0-9._%+-]*)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/gu;
 
 /** 遮盖一段文本中识别到的个人信息，未识别的业务数字原样保留。 */
 export function redactPii(text: string): string {
-  return text
+  // 先保护 SC- 订单号：用不含数字的标记占位，避免其中的数字被当作手机号；结尾按原值还原。
+  const orderIds: string[] = [];
+  const protectedText = text.replace(ORDER_ID_PHONE_PATTERN, (match: string) => {
+    orderIds.push(match);
+    return `__SC_ORDER_${orderIds.length - 1}__`;
+  });
+
+  const redacted = protectedText
     .replace(ID_CARD_PATTERN, (_match, first6: string, last4: string) => `${first6}********${last4}`)
     .replace(PHONE_PATTERN, (_match, first3: string, last4: string) => `${first3}****${last4}`)
     .replace(EMAIL_PATTERN, (_match, first: string, _rest: string, domain: string) => `${first}***@${domain}`);
+
+  return orderIds.reduce(
+    (result, orderId, index) => result.replace(`__SC_ORDER_${index}__`, orderId),
+    redacted
+  );
 }

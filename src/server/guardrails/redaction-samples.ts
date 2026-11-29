@@ -87,5 +87,20 @@ export const REDACTION_SAMPLES: readonly RedactionSample[] = [
     piiType: 'mixed',
     original: '订单 SC-13812345678 已受理，电话 13812345678',
     expected: '订单 SC-13812345678 已受理，电话 138****5678'
+  },
+  // 联系电话后的连字符不是订单号前缀，手机号照常遮盖（请求与回复同一规则）。
+  {
+    id: 'phone-after-label',
+    boundary: 'model_request',
+    piiType: 'phone',
+    original: '联系电话-13812345678',
+    expected: '联系电话-138****5678'
+  },
+  {
+    id: 'phone-after-label-response',
+    boundary: 'model_response',
+    piiType: 'phone',
+    original: '请拨联系电话-13812345678 咨询。',
+    expected: '请拨联系电话-138****5678 咨询。'
   }
 ];

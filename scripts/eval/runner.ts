@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/server/app.js';
 import { classifyInputGuardrail } from '../../src/server/chat/input-guardrail.js';
 import {
+  createDeepSeekClient,
   DeepSeekError,
   type DeepSeekGenerator,
   type DeepSeekGeneration,
@@ -155,8 +156,14 @@ async function runPolicy(
     }
   } else if (status === 'answered') {
     failureCategory = 'answer_unexpected';
-  } else {
+  } else if (status === 'blocked') {
+    // 期望澄清却被护栏拦截：这是误拦，不能算作正确补充信息。
+    failureCategory = 'guardrail_false_block';
+  } else if (status === 'insufficient_evidence') {
     passed = true;
+  } else {
+    // 上游错误、未预期状态等都不能当成"正确地说了没有依据"。
+    failureCategory = 'answer_unexpected';
   }
 
   return makeResult({
@@ -372,6 +379,24 @@ async function runRedaction(
   });
 }
 
+/**
+ * 记录实际发给上游的问题，供请求端脱敏断言使用。
+ *
+ * 替身和真实客户端都必须经过这一层：否则真实模式拿不到请求内容，
+ * 会把"已脱敏的请求"误判为 request_masked=false。
+ */
+function recordOutgoingQuestion(
+  upstream: DeepSeekGenerator,
+  seen: { question?: string }
+): DeepSeekGenerator {
+  return {
+    async generate(input) {
+      seen.question = input.question;
+      return upstream.generate(input);
+    }
+  };
+}
+
 function createStubGenerator(
   sample: GenerationSample,
   seen: { question?: string }
@@ -405,12 +430,18 @@ async function runGeneration(
   now: () => number
 ): Promise<SampleResult> {
   const seen: { question?: string } = {};
+  // 两种模式都注入被记录包裹的生成器，真实模式也必须能看到实际请求。
+  const upstream: DeepSeekGenerator = mode === 'mock'
+    ? createStubGenerator(sample, seen)
+    : createDeepSeekClient({ apiKey: key ?? '' });
   const app = buildApp({
     config: {
       chatMode: 'deepseek',
+      // 评测状态一律走内存库；不显式指定会回退到环境里的 DATABASE_PATH 并创建文件。
+      databasePath: ':memory:',
       ...(mode === 'real' ? { deepseekApiKey: key } : {})
     },
-    ...(mode === 'mock' ? { generate: createStubGenerator(sample, seen) } : {}),
+    generate: recordOutgoingQuestion(upstream, seen),
     now,
     rateLimit: { limit: 10_000, windowMs: 60_000 }
   });

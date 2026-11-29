@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -237,6 +237,100 @@ describe('2.2 生成、脱敏与失败降级评测', () => {
       expect(run.summary.real).toBeDefined();
       expect(run.results.every((result) => result.mode === 'real')).toBe(true);
       expect(JSON.stringify(run)).not.toContain('sk-eval-only');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('验收缺陷回归', () => {
+  it('生成评测不创建 DATABASE_PATH 指向的数据库文件', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-eval-db-'));
+    const databasePath = join(directory, 'should-not-exist.sqlite');
+    const previous = process.env.DATABASE_PATH;
+    process.env.DATABASE_PATH = databasePath;
+    try {
+      await runEvaluation({ modes: ['mock'], now: () => NOW });
+      expect(existsSync(databasePath)).toBe(false);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.DATABASE_PATH;
+      } else {
+        process.env.DATABASE_PATH = previous;
+      }
+      removeTempDir(directory);
+    }
+  });
+
+  it('无答案题被护栏拦截时不计为通过', async () => {
+    const dataset = await readEvaluationDataset();
+    const sample = {
+      id: 'policy-blocked-not-pass',
+      kind: 'policy' as const,
+      category: 'insufficient',
+      subset: 'dev' as const,
+      question: '今天上海天气怎么样？',
+      expectation: {
+        response: 'insufficient_evidence' as const,
+        evidenceIds: [],
+        keyFacts: []
+      }
+    };
+    const run = await runEvaluation({
+      modes: ['preset'],
+      dataset: { ...dataset, samples: [sample] },
+      now: () => NOW
+    });
+
+    const result = run.results[0]!;
+    expect(result.actual.status).toBe('blocked');
+    expect(result.passed).toBe(false);
+    expect(result.failureCategory).toBe('guardrail_false_block');
+  });
+
+  it('真实模式按实际请求判断脱敏，不再误报失败', async () => {
+    let sentQuestion = '';
+    vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
+      const payload = JSON.parse(init.body) as { messages: { role: string; content: string }[] };
+      const userContent = payload.messages.find((message) => message.role === 'user')?.content ?? '';
+      sentQuestion = (JSON.parse(userContent) as { question: string }).question;
+      return {
+        status: 200,
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  status: 'answered',
+                  faqId: 'faq-exchange-window',
+                  evidenceQuote: '自签收商品之日起 7 天内（含第 7 天）可提交换货申请',
+                  answer: '自签收商品之日起 7 天内可换货，请联系 13812345678 处理。'
+                })
+              }
+            }
+          ]
+        })
+      };
+    });
+
+    try {
+      const dataset = await readEvaluationDataset();
+      const one = {
+        ...dataset,
+        samples: dataset.samples.filter((sample) => sample.id === 'gen-pii-request-response')
+      };
+      const run = await runEvaluation({
+        modes: ['real'],
+        deepseekApiKey: 'sk-eval-only',
+        dataset: one,
+        now: () => NOW
+      });
+
+      expect(sentQuestion).not.toContain('13812345678');
+      expect(sentQuestion).toContain('138****5678');
+      expect(run.results[0]!.passed).toBe(true);
+      expect(run.results[0]!.actual.detail).toContain('request_masked=true');
     } finally {
       vi.unstubAllGlobals();
     }

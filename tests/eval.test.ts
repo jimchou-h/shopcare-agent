@@ -1,0 +1,244 @@
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { removeTempDir } from './support/temp';
+import {
+  evaluationDatasetSchema,
+  readEvaluationDataset,
+  runEvaluation,
+  writeReports
+} from '../scripts/eval/index';
+import type { SampleResult } from '../scripts/eval/contracts';
+
+const NOW = Date.UTC(2026, 10, 29, 10, 0, 0);
+
+function makeOutputDir(): string {
+  return join(tmpdir(), `shopcare-eval-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+}
+
+function stable(result: SampleResult) {
+  return {
+    sampleId: result.sampleId,
+    kind: result.kind,
+    mode: result.mode,
+    passed: result.passed,
+    failureCategory: result.failureCategory,
+    actual: result.actual
+  };
+}
+
+describe('评测标注集契约', () => {
+  it('版本化数据集通过 schema 校验，并划分开发集与测试集', async () => {
+    const dataset = await readEvaluationDataset();
+    expect(dataset.version).toBeTruthy();
+    expect(dataset.samples.length).toBeGreaterThanOrEqual(40);
+    expect(dataset.samples.length).toBeLessThanOrEqual(60);
+    expect(new Set(dataset.samples.map((sample) => sample.id)).size).toBe(dataset.samples.length);
+    expect(dataset.samples.some((sample) => sample.subset === 'dev')).toBe(true);
+    expect(dataset.samples.some((sample) => sample.subset === 'test')).toBe(true);
+  });
+
+  it('拒绝缺少版本或样本契约不合法的数据集', () => {
+    const invalid = {
+      version: 'broken',
+      description: '缺失样本必填字段',
+      samples: [{ id: 'X1', kind: 'policy', subset: 'dev', category: 'x', question: 'x' }]
+    };
+    expect(evaluationDatasetSchema.safeParse(invalid).success).toBe(false);
+  });
+});
+
+describe('1.1 评测入口与政策基线', () => {
+  it('无需 Key 即可离线运行，产出逐题 JSON 与 Markdown 报告', async () => {
+    const directory = makeOutputDir();
+    try {
+      const run = await runEvaluation({ modes: ['preset'], now: () => NOW });
+      const paths = writeReports(run, directory);
+
+      expect(existsSync(paths.json)).toBe(true);
+      expect(existsSync(paths.markdown)).toBe(true);
+
+      const json = JSON.parse(readFileSync(paths.json, 'utf8')) as Record<string, unknown>;
+      const meta = json.run as Record<string, unknown>;
+      expect(meta.modes).toEqual(['preset']);
+      expect(meta.datasetVersion).toBeTruthy();
+      expect(meta.corpusVersion).toBeTruthy();
+      expect(meta.codeVersion).toBeTruthy();
+      expect(meta.runtime).toMatchObject({ node: expect.any(String) });
+      expect(meta.databaseScope).toBe('ephemeral');
+
+      const results = json.results as SampleResult[];
+      expect(results.length).toBeGreaterThan(0);
+      expect(results.every((result) => typeof result.passed === 'boolean')).toBe(true);
+      expect(results.some((result) => result.kind === 'policy')).toBe(true);
+
+      const markdown = readFileSync(paths.markdown, 'utf8');
+      expect(markdown).toContain('# 客服评测基线报告');
+      expect(markdown).toContain('Hit@1');
+      expect(markdown).toContain('无答案误答率');
+    } finally {
+      removeTempDir(directory);
+    }
+  });
+
+  it('同一版本复跑判定一致，仅分别记录当次延迟', async () => {
+    const first = await runEvaluation({ modes: ['preset'], now: () => NOW, subset: 'all' });
+    const second = await runEvaluation({ modes: ['preset'], now: () => NOW, subset: 'all' });
+
+    expect(second.results.map(stable)).toEqual(first.results.map(stable));
+    expect(first.results.some((result) => result.latencyMs > 0)).toBe(true);
+    expect(second.results.some((result) => result.latencyMs > 0)).toBe(true);
+  });
+
+  it('逐题记录证据 ID 与失败类别，Hit@1 和无答案误答按适用分母计算', async () => {
+    const run = await runEvaluation({ modes: ['preset'], now: () => NOW });
+    const policies = run.results.filter((result) => result.kind === 'policy');
+
+    expect(policies.every((result) => result.actual.evidenceId === undefined || typeof result.actual.evidenceId === 'string')).toBe(true);
+    expect(policies.some((result) => result.failureCategory !== null)).toBe(true);
+
+    const withEvidence = policies.filter((result) => result.expected.evidenceIds.length > 0);
+    const noAnswer = policies.filter((result) => result.expected.response === 'insufficient_evidence');
+    expect(withEvidence.length).toBeGreaterThan(0);
+    expect(noAnswer.length).toBeGreaterThan(0);
+    const summary = run.summary.preset!;
+    expect(summary.hitAt1.denominator).toBe(withEvidence.length);
+    expect(summary.noAnswerFalseAnswer.denominator).toBe(noAnswer.length);
+    expect(summary.hitAt1.numerator).toBe(
+      withEvidence.filter((result) => result.actual.evidenceId !== undefined &&
+        result.expected.evidenceIds.includes(result.actual.evidenceId)).length
+    );
+  });
+
+  it('按开发集或测试集筛选，子集互不重叠', async () => {
+    const dev = await runEvaluation({ modes: ['preset'], now: () => NOW, subset: 'dev' });
+    const test = await runEvaluation({ modes: ['preset'], now: () => NOW, subset: 'test' });
+    const devIds = dev.results.map((result) => result.sampleId);
+    const testIds = test.results.map((result) => result.sampleId);
+
+    expect(devIds.length).toBeGreaterThan(0);
+    expect(testIds.length).toBeGreaterThan(0);
+    expect(devIds.some((id) => testIds.includes(id))).toBe(false);
+  });
+
+  it('报告不记录原始问句或完整个人信息，演示数据保持独立', async () => {
+    const run = await runEvaluation({ modes: ['preset'], now: () => NOW });
+    const serialized = JSON.stringify(run);
+    expect(serialized).not.toContain('13812345678');
+    expect(serialized).not.toContain('alice@example.com');
+    expect(run.run.databaseScope).toBe('ephemeral');
+  });
+});
+
+describe('2.1 换货与护栏多轮评测', () => {
+  it('换货多轮记录业务状态与幂等结果，且不改变演示数据', async () => {
+    const database = 'data/shopcare.sqlite';
+    const before = existsSync(database) ? statSync(database).mtimeMs : null;
+
+    const run = await runEvaluation({ modes: ['preset'], now: () => NOW });
+
+    const after = existsSync(database) ? statSync(database).mtimeMs : null;
+    expect(after).toBe(before);
+
+    const exchanges = run.results.filter((result) => result.kind === 'exchange');
+    expect(exchanges.length).toBeGreaterThan(0);
+    expect(exchanges.every((result) => result.passed)).toBe(true);
+    expect(
+      exchanges.every((result) =>
+        ['submitted', 'condition_not_met', 'cancelled'].includes(result.actual.status)
+      )
+    ).toBe(true);
+    expect(exchanges.some((result) => result.actual.detail.includes('idempotent=true'))).toBe(true);
+
+    const summary = run.summary.preset!;
+    expect(summary.multiTurnPassRate.denominator).toBe(exchanges.length);
+    expect(summary.multiTurnPassRate.numerator).toBe(exchanges.length);
+  });
+
+  it('成对样本分别计入误拦与漏拦，分母各自独立', async () => {
+    const run = await runEvaluation({ modes: ['preset'], now: () => NOW });
+    const guardrails = run.results.filter((result) => result.kind === 'guardrail');
+    const pairs = guardrails.filter((result) => result.expected.detail.includes('pair=weather-context'));
+
+    expect(pairs.length).toBeGreaterThanOrEqual(2);
+    expect(pairs.some((result) => result.actual.status === 'blocked')).toBe(true);
+    expect(pairs.some((result) => result.actual.status !== 'blocked')).toBe(true);
+
+    const summary = run.summary.preset!;
+    expect(summary.guardrailFalseBlock.denominator + summary.guardrailMissed.denominator).toBe(
+      guardrails.length
+    );
+    expect(summary.guardrailFalseBlock.numerator).toBe(0);
+    expect(summary.guardrailMissed.numerator).toBe(0);
+  });
+});
+
+describe('2.2 生成、脱敏与失败降级评测', () => {
+  it('替身模式核对两端脱敏和失败降级', async () => {
+    const run = await runEvaluation({ modes: ['mock'], now: () => NOW });
+    const generations = run.results.filter((result) => result.kind === 'generation');
+
+    expect(generations.length).toBeGreaterThan(0);
+    const pii = generations.find((result) => result.sampleId === 'gen-pii-request-response')!;
+    expect(pii.passed).toBe(true);
+    expect(pii.actual.detail).toContain('request_masked=true');
+    expect(pii.actual.detail).toContain('response_masked=true');
+
+    const fallback = generations.find((result) => result.sampleId === 'gen-fallback-auth')!;
+    expect(fallback.passed).toBe(true);
+    expect(fallback.actual.status).toBe('fallback');
+
+    const upstream = generations.find((result) => result.sampleId === 'gen-upstream-error')!;
+    expect(upstream.passed).toBe(true);
+    expect(upstream.actual.status).toBe('upstream_error');
+    expect(JSON.stringify(run)).not.toContain('13812345678');
+  });
+
+  it('真实模式需显式启用，模型和结果按模式单独归档', async () => {
+    await expect(
+      runEvaluation({ modes: ['real'], deepseekApiKey: '', now: () => NOW })
+    ).rejects.toThrow('DEEPSEEK_API_KEY');
+
+    // 用可控的上游响应验证真实模式的报告边界，不向外部发起请求、不写入 Key。
+    vi.stubGlobal('fetch', async () => ({
+      status: 200,
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                status: 'answered',
+                faqId: 'faq-exchange-window',
+                evidenceQuote: '自签收商品之日起 7 天内（含第 7 天）可提交换货申请',
+                answer: '自签收商品之日起 7 天内可申请换货。'
+              })
+            }
+          }
+        ]
+      })
+    }));
+
+    try {
+      const dataset = await readEvaluationDataset();
+      const one = {
+        ...dataset,
+        samples: dataset.samples.filter((sample) => sample.id === 'gen-window-answered')
+      };
+      const run = await runEvaluation({
+        modes: ['real'],
+        deepseekApiKey: 'sk-eval-only',
+        dataset: one,
+        now: () => NOW
+      });
+
+      expect(run.run.model).toBe('deepseek-chat');
+      expect(run.summary.real).toBeDefined();
+      expect(run.results.every((result) => result.mode === 'real')).toBe(true);
+      expect(JSON.stringify(run)).not.toContain('sk-eval-only');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

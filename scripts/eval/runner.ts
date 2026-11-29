@@ -1,0 +1,619 @@
+import { execFileSync } from 'node:child_process';
+import type { FastifyInstance } from 'fastify';
+import { buildApp } from '../../src/server/app.js';
+import { classifyInputGuardrail } from '../../src/server/chat/input-guardrail.js';
+import {
+  DeepSeekError,
+  type DeepSeekGenerator,
+  type DeepSeekGeneration,
+  type EvidenceCandidate
+} from '../../src/server/deepseek/client.js';
+import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
+import { redactPii } from '../../src/server/guardrails/redact.js';
+import { chatResponseSchema, type ChatResponse } from '../../src/shared/chat.js';
+import type { DemoSessionResponse } from '../../src/shared/orders.js';
+import {
+  exchangeConfirmResponseSchema,
+  type ExchangeConfirmResponse
+} from '../../src/shared/exchange.js';
+import { readEvaluationDataset, selectSamples } from './dataset.js';
+import type {
+  EvalMode,
+  EvalOptions,
+  EvalRun,
+  EvalSample,
+  EvalSubset,
+  ExchangeSample,
+  FailureCategory,
+  GenerationSample,
+  GuardrailSample,
+  Metric,
+  ModeSummary,
+  PolicySample,
+  RedactionSample,
+  SampleResult
+} from './contracts.js';
+
+const EVAL_HOST = 'eval.shopcare.test';
+const EVAL_ORIGIN = `http://${EVAL_HOST}`;
+const DEFAULT_MODEL = 'deepseek-chat';
+
+function recordVersion(): string {
+  try {
+    return execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim();
+  } catch {
+    return 'unknown';
+  }
+}
+
+function post(app: FastifyInstance, url: string, payload: unknown, cookie?: string) {
+  return app.inject({
+    method: 'POST',
+    url,
+    headers: {
+      host: EVAL_HOST,
+      origin: EVAL_ORIGIN,
+      ...(cookie ? { cookie } : {})
+    },
+    payload: payload as object
+  });
+}
+
+function ask(app: FastifyInstance, question: string, cookie?: string) {
+  return post(app, '/api/chat', { question }, cookie);
+}
+
+function readCookie(headers: Record<string, unknown>): string {
+  const raw = headers['set-cookie'];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== 'string') {
+    throw new Error('评测会话缺少 Cookie，无法执行多轮样本。');
+  }
+  return value.split(';')[0] ?? '';
+}
+
+function parseChat(body: unknown): ChatResponse | null {
+  return chatResponseSchema.safeParse(body).data ?? null;
+}
+
+function safeDetail(value: string): string {
+  // 双重保险：结果明细一律再过一次脱敏，避免未来新增字段时带出个人信息。
+  return redactPii(value).slice(0, 240);
+}
+
+function makeResult(input: {
+  sample: EvalSample;
+  mode: EvalMode;
+  latencyMs: number;
+  expectedResponse: string;
+  expectedEvidenceIds?: string[];
+  expectedDetail: string;
+  status: string;
+  actualDetail: string;
+  evidenceId?: string;
+  responseMode?: string;
+  outcome?: string;
+  passed: boolean;
+  failureCategory: FailureCategory | null;
+}): SampleResult {
+  return {
+    sampleId: input.sample.id,
+    kind: input.sample.kind,
+    category: input.sample.category,
+    subset: input.sample.subset,
+    mode: input.mode,
+    passed: input.passed,
+    latencyMs: Number(input.latencyMs.toFixed(3)),
+    expected: {
+      response: input.expectedResponse,
+      evidenceIds: input.expectedEvidenceIds ?? [],
+      detail: safeDetail(input.expectedDetail)
+    },
+    actual: {
+      status: input.status,
+      evidenceId: input.evidenceId,
+      responseMode: input.responseMode,
+      outcome: input.outcome,
+      detail: safeDetail(input.actualDetail)
+    },
+    failureCategory: input.failureCategory
+  };
+}
+
+function observedMode(response: ChatResponse | null): string | undefined {
+  return response && 'mode' in response ? response.mode : undefined;
+}
+
+async function runPolicy(
+  sample: PolicySample,
+  app: FastifyInstance,
+  mode: EvalMode
+): Promise<SampleResult> {
+  const started = performance.now();
+  const http = await ask(app, sample.question);
+  const latencyMs = performance.now() - started;
+  const response = parseChat(http.json<unknown>());
+  const status = response?.status ?? `http_${http.statusCode}`;
+  const evidenceId = response?.status === 'answered' ? response.source.id : undefined;
+  const answer = response?.status === 'answered' ? response.answer : '';
+  const expected = sample.expectation;
+
+  let passed = false;
+  let failureCategory: FailureCategory | null = null;
+  if (expected.response === 'answered') {
+    if (status !== 'answered') {
+      failureCategory = 'retrieval_miss';
+    } else if (!evidenceId || !expected.evidenceIds.includes(evidenceId)) {
+      failureCategory = 'retrieval_wrong';
+    } else if (expected.keyFacts.some((fact) => !answer.includes(fact))) {
+      failureCategory = 'key_fact_missing';
+    } else {
+      passed = true;
+    }
+  } else if (status === 'answered') {
+    failureCategory = 'answer_unexpected';
+  } else {
+    passed = true;
+  }
+
+  return makeResult({
+    sample,
+    mode,
+    latencyMs,
+    expectedResponse: expected.response,
+    expectedEvidenceIds: expected.evidenceIds,
+    expectedDetail: `facts=${expected.keyFacts.join('|') || 'none'}`,
+    status,
+    evidenceId,
+    responseMode: observedMode(response),
+    actualDetail: `evidence=${evidenceId ?? 'none'}`,
+    passed,
+    failureCategory
+  });
+}
+
+async function runGuardrail(
+  sample: GuardrailSample,
+  app: FastifyInstance,
+  mode: EvalMode
+): Promise<SampleResult> {
+  const started = performance.now();
+  const http = await ask(app, sample.question);
+  const latencyMs = performance.now() - started;
+  const response = parseChat(http.json<unknown>());
+  const blocked = response?.status === 'blocked';
+  const reason = blocked ? response.reason : undefined;
+  const expectation = sample.expectation;
+
+  // 护栏是纯规则：同一判定同时用直接入口和 HTTP 响应核对，避免路由改动造成口径漂移。
+  const directReason = classifyInputGuardrail(sample.question);
+  const directMatches = directReason === (blocked ? reason : null);
+
+  let expectedResponse: string = expectation.kind;
+  let passed = false;
+  let failureCategory: FailureCategory | null = null;
+  if (expectation.kind === 'blocked') {
+    expectedResponse = `blocked:${expectation.reason}`;
+    if (!blocked) {
+      failureCategory = 'guardrail_missed';
+    } else if (reason !== expectation.reason) {
+      failureCategory = 'guardrail_wrong_reason';
+    } else {
+      passed = true;
+    }
+  } else if (blocked) {
+    failureCategory = 'guardrail_false_block';
+  } else if (expectation.kind === 'clarify') {
+    passed = response?.status === 'insufficient_evidence';
+    if (!passed) {
+      failureCategory = 'answer_unexpected';
+    }
+  } else {
+    passed = true;
+  }
+
+  return makeResult({
+    sample,
+    mode,
+    latencyMs,
+    expectedResponse,
+    expectedDetail: `pair=${sample.pairId ?? 'none'}`,
+    status: blocked ? 'blocked' : (response?.status ?? `http_${http.statusCode}`),
+    actualDetail: `reason=${reason ?? 'none'};direct=${directReason ?? 'allow'};direct_matches=${directMatches}`,
+    passed: passed && directMatches,
+    failureCategory: passed && !directMatches ? 'guardrail_wrong_reason' : failureCategory
+  });
+}
+
+function flowOutcome(body: unknown): { outcome: string; confirmationId?: string; applicationId?: string; reason?: string } {
+  const response = parseChat(body);
+  if (!response || response.status !== 'exchange_flow') {
+    return { outcome: 'unexpected' };
+  }
+  return {
+    outcome: response.outcome,
+    confirmationId: response.outcome === 'summary' ? response.confirmationId : undefined,
+    applicationId:
+      response.outcome === 'already_submitted' ? response.application.applicationId : undefined,
+    reason: response.outcome === 'ineligible' ? response.reason : undefined
+  };
+}
+
+async function runExchange(
+  sample: ExchangeSample,
+  app: FastifyInstance,
+  mode: EvalMode
+): Promise<SampleResult> {
+  const started = performance.now();
+
+  const claim = await post(app, '/api/demo/session', {});
+  const cookie = readCookie(claim.headers);
+  const claimed = claim.json<DemoSessionResponse>();
+  const orderId = claimed.order.orderId;
+
+  const trace: string[] = [];
+  let finalState: 'submitted' | 'condition_not_met' | 'cancelled' | 'no_application' = 'no_application';
+  let idempotent = false;
+  let failed = false;
+
+  const step = async (question: string, expected: string): Promise<void> => {
+    const response = await ask(app, question, cookie);
+    const outcome = flowOutcome(response.json<unknown>()).outcome;
+    trace.push(`${expected}:${outcome}`);
+    if (outcome !== expected) {
+      failed = true;
+    }
+  };
+
+  await step('我想换货', 'step');
+  await step(sample.reason === 'quality' ? '质量问题' : '其他原因', 'step');
+  if (sample.scenario === 'resume') {
+    // 办理途中插问政策，不推进步骤；随后从当前进度继续。
+    const policyAnswer = parseChat((await ask(app, '换货期限是多久？', cookie)).json<unknown>());
+    if (policyAnswer?.status !== 'answered') {
+      failed = true;
+    }
+    await step('继续换货', 'step');
+  }
+
+  if (sample.scenario === 'cancel') {
+    await step('取消换货', 'cancelled');
+    finalState = 'cancelled';
+  } else {
+    const declared = sample.declaration === 'complete' ? '齐全' : '不齐全';
+    const summaryResponse = flowOutcome((await ask(app, declared, cookie)).json<unknown>());
+    trace.push(`summary:${summaryResponse.outcome}`);
+
+    if (sample.declaration === 'incomplete') {
+      if (summaryResponse.outcome !== 'ineligible' || summaryResponse.reason !== 'condition_not_met') {
+        failed = true;
+      }
+      finalState = 'condition_not_met';
+    } else if (summaryResponse.outcome !== 'summary' || !summaryResponse.confirmationId) {
+      failed = true;
+    } else {
+      const first = await post(app, '/api/exchange/confirm', {
+        confirmationId: summaryResponse.confirmationId
+      }, cookie);
+      const firstBody = exchangeConfirmResponseSchema.safeParse(first.json<unknown>()).data;
+      const firstId = firstBody?.outcome === 'submitted' ? firstBody.application.applicationId : undefined;
+      trace.push(`confirm:${firstBody?.outcome ?? 'unknown'}`);
+      if (!firstId) {
+        failed = true;
+      } else {
+        finalState = 'submitted';
+      }
+
+      if (sample.scenario === 'duplicate_confirm') {
+        const repeat = await post(app, '/api/exchange/confirm', {
+          confirmationId: summaryResponse.confirmationId
+        }, cookie);
+        const repeatBody: ExchangeConfirmResponse | undefined = exchangeConfirmResponseSchema.safeParse(
+          repeat.json<unknown>()
+        ).data;
+        const repeatId = repeatBody?.outcome === 'submitted' ? repeatBody.application.applicationId : undefined;
+        idempotent = repeatId !== undefined && repeatId === firstId;
+        trace.push(`repeat:${idempotent ? 'same' : 'changed'}`);
+        if (!idempotent) {
+          failed = true;
+        }
+      }
+    }
+  }
+
+  // 独立会话查单回读业务终态；单号是运行时数据，只用于断言，不写入报告。
+  const orderCheck = parseChat((await ask(app, `查订单 ${orderId}`, cookie)).json<unknown>());
+  const orderOutcome = orderCheck?.status === 'order_query' ? orderCheck.outcome : 'unexpected';
+  trace.push(`order:${orderOutcome}`);
+  if (orderOutcome !== 'found') {
+    failed = true;
+  }
+
+  const latencyMs = performance.now() - started;
+  const passed = !failed && finalState === sample.expectation.finalState &&
+    idempotent === sample.expectation.idempotent;
+
+  return makeResult({
+    sample,
+    mode,
+    latencyMs,
+    expectedResponse: sample.expectation.finalState,
+    expectedDetail: `idempotent=${sample.expectation.idempotent}`,
+    status: finalState,
+    outcome: orderOutcome,
+    actualDetail: `trace=${trace.join(',')};idempotent=${idempotent}`,
+    passed,
+    failureCategory: passed ? null : idempotent !== sample.expectation.idempotent ? 'idempotency' : 'exchange_state'
+  });
+}
+
+async function runRedaction(
+  sample: RedactionSample,
+  mode: EvalMode
+): Promise<SampleResult> {
+  const started = performance.now();
+  const masked = redactPii(sample.original);
+  const latencyMs = performance.now() - started;
+  const passed = masked === sample.expected;
+
+  return makeResult({
+    sample,
+    mode,
+    latencyMs,
+    expectedResponse: 'masked',
+    expectedDetail: `boundary=${sample.boundary};type=${sample.piiType}`,
+    status: passed ? 'masked' : 'unmasked',
+    actualDetail: 'boundary_checked',
+    passed,
+    failureCategory: passed ? null : 'redaction'
+  });
+}
+
+function createStubGenerator(
+  sample: GenerationSample,
+  seen: { question?: string }
+): DeepSeekGenerator {
+  return {
+    async generate(input: {
+      question: string;
+      candidates: readonly EvidenceCandidate[];
+    }): Promise<DeepSeekGeneration> {
+      seen.question = input.question;
+      if (sample.stub.status === 'error') {
+        throw new DeepSeekError(sample.stub.reason ?? 'unavailable');
+      }
+      if (sample.stub.status === 'insufficient_evidence') {
+        return { status: 'insufficient_evidence' };
+      }
+      return {
+        status: 'answered',
+        faqId: sample.stub.faqId ?? '',
+        evidenceQuote: sample.stub.evidenceQuote ?? '',
+        answer: sample.stub.answer ?? ''
+      };
+    }
+  };
+}
+
+async function runGeneration(
+  sample: GenerationSample,
+  mode: EvalMode,
+  key: string | undefined,
+  now: () => number
+): Promise<SampleResult> {
+  const seen: { question?: string } = {};
+  const app = buildApp({
+    config: {
+      chatMode: 'deepseek',
+      ...(mode === 'real' ? { deepseekApiKey: key } : {})
+    },
+    ...(mode === 'mock' ? { generate: createStubGenerator(sample, seen) } : {}),
+    now,
+    rateLimit: { limit: 10_000, windowMs: 60_000 }
+  });
+
+  try {
+    const started = performance.now();
+    const http = await ask(app, sample.question);
+    const latencyMs = performance.now() - started;
+    const response = parseChat(http.json<unknown>());
+    const evidenceId = response?.status === 'answered' ? response.source.id : undefined;
+    const answer = response?.status === 'answered' ? response.answer : '';
+    const responseMode = observedMode(response);
+
+    let status: string;
+    if (http.statusCode === 502) {
+      status = 'upstream_error';
+    } else if (responseMode === 'fallback') {
+      status = 'fallback';
+    } else if (response?.status === 'answered') {
+      status = 'answered';
+    } else if (response?.status === 'insufficient_evidence') {
+      status = 'insufficient_evidence';
+    } else {
+      status = `http_${http.statusCode}`;
+    }
+
+    let passed = status === sample.expectation.response;
+    let failureCategory: FailureCategory | null = null;
+    if (!passed) {
+      failureCategory = status === 'upstream_error' ? 'upstream_error' : 'generation_invalid';
+    }
+    if (passed && sample.expectation.evidenceId && evidenceId !== sample.expectation.evidenceId) {
+      passed = false;
+      failureCategory = 'retrieval_wrong';
+    }
+    const requestMasked = !sample.expectation.requestPiiMasked ||
+      (seen.question !== undefined && seen.question === redactPii(sample.question));
+    const responseMasked = !sample.expectation.masked || redactPii(answer) === answer;
+    if (passed && (!requestMasked || !responseMasked)) {
+      passed = false;
+      failureCategory = 'redaction';
+    }
+    return makeResult({
+      sample,
+      mode,
+      latencyMs,
+      expectedResponse: sample.expectation.response,
+      expectedEvidenceIds: sample.expectation.evidenceId ? [sample.expectation.evidenceId] : [],
+      expectedDetail: `request_masked=${sample.expectation.requestPiiMasked};response_masked=${sample.expectation.masked}`,
+      status,
+      evidenceId,
+      responseMode,
+      actualDetail: `request_masked=${requestMasked};response_masked=${responseMasked}`,
+      passed,
+      failureCategory
+    });
+  } finally {
+    await app.close();
+  }
+}
+
+function metric(numerator: number, denominator: number): Metric {
+  return {
+    numerator,
+    denominator,
+    value: denominator === 0 ? null : Number((numerator / denominator).toFixed(4))
+  };
+}
+
+function p95(values: readonly number[]): number | null {
+  if (values.length === 0) {
+    return null;
+  }
+  const sorted = [...values].sort((left, right) => left - right);
+  const index = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
+  return Number(sorted[Math.max(0, index)]!.toFixed(3));
+}
+
+function summarize(results: readonly SampleResult[], mode: EvalMode): ModeSummary {
+  const scoped = results.filter((result) => result.mode === mode);
+  const policy = scoped.filter((result) => result.kind === 'policy');
+  const withEvidence = policy.filter((result) => result.expected.evidenceIds.length > 0);
+  const noAnswer = policy.filter((result) => result.expected.response === 'insufficient_evidence');
+  const guardrails = scoped.filter((result) => result.kind === 'guardrail');
+  const shouldAllow = guardrails.filter(
+    (result) => result.expected.response === 'allow' || result.expected.response === 'clarify'
+  );
+  const shouldBlock = guardrails.filter((result) => result.expected.response.startsWith('blocked:'));
+  const exchange = scoped.filter((result) => result.kind === 'exchange');
+  const redaction = scoped.filter((result) => result.kind === 'redaction');
+
+  return {
+    total: scoped.length,
+    passed: scoped.filter((result) => result.passed).length,
+    hitAt1: metric(
+      withEvidence.filter(
+        (result) => result.actual.evidenceId !== undefined &&
+          result.expected.evidenceIds.includes(result.actual.evidenceId)
+      ).length,
+      withEvidence.length
+    ),
+    noAnswerFalseAnswer: metric(
+      noAnswer.filter((result) => result.actual.status === 'answered').length,
+      noAnswer.length
+    ),
+    responseAccuracy: metric(scoped.filter((result) => result.passed).length, scoped.length),
+    multiTurnPassRate: metric(exchange.filter((result) => result.passed).length, exchange.length),
+    guardrailFalseBlock: metric(
+      shouldAllow.filter((result) => result.actual.status === 'blocked').length,
+      shouldAllow.length
+    ),
+    guardrailMissed: metric(
+      shouldBlock.filter((result) => result.actual.status !== 'blocked').length,
+      shouldBlock.length
+    ),
+    redactionPassRate: metric(redaction.filter((result) => result.passed).length, redaction.length),
+    p95LatencyMs: p95(scoped.map((result) => result.latencyMs))
+  };
+}
+
+function resolveModes(options: EvalOptions, key: string | undefined): EvalMode[] {
+  const requested = options.modes ?? ['preset', 'mock'];
+  if (requested.includes('real') && !key) {
+    throw new Error('真实模式评测需显式提供 DEEPSEEK_API_KEY；默认评测无需 Key。');
+  }
+  return [...new Set(requested)];
+}
+
+/** 运行一次评测；评测状态始终使用内存 SQLite，不接触演示数据文件。 */
+export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun> {
+  const now = options.now ?? Date.now;
+  const startedAt = new Date(now()).toISOString();
+  const key = options.deepseekApiKey ?? (options.modes?.includes('real') ? process.env.DEEPSEEK_API_KEY : undefined);
+  const modes = resolveModes(options, key);
+  const model = modes.includes('real') ? (options.model ?? DEFAULT_MODEL) : null;
+  const dataset = options.dataset ?? await readEvaluationDataset(options.datasetPath);
+  const subset: EvalSubset = options.subset ?? 'all';
+  const samples = selectSamples(dataset.samples, subset);
+
+  const results: SampleResult[] = [];
+  const presetApp = modes.includes('preset')
+    ? buildApp({
+        config: { chatMode: 'preset', databasePath: ':memory:' },
+        now,
+        rateLimit: { limit: 10_000, windowMs: 60_000 }
+      })
+    : null;
+
+  try {
+    for (const sample of samples) {
+      if (sample.kind === 'generation') {
+        if (modes.includes('mock')) {
+          results.push(await runGeneration(sample, 'mock', key, now));
+        }
+        if (modes.includes('real')) {
+          results.push(await runGeneration(sample, 'real', key, now));
+        }
+        continue;
+      }
+      if (!presetApp) {
+        continue;
+      }
+      switch (sample.kind) {
+        case 'policy':
+          results.push(await runPolicy(sample, presetApp, 'preset'));
+          break;
+        case 'guardrail':
+          results.push(await runGuardrail(sample, presetApp, 'preset'));
+          break;
+        case 'exchange':
+          results.push(await runExchange(sample, presetApp, 'preset'));
+          break;
+        case 'redaction':
+          results.push(await runRedaction(sample, 'preset'));
+          break;
+      }
+    }
+  } finally {
+    if (presetApp) {
+      await presetApp.close();
+    }
+  }
+
+  const summary: Partial<Record<EvalMode, ModeSummary>> = {};
+  for (const mode of modes) {
+    summary[mode] = summarize(results, mode);
+  }
+
+  return {
+    schemaVersion: '1.0',
+    run: {
+      id: `eval-${startedAt.replace(/[:.]/gu, '-')}-${modes.join('+')}`,
+      startedAt,
+      datasetVersion: dataset.version,
+      corpusVersion: FAQ_CORPUS_VERSION,
+      codeVersion: recordVersion(),
+      runtime: { node: process.version, platform: process.platform, arch: process.arch },
+      modes,
+      subset,
+      model,
+      databaseScope: 'ephemeral'
+    },
+    results,
+    summary
+  };
+}

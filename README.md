@@ -165,3 +165,23 @@ pnpm typecheck
 pnpm test
 pnpm build
 ```
+
+## 客服评测基线
+
+维护者用一条命令复跑客服链路基线，默认离线、无需模型 Key：
+
+```bash
+pnpm eval
+```
+
+默认执行预置模式与可控模型替身，逐题结果写入 `reports/eval/results.json`，同次运行的摘要写入 `reports/eval/summary.md`。报告记录数据集、语料、代码版本、执行模式与运行环境，汇总证据命中 `Hit@1`、无答案误答、多轮通过、护栏误拦与漏拦、脱敏通过率及 P95 延迟，每项显示适用分母，无适用样本显示 `N/A`。评测使用独立内存 SQLite 会话，不读写演示数据文件。
+
+常用参数：
+
+```bash
+pnpm eval --subset=dev              # 只跑开发集（默认 all，调参只用 dev）
+pnpm eval --out=reports/eval/run-1  # 指定输出目录
+pnpm eval --real                    # 在默认模式外追加真实模型，需显式配置 Key
+```
+
+真实模式必须显式启用并设置 `DEEPSEEK_API_KEY`，结果、模型与延迟与预置/替身分开呈现；没有 Key 时拒绝运行并只提示变量名。标注集位于 `scripts/eval/dataset/v1.json`，含稳定 ID、类别与开发/测试子集；变更样本或语料后应提升对应版本以保持报告可对照。

@@ -24,7 +24,7 @@ export const EXCHANGE_FLOW_MESSAGES = {
   confirmHint: '请点击摘要中的「确认提交」按钮完成申请。若需结束本次办理，请回复「取消换货」。',
   cancelled: '已取消本次换货办理，未提交的确认摘要已作废。',
   noActiveFlow: '当前没有待继续或可取消的换货办理。',
-  orderQueryConflict: '正在办理换货，请先完成换货或回复「取消换货」，再查询订单。',
+  orderQueryConflict: '正在办理换货，请先完成换货或回复「取消换货」，再查询订单或办理其他事项。',
   sessionRequired: '请先领取示例订单，再办理换货。',
   alreadySubmitted: '该订单已有换货申请，无需重复办理。'
 } as const;

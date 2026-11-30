@@ -34,6 +34,10 @@ const COMMAND_RESUME = new Set(['继续改地址', '继续办理改地址']);
 const COMMAND_CANCEL = new Set(['取消改地址', '不改了', '取消地址修改']);
 const COMMAND_CONFIRM = new Set(['确认', '确定', '确认提交', '提交']);
 
+/** 政策问句应交回 FAQ，不占据地址输入的下一轮。 */
+const POLICY_TOPIC =
+  /期限|运费|几天|多少天|多久|什么时候|何时|政策|规则|规定|条件|要求|流程|步骤|资格|换货吗|可以换|能换|能否/;
+
 function normalize(text: string): string {
   return text
     .trim()
@@ -214,8 +218,10 @@ function createDefinition(deps: AddressFlowDeps): FlowDefinition {
     detectIntent,
     claimAction: () => null,
     isSuspended: (step) => step === 'confirmation',
-    yieldsToOtherCapability: () => false,
-    isConflictingQuery: () => false,
+    yieldsToOtherCapability: (question) => POLICY_TOPIC.test(question),
+    isConflictingQuery: (question) =>
+      question.includes('查订单') ||
+      /^(?:我想|我要|我要申请|申请|办理|开始)?换货$/.test(question.trim()),
     findCompleted(session) {
       return deps.store.findChangeByVisitor(session.visitorId)
         ? { status: 'address_flow', outcome: 'already_changed', change: deps.store.findChangeByVisitor(session.visitorId)!, message: ADDRESS_FLOW_MESSAGES.alreadyChanged }

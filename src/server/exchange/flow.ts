@@ -614,7 +614,8 @@ function createExchangeDefinition(deps: ExchangeFlowDeps): FlowDefinition {
     yieldsToOtherCapability: (question) =>
       containsOrderToken(question) || POLICY_TOPIC.test(question),
     isConflictingQuery: (question) =>
-      hasOrderQueryPhrase(question) && !containsOrderToken(question),
+      (hasOrderQueryPhrase(question) && !containsOrderToken(question)) ||
+      /^(?:我想|我要|请帮我|帮我|麻烦)?(?:改地址|修改地址|修改收货地址|更换地址)$/.test(question.trim()),
     findCompleted(session, intent) {
       const application = deps.repository.findExchangeApplication(
         session.visitorId,

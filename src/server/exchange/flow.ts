@@ -3,6 +3,12 @@ import type {
   ExchangeFlowAction,
   ExchangeFlowResponse
 } from '../../shared/chat.js';
+import {
+  runFlow,
+  type FlowContext,
+  type FlowDefinition,
+  type FlowProgressStore
+} from '../flows/runner.js';
 import type {
   ExchangeDeclaration,
   ExchangeReason,
@@ -507,6 +513,161 @@ function handleAction(
   return completeDeclaration(flow, declarationFromValue(action.value), session, deps);
 }
 
+function createProgressStore(repository: DemoRepository): FlowProgressStore {
+  return {
+    start({ visitorId, orderId, now }) {
+      return repository.startFlow({ visitorId, orderId, now });
+    },
+    find(visitorId) {
+      return repository.findFlow(visitorId);
+    },
+    rotateInteraction(visitorId, now) {
+      return repository.rotateFlowInteraction(visitorId, now);
+    },
+    clear(visitorId) {
+      repository.clearFlow(visitorId);
+    },
+    cancel(visitorId, now) {
+      return repository.cancelFlow(visitorId, now);
+    }
+  };
+}
+
+/** 把按钮动作中的交互标识交给运行器校验，动作本体仍由步骤处理函数消费。 */
+function claimExchangeAction(action: unknown) {
+  const value = action as ExchangeFlowAction | undefined;
+  if (!value || (value.type !== 'exchange_reason' && value.type !== 'exchange_declaration')) {
+    return null;
+  }
+  return { type: value.type, interactionId: value.interactionId };
+}
+
+/** 按当前步骤处理确认或补充文本；运行器已过滤命令、插问与查单输入。 */
+function handleExchangeText(
+  question: string,
+  ctx: FlowContext,
+  deps: ExchangeFlowDeps
+): ChatResponse {
+  const flow = deps.repository.findFlow(ctx.session.visitorId);
+  if (!flow) {
+    return notice(EXCHANGE_FLOW_MESSAGES.noActiveFlow);
+  }
+
+  if (ctx.intent === 'confirm') {
+    // 已到确认步骤时提示点击按钮；其它步骤的确认只重述当前问题，不越过步骤。
+    if (flow.step === 'confirmation') {
+      return notice(EXCHANGE_FLOW_MESSAGES.confirmHint);
+    }
+    return stepResponse(flow, deps);
+  }
+
+  if (flow.step === 'reason') {
+    // 原因步骤只接受明确的原因词；识别不出就重问，不推进到申报。
+    const reason = parseReason(question);
+    if (!reason) {
+      return {
+        status: 'exchange_flow',
+        outcome: 'step',
+        step: 'reason',
+        orderId: flow.orderId,
+        interactionId: ensureInteraction(flow, deps),
+        message: EXCHANGE_FLOW_MESSAGES.reasonUnknown,
+        options: REASON_OPTIONS
+      };
+    }
+    // 识别成功后记录原因并进入申报，返回的新标识供下一轮按钮携带。
+    const interactionId = deps.repository.setFlowReason(flow.visitorId, reason, deps.now);
+    return declarationStep(flow.orderId, reason, interactionId);
+  }
+
+  if (flow.step === 'declaration') {
+    // 申报步骤只接受明确的齐全/不齐全选项，识别不出继续追问。
+    const declaration = parseDeclaration(question);
+    if (!declaration) {
+      // 连原因都缺失说明进度异常，退回原因步骤重新开始。
+      if (!flow.reason) {
+        return stepResponse(flow, deps);
+      }
+      return declarationUnknownStep(flow.orderId, flow.reason, ensureInteraction(flow, deps));
+    }
+    return completeDeclaration(flow, declaration, ctx.session, deps);
+  }
+
+  // 确认步骤收到非确认文本时只提示点击按钮，不重复写入摘要。
+  return notice(EXCHANGE_FLOW_MESSAGES.confirmHint);
+}
+
+/** 注册到共用运行器的换货流程定义；编排由运行器负责，这里只声明业务语义。 */
+function createExchangeDefinition(deps: ExchangeFlowDeps): FlowDefinition {
+  return {
+    type: 'exchange',
+    initialStep: 'reason',
+    steps: ['reason', 'declaration', 'confirmation'],
+    actionSteps: {
+      exchange_reason: ['reason'],
+      exchange_declaration: ['declaration']
+    },
+    detectIntent,
+    claimAction: claimExchangeAction,
+    isSuspended: (step) => step === 'confirmation',
+    yieldsToOtherCapability: (question) =>
+      containsOrderToken(question) || POLICY_TOPIC.test(question),
+    isConflictingQuery: (question) =>
+      hasOrderQueryPhrase(question) && !containsOrderToken(question),
+    findCompleted(session, intent) {
+      const application = deps.repository.findExchangeApplication(
+        session.visitorId,
+        session.orderId
+      );
+      if (!application) {
+        return null;
+      }
+      // 发起时即使已受理也要结束待补单号状态，保证下一轮只推进一项补问流程。
+      if (intent === 'start' && deps.tokenHash) {
+        deps.repository.setPending(deps.tokenHash, false, deps.now);
+      }
+      return alreadySubmitted(application);
+    },
+    onStart(ctx) {
+      // 发起换货结束待补单号状态，保证下一轮只推进一项补问流程。
+      if (ctx.tokenHash) {
+        deps.repository.setPending(ctx.tokenHash, false, ctx.now);
+      }
+      return reasonStep(ctx.session.orderId, ctx.progress.interactionId ?? '');
+    },
+    resumeResponse(ctx) {
+      const flow = deps.repository.findFlow(ctx.session.visitorId);
+      return flow ? summaryFromFlow(flow, ctx.session.visitorId, deps) : null;
+    },
+    onCancel() {
+      return cancelled();
+    },
+    reprompt(ctx) {
+      const flow = deps.repository.findFlow(ctx.session.visitorId);
+      if (!flow) {
+        return notice(EXCHANGE_FLOW_MESSAGES.noActiveFlow);
+      }
+      // 恢复时展示当前步骤的完整提示（含已记录原因）；动作不匹配时只重问选项。
+      // 两种场景共用运行器的重问出口，由 intent 区分文案。
+      if (ctx.intent === 'resume') {
+        return stepResponse(flow, deps, ctx.progress.interactionId ?? undefined);
+      }
+      return repromptCurrent(flow, deps);
+    },
+    onAction(action, _ctx) {
+      // 结构化动作仍走原步骤处理：运行器已校验步骤与交互标识，这里负责业务写入。
+      return handleAction(action as ExchangeFlowAction, _ctx.session, deps);
+    },
+    onText: (question, ctx) => handleExchangeText(question, ctx, deps),
+    messages: {
+      sessionRequired,
+      noActiveFlow: () => notice(EXCHANGE_FLOW_MESSAGES.noActiveFlow),
+      conflict: () => notice(EXCHANGE_FLOW_MESSAGES.orderQueryConflict),
+      confirmHint: () => notice(EXCHANGE_FLOW_MESSAGES.confirmHint)
+    }
+  };
+}
+
 /**
  * 识别并推进一轮对话内的换货办理。
  *
@@ -520,142 +681,15 @@ export function handleExchangeFlow(
   input: ExchangeFlowRequest,
   deps: ExchangeFlowDeps
 ): ChatResponse | null {
-  const question = input.question ?? '';
-  const session = deps.tokenHash
-    ? deps.repository.findSession(deps.tokenHash, deps.now)
-    : null;
-
-  // 结构化动作不看文本，完全由当前步骤与交互标识决定是否推进。
-  if (input.action) {
-    return handleAction(input.action, session, deps);
-  }
-
-  if (!question) {
-    return null;
-  }
-
-  const intent = detectIntent(question);
-
-  if (intent === 'start') {
-    if (!session || !deps.tokenHash) {
-      return sessionRequired();
-    }
-
-    // 发起换货结束待补单号状态，保证下一轮只推进一项补问流程。
-    deps.repository.setPending(deps.tokenHash, false, deps.now);
-
-    const application = deps.repository.findExchangeApplication(
-      session.visitorId,
-      session.orderId
-    );
-    if (application) {
-      deps.repository.clearFlow(session.visitorId);
-      return alreadySubmitted(application);
-    }
-
-    const interactionId = deps.repository.startFlow({
-      visitorId: session.visitorId,
-      orderId: session.orderId,
-      now: deps.now
-    });
-    return reasonStep(session.orderId, interactionId);
-  }
-
-  if (intent === 'resume' || intent === 'cancel') {
-    if (!session) {
-      return sessionRequired();
-    }
-
-    const application = deps.repository.findExchangeApplication(
-      session.visitorId,
-      session.orderId
-    );
-    if (application) {
-      deps.repository.clearFlow(session.visitorId);
-      return alreadySubmitted(application);
-    }
-
-    const flow = deps.repository.findFlow(session.visitorId);
-    if (!flow) {
-      return notice(EXCHANGE_FLOW_MESSAGES.noActiveFlow);
-    }
-
-    if (intent === 'cancel') {
-      deps.repository.cancelFlow(session.visitorId, deps.now);
-      return cancelled();
-    }
-
-    const summary = summaryFromFlow(flow, session.visitorId, deps);
-    if (summary) {
-      return summary;
-    }
-
-    // 恢复步骤时更换交互标识，刷新前留在页面上的旧按钮因此无法继续推进。
-    const interactionId = deps.repository.rotateFlowInteraction(
-      session.visitorId,
-      deps.now
-    );
-    return stepResponse(flow, deps, interactionId ?? undefined);
-  }
-
-  if (!session) {
-    return intent === 'confirm' ? sessionRequired() : null;
-  }
-
-  const flow = deps.repository.findFlow(session.visitorId);
-  if (!flow) {
-    return null;
-  }
-
-  // 非命令句子按当前步骤或问答处理；这里不执行任何取消、恢复或开始动作。
-  // 办理期间缺单号的查单会与商品申报争抢下一轮输入，要求先完成或取消换货。
-  if (hasOrderQueryPhrase(question) && !containsOrderToken(question)) {
-    return notice(EXCHANGE_FLOW_MESSAGES.orderQueryConflict);
-  }
-
-  // 带单号的查单交给后续路径；申报步骤默认继续补问，只有明确政策主题才转给 FAQ。
-  if (containsOrderToken(question) || POLICY_TOPIC.test(question)) {
-    return null;
-  }
-
-  if (intent === 'confirm') {
-    if (flow.step === 'confirmation') {
-      return notice(EXCHANGE_FLOW_MESSAGES.confirmHint);
-    }
-    return stepResponse(flow, deps);
-  }
-
-  if (flow.step === 'reason') {
-    const reason = parseReason(question);
-    if (!reason) {
-      return {
-        status: 'exchange_flow',
-        outcome: 'step',
-        step: 'reason',
-        orderId: flow.orderId,
-        interactionId: ensureInteraction(flow, deps),
-        message: EXCHANGE_FLOW_MESSAGES.reasonUnknown,
-        options: REASON_OPTIONS
-      };
-    }
-    const interactionId = deps.repository.setFlowReason(flow.visitorId, reason, deps.now);
-    return declarationStep(flow.orderId, reason, interactionId);
-  }
-
-  if (flow.step === 'declaration') {
-    const declaration = parseDeclaration(question);
-    if (!declaration) {
-      if (!flow.reason) {
-        return stepResponse(flow, deps);
-      }
-      return declarationUnknownStep(
-        flow.orderId,
-        flow.reason,
-        ensureInteraction(flow, deps)
-      );
-    }
-    return completeDeclaration(flow, declaration, session, deps);
-  }
-
-  return notice(EXCHANGE_FLOW_MESSAGES.confirmHint);
+  return runFlow(
+    input,
+    {
+      store: createProgressStore(deps.repository),
+      tokenHash: deps.tokenHash,
+      now: deps.now,
+      findSession: () =>
+        deps.tokenHash ? deps.repository.findSession(deps.tokenHash, deps.now) : null
+    },
+    createExchangeDefinition(deps)
+  );
 }

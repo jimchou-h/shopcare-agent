@@ -4,6 +4,7 @@ import { buildApp } from '../../src/server/app.js';
 import { classifyInputGuardrail } from '../../src/server/chat/input-guardrail.js';
 import {
   createDeepSeekClient,
+  DEFAULT_MODEL,
   DeepSeekError,
   type DeepSeekGenerator,
   type DeepSeekGeneration,
@@ -39,7 +40,6 @@ import type {
 
 const EVAL_HOST = 'eval.shopcare.test';
 const EVAL_ORIGIN = `http://${EVAL_HOST}`;
-const DEFAULT_MODEL = 'deepseek-chat';
 
 function recordVersion(): string {
   try {
@@ -465,13 +465,15 @@ async function runGeneration(
   sample: GenerationSample,
   mode: EvalMode,
   key: string | undefined,
+  model: string,
   now: () => number
 ): Promise<SampleResult> {
   const seen: { question?: string } = {};
   // 两种模式都注入被记录包裹的生成器，真实模式也必须能看到实际请求。
+  // 请求必须用报告里记录的同一个模型名，否则结果会被归到错误的模型下。
   const upstream: DeepSeekGenerator = mode === 'mock'
     ? createStubGenerator(sample, seen)
-    : createDeepSeekClient({ apiKey: key ?? '' });
+    : createDeepSeekClient({ apiKey: key ?? '', model });
   const app = buildApp({
     config: {
       chatMode: 'deepseek',
@@ -614,7 +616,9 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
   const startedAt = new Date(now()).toISOString();
   const key = options.deepseekApiKey ?? (options.modes?.includes('real') ? process.env.DEEPSEEK_API_KEY : undefined);
   const modes = resolveModes(options, key);
-  const model = modes.includes('real') ? (options.model ?? DEFAULT_MODEL) : null;
+  // 解析一次模型名，请求构造与报告记录共用它，避免自定义 model 只落在报告上。
+  const resolvedModel = options.model ?? DEFAULT_MODEL;
+  const model = modes.includes('real') ? resolvedModel : null;
   // 程序化直传的数据集同样经 schema 校验，避免绕过故障期望与模式的约束。
   const dataset = options.dataset
     ? evaluationDatasetSchema.parse(options.dataset)
@@ -641,10 +645,10 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
       if (sample.kind === 'generation') {
         // 只跑样本声明适用的模式：故障注入断言限定替身，真实模型用正常问答用例评估。
         if (modes.includes('mock') && sample.modes.includes('mock')) {
-          results.push(await runGeneration(sample, 'mock', key, now));
+          results.push(await runGeneration(sample, 'mock', key, resolvedModel, now));
         }
         if (modes.includes('real') && sample.modes.includes('real')) {
-          results.push(await runGeneration(sample, 'real', key, now));
+          results.push(await runGeneration(sample, 'real', key, resolvedModel, now));
         }
         continue;
       }

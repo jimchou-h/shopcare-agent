@@ -3,7 +3,8 @@ import { z } from 'zod';
 /** DeepSeek 官方 Chat Completions 端点；部署 Key 只会出现在这里的鉴权头。 */
 export const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
 
-const DEFAULT_MODEL = 'deepseek-chat';
+/** 默认模型名；评测报告与上游请求共用它，避免两处各写一份产生漂移。 */
+export const DEFAULT_MODEL = 'deepseek-chat';
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 /** 传给模型的有限政策证据，只包含公开描述和原文摘录。 */

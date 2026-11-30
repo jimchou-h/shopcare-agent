@@ -545,4 +545,50 @@ describe('验收缺陷回归', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('自定义模型时实际请求与报告记录同一模型名', async () => {
+    let sentModel = '';
+    vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
+      sentModel = (JSON.parse(init.body) as { model: string }).model;
+      return {
+        status: 200,
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  status: 'answered',
+                  faqId: 'faq-exchange-window',
+                  evidenceQuote: '自签收商品之日起 7 天内（含第 7 天）可提交换货申请',
+                  answer: '自签收商品之日起 7 天内可申请换货。'
+                })
+              }
+            }
+          ]
+        })
+      };
+    });
+
+    const customModel = 'deepseek-custom-eval';
+    try {
+      const dataset = await readEvaluationDataset();
+      const one = {
+        ...dataset,
+        samples: dataset.samples.filter((sample) => sample.id === 'gen-window-answered')
+      };
+      const run = await runEvaluation({
+        modes: ['real'],
+        deepseekApiKey: 'sk-eval-only',
+        model: customModel,
+        dataset: one,
+        now: () => NOW
+      });
+
+      expect(run.run.model).toBe(customModel);
+      expect(sentModel).toBe(customModel);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

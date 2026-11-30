@@ -44,6 +44,9 @@ export function formatMarkdown(run: EvalRun): string {
     `- 模型：${run.run.model ?? '不适用（离线模式）'}`,
     `- 运行环境：Node ${run.run.runtime.node} / ${run.run.runtime.platform} / ${run.run.runtime.arch}`,
     `- 数据隔离：${run.run.databaseScope}`,
+    ...run.run.modes
+      .filter((mode) => (run.run.executed?.[mode] ?? 0) === 0)
+      .map((mode) => `- 注意：${mode} 模式无适用样本，未发出任何请求，指标均为 N/A`),
     '',
     '## 汇总',
     '',

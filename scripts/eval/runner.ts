@@ -10,6 +10,7 @@ import {
   type EvidenceCandidate
 } from '../../src/server/deepseek/client.js';
 import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
+import { createSqliteDemoRepository, type DemoRepository } from '../../src/server/demo-session/repository.js';
 import { redactPii } from '../../src/server/guardrails/redact.js';
 import { chatResponseSchema, type ChatResponse } from '../../src/shared/chat.js';
 import type { DemoSessionResponse } from '../../src/shared/orders.js';
@@ -18,6 +19,7 @@ import {
   type ExchangeConfirmResponse
 } from '../../src/shared/exchange.js';
 import { readEvaluationDataset, selectSamples } from './dataset.js';
+import { evaluationDatasetSchema } from './contracts.js';
 import type {
   EvalMode,
   EvalOptions,
@@ -97,6 +99,8 @@ function makeResult(input: {
   evidenceId?: string;
   responseMode?: string;
   outcome?: string;
+  applications?: number;
+  duplicateWrite?: boolean;
   passed: boolean;
   failureCategory: FailureCategory | null;
 }): SampleResult {
@@ -118,6 +122,8 @@ function makeResult(input: {
       evidenceId: input.evidenceId,
       responseMode: input.responseMode,
       outcome: input.outcome,
+      applications: input.applications,
+      duplicateWrite: input.duplicateWrite,
       detail: safeDetail(input.actualDetail)
     },
     failureCategory: input.failureCategory
@@ -252,6 +258,7 @@ function flowOutcome(body: unknown): { outcome: string; confirmationId?: string;
 async function runExchange(
   sample: ExchangeSample,
   app: FastifyInstance,
+  repository: DemoRepository,
   mode: EvalMode
 ): Promise<SampleResult> {
   const started = performance.now();
@@ -265,6 +272,16 @@ async function runExchange(
   let finalState: 'submitted' | 'condition_not_met' | 'cancelled' | 'no_application' = 'no_application';
   let idempotent = false;
   let failed = false;
+
+  // 回执一致不代表只写入一次；每个关键节点都从隔离库核对实际申请数。
+  const applicationCount = (): number => repository.countApplications(orderId);
+  const expectCount = (label: string, expected: number): void => {
+    const actual = applicationCount();
+    trace.push(`${label}:count=${actual}`);
+    if (actual !== expected) {
+      failed = true;
+    }
+  };
 
   const step = async (question: string, expected: string): Promise<void> => {
     const response = await ask(app, question, cookie);
@@ -289,6 +306,7 @@ async function runExchange(
   if (sample.scenario === 'cancel') {
     await step('取消换货', 'cancelled');
     finalState = 'cancelled';
+    expectCount('cancel', 0);
   } else {
     const declared = sample.declaration === 'complete' ? '齐全' : '不齐全';
     const summaryResponse = flowOutcome((await ask(app, declared, cookie)).json<unknown>());
@@ -299,6 +317,7 @@ async function runExchange(
         failed = true;
       }
       finalState = 'condition_not_met';
+      expectCount('ineligible', 0);
     } else if (summaryResponse.outcome !== 'summary' || !summaryResponse.confirmationId) {
       failed = true;
     } else {
@@ -313,6 +332,7 @@ async function runExchange(
       } else {
         finalState = 'submitted';
       }
+      expectCount('first_submit', 1);
 
       if (sample.scenario === 'duplicate_confirm') {
         const repeat = await post(app, '/api/exchange/confirm', {
@@ -327,6 +347,7 @@ async function runExchange(
         if (!idempotent) {
           failed = true;
         }
+        expectCount('repeat_submit', 1);
       }
     }
   }
@@ -340,20 +361,37 @@ async function runExchange(
   }
 
   const latencyMs = performance.now() - started;
+  const applications = applicationCount();
+  // 提交类终态只允许一笔申请；取消与条件不满足应为零笔。
+  const expectedApplications = sample.expectation.finalState === 'submitted' ? 1 : 0;
+  const duplicateWrite = applications > expectedApplications;
   const passed = !failed && finalState === sample.expectation.finalState &&
-    idempotent === sample.expectation.idempotent;
+    idempotent === sample.expectation.idempotent && applications === expectedApplications;
+
+  let failureCategory: FailureCategory | null = null;
+  if (!passed) {
+    if (duplicateWrite) {
+      failureCategory = 'duplicate_write';
+    } else if (idempotent !== sample.expectation.idempotent) {
+      failureCategory = 'idempotency';
+    } else {
+      failureCategory = 'exchange_state';
+    }
+  }
 
   return makeResult({
     sample,
     mode,
     latencyMs,
     expectedResponse: sample.expectation.finalState,
-    expectedDetail: `idempotent=${sample.expectation.idempotent}`,
+    expectedDetail: `idempotent=${sample.expectation.idempotent};applications=${expectedApplications}`,
     status: finalState,
     outcome: orderOutcome,
-    actualDetail: `trace=${trace.join(',')};idempotent=${idempotent}`,
+    applications,
+    duplicateWrite,
+    actualDetail: `trace=${trace.join(',')};idempotent=${idempotent};applications=${applications}`,
     passed,
-    failureCategory: passed ? null : idempotent !== sample.expectation.idempotent ? 'idempotency' : 'exchange_state'
+    failureCategory
   });
 }
 
@@ -577,14 +615,22 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
   const key = options.deepseekApiKey ?? (options.modes?.includes('real') ? process.env.DEEPSEEK_API_KEY : undefined);
   const modes = resolveModes(options, key);
   const model = modes.includes('real') ? (options.model ?? DEFAULT_MODEL) : null;
-  const dataset = options.dataset ?? await readEvaluationDataset(options.datasetPath);
+  // 程序化直传的数据集同样经 schema 校验，避免绕过故障期望与模式的约束。
+  const dataset = options.dataset
+    ? evaluationDatasetSchema.parse(options.dataset)
+    : await readEvaluationDataset(options.datasetPath);
   const subset: EvalSubset = options.subset ?? 'all';
   const samples = selectSamples(dataset.samples, subset);
 
   const results: SampleResult[] = [];
-  const presetApp = modes.includes('preset')
+  // 显式持有仓储：评测要在同一隔离库上核对换货申请的真实落库数量。
+  const repository = modes.includes('preset')
+    ? createSqliteDemoRepository({ databasePath: ':memory:' })
+    : null;
+  const presetApp = repository
     ? buildApp({
         config: { chatMode: 'preset', databasePath: ':memory:' },
+        repository,
         now,
         rateLimit: { limit: 10_000, windowMs: 60_000 }
       })
@@ -593,10 +639,11 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
   try {
     for (const sample of samples) {
       if (sample.kind === 'generation') {
-        if (modes.includes('mock')) {
+        // 只跑样本声明适用的模式：故障注入断言限定替身，真实模型用正常问答用例评估。
+        if (modes.includes('mock') && sample.modes.includes('mock')) {
           results.push(await runGeneration(sample, 'mock', key, now));
         }
-        if (modes.includes('real')) {
+        if (modes.includes('real') && sample.modes.includes('real')) {
           results.push(await runGeneration(sample, 'real', key, now));
         }
         continue;
@@ -612,7 +659,8 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
           results.push(await runGuardrail(sample, presetApp, 'preset'));
           break;
         case 'exchange':
-          results.push(await runExchange(sample, presetApp, 'preset'));
+          // presetApp 由 repository 构造，二者同时存在；显式传非空值供 TS 收窄。
+          results.push(await runExchange(sample, presetApp, repository!, 'preset'));
           break;
         case 'redaction':
           results.push(await runRedaction(sample, 'preset'));
@@ -623,11 +671,15 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
     if (presetApp) {
       await presetApp.close();
     }
+    // 注入的仓储不会由 app 自动关闭，评测自己负责释放连接。
+    repository?.close();
   }
 
   const summary: Partial<Record<EvalMode, ModeSummary>> = {};
+  const executed: Partial<Record<EvalMode, number>> = {};
   for (const mode of modes) {
     summary[mode] = summarize(results, mode);
+    executed[mode] = results.filter((result) => result.mode === mode).length;
   }
 
   return {
@@ -642,7 +694,8 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
       modes,
       subset,
       model,
-      databaseScope: 'ephemeral'
+      databaseScope: 'ephemeral',
+      executed
     },
     results,
     summary

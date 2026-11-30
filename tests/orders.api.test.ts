@@ -206,6 +206,9 @@ describe('POST /api/demo/session 领取示例订单', () => {
       findExchangeApplication() {
         return null;
       },
+      countApplications() {
+        return 0;
+      },
       confirmExchange() {
         throw new Error('db down');
       },

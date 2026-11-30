@@ -14,7 +14,7 @@ export type {
   SampleResult,
   EvaluationDataset
 } from './contracts.js';
-export { readEvaluationDataset, selectSamples } from './dataset.js';
+export { DEFAULT_DATASET_PATH, readEvaluationDataset, selectSamples } from './dataset.js';
 export { runEvaluation } from './runner.js';
 export { writeReports, formatMarkdown } from './report.js';
 

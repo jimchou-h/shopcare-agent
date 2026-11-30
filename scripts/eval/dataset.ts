@@ -15,14 +15,8 @@ export async function readEvaluationDataset(path: string | URL = DEFAULT_DATASET
     throw new Error(`评测标注集未通过契约校验：${issues}`);
   }
 
-  const seen = new Set<string>();
-  for (const sample of parsed.data.samples) {
-    if (seen.has(sample.id)) {
-      throw new Error(`评测标注集存在重复样本 ID：${sample.id}`);
-    }
-    seen.add(sample.id);
-  }
-
+  // 重复 ID 与「故障期望不得进入 real」的约束已下沉到 schema 的 superRefine，
+  // 保证经 --dataset 加载与程序化直传走同一套校验。
   return parsed.data;
 }
 

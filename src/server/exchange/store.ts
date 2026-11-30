@@ -74,6 +74,13 @@ export interface ExchangeStore {
   /** 按访客与订单共同定位已受理的申请，越界访问与不存在返回相同结果。 */
   findExchangeApplication(visitorId: string, orderId: string): ExchangeApplicationRecord | null;
   /**
+   * 只读统计某订单的申请记录数，不对业务层开放写入。
+   *
+   * 幂等回执一致不等于只写入一次；评测据此核对实际落库数量。
+   * 必需成员确保仓储替身也不会因缺少实现而把"未统计"误当成"零写入"。
+   */
+  countApplications(orderId: string): number;
+  /**
    * 在同一事务中复核摘要、订单归属与当前资格，再写入申请。
    *
    * 确认标识是幂等键：同一确认重复或并发提交返回原申请；同一订单只保留一笔申请。
@@ -242,6 +249,13 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
     findExchangeApplication(visitorId, orderId) {
       const row = findOwnedApplication.get(orderId, visitorId);
       return row ? toApplication(row) : null;
+    },
+
+    countApplications(orderId) {
+      const row = db
+        .prepare('SELECT COUNT(*) AS total FROM exchange_applications WHERE order_id = ?')
+        .get(orderId);
+      return Number(row?.total ?? 0);
     },
 
     confirmExchange(input) {

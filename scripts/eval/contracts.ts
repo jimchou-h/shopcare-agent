@@ -81,6 +81,11 @@ const generationSampleSchema = z
     ...sampleBase,
     kind: z.literal('generation'),
     question: z.string().min(1),
+    /**
+     * 适用模式。故障注入类断言只适用于替身：
+     * 真实模型正常答对时不该被要求复现替身的鉴权失败或事实错误。
+     */
+    modes: z.array(z.enum(['mock', 'real'])).min(1).default(['mock']),
     expectation: z
       .object({
         response: z.enum(['answered', 'fallback', 'insufficient_evidence', 'upstream_error']),
@@ -114,13 +119,42 @@ const evalSampleSchema = z.discriminatedUnion('kind', [
   generationSampleSchema
 ]);
 
+/**
+ * 故障断言以「期望」为准，不以 stub 返回形态为准。
+ * 事实不匹配类样本的 stub 也返回 answered，但期望仍是降级，同样属于故障断言。
+ */
+export function isFaultExpectation(sample: GenerationSample): boolean {
+  return sample.expectation.response !== 'answered';
+}
+
 export const evaluationDatasetSchema = z
   .object({
     version: z.string().min(1),
     description: z.string().min(1),
     samples: z.array(evalSampleSchema).min(1)
   })
-  .strict();
+  .strict()
+  .superRefine((dataset, context) => {
+    const seen = new Set<string>();
+    dataset.samples.forEach((sample, index) => {
+      if (seen.has(sample.id)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['samples', index, 'id'],
+          message: `重复样本 ID：${sample.id}`
+        });
+      }
+      seen.add(sample.id);
+
+      if (sample.kind === 'generation' && isFaultExpectation(sample) && sample.modes.includes('real')) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['samples', index, 'modes'],
+          message: `样本 ${sample.id} 期望降级或上游失败，不能声明适用于 real 模式`
+        });
+      }
+    });
+  });
 
 export type EvaluationDataset = z.infer<typeof evaluationDatasetSchema>;
 export type EvalSample = z.infer<typeof evalSampleSchema>;
@@ -143,6 +177,7 @@ export type FailureCategory =
   | 'guardrail_wrong_reason'
   | 'exchange_state'
   | 'idempotency'
+  | 'duplicate_write'
   | 'redaction'
   | 'generation_invalid'
   | 'upstream_error';
@@ -169,6 +204,10 @@ export interface SampleResult {
     evidenceId?: string;
     responseMode?: string;
     outcome?: string;
+    /** 隔离库中该订单的实际申请记录数；仅换货样本填写。 */
+    applications?: number;
+    /** 实际写入数超过业务允许的上限；仅换货样本填写。 */
+    duplicateWrite?: boolean;
     detail: string;
   };
   failureCategory: FailureCategory | null;
@@ -207,6 +246,8 @@ export interface EvalRun {
     subset: EvalSubset;
     model: string | null;
     databaseScope: 'ephemeral';
+    /** 每种请求模式实际执行的样本数；0 表示该模式无适用题，未发出任何请求。 */
+    executed: Partial<Record<EvalMode, number>>;
   };
   results: SampleResult[];
   summary: Partial<Record<EvalMode, ModeSummary>>;

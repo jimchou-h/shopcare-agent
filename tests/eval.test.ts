@@ -1,13 +1,15 @@
-import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { removeTempDir } from './support/temp';
 import {
+  DEFAULT_DATASET_PATH,
   evaluationDatasetSchema,
   readEvaluationDataset,
   runEvaluation,
-  writeReports
+  writeReports,
+  formatMarkdown
 } from '../scripts/eval/index';
 import type { SampleResult } from '../scripts/eval/contracts';
 
@@ -37,6 +39,37 @@ describe('评测标注集契约', () => {
     expect(new Set(dataset.samples.map((sample) => sample.id)).size).toBe(dataset.samples.length);
     expect(dataset.samples.some((sample) => sample.subset === 'dev')).toBe(true);
     expect(dataset.samples.some((sample) => sample.subset === 'test')).toBe(true);
+  });
+
+  it('拒绝重复样本 ID 与所有故障期望进入 real', () => {
+    const base = evaluationDatasetSchema.parse({
+      version: 'guard',
+      description: '校验不变式',
+      samples: [{
+        id: 'gen-guard', kind: 'generation', category: 'fallback', subset: 'dev',
+        question: '换货期限是多久？', modes: ['mock'],
+        expectation: { response: 'fallback', masked: false, requestPiiMasked: false },
+        stub: { status: 'error', reason: 'auth' }
+      }]
+    });
+
+    const first = base.samples.find((sample) => sample.kind === 'generation');
+    if (!first || first.kind !== 'generation') return;
+    const duplicated = { ...base, samples: [...base.samples, { ...first }] };
+    expect(evaluationDatasetSchema.safeParse(duplicated).success).toBe(false);
+
+    for (const response of ['fallback', 'upstream_error', 'insufficient_evidence'] as const) {
+      const sample = first;
+      const illegal = {
+        ...base,
+        samples: [{
+          ...sample,
+          modes: ['real'],
+          expectation: { ...sample.expectation, response }
+        }]
+      };
+      expect(evaluationDatasetSchema.safeParse(illegal).success).toBe(false);
+    }
   });
 
   it('拒绝缺少版本或样本契约不合法的数据集', () => {
@@ -244,6 +277,14 @@ describe('2.2 生成、脱敏与失败降级评测', () => {
 });
 
 describe('验收缺陷回归', () => {
+  it('旧报告缺少 executed 字段时仍能生成摘要', async () => {
+    const run = await runEvaluation({ modes: ['preset'], now: () => NOW });
+    const legacy = JSON.parse(JSON.stringify(run)) as Record<string, unknown>;
+    const meta = legacy.run as Record<string, unknown>;
+    delete meta.executed;
+    expect(() => formatMarkdown(legacy as never)).not.toThrow();
+  });
+
   it('生成评测不创建 DATABASE_PATH 指向的数据库文件', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'shopcare-eval-db-'));
     const databasePath = join(directory, 'should-not-exist.sqlite');
@@ -286,6 +327,175 @@ describe('验收缺陷回归', () => {
     expect(result.actual.status).toBe('blocked');
     expect(result.passed).toBe(false);
     expect(result.failureCategory).toBe('guardrail_false_block');
+  });
+
+  it('故障样本漏写 modes 时默认不进入真实模式，声明 real 则拒绝', async () => {
+    const dataset = await readEvaluationDataset();
+    const found = dataset.samples.find(
+      (sample) => sample.kind === 'generation' && sample.stub.status === 'error'
+    )!;
+    if (found.kind !== 'generation') return;
+    const fault = found;
+    const raw = JSON.parse(readFileSync(DEFAULT_DATASET_PATH, 'utf8')) as {
+      samples: Record<string, unknown>[];
+    };
+    const rawFault = raw.samples.find((sample) => sample.id === fault.id)!;
+
+    // 模拟外部数据集漏写 modes：规范化后故障样本仍只在替身执行。
+    const withoutModes = { ...rawFault };
+    delete withoutModes.modes;
+    const parsed = evaluationDatasetSchema.safeParse({
+      version: dataset.version,
+      description: dataset.description,
+      samples: [withoutModes]
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.samples[0]).toMatchObject({ modes: ['mock'] });
+    }
+
+    const withReal = { ...rawFault, modes: ['mock', 'real'] };
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-eval-dataset-'));
+    try {
+      const path = join(directory, 'dataset.json');
+      writeFileSync(path, JSON.stringify({
+        version: dataset.version,
+        description: dataset.description,
+        samples: [withReal]
+      }));
+      await expect(readEvaluationDataset(path)).rejects.toThrow('不能声明适用于 real');
+      await expect(runEvaluation({ dataset: { ...dataset, samples: [{ ...fault, modes: ['mock', 'real'] }] } }))
+        .rejects.toThrow('不能声明适用于 real');
+    } finally {
+      removeTempDir(directory);
+    }
+  });
+
+  it('stub 正常返回但期望降级的样本也不能进入 real', async () => {
+    const dataset = await readEvaluationDataset();
+    const factMismatch = dataset.samples.find((sample) => sample.id === 'gen-fact-mismatch-fallback')!;
+    expect(factMismatch.kind).toBe('generation');
+    if (factMismatch.kind !== 'generation') return;
+    expect(factMismatch.stub.status).toBe('answered');
+    expect(factMismatch.expectation.response).toBe('fallback');
+
+    await expect(
+      runEvaluation({
+        modes: ['real'],
+        deepseekApiKey: 'sk-eval-only',
+        dataset: { ...dataset, samples: [{ ...factMismatch, modes: ['real'] }] },
+        now: () => NOW
+      })
+    ).rejects.toThrow('不能声明适用于 real');
+  });
+
+  it('空运行的模式在报告中显式提示，不伪装成通过', async () => {
+    const dataset = await readEvaluationDataset();
+    const faults = {
+      ...dataset,
+      samples: dataset.samples.filter(
+        (sample) => sample.kind === 'generation' && sample.stub.status !== 'answered'
+      )
+    };
+    const run = await runEvaluation({
+      modes: ['real'],
+      deepseekApiKey: 'sk-eval-only',
+      dataset: faults,
+      now: () => NOW
+    });
+    const directory = makeOutputDir();
+    try {
+      const paths = writeReports(run, directory);
+      const markdown = readFileSync(paths.markdown, 'utf8');
+      expect(run.run.executed.real).toBe(0);
+      expect(markdown).toContain('real 模式无适用样本');
+    } finally {
+      removeTempDir(directory);
+    }
+  });
+
+  it('真实模式不套用替身的故障注入期望', async () => {
+    const dataset = await readEvaluationDataset();
+    const faults = {
+      ...dataset,
+      samples: dataset.samples.filter(
+        (sample) => sample.kind === 'generation' && sample.stub.status !== 'answered'
+      )
+    };
+    const run = await runEvaluation({
+      modes: ['real'],
+      deepseekApiKey: 'sk-eval-only',
+      dataset: faults,
+      now: () => NOW
+    });
+
+    // 故障样本只适用于替身；真实模式没有适用题，不应拿降级期望去要求真实模型。
+    expect(run.results).toHaveLength(0);
+    expect(run.summary.real!.total).toBe(0);
+  });
+
+  it('真实模式正常答对判定通过', async () => {
+    vi.stubGlobal('fetch', async () => ({
+      status: 200,
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                status: 'answered',
+                faqId: 'faq-exchange-window',
+                evidenceQuote: '自签收商品之日起 7 天内（含第 7 天）可提交换货申请',
+                answer: '自签收商品之日起 7 天内可申请换货。'
+              })
+            }
+          }
+        ]
+      })
+    }));
+
+    try {
+      const dataset = await readEvaluationDataset();
+      const one = {
+        ...dataset,
+        samples: dataset.samples.filter((sample) => sample.id === 'gen-window-answered')
+      };
+      const run = await runEvaluation({
+        modes: ['real'],
+        deepseekApiKey: 'sk-eval-only',
+        dataset: one,
+        now: () => NOW
+      });
+
+      expect(run.results).toHaveLength(1);
+      expect(run.results[0]!.passed).toBe(true);
+      expect(run.results[0]!.actual.status).toBe('answered');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('换货评测按隔离库实际申请数判分并记录重复写入', async () => {
+    const run = await runEvaluation({ modes: ['preset'], now: () => NOW });
+    const exchanges = run.results.filter((result) => result.kind === 'exchange');
+
+    expect(exchanges.length).toBeGreaterThan(0);
+    for (const result of exchanges) {
+      expect(typeof result.actual.applications).toBe('number');
+      expect(typeof result.actual.duplicateWrite).toBe('boolean');
+      expect(result.passed).toBe(true);
+    }
+
+    const completed = exchanges.find((result) => result.sampleId === 'exchange-complete-quality')!;
+    const duplicate = exchanges.find((result) => result.sampleId === 'exchange-duplicate-confirm')!;
+    const cancelled = exchanges.find((result) => result.sampleId === 'exchange-cancel')!;
+    const ineligible = exchanges.find((result) => result.sampleId === 'exchange-incomplete-declaration')!;
+
+    expect(completed.actual.applications).toBe(1);
+    expect(duplicate.actual.applications).toBe(1);
+    expect(duplicate.actual.duplicateWrite).toBe(false);
+    expect(cancelled.actual.applications).toBe(0);
+    expect(ineligible.actual.applications).toBe(0);
   });
 
   it('真实模式按实际请求判断脱敏，不再误报失败', async () => {

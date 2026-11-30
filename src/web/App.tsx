@@ -15,6 +15,7 @@ import {
   Typography
 } from 'antd';
 import type { ChatMode, ChatResponse, ExchangeFlowAction } from '../shared/chat';
+import { AddressFlowMessage } from './address/address-message';
 import { useChat } from './chat/use-chat';
 import { useDemoSession } from './demo-session/use-demo-session';
 import {
@@ -286,6 +287,13 @@ function AssistantMessage({
           ) : undefined
         }
       />
+    );
+  }
+
+  // 改地址：交给 AddressFlowMessage 按办理结果渲染。
+  if (response.status === 'address_flow') {
+    return (
+      <AddressFlowMessage response={response} onClaim={onClaim} claimPending={claimPending} />
     );
   }
 

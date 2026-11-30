@@ -1,4 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import { createAddressStore, type AddressStore } from './address/store.js';
+import { registerAddressRoute } from './address/route.js';
+import { openDatabase } from './db/database.js';
 import { registerChatRoute } from './chat/route.js';
 import { DEFAULT_DATABASE_PATH, ConfigError, type ServerConfig } from './config.js';
 import {
@@ -20,6 +23,8 @@ export interface BuildAppOptions {
   generate?: DeepSeekGenerator;
   /** 测试可注入持久化替身；未提供时按配置打开 SQLite。 */
   repository?: DemoRepository;
+  /** 测试可注入改地址存储；未提供时按配置打开同一 SQLite 文件。 */
+  addressStore?: AddressStore;
   /** 可控时钟，用于验证会话过期和容器重建后的恢复。 */
   now?: () => number;
   /** 公开接口限流参数；测试可调小窗口和额度，生产使用默认值。 */
@@ -48,9 +53,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const repository =
     options.repository ??
     createSqliteDemoRepository({ databasePath });
-  if (!options.repository) {
+  // 改地址存储与会话仓储共用同一数据库文件；注入替身时测试自行管理。
+  const addressDb = options.addressStore ? null : openDatabase(databasePath);
+  const addressStore = options.addressStore ?? createAddressStore(addressDb!);
+  // 只有自建的连接才由框架释放；注入的替身由测试自行管理生命周期。
+  if (!options.repository || addressDb) {
     app.addHook('onClose', async () => {
-      repository.close();
+      if (!options.repository) {
+        repository.close();
+      }
+      addressDb?.close();
     });
   }
 
@@ -86,6 +98,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const sessionRateLimiter = createRateLimiter(rateLimitOptions);
   const chatRateLimiter = createRateLimiter(rateLimitOptions);
   const exchangeRateLimiter = createRateLimiter(rateLimitOptions);
+  const addressRateLimiter = createRateLimiter(rateLimitOptions);
 
   registerDemoSessionRoute(app, {
     repository,
@@ -97,11 +110,19 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     generate,
     repository,
     rateLimiter: chatRateLimiter,
+    addressStore,
     now: options.now
   });
   registerExchangeRoute(app, {
     repository,
     rateLimiter: exchangeRateLimiter,
+    now: options.now
+  });
+  // 注册改地址确认入口：地址摘要绑定访客与会话，写入与幂等同事务完成。
+  registerAddressRoute(app, {
+    store: addressStore,
+    rateLimiter: addressRateLimiter,
+    findSession: (tokenHash, currentTime) => repository.findSession(tokenHash, currentTime),
     now: options.now
   });
   return app;

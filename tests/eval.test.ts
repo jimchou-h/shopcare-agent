@@ -35,7 +35,7 @@ describe('评测标注集契约', () => {
     const dataset = await readEvaluationDataset();
     expect(dataset.version).toBeTruthy();
     expect(dataset.samples.length).toBeGreaterThanOrEqual(40);
-    expect(dataset.samples.length).toBeLessThanOrEqual(60);
+    expect(dataset.samples.length).toBeLessThanOrEqual(70);
     expect(new Set(dataset.samples.map((sample) => sample.id)).size).toBe(dataset.samples.length);
     expect(dataset.samples.some((sample) => sample.subset === 'dev')).toBe(true);
     expect(dataset.samples.some((sample) => sample.subset === 'test')).toBe(true);

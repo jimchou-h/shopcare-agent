@@ -98,6 +98,56 @@ const MIGRATIONS: readonly Migration[] = [
       -- 避免旧轮次或跨订单的按钮推进新的办理。
       ALTER TABLE exchange_flows ADD COLUMN interaction_id TEXT;
     `
+  },
+  {
+    version: 5,
+    sql: `
+      -- 改地址使用独立的未发货演示订单，与换货订单互不干扰。
+      -- 每位访客一笔，地址以 JSON 保存，运行时从服务端解析与遮盖。
+      CREATE TABLE shipping_orders (
+        order_id TEXT PRIMARY KEY,
+        visitor_id TEXT NOT NULL UNIQUE,
+        product_name TEXT NOT NULL,
+        status TEXT NOT NULL,
+        address TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+
+      -- 待确认的地址摘要：确认标识同时是幂等键，替换或取消后不能再提交。
+      CREATE TABLE address_summaries (
+        confirmation_id TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL,
+        visitor_id TEXT NOT NULL,
+        order_id TEXT NOT NULL REFERENCES shipping_orders(order_id) ON DELETE CASCADE,
+        address TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        superseded_at INTEGER,
+        consumed_at INTEGER
+      ) STRICT;
+
+      -- 地址变更记录：一单一变更，重复确认复用同一结果，并供评测核对写入次数。
+      CREATE TABLE address_changes (
+        change_id TEXT PRIMARY KEY,
+        confirmation_id TEXT NOT NULL UNIQUE,
+        visitor_id TEXT NOT NULL,
+        order_id TEXT NOT NULL UNIQUE REFERENCES shipping_orders(order_id) ON DELETE CASCADE,
+        address TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('submitted')),
+        created_at INTEGER NOT NULL
+      ) STRICT;
+
+      -- 改地址办理进度：每位访客同时一段，保存当前步骤与交互标识。
+      CREATE TABLE address_flows (
+        visitor_id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES shipping_orders(order_id) ON DELETE CASCADE,
+        step TEXT NOT NULL CHECK (step IN ('address', 'confirmation')),
+        interaction_id TEXT,
+        confirmation_id TEXT,
+        expires_at INTEGER,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+    `
   }
 ];
 

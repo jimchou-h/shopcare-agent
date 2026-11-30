@@ -346,7 +346,8 @@ function ineligible(reason: ExchangeIneligibleReason): ExchangeFlowResponse {
 
 export interface ExchangeFlowRequest {
   question?: string;
-  action?: ExchangeFlowAction;
+  /** 结构化动作由运行器按类型认领；非换货动作原样交回分发链。 */
+  action?: unknown;
 }
 
 interface ExchangeSession {

@@ -65,6 +65,21 @@ const exchangeSampleSchema = z
   })
   .strict();
 
+const addressSampleSchema = z
+  .object({
+    ...sampleBase,
+    kind: z.literal('address'),
+    scenario: z.enum(['complete', 'duplicate_confirm', 'cancel']),
+    expectation: z
+      .object({
+        finalState: z.enum(['submitted', 'cancelled']),
+        idempotent: z.boolean().default(false),
+        writes: z.literal(1).or(z.literal(0))
+      })
+      .strict()
+  })
+  .strict();
+
 const redactionSampleSchema = z
   .object({
     ...sampleBase,
@@ -115,6 +130,7 @@ const evalSampleSchema = z.discriminatedUnion('kind', [
   policySampleSchema,
   guardrailSampleSchema,
   exchangeSampleSchema,
+  addressSampleSchema,
   redactionSampleSchema,
   generationSampleSchema
 ]);
@@ -161,6 +177,7 @@ export type EvalSample = z.infer<typeof evalSampleSchema>;
 export type PolicySample = Extract<EvalSample, { kind: 'policy' }>;
 export type GuardrailSample = Extract<EvalSample, { kind: 'guardrail' }>;
 export type ExchangeSample = Extract<EvalSample, { kind: 'exchange' }>;
+export type AddressSample = Extract<EvalSample, { kind: 'address' }>;
 export type RedactionSample = Extract<EvalSample, { kind: 'redaction' }>;
 export type GenerationSample = Extract<EvalSample, { kind: 'generation' }>;
 
@@ -204,9 +221,9 @@ export interface SampleResult {
     evidenceId?: string;
     responseMode?: string;
     outcome?: string;
-    /** 隔离库中该订单的实际申请记录数；仅换货样本填写。 */
+    /** 隔离库中该订单的实际业务写入次数；换货与改地址样本填写。 */
     applications?: number;
-    /** 实际写入数超过业务允许的上限；仅换货样本填写。 */
+    /** 实际写入数超过业务允许的上限；换货与改地址样本填写。 */
     duplicateWrite?: boolean;
     detail: string;
   };

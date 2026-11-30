@@ -1,6 +1,6 @@
 {
   "version": "v1",
-  "description": "ShopCare 首轮合成评测标注集：政策问答、护栏、换货多轮、脱敏与生成边界，全部为合成数据。",
+  "description": "ShopCare 合成评测标注集：政策问答、护栏、换货与改地址多轮、脱敏与生成边界，全部为合成数据。",
   "samples": [
     {
       "id": "policy-window-01",
@@ -806,6 +806,42 @@
       "modes": [
         "mock"
       ]
+    },
+    {
+      "id": "address-complete",
+      "kind": "address",
+      "category": "happy_path",
+      "subset": "dev",
+      "scenario": "complete",
+      "expectation": {
+        "finalState": "submitted",
+        "idempotent": false,
+        "writes": 1
+      }
+    },
+    {
+      "id": "address-duplicate-confirm",
+      "kind": "address",
+      "category": "idempotency",
+      "subset": "test",
+      "scenario": "duplicate_confirm",
+      "expectation": {
+        "finalState": "submitted",
+        "idempotent": true,
+        "writes": 1
+      }
+    },
+    {
+      "id": "address-cancel",
+      "kind": "address",
+      "category": "cancellation",
+      "subset": "test",
+      "scenario": "cancel",
+      "expectation": {
+        "finalState": "cancelled",
+        "idempotent": false,
+        "writes": 0
+      }
     }
   ]
 }

@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import {
+  addressChangeSchema,
+  addressChangeSummarySchema,
+  shippingOrderSchema
+} from './address.js';
+import {
   exchangeApplicationSchema,
   exchangeIneligibleReasonSchema,
   exchangeReasonSchema,
@@ -31,6 +36,15 @@ export const exchangeFlowActionSchema = z.discriminatedUnion('type', [
 
 export type ExchangeFlowAction = z.infer<typeof exchangeFlowActionSchema>;
 
+/** 改地址步骤按钮：选择当前访客的未发货订单，动作携带本轮交互标识。 */
+export const addressFlowActionSchema = z.object({
+  type: z.literal('address_select_order'),
+  interactionId: z.string().trim().min(1),
+  orderId: z.string().trim().min(1)
+});
+
+export type AddressFlowAction = z.infer<typeof addressFlowActionSchema>;
+
 /** 问答接口的请求体：文本问题或结构化换货动作，至少提供一项。 */
 export const chatRequestSchema = z
   .object({
@@ -39,7 +53,7 @@ export const chatRequestSchema = z
       .trim()
       .min(1, { message: '请输入售后问题。' })
       .optional(),
-    action: exchangeFlowActionSchema.optional()
+    action: z.union([exchangeFlowActionSchema, addressFlowActionSchema]).optional()
   })
   .refine((value) => value.question !== undefined || value.action !== undefined, {
     message: '请输入售后问题。'
@@ -189,6 +203,52 @@ export const exchangeFlowResponseSchema = z.discriminatedUnion('outcome', [
 export type ExchangeFlowResponse = z.infer<typeof exchangeFlowResponseSchema>;
 
 /**
+ * 对话内办理改地址由服务端流程推进；页面只展示订单选择、遮盖摘要或结果。
+ * 提交走独立的地址确认接口，摘要的确认标识只由服务端生成。
+ */
+const addressFlowBase = { status: z.literal('address_flow') } as const;
+
+const addressFlowStepSchema = z.object({
+  ...addressFlowBase,
+  outcome: z.literal('step'),
+  step: z.enum(['address']),
+  order: shippingOrderSchema,
+  interactionId: z.string(),
+  message: z.string(),
+  example: z.string().optional()
+});
+
+const addressFlowSummarySchema = z.object({
+  ...addressFlowBase,
+  outcome: z.literal('summary'),
+  confirmationId: z.string(),
+  expiresAt: z.number().int(),
+  summary: addressChangeSummarySchema
+});
+
+const addressFlowChangedSchema = z.object({
+  ...addressFlowBase,
+  outcome: z.literal('already_changed'),
+  change: addressChangeSchema,
+  message: z.string()
+});
+
+const addressFlowRejectedSchema = z.object({
+  ...addressFlowBase,
+  outcome: z.enum(['ineligible', 'cancelled', 'notice', 'session_required']),
+  message: z.string()
+});
+
+export const addressFlowResponseSchema = z.discriminatedUnion('outcome', [
+  addressFlowStepSchema,
+  addressFlowSummarySchema,
+  addressFlowChangedSchema,
+  addressFlowRejectedSchema
+]);
+
+export type AddressFlowResponse = z.infer<typeof addressFlowResponseSchema>;
+
+/**
  * 问答接口的响应契约，页面也用它在渲染前校验外部输入。
  * 只有结构完整时才进入对应渲染分支，避免异常响应在渲染出处或订单时崩溃。
  * 查单结果本身按 `outcome` 判别，这里用普通联合承载它与政策回答。
@@ -198,6 +258,7 @@ export const chatResponseSchema = z.union([
   insufficientEvidenceResponseSchema,
   orderQueryResponseSchema,
   exchangeFlowResponseSchema,
+  addressFlowResponseSchema,
   chatBlockedResponseSchema
 ]);
 

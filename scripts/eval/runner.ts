@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/server/app.js';
+import { createAddressStore, type AddressStore } from '../../src/server/address/store.js';
+import { openDatabase } from '../../src/server/db/database.js';
 import { classifyInputGuardrail } from '../../src/server/chat/input-guardrail.js';
 import {
   createDeepSeekClient,
@@ -13,6 +15,7 @@ import {
 import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
 import { createSqliteDemoRepository, type DemoRepository } from '../../src/server/demo-session/repository.js';
 import { redactPii } from '../../src/server/guardrails/redact.js';
+import { addressConfirmResponseSchema } from '../../src/shared/address.js';
 import { chatResponseSchema, type ChatResponse } from '../../src/shared/chat.js';
 import type { DemoSessionResponse } from '../../src/shared/orders.js';
 import {
@@ -27,6 +30,7 @@ import type {
   EvalRun,
   EvalSample,
   EvalSubset,
+  AddressSample,
   ExchangeSample,
   FailureCategory,
   GenerationSample,
@@ -395,6 +399,135 @@ async function runExchange(
   });
 }
 
+const ADDRESS_SAMPLE_TEXT = '张三,13812345678,上海市浦东新区,世纪大道100号';
+
+function addressFlowOutcome(body: unknown): { outcome: string; confirmationId?: string; orderId?: string } {
+  const response = parseChat(body);
+  if (!response || response.status !== 'address_flow') {
+    return { outcome: 'unexpected' };
+  }
+  if (response.outcome === 'step') {
+    return { outcome: 'step', orderId: response.order.orderId };
+  }
+  if (response.outcome === 'summary') {
+    return { outcome: 'summary', confirmationId: response.confirmationId };
+  }
+  return { outcome: response.outcome };
+}
+
+/**
+ * 改地址端到端样本：从领取会话走到写入，逐节点核对实际变更次数。
+ * 地址原文不写入报告；只记录流程状态、写入数与脱敏后的明细。
+ */
+async function runAddress(
+  sample: AddressSample,
+  app: FastifyInstance,
+  store: AddressStore,
+  mode: EvalMode
+): Promise<SampleResult> {
+  const started = performance.now();
+  const claim = await post(app, '/api/demo/session', {});
+  const cookie = readCookie(claim.headers);
+
+  const trace: string[] = [];
+  let failed = false;
+  let orderId = '';
+  let confirmationId = '';
+  let finalState: 'submitted' | 'cancelled' | 'no_change' = 'no_change';
+  let idempotent = false;
+
+  const writes = (): number => (orderId ? store.countChanges(orderId) : 0);
+  const expectWrites = (label: string, expected: number): void => {
+    const actual = writes();
+    trace.push(`${label}:writes=${actual}`);
+    if (actual !== expected) {
+      failed = true;
+    }
+  };
+
+  const start = addressFlowOutcome((await ask(app, '我要改地址', cookie)).json<unknown>());
+  trace.push(`start:${start.outcome}`);
+  orderId = start.orderId ?? '';
+  if (start.outcome !== 'step' || !orderId) {
+    failed = true;
+  }
+
+  if (sample.scenario === 'cancel') {
+    const cancelled = addressFlowOutcome((await ask(app, '取消改地址', cookie)).json<unknown>());
+    trace.push(`cancel:${cancelled.outcome}`);
+    if (cancelled.outcome !== 'cancelled') {
+      failed = true;
+    }
+    finalState = 'cancelled';
+    expectWrites('cancel', 0);
+  } else {
+    const summary = addressFlowOutcome((await ask(app, ADDRESS_SAMPLE_TEXT, cookie)).json<unknown>());
+    trace.push(`summary:${summary.outcome}`);
+    confirmationId = summary.confirmationId ?? '';
+    if (summary.outcome !== 'summary' || !confirmationId) {
+      failed = true;
+    } else {
+      expectWrites('before_confirm', 0);
+      const first = await post(app, '/api/address/confirm', { confirmationId }, cookie);
+      const firstBody = addressConfirmResponseSchema.safeParse(first.json<unknown>()).data;
+      const firstId = firstBody?.outcome === 'submitted' ? firstBody.change.changeId : undefined;
+      trace.push(`confirm:${firstBody?.outcome ?? 'unknown'}`);
+      if (!firstId) {
+        failed = true;
+      } else {
+        finalState = 'submitted';
+      }
+      expectWrites('first_submit', 1);
+
+      if (sample.scenario === 'duplicate_confirm') {
+        const repeat = await post(app, '/api/address/confirm', { confirmationId }, cookie);
+        const repeatBody = addressConfirmResponseSchema.safeParse(repeat.json<unknown>()).data;
+        const repeatId = repeatBody?.outcome === 'submitted' ? repeatBody.change.changeId : undefined;
+        idempotent = repeatId !== undefined && repeatId === firstId;
+        trace.push(`repeat:${idempotent ? 'same' : 'changed'}`);
+        if (!idempotent) {
+          failed = true;
+        }
+        expectWrites('repeat_submit', 1);
+      }
+    }
+  }
+
+  const latencyMs = performance.now() - started;
+  const actualWrites = writes();
+  const duplicateWrite = actualWrites > sample.expectation.writes;
+  const passed =
+    !failed &&
+    finalState === sample.expectation.finalState &&
+    idempotent === sample.expectation.idempotent &&
+    actualWrites === sample.expectation.writes;
+
+  let failureCategory: FailureCategory | null = null;
+  if (!passed) {
+    if (duplicateWrite) {
+      failureCategory = 'duplicate_write';
+    } else if (idempotent !== sample.expectation.idempotent) {
+      failureCategory = 'idempotency';
+    } else {
+      failureCategory = 'exchange_state';
+    }
+  }
+
+  return makeResult({
+    sample,
+    mode,
+    latencyMs,
+    expectedResponse: sample.expectation.finalState,
+    expectedDetail: `idempotent=${sample.expectation.idempotent};writes=${sample.expectation.writes}`,
+    status: finalState,
+    applications: actualWrites,
+    duplicateWrite,
+    actualDetail: `trace=${trace.join(',')};idempotent=${idempotent};writes=${actualWrites}`,
+    passed,
+    failureCategory
+  });
+}
+
 async function runRedaction(
   sample: RedactionSample,
   mode: EvalMode
@@ -631,10 +764,14 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
   const repository = modes.includes('preset')
     ? createSqliteDemoRepository({ databasePath: ':memory:' })
     : null;
+  // 改地址使用独立内存库；会话归属仍由 repository 解析，两套状态都不落盘。
+  const addressDb = modes.includes('preset') ? openDatabase(':memory:') : null;
+  const addressStore = addressDb ? createAddressStore(addressDb) : null;
   const presetApp = repository
     ? buildApp({
         config: { chatMode: 'preset', databasePath: ':memory:' },
         repository,
+        addressStore: addressStore ?? undefined,
         now,
         rateLimit: { limit: 10_000, windowMs: 60_000 }
       })
@@ -666,6 +803,10 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
           // presetApp 由 repository 构造，二者同时存在；显式传非空值供 TS 收窄。
           results.push(await runExchange(sample, presetApp, repository!, 'preset'));
           break;
+        case 'address':
+          // 改地址样本按实际变更次数判分，地址原文不进入报告。
+          results.push(await runAddress(sample, presetApp, addressStore!, 'preset'));
+          break;
         case 'redaction':
           results.push(await runRedaction(sample, 'preset'));
           break;
@@ -677,6 +818,7 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
     }
     // 注入的仓储不会由 app 自动关闭，评测自己负责释放连接。
     repository?.close();
+    addressDb?.close();
   }
 
   const summary: Partial<Record<EvalMode, ModeSummary>> = {};

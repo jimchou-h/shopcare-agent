@@ -12,6 +12,8 @@ import { hashSessionToken } from '../demo-session/token.js';
 import { DEMO_SESSION_COOKIE, readCookie } from '../http/cookies.js';
 import type { RateLimiter } from '../http/rate-limit.js';
 import { isTrustedSameOrigin } from '../http/same-origin.js';
+import { handleAddressFlow } from '../address/flow.js';
+import type { AddressStore } from '../address/store.js';
 import { handleExchangeFlow } from '../exchange/flow.js';
 import { handleOrderQuestion } from '../orders/query.js';
 import { ChatUpstreamError, answerChatQuestion } from './answer-question.js';
@@ -22,6 +24,8 @@ export interface ChatRouteDeps {
   generate?: DeepSeekGenerator;
   repository: DemoRepository;
   rateLimiter: RateLimiter;
+  /** 改地址持久化；未提供时不启用改地址流程。 */
+  addressStore?: AddressStore;
   now?: () => number;
 }
 
@@ -54,8 +58,6 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
       return reply.code(400).send(error);
     }
 
-    // 文本护栏在读取或推进业务流程前校验。命中即返回稳定拦截结果，
-    // 不读取订单、不推进换货、不调用模型；结构化按钮动作不带 question，不受文本规则影响。
     if (parsed.data.question) {
       const reason = classifyInputGuardrail(parsed.data.question);
       if (reason) {
@@ -68,12 +70,10 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
       }
     }
 
-    // 响应来源由服务端确定，浏览器提交的字段无法改变部署模式或开启新的调用路径。
     const token = readCookie(request.headers.cookie, DEMO_SESSION_COOKIE);
     const tokenHash = token ? hashSessionToken(token) : undefined;
     const currentTime = now();
 
-    // 换货办理先于查单分发：办理期间的补问需要与查单互斥，且全程不进入模型。
     const exchangeResult = handleExchangeFlow(
       { question: parsed.data.question, action: parsed.data.action },
       {
@@ -86,7 +86,25 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
       return exchangeResult;
     }
 
-    // 结构化动作由换货办理处理；到这里仍没有文本时不再进入问答。
+    // 改地址：与换货并列的第二条流程，共用运行器；全程不调用模型。
+    // 只有配置了地址存储且本轮有会话或地址命令时才可能认领，否则继续分发。
+    if (deps.addressStore) {
+      const session = tokenHash ? deps.repository.findSession(tokenHash, currentTime) : null;
+      const addressResult = handleAddressFlow(
+        { question: parsed.data.question, action: parsed.data.action },
+        {
+          store: deps.addressStore,
+          visitorId: session?.visitorId,
+          tokenHash,
+          now: currentTime
+        }
+      );
+      if (addressResult) {
+        return addressResult;
+      }
+    }
+
+    // 动作校验：结构化动作由办理流程处理；到这里仍没有文本时不再进入问答。
     if (!parsed.data.question) {
       const error: ChatErrorResponse = {
         status: 'invalid_request',
@@ -95,7 +113,6 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
       return reply.code(400).send(error);
     }
 
-    // 查单先于 FAQ 和模型分发；命中后不再发起任何外部生成请求。
     const orderResult = handleOrderQuestion(parsed.data.question, {
       repository: deps.repository,
       tokenHash,
@@ -105,7 +122,6 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
       return orderResult;
     }
 
-    // 明确的新话题结束待补状态，避免下一轮单独的单号被误消费。
     if (tokenHash) {
       deps.repository.setPending(tokenHash, false, currentTime);
     }

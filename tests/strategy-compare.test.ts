@@ -45,6 +45,21 @@ describe('检索策略逐题对照', () => {
     }
   });
 
+  it('注入向量候选后与 BM25 在同题上比较，未注入时标记为未执行', async () => {
+    const dataset = await readEvaluationDataset();
+    const withVector = compareStrategies(dataset.samples, {
+      strategies: ['bm25', 'vector'],
+      vectorCandidates: (question) => (question.includes('换货') ? ['faq-exchange-window'] : [])
+    });
+    expect(withVector.degraded.vector).toBeUndefined();
+    expect(withVector.summary.vector!.executed).toBeGreaterThan(0);
+    expect(withVector.samples.some((entry) => entry.candidates.vector?.ids.length)).toBe(true);
+
+    const withoutVector = compareStrategies(dataset.samples, { strategies: ['bm25', 'vector'] });
+    expect(withoutVector.degraded.vector).toContain('未配置');
+    expect(withoutVector.summary.vector!.executed).toBe(0);
+  });
+
   it('降级或未执行路线在报告中明确标记，不计作成功', async () => {
     const dataset = await readEvaluationDataset();
     const report = compareStrategies(dataset.samples, {

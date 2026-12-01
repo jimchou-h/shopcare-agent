@@ -49,6 +49,8 @@ export interface CompareOptions {
   budget?: number;
   /** 注入依赖不可用场景；未执行的路线在报告中明确标记。 */
   unavailable?: Partial<Record<CompareStrategy, string>>;
+  /** 向量候选提供函数；缺省时 vector 路线记为未配置，不冒充成功。 */
+  vectorCandidates?: (question: string) => string[];
   corpus?: typeof FAQ_CORPUS;
   version?: string;
 }
@@ -102,6 +104,9 @@ export function compareStrategies(
     const reason = options.unavailable?.[strategy];
     if (reason) {
       degraded[strategy] = reason;
+    } else if (strategy === 'vector' && !options.vectorCandidates) {
+      // 没有向量适配器时明确标为未执行；替身或空结果都不能冒充真实向量对照。
+      degraded[strategy] = '向量适配器未配置，本路线未执行';
     }
   }
 
@@ -139,7 +144,9 @@ export function compareStrategies(
           ? ruleCandidates(question, corpus, budget)
           : strategy === 'bm25'
             ? bm25Candidates(question, corpus, version, budget)
-            : { ids: [], score: null };
+            : strategy === 'vector' && options.vectorCandidates
+              ? { ids: options.vectorCandidates(question).slice(0, budget), score: null }
+              : { ids: [], score: null };
     }
 
     const top = candidates[strategies[0]!]?.ids[0];

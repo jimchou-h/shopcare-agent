@@ -42,6 +42,10 @@ export interface ServerConfig {
   databasePath?: string;
   /** 政策检索策略；缺省为规则基线，保证公开演示无需凭证。 */
   retrievalStrategy?: RetrievalStrategy;
+  /** 硅基流动 Key；只在服务端构造向量适配器时使用，不进入对外响应。 */
+  siliconFlowApiKey?: string;
+  /** 向量模型名；缺省使用 BAAI/bge-large-zh-v1.5。 */
+  embeddingModel?: string;
 }
 
 const RETRIEVAL_STRATEGIES: readonly RetrievalStrategy[] = ['rule', 'bm25', 'vector', 'rrf'];
@@ -79,9 +83,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
 
   // 预置模式不需要任何凭证，公开演示直接返回最小配置。
   const retrievalStrategy = parseRetrievalStrategy(env.RETRIEVAL_STRATEGY);
+  const siliconFlowApiKey = env.SILICONFLOW_API_KEY?.trim() || undefined;
+  const embeddingModel = env.EMBEDDING_MODEL?.trim() || undefined;
 
   if (rawMode === 'preset') {
-    return { chatMode: 'preset', ...(retrievalStrategy ? { retrievalStrategy } : {}) };
+    return {
+      chatMode: 'preset',
+      ...(retrievalStrategy ? { retrievalStrategy } : {}),
+      ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
+      ...(embeddingModel ? { embeddingModel } : {})
+    };
   }
 
   const apiKey = env.DEEPSEEK_API_KEY?.trim();
@@ -93,6 +104,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   return {
     chatMode: 'deepseek',
     deepseekApiKey: apiKey,
-    ...(retrievalStrategy ? { retrievalStrategy } : {})
+    ...(retrievalStrategy ? { retrievalStrategy } : {}),
+    ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
+    ...(embeddingModel ? { embeddingModel } : {})
   };
 }

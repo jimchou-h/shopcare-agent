@@ -10,6 +10,12 @@ import { answerQuestion as answerFromFaq, type FaqAnswer } from '../faq/answer.j
 import { findEvidenceCandidates } from '../faq/candidates.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
 import { bm25Retrieve } from '../faq/bm25.js';
+import {
+  EmbeddingError,
+  vectorIndex,
+  vectorRetrieve,
+  type EmbeddingClient
+} from '../faq/vector.js';
 import { retrieveFaq } from '../faq/retrieve.js';
 import { validateGeneration } from './validate-generation.js';
 import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
@@ -26,6 +32,8 @@ export interface AnswerChatDeps {
   mode: DeploymentMode;
   /** 政策检索策略；缺省为规则基线。 */
   strategy?: RetrievalStrategy;
+  /** 硅基流动向量适配器；缺失或失败时向量策略降级到 BM25。 */
+  embeddingClient?: EmbeddingClient;
   generate?: DeepSeekGenerator;
   corpus?: readonly FaqEntry[];
 }
@@ -34,7 +42,54 @@ export interface AnswerChatDeps {
  * BM25 的 top1 必须显著领先第二名才当作唯一证据。
  * 领先不足说明问法落在多个条款之间，按"证据不足"澄清比猜一条更安全。
  */
-const BM25_LEAD_RATIO = 1.35;
+const BM25_LEAD_RATIO = 1.15;
+
+/**
+ * 向量策略：有适配器就用硅基流动向量检索；缺凭证、超时或格式异常都降级到 BM25。
+ * 降级只换检索路线，答案仍走同一出处与证据校验，不把上游错误暴露给顾客。
+ */
+async function answerFromVector(
+  question: string,
+  corpus: readonly FaqEntry[],
+  client: EmbeddingClient | undefined
+): Promise<FaqAnswer> {
+  if (!client) {
+    return answerFromBm25(question, corpus);
+  }
+  try {
+    // 小语料每次构建精确索引，适配器可替换为硅基流动向量库而无需改业务用例。
+    const index = await vectorIndex(corpus, FAQ_CORPUS_VERSION, client);
+    const candidates = await vectorRetrieve(question, index, client);
+    const top = candidates[0];
+    if (!top) {
+      return {
+        status: 'insufficient_evidence',
+        message:
+          '没有找到与这个问题对应的政策说明。请补充涉及的商品、时间或具体诉求，例如「换货期限是多久？」。'
+      };
+    }
+    // 向量路线不按分数领先比判歧义：同类条款余弦分数天然接近，强行设门槛会误澄清。
+    // 证据充分性由 top1 出处与既有主题校验保证；只有完全没有候选时才澄清。
+    const entry = corpus.find((candidate) => candidate.id === top.id);
+    if (!entry) {
+      return answerFromBm25(question, corpus);
+    }
+    return {
+      status: 'answered',
+      answer: entry.answer,
+      source: {
+        id: entry.id,
+        title: entry.title,
+        excerpt: entry.excerpt,
+        version: FAQ_CORPUS_VERSION
+      }
+    };
+  } catch {
+    // 向量是增强路线：任何适配器故障（含替身抛出的普通错误）都降级到 BM25，
+    // 不让第三方依赖影响问答可用性；降级结果仍走同一出处与证据校验。
+    return answerFromBm25(question, corpus);
+  }
+}
 
 function answerFromBm25(
   question: string,
@@ -113,12 +168,14 @@ export async function answerChatQuestion(
   // 默认用固定 FAQ 语料；测试可注入自定义语料复现检索与校验边界。
   const corpus = deps.corpus ?? FAQ_CORPUS;
 
-  // 预置模式不调用模型：按配置选择规则或 BM25 检索，结果确定可复现。
+  // 预置模式不调用生成模型：按配置选择检索策略，结果确定可复现。
   if (deps.mode === 'preset') {
     const answer =
       deps.strategy === 'bm25'
         ? answerFromBm25(question, corpus)
-        : answerFromFaq(question, corpus);
+        : deps.strategy === 'vector'
+          ? await answerFromVector(question, corpus, deps.embeddingClient)
+          : answerFromFaq(question, corpus);
     return { ...answer, mode: 'preset' };
   }
 

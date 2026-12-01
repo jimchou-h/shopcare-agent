@@ -17,6 +17,10 @@ import { registerDemoSessionRoute } from './demo-session/route.js';
 import { createDeepSeekClient, type DeepSeekGenerator } from './deepseek/client.js';
 import { registerExchangeRoute } from './exchange/route.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from './faq/corpus.js';
+import {
+  createSiliconFlowEmbeddings,
+  type EmbeddingClient
+} from './faq/vector.js';
 import { findCorpusProblems } from './faq/validate.js';
 import { buildContentSecurityPolicy, createCspNonce } from './http/csp.js';
 import { DEFAULT_RATE_LIMIT, createRateLimiter } from './http/rate-limit.js';
@@ -26,6 +30,8 @@ export interface BuildAppOptions {
   config?: ServerConfig;
   /** 受控替身；未提供且处于真实模式时使用官方客户端。 */
   generate?: DeepSeekGenerator;
+  /** 向量适配器替身；未提供且有硅基流动 Key 时构造官方适配器。 */
+  embeddingClient?: EmbeddingClient;
   /** 测试可注入持久化替身；未提供时按配置打开 SQLite。 */
   repository?: DemoRepository;
   /** 测试可注入改地址存储；未提供时按配置打开同一 SQLite 文件。 */
@@ -57,6 +63,17 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     // createDeepSeekClient 建立服务端直达官方端点的生成器，Key 只留在服务端。
     generate = createDeepSeekClient({ apiKey: config.deepseekApiKey });
   }
+
+  // 向量策略需要服务端适配器；没有 Key 时保持 undefined，问答层会降级到 BM25。
+  // 测试可注入替身验证真实调用路径，Key 只进请求头不进入响应。
+  const embeddingClient =
+    options.embeddingClient ??
+    (config.siliconFlowApiKey
+      ? createSiliconFlowEmbeddings({
+          apiKey: config.siliconFlowApiKey,
+          ...(config.embeddingModel ? { model: config.embeddingModel } : {})
+        })
+      : undefined);
 
   // 测试可注入替身；生产默认打开配置指向的 SQLite 文件（容器内为持久卷）。
   const databasePath =
@@ -126,6 +143,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   registerChatRoute(app, {
     mode: config.chatMode,
     strategy: config.retrievalStrategy,
+    embeddingClient,
     generate,
     repository,
     rateLimiter: chatRateLimiter,

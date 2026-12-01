@@ -18,11 +18,14 @@ import { handleExchangeFlow } from '../exchange/flow.js';
 import { handleOrderQuestion } from '../orders/query.js';
 import { ChatUpstreamError, answerChatQuestion } from './answer-question.js';
 import { classifyInputGuardrail } from './input-guardrail.js';
+import type { EmbeddingClient } from '../faq/vector.js';
 
 export interface ChatRouteDeps {
   mode: DeploymentMode;
   /** 政策检索策略；缺省按规则基线，与公开演示默认一致。 */
   strategy?: RetrievalStrategy;
+  /** 向量适配器；没有时向量策略降级到 BM25。 */
+  embeddingClient?: EmbeddingClient;
   generate?: DeepSeekGenerator;
   repository: DemoRepository;
   rateLimiter: RateLimiter;

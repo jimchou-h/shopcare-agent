@@ -119,6 +119,7 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
     async generate({ question, candidates }) {
       const controller = new AbortController();
       let timedOut = false;
+      // 超时到点后标记并中止请求，让网络等待和响应体读取都受同一个超时约束。
       const timer = setTimeout(() => {
         timedOut = true;
         controller.abort();
@@ -143,17 +144,21 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
             response_format: { type: 'json_object' },
             messages: [
               { role: 'system', content: SYSTEM_PROMPT },
+              // buildUserPrompt 只序列化公开的候选描述与摘录，不带内部关键词或访客凭证。
               { role: 'user', content: buildUserPrompt(question, candidates) }
             ]
           })
         });
 
+        // 鉴权失败（Key 无效或无权访问）单独归类，便于上层区分是否配置问题。
         if (response.status === 401 || response.status === 403) {
           throw new DeepSeekError('auth');
         }
+        // 配额耗尽或触发限流与真正的服务不可用分开报，便于重试策略判断。
         if (response.status === 402 || response.status === 429) {
           throw new DeepSeekError('quota');
         }
+        // 其余非 2xx 状态统一归为上游不可用，走降级路径。
         if (!response.ok) {
           throw new DeepSeekError('unavailable');
         }
@@ -163,33 +168,39 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
           // 读取响应体也在超时范围内。
           payload = await response.json();
         } catch {
+          // 读取失败时按超时与否区分：超时是外部故障，否则是上游返回了非 JSON 内容。
           throw new DeepSeekError(timedOut ? 'timeout' : 'invalid_response');
         }
 
         const completion = completionSchema.safeParse(payload);
+        // 上游外壳结构不符合预期（无 choices/正文），归为无效响应，不再继续解析。
         if (!completion.success) {
           throw new DeepSeekError('invalid_response');
         }
 
         const content = completion.data.choices[0]?.message.content;
+        // 首个候选没有正文，说明模型没给出可解析的内容。
         if (!content) {
           throw new DeepSeekError('invalid_response');
         }
 
         let raw: unknown;
         try {
+          // 正文必须是模型按约定输出的 JSON 字符串，解析失败即视为无效响应。
           raw = JSON.parse(content);
         } catch {
           throw new DeepSeekError('invalid_response');
         }
 
         const generation = deepseekGenerationSchema.safeParse(raw);
+        // 模型输出必须是「回答」或「证据不足」两种受控结构之一，否则不让其进入回答流程。
         if (!generation.success) {
           throw new DeepSeekError('invalid_response');
         }
 
         return generation.data;
       } catch (error) {
+        // 已归类的受控错误原样上抛；网络中断等未归类异常按是否超时收敛成稳定原因。
         if (error instanceof DeepSeekError) {
           throw error;
         }

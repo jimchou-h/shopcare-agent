@@ -42,7 +42,10 @@ function fallbackOrClarify(
   matched: boolean,
   corpus: readonly FaqEntry[]
 ): ChatResponse {
+  // answerFromFaq 走确定性检索产出带出处的政策回答；无唯一命中时返回补充引导文案。
   const preset = answerFromFaq(question, corpus);
+  // 只有模型这条线此前唯一命中过同一政策、且预置回答确实给出结论时，
+  // 才以 fallback 模式复用该结论；否则保留澄清文案，不臆造政策。
   if (matched && preset.status === 'answered') {
     return { ...preset, mode: 'fallback' };
   }
@@ -61,42 +64,53 @@ export async function answerChatQuestion(
   question: string,
   deps: AnswerChatDeps
 ): Promise<ChatResponse> {
+  // 默认用固定 FAQ 语料；测试可注入自定义语料复现检索与校验边界。
   const corpus = deps.corpus ?? FAQ_CORPUS;
 
+  // 预置模式不调用模型：answerFromFaq 直接从语料取答案并附出处，结果确定可复现。
   if (deps.mode === 'preset') {
     return { ...answerFromFaq(question, corpus), mode: 'preset' };
   }
 
+  // 真实模式必须有模型实现，否则配置不成立，直接报错而非静默降级。
   if (!deps.generate) {
     throw new Error('真实模式缺少模型调用实现。');
   }
 
+  // retrieveFaq 圈定唯一命中的政策；命中多条说明单条回答不完整。
   const retrieval = retrieveFaq(question, corpus);
+  // 歧义时不猜答案，交给 answerFromFaq 返回补充引导文案。
   if (retrieval.status === 'ambiguous') {
     return answerFromFaq(question, corpus);
   }
 
+  // 唯一命中就用该条目作证据；未命中但主题明确时由 findEvidenceCandidates 取该主题下候选。
   const evidence =
     retrieval.status === 'matched'
       ? [retrieval.entry]
       : findEvidenceCandidates(question, corpus);
 
+  // 没有任何证据就不发模型请求，直接澄清。
   if (evidence.length === 0) {
     return answerFromFaq(question, corpus);
   }
 
   try {
     // 检索与证据判断用原始问题；只有构造模型请求时才脱敏个人信息。
+    // generate 把脱敏问题和有限候选交给模型改写，答案仍受后续校验约束。
     const generation = await deps.generate.generate({
       question: redactPii(question),
       candidates: evidence.map(toEvidenceCandidate)
     });
 
+    // 模型自认证据不足：按此前是否唯一命中决定复用预置结论还是澄清。
     if (generation.status === 'insufficient_evidence') {
       return fallbackOrClarify(question, retrieval.status === 'matched', corpus);
     }
 
+    // validateGeneration 核对候选身份、引文、正文长度与政策事实，未通过不得展示。
     const validation = validateGeneration(generation, evidence);
+    // 校验失败同样降级：唯一命中时复用预置结论，否则澄清。
     if (!validation.ok) {
       return fallbackOrClarify(question, retrieval.status === 'matched', corpus);
     }
@@ -109,10 +123,13 @@ export async function answerChatQuestion(
       mode: 'generated'
     };
   } catch (error) {
+    // 只有上游 DeepSeek 故障才走降级；其它异常原样抛出交框架处理。
     if (error instanceof DeepSeekError) {
+      // 此前唯一命中过政策时，即使上游挂了也能用预置结论作答。
       if (retrieval.status === 'matched') {
         return fallbackOrClarify(question, true, corpus);
       }
+      // 没有可独立确认的政策，转成受控上游错误由路由返回可重试提示。
       throw new ChatUpstreamError(error.reason);
     }
     throw error;

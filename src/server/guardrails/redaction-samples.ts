@@ -16,6 +16,7 @@ export interface RedactionSample {
 }
 
 /** 遮盖约定：手机号保留前 3 后 4，身份证保留前 6 后 4，邮箱保留首字符。 */
+// 样本集：每条标注脱敏边界、信息类型、原文与期望结果，供模型请求/回复两侧的脱敏规则逐条回归比对。
 export const REDACTION_SAMPLES: readonly RedactionSample[] = [
   {
     id: 'phone-request',

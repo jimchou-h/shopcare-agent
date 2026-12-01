@@ -167,6 +167,7 @@ export function runMigrations(db: DatabaseSync): void {
   );
 
   for (const migration of MIGRATIONS) {
+    // 已记录的版本直接跳过，保证升级时只执行尚未应用的增量结构。
     if (applied.has(migration.version)) {
       continue;
     }
@@ -180,6 +181,7 @@ export function runMigrations(db: DatabaseSync): void {
       );
       db.exec('COMMIT');
     } catch (error) {
+      // 任一语句失败就回滚本次迁移，避免留下半套结构导致下次启动卡死。
       db.exec('ROLLBACK');
       throw error;
     }

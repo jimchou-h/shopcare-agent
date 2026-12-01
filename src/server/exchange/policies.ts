@@ -23,6 +23,7 @@ const SHIPPING_NOTICES: Record<
 };
 
 function findPolicy(id: string): FaqSource {
+  // 从 FAQ 语料按 id 取条款并附上语料版本，缺失说明语料配置有误，直接抛错暴露。
   const entry = FAQ_CORPUS.find((item) => item.id === id);
   if (!entry) {
     throw new Error(`缺少换货政策语料：${id}`);
@@ -53,6 +54,7 @@ export function exchangeSummarySources(): FaqSource[] {
 
 /** 不符合条件时只引用解释该原因的条目，避免无关政策混淆判断。 */
 export function exchangeEligibilitySources(reason: ExchangeIneligibleReason): FaqSource[] {
+  // 商品条件不符引用条件条款；未签收与超期都属于期限问题，引用期限条款。
   if (reason === 'condition_not_met') {
     return [findPolicy(CONDITION_POLICY_ID)];
   }

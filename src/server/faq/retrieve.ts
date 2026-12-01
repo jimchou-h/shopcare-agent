@@ -37,8 +37,11 @@ export function retrieveFaq(
   question: string,
   corpus: readonly FaqEntry[] = FAQ_CORPUS
 ): RetrievalResult {
+  // splitQuestionClauses 按标点切句并规范化，匹配以单个分句为单位，
+  // 这样主题词与关键词必须落在同一分句，防止跨分句拼出误命中。
   const clauses = splitQuestionClauses(question);
 
+  // 问题里没有有效分句（空串或纯标点），没有任何可检索内容。
   if (clauses.length === 0) {
     return { status: 'none' };
   }
@@ -47,6 +50,7 @@ export function retrieveFaq(
 
   for (const clause of clauses) {
     for (const entry of corpus) {
+      // 当前分句没提到该条目的主题词（如换货/退货），方向不符，跳过这个条目。
       if (!clause.includes(normalizeQuestion(entry.topic))) {
         continue;
       }
@@ -54,12 +58,15 @@ export function retrieveFaq(
       const matchedKeywords = entry.keywords.filter((keyword) =>
         clause.includes(normalizeQuestion(keyword))
       );
+      // 主题词只定方向，没有命中具体关键词不足以支撑政策结论，跳过。
       if (matchedKeywords.length === 0) {
         continue;
       }
 
       const score = matchedKeywords.reduce((total, keyword) => total + keyword.length, 0);
       const existing = candidates.get(entry.id);
+      // 同一条目可能被多个分句命中：首次出现或本分句得分更高时覆盖记录，
+      // 否则只把新关键词并入已有记录，保留最高分并汇总命中的关键词。
       if (!existing || score > existing.score) {
         candidates.set(entry.id, {
           entry,
@@ -74,6 +81,7 @@ export function retrieveFaq(
     }
   }
 
+  // 遍历完所有分句仍无候选，说明没有任何条目同时命中主题词和具体关键词。
   if (candidates.size === 0) {
     return { status: 'none' };
   }
@@ -84,6 +92,7 @@ export function retrieveFaq(
   }
 
   const only = [...candidates.values()][0];
+  // candidates 非空时的防御性判断，避免下面解引用 undefined。
   if (!only) {
     return { status: 'none' };
   }

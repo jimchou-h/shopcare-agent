@@ -55,6 +55,8 @@ export const chatRequestSchema = z
       .optional(),
     action: z.union([exchangeFlowActionSchema, addressFlowActionSchema]).optional()
   })
+  // 至少提供一项：纯动作（换货按钮）或纯文本都合法，但两者皆空必须拒绝，
+  // 否则请求既无法进入换货状态机，也无法进入问答，页面会拿到无意义的响应。
   .refine((value) => value.question !== undefined || value.action !== undefined, {
     message: '请输入售后问题。'
   });
@@ -119,6 +121,8 @@ export const orderQueryResponseSchema = z.discriminatedUnion('outcome', [
   }),
   z.object({
     status: z.literal('order_query'),
+    // 查单未命中的细分：not_found 查无此单；invalid_number 单号格式错误；
+    // 其余均为引导类结果，只给文案、不携带任何订单详情。
     outcome: z.enum([
       'not_found',
       'number_required',
@@ -134,9 +138,11 @@ export const orderQueryResponseSchema = z.discriminatedUnion('outcome', [
 /**
  * 对话内办理换货由服务端状态机推进，页面只展示当前步骤、摘要或结果。
  * 摘要复用与预览接口相同的结构与确认标识，提交仍走 `/api/exchange/confirm`。
+ * exchangeFlowBase 是这组响应共用的 status 判别字段，页面据此确认这是一条换货流程消息。
  */
 const exchangeFlowBase = { status: z.literal('exchange_flow') } as const;
 
+/** 状态机推进中的当前步骤：携带 orderId 与 interactionId，页面据此渲染按钮并回传。 */
 const exchangeFlowStepSchema = z.object({
   ...exchangeFlowBase,
   outcome: z.literal('step'),
@@ -149,6 +155,7 @@ const exchangeFlowStepSchema = z.object({
   options: z.array(z.string())
 });
 
+/** 信息收集完成后的待确认摘要，确认标识与预览接口一致，提交走 /api/exchange/confirm。 */
 const exchangeFlowSummarySchema = z.object({
   ...exchangeFlowBase,
   outcome: z.literal('summary'),
@@ -157,6 +164,7 @@ const exchangeFlowSummarySchema = z.object({
   summary: exchangeSummarySchema
 });
 
+/** 订单不满足换货条件：给出原因和 FAQ 依据，不进入确认步骤。 */
 const exchangeFlowIneligibleSchema = z.object({
   ...exchangeFlowBase,
   outcome: z.literal('ineligible'),
@@ -165,6 +173,7 @@ const exchangeFlowIneligibleSchema = z.object({
   sources: z.array(faqSourceSchema)
 });
 
+/** 同一订单已有申请时直接回执原申请，避免重复办理。 */
 const exchangeFlowAlreadySubmittedSchema = z.object({
   ...exchangeFlowBase,
   outcome: z.literal('already_submitted'),
@@ -172,24 +181,28 @@ const exchangeFlowAlreadySubmittedSchema = z.object({
   message: z.string()
 });
 
+/** 用户取消办理：只回文案，不携带订单或申请详情。 */
 const exchangeFlowCancelledSchema = z.object({
   ...exchangeFlowBase,
   outcome: z.literal('cancelled'),
   message: z.string()
 });
 
+/** 不推进状态的提示消息，例如补问或等待用户操作。 */
 const exchangeFlowNoticeSchema = z.object({
   ...exchangeFlowBase,
   outcome: z.literal('notice'),
   message: z.string()
 });
 
+/** 缺少会话令牌时无法归属订单，先引导领取示例订单。 */
 const exchangeFlowSessionRequiredSchema = z.object({
   ...exchangeFlowBase,
   outcome: z.literal('session_required'),
   message: z.string()
 });
 
+/** 换货办理的全部结果按 outcome 判别；页面只按当前 outcome 选择渲染分支。 */
 export const exchangeFlowResponseSchema = z.discriminatedUnion('outcome', [
   exchangeFlowStepSchema,
   exchangeFlowSummarySchema,

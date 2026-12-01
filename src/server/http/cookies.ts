@@ -3,15 +3,18 @@ export const DEMO_SESSION_COOKIE = 'shopcare_demo_session';
 
 /** 从 Cookie 头中读取单个值；缺失、格式异常或同名多值时不猜测。 */
 export function readCookie(header: string | undefined, name: string): string | undefined {
+  // 没有 Cookie 头直接返回缺失，不进入解析循环。
   if (!header) {
     return undefined;
   }
 
   for (const part of header.split(';')) {
     const separator = part.indexOf('=');
+    // 不含等号的分段不是键值对，跳过。
     if (separator === -1) {
       continue;
     }
+    // 名称精确匹配才取值；空串按缺失处理，不当成有效令牌。
     if (part.slice(0, separator).trim() === name) {
       return part.slice(separator + 1).trim() || undefined;
     }
@@ -36,6 +39,7 @@ export function serializeSessionCookie(
     'SameSite=Lax',
     `Max-Age=${options.maxAgeSeconds}`
   ];
+  // HTTPS 部署追加 Secure，防止令牌在明文连接中被浏览器发送。
   if (options.secure) {
     parts.push('Secure');
   }

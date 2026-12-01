@@ -23,6 +23,7 @@ export const demoSessionResponseSchema = z.object({
 
 export type DemoSessionResponse = z.infer<typeof demoSessionResponseSchema>;
 
+/** 领取示例订单失败的稳定错误码：forbidden 来源不受信任、unavailable 服务不可用、rate_limited 超限。 */
 export const demoSessionErrorSchema = z.object({
   status: z.enum(['forbidden', 'unavailable', 'rate_limited']),
   message: z.string()

@@ -174,6 +174,7 @@ function isUniqueConstraintError(error: unknown): boolean {
   return error instanceof Error && error.message.includes('UNIQUE constraint failed');
 }
 
+/** 创建换货仓储：所有事务性 SQL 收在此处，预览与确认的原子性和幂等由实现保证。 */
 export function createExchangeStore(db: DatabaseSync): ExchangeStore {
   const findSummary = db.prepare(`
     SELECT token_hash, visitor_id, order_id, reason,
@@ -212,12 +213,14 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
 
       db.exec('BEGIN IMMEDIATE');
       try {
+        // 先把该订单尚未使用或替换的旧摘要标记为替换，凭旧标识提交时即告失效。
         db.prepare(
           `UPDATE exchange_summaries
              SET superseded_at = ?
            WHERE order_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
         ).run(input.now, input.orderId);
 
+        // 写入新摘要，绑定会话摘要、原因、商品状态与有效期供确认时复核。
         db.prepare(
           `INSERT INTO exchange_summaries
              (confirmation_id, token_hash, visitor_id, order_id, reason,
@@ -293,19 +296,23 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
             : { outcome: 'invalid_confirmation' };
         }
 
+        // 已消费的摘要不可再用，与其他无效标识返回同一结果避免泄露状态。
         if (summary.consumed_at !== null) {
           db.exec('COMMIT');
           return { outcome: 'invalid_confirmation' };
         }
+        // 被新摘要替换后旧确认一律失效，提示顾客改用最新信息。
         if (summary.superseded_at !== null) {
           db.exec('COMMIT');
           return { outcome: 'superseded' };
         }
+        // 以写入时刻判断是否过期，跨过有效期的摘要需重新预览。
         if (Number(summary.expires_at) <= input.now) {
           db.exec('COMMIT');
           return { outcome: 'expired' };
         }
 
+        // 订单不存在或不属于该访客时按未找到处理，不泄露订单归属。
         const order = findOrderState.get(orderId);
         if (!order || String(order.visitor_id) !== input.visitorId) {
           db.exec('COMMIT');
@@ -323,11 +330,13 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
             giftComplete: Number(summary.gift_complete) === 1
           }
         });
+        // 复核不通过则不写入申请，返回原因由接口附上对应政策。
         if (!eligibility.eligible) {
           db.exec('COMMIT');
           return { outcome: 'ineligible', reason: eligibility.reason };
         }
 
+        // 写入申请并把摘要标记为已消费，避免同一确认再次提交。
         const applicationId = createApplicationId();
         db.prepare(
           `INSERT INTO exchange_applications

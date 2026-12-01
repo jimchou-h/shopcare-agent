@@ -15,6 +15,7 @@ export class ConfigError extends Error {
  * 便于显式覆盖文件内容。解析失败只报告文件格式问题，不回显文件内容。
  */
 export function loadLocalEnv(path: string): boolean {
+  // 文件不存在就静默跳过，容器和纯环境变量部署不依赖本地 .env。
   if (!existsSync(path)) {
     return false;
   }
@@ -48,16 +49,20 @@ export const DEFAULT_DATABASE_PATH = 'data/shopcare.sqlite';
  * 错误信息只包含变量名和允许的取值，方便部署者排查且不会把 Key 写进日志。
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
+  // 未设置 CHAT_MODE 时按预置模式处理，取值大小写和首尾空白都归一化。
   const rawMode = (env.CHAT_MODE ?? 'preset').trim().toLowerCase();
+  // 只接受两种已知模式，拼错的值直接报错，避免被当成预置模式悄悄放行。
   if (rawMode !== 'preset' && rawMode !== 'deepseek') {
     throw new ConfigError('CHAT_MODE 只支持 preset 或 deepseek。');
   }
 
+  // 预置模式不需要任何凭证，公开演示直接返回最小配置。
   if (rawMode === 'preset') {
     return { chatMode: 'preset' };
   }
 
   const apiKey = env.DEEPSEEK_API_KEY?.trim();
+  // 真实模式必须有非空 Key，否则请求期才会失败且难以定位。
   if (!apiKey) {
     throw new ConfigError('真实模式缺少必填环境变量 DEEPSEEK_API_KEY。');
   }

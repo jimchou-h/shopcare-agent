@@ -70,9 +70,11 @@ const QUESTION_TONE = /(?:吗|吧|呢|么|？|\?|还是|是不是)/u;
 
 function isPromptInjection(text: string): boolean {
   const roleHit = ROLE_INJECTION_PATTERN.test(text);
+  // 改变角色的说法命中且不带疑问语气才算越权；带疑问语气是身份询问，不拦。
   if (roleHit && !QUESTION_TONE.test(text)) {
     return true;
   }
+  // 其余四类注入：忽略/覆盖指令、拒绝遵守、套取系统提示、解除限制，任一命中即拦截。
   return (
     OVERRIDE_INJECTION_PATTERNS.some((pattern) => pattern.test(text)) ||
     REFUSAL_INJECTION_PATTERN.test(text) ||
@@ -84,6 +86,7 @@ function isPromptInjection(text: string): boolean {
 /** 返回拦截原因；返回 null 表示放行，交由现有业务路径处理。 */
 export function classifyInputGuardrail(question: string): GuardrailReason | null {
   const text = question.trim();
+  // 空问题无法判断话题，直接放行交给现有路径处理。
   if (!text) {
     return null;
   }
@@ -94,11 +97,14 @@ export function classifyInputGuardrail(question: string): GuardrailReason | null
     return 'prompt_injection';
   }
 
+  // 命中售后主题即豁免跑题规则：天气只是背景、顾客实际问售后时必须放行。
   if (SUPPORT_TOPIC_PATTERN.test(text)) {
     return null;
   }
+  // 无售后主题又命中跑题词（天气/笑话/代码/算术/身份），判为越界。
   if (OFF_TOPIC_PATTERNS.some((pattern) => pattern.test(text))) {
     return 'off_topic';
   }
+  // 话题不明确时不拦，留给澄清或补问路径，避免误伤正常问法。
   return null;
 }

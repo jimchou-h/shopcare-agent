@@ -277,6 +277,7 @@ function stepResponse(
   // 旧进度没有交互标识时补发一个，页面按钮随后可携带它提交。
   const currentInteractionId =
     interactionId ?? flow.interactionId ?? deps.repository.rotateFlowInteraction(flow.visitorId, deps.now) ?? '';
+  // 处于原因步骤或还没记录原因时先问原因；已有原因则进入商品申报。
   if (flow.step === 'reason' || !flow.reason) {
     return reasonStep(flow.orderId, currentInteractionId);
   }
@@ -289,6 +290,7 @@ function summaryResponse(input: {
   confirmationId: string;
   expiresAt: number;
 }): ExchangeFlowResponse {
+  // 摘要展示用的原因名、运费承担与政策出处都取自 policies，保证与 FAQ 口径一致。
   const summary: ExchangeSummary = {
     orderId: input.order.orderId,
     productName: input.order.productName,
@@ -335,6 +337,7 @@ function alreadySubmitted(application: {
 }
 
 function ineligible(reason: ExchangeIneligibleReason): ExchangeFlowResponse {
+  // 只附上解释该原因的政策条目，避免无关条款干扰顾客判断。
   return {
     status: 'exchange_flow',
     outcome: 'ineligible',
@@ -358,6 +361,7 @@ interface ExchangeSession {
 type FlowRecord = NonNullable<ReturnType<DemoRepository['findFlow']>>;
 
 function ensureInteraction(flow: FlowRecord, deps: ExchangeFlowDeps): string {
+  // 已有标识直接复用；旧进度没有标识时轮换一个新的供本轮按钮携带。
   return (
     flow.interactionId ??
     deps.repository.rotateFlowInteraction(flow.visitorId, deps.now) ??
@@ -370,6 +374,7 @@ function summaryFromFlow(
   visitorId: string,
   deps: ExchangeFlowDeps
 ): ExchangeFlowResponse | null {
+  // 只有停在确认步骤且摘要信息齐全时才展示摘要，否则视为尚未生成。
   if (
     flow.step !== 'confirmation' ||
     !flow.reason ||
@@ -378,6 +383,7 @@ function summaryFromFlow(
   ) {
     return null;
   }
+  // 订单查不到时同样不展示摘要，避免引用失效订单的信息。
   const order = deps.repository.findOrder(visitorId, flow.orderId);
   if (!order) {
     return null;
@@ -407,16 +413,19 @@ function completeDeclaration(
   session: ExchangeSession,
   deps: ExchangeFlowDeps
 ): ChatResponse {
+  // 缺少原因或会话摘要时无法生成确认，退回当前步骤继续补问。
   if (!flow.reason || !deps.tokenHash) {
     return stepResponse(flow, deps);
   }
 
+  // 订单已不存在则结束办理并提示，避免对失效订单生成摘要。
   const order = deps.repository.findOrder(session.visitorId, flow.orderId);
   if (!order) {
     deps.repository.cancelFlow(session.visitorId, deps.now);
     return notice(EXCHANGE_MESSAGES.notFound);
   }
 
+  // 用服务端签收时间与顾客申报重新判定资格，不沿用此前步骤的结论。
   const eligibility = evaluateExchangeEligibility({
     signedAt: order.signedAt,
     now: deps.now,
@@ -428,6 +437,7 @@ function completeDeclaration(
     return ineligible(eligibility.reason);
   }
 
+  // 申报落库并生成唯一的待确认摘要，确认标识与有效期供后续提交和过期判断。
   deps.repository.setFlowDeclaration(session.visitorId, declaration, deps.now);
   const preview = deps.repository.replacePreview({
     tokenHash: deps.tokenHash,
@@ -437,6 +447,7 @@ function completeDeclaration(
     declaration,
     now: deps.now
   });
+  // 进度推进到确认步骤，恢复时可据此重新展示摘要。
   deps.repository.setFlowConfirmation(
     session.visitorId,
     preview.confirmationId,
@@ -474,10 +485,12 @@ function handleAction(
   session: ExchangeSession | null,
   deps: ExchangeFlowDeps
 ): ChatResponse {
+  // 没有会话归属时按钮动作无从校验，提示先领取订单。
   if (!session) {
     return sessionRequired();
   }
 
+  // 已受理的订单不再推进，清理遗留进度并返回原回执。
   const application = deps.repository.findExchangeApplication(
     session.visitorId,
     session.orderId
@@ -487,6 +500,7 @@ function handleAction(
     return alreadySubmitted(application);
   }
 
+  // 没有进行中的办理时动作无效，提示当前没有可继续或取消的流程。
   const flow = deps.repository.findFlow(session.visitorId);
   if (!flow) {
     return notice(EXCHANGE_FLOW_MESSAGES.noActiveFlow);
@@ -497,23 +511,28 @@ function handleAction(
     return summaryFromFlow(flow, session.visitorId, deps) ?? notice(EXCHANGE_FLOW_MESSAGES.confirmHint);
   }
 
+  // 交互标识必须存在且与按钮携带的一致，防止过期按钮跨步骤误触发。
   const tokenMatches =
     flow.interactionId !== null && flow.interactionId === action.interactionId;
 
   if (action.type === 'exchange_reason') {
+    // 只有当前在原因步骤且标识匹配才记录原因并进入申报，否则只重提示当前步骤。
     if (flow.step !== 'reason' || !tokenMatches) {
       return repromptCurrent(flow, deps);
     }
+    // 原因落库并拿到申报步骤的新标识，旧原因按钮随之失效。
     const interactionId = deps.repository.setFlowReason(flow.visitorId, action.value, deps.now);
     return declarationStep(flow.orderId, action.value, interactionId);
   }
 
+  // 申报按钮同样要求处于申报步骤、已有原因且标识匹配。
   if (flow.step !== 'declaration' || !flow.reason || !tokenMatches) {
     return repromptCurrent(flow, deps);
   }
   return completeDeclaration(flow, declarationFromValue(action.value), session, deps);
 }
 
+/** 把换货仓储的进度操作适配为运行器的进度存储；业务字段仍由换货用例解释。 */
 function createProgressStore(repository: DemoRepository): FlowProgressStore {
   return {
     start({ visitorId, orderId, now }) {

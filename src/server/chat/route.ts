@@ -30,9 +30,12 @@ export interface ChatRouteDeps {
 }
 
 export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): void {
+  // 时间源：测试注入固定时钟可复现会话过期和资格边界，生产用真实时间。
   const now = deps.now ?? Date.now;
 
   app.post('/api/chat', async (request, reply) => {
+    // 限流：consume 按来源 IP 扣减本轮额度，超限直接拒绝，不再进入任何业务用例。
+    // 换货、查单、问答三条线各有独立窗口，互不挤占。
     if (!deps.rateLimiter.consume(request.ip)) {
       const limited: ChatErrorResponse = {
         status: 'rate_limited',
@@ -41,6 +44,7 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
       return reply.code(429).send(limited);
     }
 
+    // 同源校验：isTrustedSameOrigin 检查请求来自本站页面，挡住外部站点直接调用公开接口。
     if (!isTrustedSameOrigin(request)) {
       const forbidden: ChatErrorResponse = {
         status: 'forbidden',
@@ -49,6 +53,8 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
       return reply.code(403).send(forbidden);
     }
 
+    // 解析：用 shared 的 zod schema 把外部输入收敛成「文本问题」或「换货按钮动作」之一。
+    // safeParse 不抛异常，结构不合法时走统一的错误响应，不进入后续分发。
     const parsed = chatRequestSchema.safeParse(request.body);
     if (!parsed.success) {
       const error: ChatErrorResponse = {
@@ -58,7 +64,11 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
       return reply.code(400).send(error);
     }
 
+    // 输入护栏：文本在读取或推进业务流程前校验。命中即返回稳定拦截结果，
+    // 不读订单、不推进换货、不调用模型；结构化按钮动作不带 question，不受文本规则影响。
     if (parsed.data.question) {
+      // 注入识别：classifyInputGuardrail 返回注入/跑题原因，null 表示放行；
+      // 话题不明确时不拦，交给澄清路径，避免误伤正常售后问法。
       const reason = classifyInputGuardrail(parsed.data.question);
       if (reason) {
         const blocked: ChatBlockedResponse = {
@@ -66,14 +76,20 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
           reason,
           message: GUARDRAIL_BLOCKED_MESSAGE
         };
+        // 拦截结果：算一次已处理的对话，HTTP 200 让页面按助手消息展示固定提示。
         return reply.code(200).send(blocked);
       }
     }
 
+    // 会话识别：响应来源由服务端确定，浏览器提交的字段无法改变部署模式。
+    // readCookie 取出会话令牌，hashSessionToken 转成摘要供仓储按访客归属查询；
+    // 原始令牌不传给业务层，也不进日志。
     const token = readCookie(request.headers.cookie, DEMO_SESSION_COOKIE);
     const tokenHash = token ? hashSessionToken(token) : undefined;
     const currentTime = now();
 
+    // 换货：优先接管，办理中的补问与查单互斥，且全程不进入模型。
+    // handleExchangeFlow 只认当前步骤能解析的输入，认领时返回响应，否则返回 null 继续往下。
     const exchangeResult = handleExchangeFlow(
       { question: parsed.data.question, action: parsed.data.action },
       {
@@ -113,6 +129,8 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
       return reply.code(400).send(error);
     }
 
+    // 查单：先于 FAQ 和模型分发；handleOrderQuestion 识别查单问法并查库，
+    // 命中后直接返回，不再发起任何外部生成请求。
     const orderResult = handleOrderQuestion(parsed.data.question, {
       repository: deps.repository,
       tokenHash,
@@ -122,13 +140,18 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
       return orderResult;
     }
 
+    // 话题切换：查单和换货都没接手，说明是新话题；setPending 清掉「等待补单号」状态，
+    // 避免下一轮单独输入单号被误当成补问消费。
     if (tokenHash) {
       deps.repository.setPending(tokenHash, false, currentTime);
     }
 
     try {
+      // 问答：answerChatQuestion 编排政策回答——预置检索 / 模型生成 / 证据校验 / 降级澄清，
+      // 并在构造模型请求与展示正文时做个人信息脱敏。
       return await answerChatQuestion(parsed.data.question, deps);
     } catch (error) {
+      // 错误转换：只有上游故障转成受控错误文案；其它异常继续抛出，交给框架记录和处理。
       if (error instanceof ChatUpstreamError) {
         const body: ChatErrorResponse = {
           status: 'upstream_error',

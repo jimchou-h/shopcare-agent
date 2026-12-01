@@ -35,6 +35,7 @@ export interface OrderQuestionDeps {
   now: number;
 }
 
+// 提示构造：把结果码统一包装成查单响应，文案集中在 ORDER_NOTICE_MESSAGES，避免各处硬编码。
 function notice(outcome: NoticeOutcome): ChatResponse {
   return { status: 'order_query', outcome, message: ORDER_NOTICE_MESSAGES[outcome] };
 }
@@ -73,47 +74,57 @@ export function handleOrderQuestion(
   question: string,
   deps: OrderQuestionDeps
 ): ChatResponse | null {
+  // 单号提取：ORDER_TOKEN 宽松扫出所有 SC- 片段；一次报多个说明混了多笔订单，要求分开提交。
   const tokens = Array.from(question.matchAll(ORDER_TOKEN), (match) => match[0]);
   if (tokens.length > 1) {
+    // 多单号：不猜顾客要查哪一笔，先要求逐笔提交。
     return notice('ask_separately');
   }
 
+  // 带单号路径：依次校验格式、是否夹带其它内容、会话是否存在，再按问法决定是否消费单号。
   if (tokens.length === 1) {
     const token = tokens[0]!;
 
+    // 格式校验：VALID_ORDER_ID 要求 SC- 加 12 位字母数字，不合规则提示修正，不查库也不改状态。
     if (!VALID_ORDER_ID.test(token)) {
       // 待补时保留状态，让顾客可以直接改正；其他情况同样给出格式提示。
       return notice('invalid_number');
     }
 
+    // 夹带校验：residualText 去掉问法、单号和标点后仍有内容，说明把查单和别的诉求混在一起，要求拆开。
     if (residualText(question, token).length > 0) {
       return notice('ask_separately');
     }
 
+    // 会话校验：findSession 只认未过期令牌；没有演示会话就没有可查的订单，先提示领取。
     const session = findSession(deps);
     if (!session) {
       return notice('session_required');
     }
 
+    // 消费判定：明确查单问法或上一轮留下的待补状态，才把这段文本当查单提交；否则只给问法提示。
     const explicitQuery = QUERY_PHRASES.some((phrase) => question.includes(phrase));
     if (!explicitQuery && !session.pendingOrderQuery) {
       // 没有待补流程时，单独的合法单号不直接被视为查单提交。
       return notice('query_hint');
     }
 
+    // 查单：findOrder 按访客标识和单号联合查询，越界或不存在返回同样结果，避免探测他人订单；单号转大写统一格式。
     const order = deps.repository.findOrder(session.visitorId, token.toUpperCase());
     if (!order) {
       // 查无结果时保留待补状态，顾客可以继续修正单号。
       return notice('not_found');
     }
 
+    // 结清待补：查到订单后清掉「等待补单号」状态，避免下一轮单独输入单号被重复消费。
     deps.repository.setPending(deps.tokenHash!, false, deps.now);
 
-    // 已提交的换货申请随订单一起返回，刷新页面后仍能看到原申请编号。
+    // 换货回显：findExchangeApplication 查该订单已提交的申请，随订单一并返回，刷新页面后仍能看到原申请编号。
     const application = deps.repository.findExchangeApplication(
       session.visitorId,
       order.orderId
     );
+    // 命中返回：带订单三要素与可选换货申请，查单全程在本地完成，不进入模型。
     return {
       status: 'order_query',
       outcome: 'found',
@@ -126,16 +137,18 @@ export function handleOrderQuestion(
     };
   }
 
+  // 无单号路径：没有明确查单问法就与本用例无关，返回 null 交给 FAQ 或模型；单独合法单号已在上面处理。
   if (!QUERY_PHRASES.some((phrase) => question.includes(phrase))) {
     return null;
   }
 
+  // 会话校验：缺单号的查单同样需要有效会话，否则连待补状态都无处保存。
   const session = findSession(deps);
   if (!session) {
     return notice('session_required');
   }
 
-  // 缺单号的明确查单进入待补状态，下一轮单独的单号会被消费。
+  // 转入待补：setPending 标记等待单号，下一轮单独输入合法单号即可被消费，本轮先提示补号。
   deps.repository.setPending(deps.tokenHash!, true, deps.now);
   return notice('number_required');
 }

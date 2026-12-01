@@ -61,12 +61,14 @@ function factsAreSupported(entry: FaqEntry, answer: string): boolean {
   const text = stripSpaces(answer);
 
   const excerptNumbers = new Set(extractNumbers(entry.excerpt));
+  // 正文里每个数字都必须能在原文找到，杜绝模型编造期限或金额。
   for (const number of extractNumbers(answer)) {
     if (!excerptNumbers.has(number)) {
       return false;
     }
   }
 
+  // 原文带时限则正文也必须给时限，起算点还要一致。
   if (DAY_PATTERN.test(excerpt)) {
     if (!DAY_PATTERN.test(text)) {
       return false;
@@ -77,15 +79,18 @@ function factsAreSupported(entry: FaqEntry, answer: string): boolean {
     }
   }
 
+  // 涉及费用承担时，正文必须同样交代承担方，且「条件→承担方」组合不能超出原文。
   if (excerpt.includes('承担')) {
     if (!text.includes('承担')) {
       return false;
     }
     const allowed = extractFeeAssignments(entry.excerpt);
     const claimed = extractFeeAssignments(answer);
+    // 原文有承担关系却提取不出正文的对应表述，视为漏答。
     if (claimed.length === 0) {
       return false;
     }
+    // 逐条比对：正文声称的每组条件与承担方，原文都要有相同组合。
     for (const assignment of claimed) {
       if (
         !allowed.some(
@@ -118,29 +123,35 @@ export function validateGeneration(
   generation: DeepSeekGeneration,
   candidates: readonly FaqEntry[]
 ): GenerationValidation {
+  // 模型自认证据不足或状态异常，不能当答案展示。
   if (generation.status !== 'answered') {
     return { ok: false, problem: 'answer_invalid' };
   }
 
+  // 引用的 faqId 必须在本轮候选里，防止模型指向语料外的条目。
   const entry = candidates.find((candidate) => candidate.id === generation.faqId);
   if (!entry) {
     return { ok: false, problem: 'unknown_candidate' };
   }
 
+  // normalizeQuestion 抹平大小写与标点差异后，引文仍须是原文摘录的连续子串。
   const quote = generation.evidenceQuote.trim();
   if (!quote || !normalizeQuestion(entry.excerpt).includes(normalizeQuestion(quote))) {
     return { ok: false, problem: 'quote_mismatch' };
   }
 
+  // 正文不能为空，也不能超过 300 字，避免长篇未经核实的内容。
   const answer = generation.answer.trim();
   if (!answer || answer.length > 300) {
     return { ok: false, problem: 'answer_invalid' };
   }
 
+  // 数字、起算点与费用归属都要和同一条目原文对得上。
   if (!factsAreSupported(entry, answer)) {
     return { ok: false, problem: 'fact_mismatch' };
   }
 
+  // 全部校验通过才放行正文；出处取自同一条目并附上语料版本便于核对。
   return {
     ok: true,
     entry,

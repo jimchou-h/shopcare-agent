@@ -17,12 +17,14 @@ function parseHost(host: string): { hostname: string; port: string } | null {
  * 但仍在同一台机器上；其他主机名必须完全一致。
  */
 function isEquivalentHost(left: string, right: string): boolean {
+  // 字符串完全一致直接判同源，省去解析开销。
   if (left === right) {
     return true;
   }
 
   const a = parseHost(left);
   const b = parseHost(right);
+  // 解析失败或端口不同都不等价；只有端口一致才继续比较回环主机名。
   if (!a || !b || a.port !== b.port) {
     return false;
   }
@@ -39,16 +41,19 @@ function isEquivalentHost(left: string, right: string): boolean {
  */
 export function isTrustedSameOrigin(request: FastifyRequest): boolean {
   const site = request.headers['sec-fetch-site'];
+  // 浏览器标记跨站时直接拒绝；same-origin / none 才继续核对 Origin。
   if (typeof site === 'string' && site !== 'same-origin' && site !== 'none') {
     return false;
   }
 
   const origin = request.headers.origin;
+  // 没有 Origin（服务端调用或简单请求）保持兼容，不再往下校验。
   if (typeof origin !== 'string') {
     return true;
   }
 
   const host = request.headers.host;
+  // 拿不到目标主机就无从比对，按不可信处理。
   if (typeof host !== 'string') {
     return false;
   }
@@ -57,15 +62,18 @@ export function isTrustedSameOrigin(request: FastifyRequest): boolean {
   try {
     originUrl = new URL(origin);
   } catch {
+    // Origin 不是合法 URL，拒绝请求。
     return false;
   }
 
   const forwardedProto = request.headers['x-forwarded-proto'];
+  // 反代场景用 X-Forwarded-Proto 还原客户端协议，取第一个值避免伪造链干扰。
   const forwarded =
     typeof forwardedProto === 'string'
       ? forwardedProto.split(',')[0]?.trim().toLowerCase()
       : undefined;
   const protocol = forwarded || request.protocol;
 
+  // 协议一致且主机等价才放行；isEquivalentHost 负责端口比对和回环地址归一化。
   return originUrl.protocol === `${protocol}:` && isEquivalentHost(originUrl.host, host);
 }

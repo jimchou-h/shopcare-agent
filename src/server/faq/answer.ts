@@ -19,8 +19,11 @@ export function answerQuestion(
   question: string,
   corpus: readonly FaqEntry[] = FAQ_CORPUS
 ): FaqAnswer {
+  // retrieveFaq 只依据输入与固定语料判断能否唯一对应一个政策条目，
+  // 结果分为唯一命中、无匹配、多条歧义三种，后续分支据此决定给结论还是引导澄清。
   const result = retrieveFaq(question, corpus);
 
+  // 没有任何条目命中：不下政策结论、不附引用，引导顾客补充具体诉求。
   if (result.status === 'none') {
     return {
       status: 'insufficient_evidence',
@@ -29,6 +32,7 @@ export function answerQuestion(
     };
   }
 
+  // 命中多条政策时任一单条都不足以完整回答，同样只引导顾客缩小范围，不猜结论。
   if (result.status === 'ambiguous') {
     return {
       status: 'insufficient_evidence',
@@ -37,6 +41,7 @@ export function answerQuestion(
     };
   }
 
+  // 唯一命中：结论、标题与摘录都取自同一条目，页面上的引用可直接核对。
   return {
     status: 'answered',
     answer: result.entry.answer,

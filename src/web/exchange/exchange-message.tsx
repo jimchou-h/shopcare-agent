@@ -21,9 +21,12 @@ type SummaryState =
 /** 只携带服务端应用文案，避免把网络异常等技术细节直接展示给顾客。 */
 class SummaryRequestError extends Error {}
 
+/** 错误文案：用约定结构解析响应，结构不符时退回通用文案，避免泄露技术细节。 */
 async function readErrorMessage(response: Response): Promise<string> {
   try {
+    // 解析：exchangeErrorResponseSchema 只提取服务端应用文案，异常结构不让它影响页面渲染。
     const parsed = exchangeErrorResponseSchema.safeParse(await response.json());
+    // 命中：结构合法时展示服务端原因，否则继续走通用兜底文案。
     if (parsed.success) {
       return parsed.data.message;
     }
@@ -89,28 +92,37 @@ export function ExchangeSummaryCard({
   const [state, setState] = useState<SummaryState>({ kind: 'idle' });
 
   async function requestConfirm() {
+    // 状态：提交前进入 pending，让确认按钮显示加载并禁用重复点击。
     setState({ kind: 'pending' });
     try {
+      // 确认提交：POST /api/exchange/confirm，只发送无业务含义的 confirmationId，
+      // 订单、原因与申报由服务端按摘要还原，重复提交由服务端幂等保证。
       const response = await fetch('/api/exchange/confirm', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ confirmationId })
       });
+      // 失败响应：readErrorMessage 提取服务端文案并转成受控错误，不展示技术细节。
       if (!response.ok) {
         throw new SummaryRequestError(await readErrorMessage(response));
       }
 
+      // 响应校验：exchangeConfirmResponseSchema.parse 保证结果结构合法，异常结构走失败分支。
       const parsed = exchangeConfirmResponseSchema.parse(await response.json());
+      // 已受理：服务端确认提交成功，切到回执状态并结束后续判断。
       if (parsed.outcome === 'submitted') {
         setState({ kind: 'submitted', application: parsed.application });
         return;
       }
+      // 不符合：服务端判定不可换货，展示原因与对应政策出处。
       if (parsed.outcome === 'ineligible') {
         setState({ kind: 'ineligible', message: parsed.message, sources: parsed.sources });
         return;
       }
+      // 其它结果：按 notice 展示服务端提示文案。
       setState({ kind: 'notice', message: parsed.message });
     } catch (error) {
+      // 失败兜底：记录 failed 提示，保留原确认标识供用户重试。
       setState({
         kind: 'failed',
         message: error instanceof SummaryRequestError ? error.message : DEFAULT_FAILURE_MESSAGE
@@ -118,10 +130,12 @@ export function ExchangeSummaryCard({
     }
   }
 
+  // 已提交分支：展示换货申请回执，避免用户重复办理。
   if (state.kind === 'submitted') {
     return <ApplicationReceipt application={state.application} />;
   }
 
+  // 不符合分支：展示警告说明与政策出处卡片。
   if (state.kind === 'ineligible') {
     return (
       <Flex vertical gap={8} data-testid="exchange-ineligible">
@@ -131,6 +145,7 @@ export function ExchangeSummaryCard({
     );
   }
 
+  // 提示/失败分支：展示服务端文案，只有 failed 时额外给出重试按钮。
   if (state.kind === 'notice' || state.kind === 'failed') {
     return (
       <Alert
@@ -139,6 +154,7 @@ export function ExchangeSummaryCard({
         data-testid="exchange-notice"
         title={state.message}
         action={
+          // 失败分支：重试复用同一 confirmationId，由服务端幂等保证不会重复受理。
           state.kind === 'failed' ? (
             <Button size="small" onClick={() => void requestConfirm()}>
               重试
@@ -149,6 +165,7 @@ export function ExchangeSummaryCard({
     );
   }
 
+  // 待确认分支：展示订单、原因、配送说明与出处，提供确认提交入口。
   return (
     <Card size="small" title="待确认的换货申请" data-testid="exchange-summary">
       <Descriptions

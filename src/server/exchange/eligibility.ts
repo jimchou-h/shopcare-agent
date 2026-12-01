@@ -33,14 +33,17 @@ export function evaluateExchangeEligibility(input: {
   now: number;
   declaration: ExchangeDeclaration;
 }): ExchangeEligibility {
+  // 未签收的订单连期限都无法起算，直接给出最基础的阻塞原因。
   if (input.signedAt === null) {
     return { eligible: false, reason: 'not_signed' };
   }
 
+  // 按东八区自然日判断是否还在签收后 7 天内，超期就不再看商品条件。
   if (!isWithinExchangeWindow(input.signedAt, input.now)) {
     return { eligible: false, reason: 'overdue' };
   }
 
+  // 商品、配件、原包装任一项不齐即不满足换货条件；赠品不参与判断。
   const { itemIntact, accessoriesComplete, originalPackaging } = input.declaration;
   if (!itemIntact || !accessoriesComplete || !originalPackaging) {
     return { eligible: false, reason: 'condition_not_met' };

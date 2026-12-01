@@ -33,6 +33,7 @@ export type ExchangeApplication = z.infer<typeof exchangeApplicationSchema>;
 
 /** 预览请求：订单归属、原因与商品申报共同决定资格。 */
 export const exchangePreviewRequestSchema = z.object({
+  // 先 trim 再 toUpperCase 归一化单号，使小写输入也能通过大写正则校验。
   orderId: z
     .string()
     .trim()
@@ -52,6 +53,7 @@ export const exchangeConfirmRequestSchema = z.object({
     .regex(/^[A-Za-z0-9_-]{16,64}$/, { message: '确认标识格式不正确。' })
 });
 
+/** 不符合换货资格的三类原因：not_signed 未签收、overdue 超出期限、condition_not_met 商品状态不符。 */
 export const exchangeIneligibleReasonSchema = z.enum([
   'not_signed',
   'overdue',
@@ -60,9 +62,10 @@ export const exchangeIneligibleReasonSchema = z.enum([
 
 export type ExchangeIneligibleReason = z.infer<typeof exchangeIneligibleReasonSchema>;
 
+/** 预览接口所有响应共用的 status 判别字段。 */
 const exchangePreviewBase = { status: z.literal('exchange_preview') } as const;
 
-/** 运费承担方与说明；页面和对话消息共用同一结构。 */
+/** 运费承担方与说明；borneBy 区分商家承担与顾客承担，页面和对话消息共用同一结构。 */
 export const exchangeShippingSchema = z.object({
   borneBy: z.enum(['merchant', 'customer']),
   note: z.string()
@@ -89,6 +92,7 @@ const eligiblePreviewSchema = z.object({
   summary: exchangeSummarySchema
 });
 
+/** 预览判定不符合资格：返回原因和 FAQ 依据，不生成确认标识。 */
 const ineligiblePreviewSchema = z.object({
   ...exchangePreviewBase,
   outcome: z.literal('ineligible'),
@@ -104,18 +108,21 @@ const alreadySubmittedPreviewSchema = z.object({
   application: exchangeApplicationSchema
 });
 
+/** 无会话归属时不返回订单信息，先引导领取示例订单。 */
 const sessionRequiredPreviewSchema = z.object({
   ...exchangePreviewBase,
   outcome: z.literal('session_required'),
   message: z.string()
 });
 
+/** 订单查不到时返回，不携带任何订单详情。 */
 const notFoundPreviewSchema = z.object({
   ...exchangePreviewBase,
   outcome: z.literal('not_found'),
   message: z.string()
 });
 
+/** 预览结果按 outcome 判别：只有 eligible 带确认标识，其余分支均不可提交。 */
 export const exchangePreviewResponseSchema = z.discriminatedUnion('outcome', [
   eligiblePreviewSchema,
   ineligiblePreviewSchema,
@@ -126,6 +133,7 @@ export const exchangePreviewResponseSchema = z.discriminatedUnion('outcome', [
 
 export type ExchangePreviewResponse = z.infer<typeof exchangePreviewResponseSchema>;
 
+/** 确认接口所有响应共用的 status 判别字段。 */
 const exchangeConfirmBase = { status: z.literal('exchange_application') } as const;
 
 /** 确认成功；同一确认重试也返回同一申请编号。 */
@@ -135,6 +143,7 @@ const submittedApplicationSchema = z.object({
   application: exchangeApplicationSchema
 });
 
+/** 确认阶段重新判定为不符合资格：原因和依据与预览阶段一致。 */
 const ineligibleConfirmSchema = z.object({
   ...exchangeConfirmBase,
   outcome: z.literal('ineligible'),
@@ -143,36 +152,42 @@ const ineligibleConfirmSchema = z.object({
   sources: z.array(faqSourceSchema)
 });
 
+/** 确认标识已过期，需重新预览获取新的标识。 */
 const expiredConfirmSchema = z.object({
   ...exchangeConfirmBase,
   outcome: z.literal('expired'),
   message: z.string()
 });
 
+/** 该确认已被后续申请取代，旧标识不再受理，防止并发重复提交。 */
 const supersededConfirmSchema = z.object({
   ...exchangeConfirmBase,
   outcome: z.literal('superseded'),
   message: z.string()
 });
 
+/** 格式合法但不存在的确认标识，服务端摘要无法还原申请内容。 */
 const invalidConfirmationSchema = z.object({
   ...exchangeConfirmBase,
   outcome: z.literal('invalid_confirmation'),
   message: z.string()
 });
 
+/** 确认同样要求会话归属，避免跨访客提交他人确认标识。 */
 const sessionRequiredConfirmSchema = z.object({
   ...exchangeConfirmBase,
   outcome: z.literal('session_required'),
   message: z.string()
 });
 
+/** 确认时订单已查不到，不返回订单详情。 */
 const notFoundConfirmSchema = z.object({
   ...exchangeConfirmBase,
   outcome: z.literal('not_found'),
   message: z.string()
 });
 
+/** 确认结果按 outcome 判别：expired/superseded/invalid 均表示标识失效但语义不同，需分别提示。 */
 export const exchangeConfirmResponseSchema = z.discriminatedUnion('outcome', [
   submittedApplicationSchema,
   ineligibleConfirmSchema,

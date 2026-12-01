@@ -51,6 +51,7 @@ export function registerExchangeRoute(
   const now = deps.now ?? Date.now;
 
   app.post('/api/exchange/preview', async (request, reply) => {
+    // 限流按来源 IP 扣减额度，超限直接拒绝，不读取订单也不消耗摘要。
     if (!deps.rateLimiter.consume(request.ip)) {
       return reply.code(429).send({
         status: 'rate_limited',
@@ -58,6 +59,7 @@ export function registerExchangeRoute(
       });
     }
 
+    // 同源校验挡住外部站点直接调用，避免伪造预览消耗顾客配额。
     if (!isTrustedSameOrigin(request)) {
       return reply.code(403).send({
         status: 'forbidden',
@@ -65,6 +67,7 @@ export function registerExchangeRoute(
       });
     }
 
+    // 用 zod schema 把请求体收敛成合法订单与申报，结构不合法不入业务。
     const parsed = exchangePreviewRequestSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({
@@ -75,6 +78,7 @@ export function registerExchangeRoute(
 
     try {
       const currentTime = now();
+      // 读 Cookie 并转成摘要定位访客；原始令牌不进业务层，会话失效则不生成摘要。
       const token = readCookie(request.headers.cookie, DEMO_SESSION_COOKIE);
       const tokenHash = token ? hashSessionToken(token) : undefined;
       const session = tokenHash ? deps.repository.findSession(tokenHash, currentTime) : null;
@@ -112,6 +116,7 @@ export function registerExchangeRoute(
         return body;
       }
 
+      // 以服务端签收时间和顾客申报判定资格，不信任页面对期限或商品状态的描述。
       const eligibility = evaluateExchangeEligibility({
         signedAt: order.signedAt,
         now: currentTime,
@@ -128,6 +133,7 @@ export function registerExchangeRoute(
         return body;
       }
 
+      // 资格通过后生成待确认摘要，旧摘要作废，返回确认标识与有效期供提交使用。
       const preview = deps.repository.replacePreview({
         tokenHash,
         visitorId: session.visitorId,
@@ -169,6 +175,7 @@ export function registerExchangeRoute(
    * 不会消耗顾客的待确认摘要。
    */
   app.post('/api/exchange/confirm', async (request, reply) => {
+    // 限流同样按来源 IP 独立扣减，超限不触碰任何待确认摘要。
     if (!deps.rateLimiter.consume(request.ip)) {
       return reply.code(429).send({
         status: 'rate_limited',
@@ -176,6 +183,7 @@ export function registerExchangeRoute(
       });
     }
 
+    // 跨来源请求在读取 Cookie 前就被拒绝，不会消耗顾客的待确认摘要。
     if (!isTrustedSameOrigin(request)) {
       return reply.code(403).send({
         status: 'forbidden',
@@ -183,6 +191,7 @@ export function registerExchangeRoute(
       });
     }
 
+    // 确认请求只接受合法的确认标识，多余字段不影响写入。
     const parsed = exchangeConfirmRequestSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({
@@ -193,6 +202,7 @@ export function registerExchangeRoute(
 
     try {
       const currentTime = now();
+      // 确认同样用 Cookie 摘要定位访客，确保提交归属当前会话。
       const token = readCookie(request.headers.cookie, DEMO_SESSION_COOKIE);
       const tokenHash = token ? hashSessionToken(token) : undefined;
       const session = tokenHash ? deps.repository.findSession(tokenHash, currentTime) : null;
@@ -205,6 +215,7 @@ export function registerExchangeRoute(
         return body;
       }
 
+      // 仓储在同一事务中复核摘要、归属与资格后写入，结果已涵盖幂等与各类失效情况。
       const result = deps.repository.confirmExchange({
         tokenHash,
         visitorId: session.visitorId,
@@ -212,6 +223,7 @@ export function registerExchangeRoute(
         now: currentTime
       });
 
+      // 新写入或重试命中已有申请：统一回传申请回执。
       if (result.outcome === 'submitted') {
         const body: ExchangeConfirmResponse = {
           status: 'exchange_application',
@@ -221,6 +233,7 @@ export function registerExchangeRoute(
         return body;
       }
 
+      // 写入时刻复核不通过：附上对应政策，提示重新核对。
       if (result.outcome === 'ineligible') {
         const body: ExchangeConfirmResponse = {
           status: 'exchange_application',
@@ -232,6 +245,7 @@ export function registerExchangeRoute(
         return body;
       }
 
+      // 其余是过期、被替换、无效标识或订单不存在，按固定文案返回可重试结果。
       const body: ExchangeConfirmResponse = {
         status: 'exchange_application',
         outcome: result.outcome,

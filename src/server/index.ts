@@ -19,6 +19,7 @@ const indexHtmlPath = join(webRoot, 'index.html');
 
 let config: ServerConfig;
 try {
+  // 从环境变量解析部署模式和密钥：预置模式直接放行，真实模式缺 Key 会抛错。
   config = loadConfig();
 } catch (error) {
   // 启动期只报告缺失的变量名，不打印 Key 或完整环境变量。
@@ -26,6 +27,7 @@ try {
   process.exit(1);
 }
 
+// 把配置交给 buildApp 组装完整应用：装中间件、限流和会话/问答/换货路由。
 const app = buildApp({ config });
 
 await app.register(fastifyStatic, {
@@ -37,6 +39,7 @@ await app.register(fastifyStatic, {
 // 直接访问 /index.html 时也注入 nonce，避免绕过页面路由导致样式被 CSP 拦截。
 async function sendIndexHtml(request: FastifyRequest, reply: FastifyReply) {
   const html = await readFile(indexHtmlPath, 'utf8');
+  // injectCspNonce 把本次请求的 nonce 写进页面 head，让 antd 运行时样式通过 CSP。
   return reply.type('text/html; charset=utf-8').send(injectCspNonce(html, request.cspNonce));
 }
 

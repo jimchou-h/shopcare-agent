@@ -41,6 +41,7 @@ export function buildContentSecurityPolicy(nonce: string): string {
 /** 把 nonce 写入页面 head，前端读取后交给 antd 的样式注入器。 */
 export function injectCspNonce(html: string, nonce: string): string {
   const meta = `<meta name="csp-nonce" content="${nonce}" />`;
+  // 有 head 就插进去；没有时退化为前置 meta，保证前端仍能取到 nonce。
   return html.includes('<head>')
     ? html.replace('<head>', `<head>\n    ${meta}`)
     : `${meta}\n${html}`;

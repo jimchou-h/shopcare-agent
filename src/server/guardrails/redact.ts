@@ -23,20 +23,23 @@ const ORDER_ID_PHONE_PATTERN = /(SC-)(1[3-9][0-9][0-9]{7})/gu;
 /** 邮箱：本地部分 + @ + 域名，保留首字符与完整域名。 */
 const EMAIL_PATTERN = /([A-Za-z0-9._%+-])([A-Za-z0-9._%+-]*)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/gu;
 
-/** 遮盖一段文本中识别到的个人信息，未识别的业务数字原样保留。 */
+/** 脱敏入口：遮盖文本中的手机号、身份证号和邮箱，未识别的业务数字（订单号、政策时限）原样保留。 */
 export function redactPii(text: string): string {
-  // 先保护 SC- 订单号：用不含数字的标记占位，避免其中的数字被当作手机号；结尾按原值还原。
+  // 订单号占位：先用不含数字的标记替换 SC- 订单号，避免其中的手机号形态数字被误遮盖，原值暂存待还原。
   const orderIds: string[] = [];
   const protectedText = text.replace(ORDER_ID_PHONE_PATTERN, (match: string) => {
     orderIds.push(match);
     return `__SC_ORDER_${orderIds.length - 1}__`;
   });
 
+  // 逐类遮盖：按身份证、手机号、邮箱顺序替换，前者先处理可防止 18 位身份证里的数字段被手机号规则切入。
+  // 保留前 6/前 3/首字符便于顾客核对，中间用星号替代；邮箱域名整体保留。
   const redacted = protectedText
     .replace(ID_CARD_PATTERN, (_match, first6: string, last4: string) => `${first6}********${last4}`)
     .replace(PHONE_PATTERN, (_match, first3: string, last4: string) => `${first3}****${last4}`)
     .replace(EMAIL_PATTERN, (_match, first: string, _rest: string, domain: string) => `${first}***@${domain}`);
 
+  // 占位还原：按索引把标记换回原订单号，保证纯数字订单号这类业务数字不被脱敏影响。
   return orderIds.reduce(
     (result, orderId, index) => result.replace(`__SC_ORDER_${index}__`, orderId),
     redacted

@@ -36,14 +36,18 @@ export interface BuildAppOptions {
  * 生产入口只在返回的实例上补充静态资源注册。
  */
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
+  // 未注入配置时回退到预置模式，公开演示无需任何外部凭证即可启动。
   const config = options.config ?? { chatMode: 'preset' };
   const app = Fastify({ logger: false, bodyLimit: 16 * 1024 });
 
   let generate = options.generate;
+  // 只有真实模式且外部没注入替身时才准备官方客户端；预置模式不触碰密钥。
   if (config.chatMode === 'deepseek' && !generate) {
+    // 缺 Key 直接终止构建，避免带着无效凭证启动、到请求期才失败。
     if (!config.deepseekApiKey) {
       throw new ConfigError('真实模式缺少必填环境变量 DEEPSEEK_API_KEY。');
     }
+    // createDeepSeekClient 建立服务端直达官方端点的生成器，Key 只留在服务端。
     generate = createDeepSeekClient({ apiKey: config.deepseekApiKey });
   }
 
@@ -59,6 +63,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 只有自建的连接才由框架释放；注入的替身由测试自行管理生命周期。
   if (!options.repository || addressDb) {
     app.addHook('onClose', async () => {
+      // 关闭数据库连接，让 WAL 数据落盘且不留下文件句柄。
       if (!options.repository) {
         repository.close();
       }
@@ -69,13 +74,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 每个响应使用独立 nonce；页面 HTML 会写入同一值供 antd 注入运行时样式。
   app.decorateRequest('cspNonce', '');
   app.addHook('onRequest', async (request, reply) => {
+    // createCspNonce 生成本次响应唯一的随机值，固定值会被注入内容复用。
     const nonce = createCspNonce();
     request.cspNonce = nonce;
+    // buildContentSecurityPolicy 按 nonce 生成 CSP 头：脚本仅同源，样式须带 nonce。
     reply.header('content-security-policy', buildContentSecurityPolicy(nonce));
   });
 
   // 就绪意味着服务能读取到可支撑带出处回答的语料；这里不暴露具体缺项。
   app.get('/healthz', async (_request, reply) => {
+    // findCorpusProblems 校验语料完整性；有缺项就不宣称就绪，让探针拿到 503。
     if (findCorpusProblems(FAQ_CORPUS).length > 0) {
       return reply.code(503).send({ status: 'unavailable' });
     }
@@ -95,16 +103,19 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     windowMs: options.rateLimit?.windowMs ?? DEFAULT_RATE_LIMIT.windowMs,
     now: options.now
   };
+  // createRateLimiter 建立进程内按来源 IP 计数的固定窗口，各实例互不共享额度。
   const sessionRateLimiter = createRateLimiter(rateLimitOptions);
   const chatRateLimiter = createRateLimiter(rateLimitOptions);
   const exchangeRateLimiter = createRateLimiter(rateLimitOptions);
   const addressRateLimiter = createRateLimiter(rateLimitOptions);
 
+  // 注册领用入口：为浏览器创建或复用演示会话，并绑定一笔练习订单。
   registerDemoSessionRoute(app, {
     repository,
     rateLimiter: sessionRateLimiter,
     now: options.now
   });
+  // 注册问答入口：查单、对话换货与政策问答统一由 /api/chat 分发。
   registerChatRoute(app, {
     mode: config.chatMode,
     generate,
@@ -113,6 +124,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     addressStore,
     now: options.now
   });
+  // 注册换货入口：提供换货预览与确认，资格和归属由服务端复核。
   registerExchangeRoute(app, {
     repository,
     rateLimiter: exchangeRateLimiter,

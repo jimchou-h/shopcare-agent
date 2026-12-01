@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
-/** 回答所依据的 FAQ 出处，字段来自同一条语料。换货摘要也复用它引用政策。 */
+/**
+ * 回答所依据的 FAQ 出处，字段来自同一条语料。
+ * 问答响应与换货摘要都内嵌它，页面据此展示引用与版本，便于核对回答依据。
+ */
 export const faqSourceSchema = z.object({
   /** 稳定条目 ID，后续换货 Flow 也用它引用政策。 */
   id: z.string(),

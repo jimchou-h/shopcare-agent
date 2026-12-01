@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
-import { FAQ_CORPUS } from '../src/server/faq/corpus';
+import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../src/server/faq/corpus';
 import type { ChatErrorResponse, ChatResponse } from '../src/shared/chat';
 
 const exchangeWindowFaq = FAQ_CORPUS.find((entry) => entry.id === 'faq-exchange-window');
@@ -104,7 +104,6 @@ describe('POST /api/chat 证据不足', () => {
 
   it.each([
     '会员积分兑换需要什么条件？',
-    '退货邮费谁承担？',
     '换货期限是多久，换货需要什么条件？',
     '我不想换货，会员积分兑换需要什么条件？'
   ])('「%s」不应套用无关政策', async (question) => {
@@ -113,6 +112,17 @@ describe('POST /api/chat 证据不足', () => {
     expect(response.status).toBe('insufficient_evidence');
     expect(response).not.toHaveProperty('answer');
     expect(response).not.toHaveProperty('source');
+  });
+
+  it('扩库后「退货邮费谁承担？」指向退货运费条款而非无关政策', async () => {
+    const response = await ask('退货邮费谁承担？');
+
+    expect(response.status).toBe('answered');
+    if (response.status !== 'answered') {
+      return;
+    }
+    expect(response.source?.id).toBe('faq-return-shipping');
+    expect(response.source?.version).toBe(FAQ_CORPUS_VERSION);
   });
 });
 

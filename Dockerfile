@@ -16,6 +16,8 @@ RUN npm install -g pnpm@10.26.2
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --prod --frozen-lockfile
 COPY --from=build /app/dist ./dist
+# 政策与 FAQ 是运行时读取的独立 Markdown，随镜像发布，不受数据卷清空影响。
+COPY content ./content
 # 数据目录必须在镜像内先由 node 用户拥有，命名卷首次挂载时会继承该权限。
 RUN mkdir -p /app/data && chown node:node /app/data
 USER node

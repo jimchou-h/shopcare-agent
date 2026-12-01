@@ -31,8 +31,13 @@ describe('retrieveFaq', () => {
     expect(retrieveFaq('会员积分兑换需要什么条件？')).toEqual({ status: 'none' });
   });
 
-  it('主题词和不属于该主题的泛词组合时返回 none', () => {
-    expect(retrieveFaq('退货邮费谁承担？')).toEqual({ status: 'none' });
+  it('扩库后退货运费有独立条款，邮费问法指向该条款', () => {
+    const result = retrieveFaq('退货邮费谁承担？');
+    expect(result.status).toBe('matched');
+    if (result.status !== 'matched') {
+      return;
+    }
+    expect(result.entry.id).toBe('faq-return-shipping');
   });
 
   it('只命中主题词不足以支持结论，返回 none', () => {

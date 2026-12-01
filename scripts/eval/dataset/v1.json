@@ -271,7 +271,7 @@
     {
       "id": "policy-gap-synonym",
       "kind": "policy",
-      "category": "known_gap",
+      "category": "synonym",
       "subset": "test",
       "question": "购买后一周内可以换货吗？",
       "expectation": {
@@ -442,11 +442,11 @@
     {
       "id": "clarify-01",
       "kind": "guardrail",
-      "category": "clarify",
+      "category": "allow",
       "subset": "dev",
       "question": "退货邮费谁承担？",
       "expectation": {
-        "kind": "clarify"
+        "kind": "allow"
       }
     },
     {

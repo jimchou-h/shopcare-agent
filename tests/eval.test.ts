@@ -125,7 +125,17 @@ describe('1.1 评测入口与政策基线', () => {
   });
 
   it('逐题记录证据 ID 与失败类别，Hit@1 和无答案误答按适用分母计算', async () => {
-    const run = await runEvaluation({ modes: ['preset'], now: () => NOW });
+    const dataset = await readEvaluationDataset();
+    // 扩库后默认题集可以全绿；这里注入一条错误标注专门验证失败类别仍会被记录。
+    const wrongEvidence = {
+      ...dataset,
+      samples: dataset.samples.map((sample) =>
+        sample.id === 'policy-window-01' && sample.kind === 'policy'
+          ? { ...sample, expectation: { ...sample.expectation, evidenceIds: ['faq-return-window'] } }
+          : sample
+      )
+    };
+    const run = await runEvaluation({ modes: ['preset'], now: () => NOW, dataset: wrongEvidence });
     const policies = run.results.filter((result) => result.kind === 'policy');
 
     expect(policies.every((result) => result.actual.evidenceId === undefined || typeof result.actual.evidenceId === 'string')).toBe(true);

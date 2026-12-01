@@ -1,14 +1,15 @@
 import type { ChatResponse } from '../../shared/chat.js';
-import type { DeploymentMode } from '../config.js';
+import type { DeploymentMode, RetrievalStrategy } from '../config.js';
 import {
   DeepSeekError,
   type DeepSeekFailureReason,
   type DeepSeekGenerator,
   type EvidenceCandidate
 } from '../deepseek/client.js';
-import { answerQuestion as answerFromFaq } from '../faq/answer.js';
+import { answerQuestion as answerFromFaq, type FaqAnswer } from '../faq/answer.js';
 import { findEvidenceCandidates } from '../faq/candidates.js';
-import { FAQ_CORPUS, type FaqEntry } from '../faq/corpus.js';
+import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
+import { bm25Retrieve } from '../faq/bm25.js';
 import { retrieveFaq } from '../faq/retrieve.js';
 import { validateGeneration } from './validate-generation.js';
 import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
@@ -23,8 +24,53 @@ export class ChatUpstreamError extends Error {
 
 export interface AnswerChatDeps {
   mode: DeploymentMode;
+  /** 政策检索策略；缺省为规则基线。 */
+  strategy?: RetrievalStrategy;
   generate?: DeepSeekGenerator;
   corpus?: readonly FaqEntry[];
+}
+
+/**
+ * BM25 的 top1 必须显著领先第二名才当作唯一证据。
+ * 领先不足说明问法落在多个条款之间，按"证据不足"澄清比猜一条更安全。
+ */
+const BM25_LEAD_RATIO = 1.35;
+
+function answerFromBm25(
+  question: string,
+  corpus: readonly FaqEntry[]
+): FaqAnswer {
+  const candidates = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
+  const top = candidates[0];
+  if (!top) {
+    return {
+      status: 'insufficient_evidence',
+      message:
+        '没有找到与这个问题对应的政策说明。请补充涉及的商品、时间或具体诉求，例如「换货期限是多久？」。'
+    };
+  }
+  const second = candidates[1];
+  if (second && top.score < second.score * BM25_LEAD_RATIO) {
+    return {
+      status: 'insufficient_evidence',
+      message:
+        '现有资料对应了多条可能的政策，无法确定哪一条适用。请补充涉及的商品、时间或具体诉求，以便缩小范围。'
+    };
+  }
+  const entry = corpus.find((candidate) => candidate.id === top.id);
+  if (!entry) {
+    return answerFromFaq(question, corpus);
+  }
+  return {
+    status: 'answered',
+    answer: entry.answer,
+    source: {
+      id: entry.id,
+      title: entry.title,
+      excerpt: entry.excerpt,
+      version: FAQ_CORPUS_VERSION
+    }
+  };
 }
 
 function toEvidenceCandidate(entry: FaqEntry): EvidenceCandidate {
@@ -67,9 +113,13 @@ export async function answerChatQuestion(
   // 默认用固定 FAQ 语料；测试可注入自定义语料复现检索与校验边界。
   const corpus = deps.corpus ?? FAQ_CORPUS;
 
-  // 预置模式不调用模型：answerFromFaq 直接从语料取答案并附出处，结果确定可复现。
+  // 预置模式不调用模型：按配置选择规则或 BM25 检索，结果确定可复现。
   if (deps.mode === 'preset') {
-    return { ...answerFromFaq(question, corpus), mode: 'preset' };
+    const answer =
+      deps.strategy === 'bm25'
+        ? answerFromBm25(question, corpus)
+        : answerFromFaq(question, corpus);
+    return { ...answer, mode: 'preset' };
   }
 
   // 真实模式必须有模型实现，否则配置不成立，直接报错而非静默降级。

@@ -5,7 +5,7 @@ import {
   type ChatBlockedResponse,
   type ChatErrorResponse
 } from '../../shared/chat.js';
-import type { DeploymentMode } from '../config.js';
+import type { DeploymentMode, RetrievalStrategy } from '../config.js';
 import type { DeepSeekGenerator } from '../deepseek/client.js';
 import type { DemoRepository } from '../demo-session/repository.js';
 import { hashSessionToken } from '../demo-session/token.js';
@@ -21,6 +21,8 @@ import { classifyInputGuardrail } from './input-guardrail.js';
 
 export interface ChatRouteDeps {
   mode: DeploymentMode;
+  /** 政策检索策略；缺省按规则基线，与公开演示默认一致。 */
+  strategy?: RetrievalStrategy;
   generate?: DeepSeekGenerator;
   repository: DemoRepository;
   rateLimiter: RateLimiter;

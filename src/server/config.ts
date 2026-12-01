@@ -31,12 +31,33 @@ export function loadLocalEnv(path: string): boolean {
 /** 服务端部署模式。浏览器提交的字段不能改变这里的取值。 */
 export type DeploymentMode = 'preset' | 'deepseek';
 
+/** 政策检索策略。浏览器提交的字段不能改变这里的取值。 */
+export type RetrievalStrategy = 'rule' | 'bm25' | 'vector' | 'rrf';
+
 export interface ServerConfig {
   chatMode: DeploymentMode;
   /** 只在真实模式下存在，仅用于服务端直达 DeepSeek 官方端点。 */
   deepseekApiKey?: string;
   /** SQLite 文件路径；容器通过环境变量指向持久化数据卷。 */
   databasePath?: string;
+  /** 政策检索策略；缺省为规则基线，保证公开演示无需凭证。 */
+  retrievalStrategy?: RetrievalStrategy;
+}
+
+const RETRIEVAL_STRATEGIES: readonly RetrievalStrategy[] = ['rule', 'bm25', 'vector', 'rrf'];
+
+/** 解析并校验检索策略；拼错的值直接报错，不静默退回规则。 */
+export function parseRetrievalStrategy(
+  value: string | undefined
+): RetrievalStrategy | undefined {
+  const normalized = value?.trim().toLowerCase();
+  if (!normalized) {
+    return undefined;
+  }
+  if (!RETRIEVAL_STRATEGIES.includes(normalized as RetrievalStrategy)) {
+    throw new ConfigError('retrievalStrategy 只支持 rule、bm25、vector 或 rrf。');
+  }
+  return normalized as RetrievalStrategy;
 }
 
 /** 本地默认把演示状态写到工作目录下的 data，容器部署会覆盖为数据卷路径。 */
@@ -57,8 +78,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   }
 
   // 预置模式不需要任何凭证，公开演示直接返回最小配置。
+  const retrievalStrategy = parseRetrievalStrategy(env.RETRIEVAL_STRATEGY);
+
   if (rawMode === 'preset') {
-    return { chatMode: 'preset' };
+    return { chatMode: 'preset', ...(retrievalStrategy ? { retrievalStrategy } : {}) };
   }
 
   const apiKey = env.DEEPSEEK_API_KEY?.trim();
@@ -67,5 +90,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     throw new ConfigError('真实模式缺少必填环境变量 DEEPSEEK_API_KEY。');
   }
 
-  return { chatMode: 'deepseek', deepseekApiKey: apiKey };
+  return {
+    chatMode: 'deepseek',
+    deepseekApiKey: apiKey,
+    ...(retrievalStrategy ? { retrievalStrategy } : {})
+  };
 }

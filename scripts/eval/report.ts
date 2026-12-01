@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EvalRun, Metric, ModeSummary } from './contracts.js';
+import type { StrategyComparison } from './strategy-compare.js';
 
 export interface ReportPaths {
   json: string;
@@ -84,6 +85,58 @@ export function formatMarkdown(run: EvalRun): string {
 
   lines.push('', '逐题明细见同目录 `results.json`。', '');
   return lines.join('\n');
+}
+
+function formatRatio(numerator: number, denominator: number): string {
+  if (denominator === 0) {
+    return `N/A (0/${denominator})`;
+  }
+  return `${((numerator / denominator) * 100).toFixed(1)}% (${numerator}/${denominator})`;
+}
+
+/** 策略对照报告只展示可复现的检索指标；延迟由实际运行器另行记录。 */
+export function formatStrategyComparison(comparison: StrategyComparison): string {
+  const lines: string[] = [
+    '# 检索策略对照报告',
+    '',
+    `- 语料版本：${comparison.version}`,
+    `- 对照策略：${comparison.strategies.join(', ')}`,
+    `- 参与题数：${comparison.samples.length}`,
+    '',
+    '## 汇总',
+    '',
+    '| 策略 | 执行题数 | Hit@1 | Hit@5 | MRR@5 |',
+    '| --- | ---: | ---: | ---: | ---: |'
+  ];
+  for (const strategy of comparison.strategies) {
+    const summary = comparison.summary[strategy]!;
+    lines.push(
+      `| ${strategy} | ${summary.executed} | ${formatRatio(summary.hitAt1.numerator, summary.hitAt1.denominator)} | ` +
+        `${formatRatio(summary.hitAt5.numerator, summary.hitAt5.denominator)} | ` +
+        `${summary.mrrAt5.denominator === 0 ? 'N/A' : (summary.mrrAt5.numerator / summary.mrrAt5.denominator).toFixed(3)} |`
+    );
+  }
+  lines.push('', '## 降级与未执行路线', '');
+  const degraded = Object.entries(comparison.degraded);
+  lines.push(
+    degraded.length === 0
+      ? '本次运行所有策略均执行。'
+      : degraded.map(([strategy, reason]) => `- ${strategy}：${reason}（未执行，不计作成功）`).join('\n')
+  );
+  lines.push('', '逐题候选 ID 与顺序见同目录 `strategy-compare.json`。', '');
+  return lines.join('\n');
+}
+
+export function writeStrategyComparison(
+  comparison: StrategyComparison,
+  outputDir: string
+): ReportPaths {
+  mkdirSync(outputDir, { recursive: true });
+  const json = join(outputDir, 'strategy-compare.json');
+  const markdown = join(outputDir, 'strategy-compare.md');
+  writeFileSync(json, `${JSON.stringify(comparison, null, 2)}\n`, 'utf8');
+  writeFileSync(markdown, formatStrategyComparison(comparison), 'utf8');
+  return { json, markdown };
 }
 
 export function writeReports(run: EvalRun, outputDir: string): ReportPaths {

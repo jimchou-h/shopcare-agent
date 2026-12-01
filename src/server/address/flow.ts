@@ -7,6 +7,7 @@ import {
   type FlowProgressStore
 } from '../flows/runner.js';
 import { faqSourceSchema } from '../../shared/faq.js';
+import { redactPii } from '../guardrails/redact.js';
 import { ADDRESS_EXAMPLE, maskPhone, parseAddress } from './parse.js';
 import { ADDRESS_FLOW_MESSAGES } from './messages.js';
 import type { AddressStore, ShippingOrderRecord } from './store.js';
@@ -102,10 +103,10 @@ function summaryResponse(input: {
         status: input.order.status
       },
       address: {
-        recipient: input.address.recipient,
+        recipient: redactPii(input.address.recipient),
         maskedPhone: maskPhone(input.address.phone),
-        region: input.address.region,
-        detail: input.address.detail
+        region: redactPii(input.address.region),
+        detail: redactPii(input.address.detail)
       },
       sources: ADDRESS_SOURCES
     }
@@ -276,4 +277,32 @@ export function handleAddressFlow(
     },
     createDefinition(deps)
   );
+}
+
+/**
+ * 跨流程互斥：改地址办理中不允许从同一会话发起换货。
+ *
+ * 路由在换货流程认领前调用本函数；返回非 null 时直接作为响应，
+ * 避免两个流程在同一访客身上并存并争抢下一轮输入。
+ */
+export function blockExchangeStart(
+  store: AddressStore | undefined,
+  visitorId: string | undefined,
+  question: string | undefined
+): ChatResponse | null {
+  if (!store || !visitorId || !question) {
+    return null;
+  }
+  const text = question.trim();
+  if (!/^(?:我想|我要|请帮我|帮我|麻烦|申请|办理|开始)?换货$/.test(text)) {
+    return null;
+  }
+  if (!store.findFlow(visitorId)) {
+    return null;
+  }
+  return {
+    status: 'address_flow',
+    outcome: 'notice',
+    message: '正在办理改地址，请先完成或回复「取消改地址」，再办理换货。'
+  };
 }

@@ -12,7 +12,7 @@ import { hashSessionToken } from '../demo-session/token.js';
 import { DEMO_SESSION_COOKIE, readCookie } from '../http/cookies.js';
 import type { RateLimiter } from '../http/rate-limit.js';
 import { isTrustedSameOrigin } from '../http/same-origin.js';
-import { handleAddressFlow } from '../address/flow.js';
+import { blockExchangeStart, handleAddressFlow } from '../address/flow.js';
 import type { AddressStore } from '../address/store.js';
 import { handleExchangeFlow } from '../exchange/flow.js';
 import { handleOrderQuestion } from '../orders/query.js';
@@ -87,6 +87,21 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
     const token = readCookie(request.headers.cookie, DEMO_SESSION_COOKIE);
     const tokenHash = token ? hashSessionToken(token) : undefined;
     const currentTime = now();
+
+    // 跨流程互斥：改地址办理中发起换货时先给出提示，避免同一访客双流程并存。
+    if (deps.addressStore) {
+      const activeSession = tokenHash
+        ? deps.repository.findSession(tokenHash, currentTime)
+        : null;
+      const crossFlowBlock = blockExchangeStart(
+        deps.addressStore,
+        activeSession?.visitorId,
+        parsed.data.question
+      );
+      if (crossFlowBlock) {
+        return crossFlowBlock;
+      }
+    }
 
     // 换货：优先接管，办理中的补问与查单互斥，且全程不进入模型。
     // handleExchangeFlow 只认当前步骤能解析的输入，认领时返回响应，否则返回 null 继续往下。

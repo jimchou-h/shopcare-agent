@@ -11,7 +11,7 @@ import { findEvidenceCandidates } from '../faq/candidates.js';
 import { FAQ_CORPUS, type FaqEntry } from '../faq/corpus.js';
 import { retrieveFaq } from '../faq/retrieve.js';
 import { validateGeneration } from './validate-generation.js';
-import { redactPii } from '../guardrails/redact.js';
+import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
 
 /** 上游不可用且无法降级时，由路由转换为受控的错误响应。 */
 export class ChatUpstreamError extends Error {
@@ -96,10 +96,10 @@ export async function answerChatQuestion(
   }
 
   try {
-    // 检索与证据判断用原始问题；只有构造模型请求时才脱敏个人信息。
-    // generate 把脱敏问题和有限候选交给模型改写，答案仍受后续校验约束。
+    // 检索与证据判断用原始问题；只有构造模型请求时才脱敏个人信息与地址原文。
+    // 地址属于顾客业务数据，不能发给第三方模型；generate 只拿到脱敏问题和有限候选。
     const generation = await deps.generate.generate({
-      question: redactPii(question),
+      question: redactAddressInfo(redactPii(question)),
       candidates: evidence.map(toEvidenceCandidate)
     });
 

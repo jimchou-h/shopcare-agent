@@ -45,3 +45,31 @@ export function redactPii(text: string): string {
     redacted
   );
 }
+
+/**
+ * 地址信息脱敏：遮盖「省/市/区 + 路/街/号/栋/室」构成的中文地址串。
+ *
+ * 通用脱敏只处理手机号、身份证与邮箱；地址属于顾客业务数据，不能进入模型请求。
+ * 这里只在地址句式中匹配，避免把「换货期限」等政策措辞误判成地址。
+ */
+const ADDRESS_SEGMENT_PATTERN =
+  /[\u4e00-\u9fa5]{2,10}(?:省|市|自治区)[\u4e00-\u9fa5]{0,10}(?:区|县)[,，\s]*[\u4e00-\u9fa5\d]{0,20}(?:路|街|道|号|栋|室|楼|弄)/gu;
+
+/**
+ * 在通用脱敏之外再遮盖地址原文。
+ *
+ * 用于构造发往第三方模型的问题文本，以及地址摘要中除手机号以外的字段：
+ * 地址不进入模型，展示给顾客时也不夹带可用于识别的联系方式。
+ */
+const ADDRESS_RECIPIENT_PATTERN =
+  /[\u4e00-\u9fa5]{2,4}[,，](?:1[3-9]\d[\d*]{7}\d)(?=[,，])/gu;
+
+export function redactAddressInfo(text: string): string {
+  return text
+    .replace(ADDRESS_SEGMENT_PATTERN, '[地址已遮盖]')
+    // 收货人姓名紧邻掩码手机号时一并遮盖，避免姓名随地址段泄露给模型。
+    .replace(ADDRESS_RECIPIENT_PATTERN, '[收货人已遮盖]')
+    // 兜底：地址字段中夹带的其它手机号/邮箱即使脱离地址句式也要遮盖。
+    .replace(PHONE_PATTERN, (_match, first3: string, last4: string) => `${first3}****${last4}`)
+    .replace(EMAIL_PATTERN, (_match, first: string, _rest: string, domain: string) => `${first}***@${domain}`);
+}

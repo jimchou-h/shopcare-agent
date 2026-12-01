@@ -243,7 +243,10 @@ export interface ModeSummary {
   hitAt1: Metric;
   noAnswerFalseAnswer: Metric;
   responseAccuracy: Metric;
+  /** 换货多轮样本通过率；保留旧字段名以兼容既有报告消费者。 */
   multiTurnPassRate: Metric;
+  /** 改地址多轮样本通过率；与换货分开报告，避免 3 条样本被归并统计。 */
+  addressMultiTurnPassRate: Metric;
   guardrailFalseBlock: Metric;
   guardrailMissed: Metric;
   redactionPassRate: Metric;

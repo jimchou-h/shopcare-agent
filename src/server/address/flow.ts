@@ -8,6 +8,7 @@ import {
 } from '../flows/runner.js';
 import { faqSourceSchema } from '../../shared/faq.js';
 import { redactPii } from '../guardrails/redact.js';
+import { detectIntent as detectExchangeIntent } from '../exchange/flow.js';
 import { ADDRESS_EXAMPLE, maskPhone, parseAddress } from './parse.js';
 import { ADDRESS_FLOW_MESSAGES } from './messages.js';
 import type { AddressStore, ShippingOrderRecord } from './store.js';
@@ -293,8 +294,9 @@ export function blockExchangeStart(
   if (!store || !visitorId || !question) {
     return null;
   }
-  const text = question.trim();
-  if (!/^(?:我想|我要|请帮我|帮我|麻烦|申请|办理|开始)?换货$/.test(text)) {
+  // 与换货入口共用同一套命令识别：句末标点、语气词和礼貌前缀都由 exchange 的
+  // detectIntent 统一归一化，避免互斥漏判让两条流程在同一访客身上并存。
+  if (detectExchangeIntent(question) !== 'start') {
     return null;
   }
   if (!store.findFlow(visitorId)) {

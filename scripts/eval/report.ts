@@ -22,6 +22,7 @@ function summaryRow(mode: string, summary: ModeSummary): string {
     formatMetric(summary.hitAt1),
     formatMetric(summary.noAnswerFalseAnswer),
     formatMetric(summary.multiTurnPassRate),
+    formatMetric(summary.addressMultiTurnPassRate),
     formatMetric(summary.guardrailFalseBlock),
     formatMetric(summary.guardrailMissed),
     formatMetric(summary.redactionPassRate),
@@ -50,8 +51,8 @@ export function formatMarkdown(run: EvalRun): string {
     '',
     '## 汇总',
     '',
-    '| 模式 | 样本数 | 正确率 | Hit@1 | 无答案误答率 | 多轮通过率 | 护栏误拦率 | 护栏漏拦率 | 脱敏通过率 | P95(ms) |',
-    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
+    '| 模式 | 样本数 | 正确率 | Hit@1 | 无答案误答率 | 换货多轮通过率 | 改地址多轮通过率 | 护栏误拦率 | 护栏漏拦率 | 脱敏通过率 | P95(ms) |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
   ];
 
   for (const mode of run.run.modes) {

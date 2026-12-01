@@ -187,6 +187,12 @@ describe('2.1 换货与护栏多轮评测', () => {
     const summary = run.summary.preset!;
     expect(summary.multiTurnPassRate.denominator).toBe(exchanges.length);
     expect(summary.multiTurnPassRate.numerator).toBe(exchanges.length);
+
+    const addresses = run.results.filter((result) => result.kind === 'address');
+    expect(addresses.length).toBeGreaterThan(0);
+    expect(addresses.every((result) => result.passed)).toBe(true);
+    expect(summary.addressMultiTurnPassRate.denominator).toBe(addresses.length);
+    expect(summary.addressMultiTurnPassRate.numerator).toBe(addresses.length);
   });
 
   it('成对样本分别计入误拦与漏拦，分母各自独立', async () => {
@@ -283,6 +289,24 @@ describe('验收缺陷回归', () => {
     const meta = legacy.run as Record<string, unknown>;
     delete meta.executed;
     expect(() => formatMarkdown(legacy as never)).not.toThrow();
+  });
+
+  it('多轮通过率按换货与改地址分别报告', async () => {
+    const run = await runEvaluation({ modes: ['preset'], now: () => NOW });
+    const markdown = formatMarkdown(run);
+    const lines = markdown.split('\n');
+    const header = lines.find((line) => line.startsWith('| 模式 |'))!;
+    const cells = header.split('|').map((cell) => cell.trim());
+
+    expect(cells[6]).toBe('换货多轮通过率');
+    expect(cells[7]).toBe('改地址多轮通过率');
+    expect(markdown).not.toContain('| 多轮通过率 |');
+
+    const exchanges = run.results.filter((result) => result.kind === 'exchange' && result.mode === 'preset');
+    const addresses = run.results.filter((result) => result.kind === 'address' && result.mode === 'preset');
+    const row = lines.find((line) => line.startsWith('| preset |'))!.split('|').map((cell) => cell.trim());
+    expect(row[6]).toBe(`100.0% (${exchanges.length}/${exchanges.length})`);
+    expect(row[7]).toBe(`100.0% (${addresses.length}/${addresses.length})`);
   });
 
   it('生成评测不创建 DATABASE_PATH 指向的数据库文件', async () => {

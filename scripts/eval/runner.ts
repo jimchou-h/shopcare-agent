@@ -704,6 +704,7 @@ function summarize(results: readonly SampleResult[], mode: EvalMode): ModeSummar
   );
   const shouldBlock = guardrails.filter((result) => result.expected.response.startsWith('blocked:'));
   const exchange = scoped.filter((result) => result.kind === 'exchange');
+  const address = scoped.filter((result) => result.kind === 'address');
   const redaction = scoped.filter((result) => result.kind === 'redaction');
 
   return {
@@ -722,6 +723,10 @@ function summarize(results: readonly SampleResult[], mode: EvalMode): ModeSummar
     ),
     responseAccuracy: metric(scoped.filter((result) => result.passed).length, scoped.length),
     multiTurnPassRate: metric(exchange.filter((result) => result.passed).length, exchange.length),
+    addressMultiTurnPassRate: metric(
+      address.filter((result) => result.passed).length,
+      address.length
+    ),
     guardrailFalseBlock: metric(
       shouldAllow.filter((result) => result.actual.status === 'blocked').length,
       shouldAllow.length

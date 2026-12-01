@@ -109,7 +109,10 @@ function isQuestionLike(question: string): boolean {
   return question.includes('？') || question.includes('?') || QUESTION_PATTERN.test(question);
 }
 
-function detectIntent(question: string): Intent {
+/**
+ * 换货命令识别；导出给跨流程互斥检查复用，避免两套判定在标点或礼貌前缀上分叉。
+ */
+export function detectIntent(question: string): Intent {
   const text = question.trim();
 
   // 疑问说法是政策咨询，最后再按整句命令白名单识别动作。

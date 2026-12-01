@@ -16,7 +16,7 @@ import {
 import { registerDemoSessionRoute } from './demo-session/route.js';
 import { createDeepSeekClient, type DeepSeekGenerator } from './deepseek/client.js';
 import { registerExchangeRoute } from './exchange/route.js';
-import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from './faq/corpus.js';
+import { FAQ_CORPUS, FAQ_CORPUS_PROBLEMS, FAQ_CORPUS_VERSION } from './faq/corpus.js';
 import {
   createSiliconFlowEmbeddings,
   type EmbeddingClient
@@ -123,8 +123,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   // 就绪意味着服务能读取到可支撑带出处回答的语料；这里不暴露具体缺项。
   app.get('/healthz', async (_request, reply) => {
-    // findCorpusProblems 校验语料完整性；有缺项就不宣称就绪，让探针拿到 503。
-    if (findCorpusProblems(FAQ_CORPUS).length > 0) {
+    // 构建期关联问题（重复条款、FAQ 指向缺失条款）与条目完整性任一不通过，
+    // 都不宣称就绪：损坏语料可能产出被拼接的出处，不能对外服务。
+    if (FAQ_CORPUS_PROBLEMS.length > 0 || findCorpusProblems(FAQ_CORPUS).length > 0) {
       return reply.code(503).send({ status: 'unavailable' });
     }
 

@@ -88,7 +88,7 @@ function rrfCandidates(
   corpus: typeof FAQ_CORPUS,
   version: string,
   budget: number,
-  vectorCandidates: (question: string) => string[]
+  vectorCandidates?: (question: string) => string[]
 ): CandidateList {
   const rankedBm25 = bm25Retrieve(question, corpus, version, budget).map(
     (candidate): RankedCandidate => candidate

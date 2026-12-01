@@ -7,7 +7,7 @@ import {
   type EvidenceCandidate
 } from '../deepseek/client.js';
 import { answerQuestion as answerFromFaq, type FaqAnswer } from '../faq/answer.js';
-import { findEvidenceCandidates } from '../faq/candidates.js';
+import { findEvidenceCandidates, findQuestionTopics } from '../faq/candidates.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
 import { bm25Retrieve } from '../faq/bm25.js';
 import {
@@ -51,6 +51,55 @@ export interface AnswerChatDeps {
  */
 const BM25_LEAD_RATIO = 1.15;
 
+function insufficientForEvidence(): FaqAnswer {
+  return {
+    status: 'insufficient_evidence',
+    message:
+      '现有资料无法唯一支持这个问题。请补充涉及的商品、时间或具体诉求，以便缩小范围。'
+  };
+}
+
+/**
+ * 语义检索的通用证据门禁：规则检索若判为歧义就不采纳任何单条候选；
+ * 问题提到的主题与 top1 不一致、或 top1 与次名分数几乎并列时同样澄清。
+ *
+ * 这条门禁对 BM25 / 向量 / 融合统一生效，避免增强路线绕过规则基线的证据校验。
+ */
+function semanticEvidenceGate(
+  question: string,
+  corpus: readonly FaqEntry[],
+  topId: string,
+  topScore: number,
+  secondScore: number | undefined,
+  leadRatio: number
+): FaqAnswer | null {
+  // 规则判定为多条款问题：语义分数再高也不足以支持单条回答。
+  if (retrieveFaq(question, corpus).status === 'ambiguous') {
+    return insufficientForEvidence();
+  }
+  const top = corpus.find((entry) => entry.id === topId);
+  if (!top) {
+    return insufficientForEvidence();
+  }
+  // 问题明确提到主题时，top1 必须落在其中；"会员积分"这类无政策主题不硬套条款。
+  const topics = findQuestionTopics(question, corpus);
+  if (topics.length > 1) {
+    return insufficientForEvidence();
+  }
+  if (topics.length === 1 && topics[0] !== top.topic) {
+    return insufficientForEvidence();
+  }
+  // 问题没有政策主题时，向量相似度高也不能当作证据：
+  // 退化向量对"会员积分"这类无依据问题仍会给某条款满分。
+  if (topics.length === 0 && retrieveFaq(question, corpus).status !== 'matched') {
+    return insufficientForEvidence();
+  }
+  if (secondScore !== undefined && topScore > 0 && topScore < secondScore * leadRatio) {
+    return insufficientForEvidence();
+  }
+  return null;
+}
+
 /**
  * 混合策略：BM25 与向量双路召回后做 RRF 融合，可选重排。
  *
@@ -91,6 +140,19 @@ async function answerFromHybrid(
   if (!entry) {
     return answerFromBm25(question, corpus);
   }
+  // 融合排序只是排序，不替代证据校验：用 BM25 原始分数与规则歧义判定共同把关。
+  const bm25Top = bm25[0];
+  const blocked = semanticEvidenceGate(
+    question,
+    corpus,
+    top.id,
+    bm25Top?.id === top.id ? bm25Top.score : 0,
+    bm25Top?.id === top.id ? bm25[1]?.score : bm25Top?.score,
+    BM25_LEAD_RATIO
+  );
+  if (blocked) {
+    return blocked;
+  }
   return {
     status: 'answered',
     answer: entry.answer,
@@ -127,8 +189,19 @@ async function answerFromVector(
           '没有找到与这个问题对应的政策说明。请补充涉及的商品、时间或具体诉求，例如「换货期限是多久？」。'
       };
     }
-    // 向量路线不按分数领先比判歧义：同类条款余弦分数天然接近，强行设门槛会误澄清。
-    // 证据充分性由 top1 出处与既有主题校验保证；只有完全没有候选时才澄清。
+    // 余弦分数集中，不用领先比判歧义，但必须过主题与规则歧义门禁：
+    // 退化向量会把所有条款排成同分，没有这道门禁就会给无答案题伪造出处。
+    const blocked = semanticEvidenceGate(
+      question,
+      corpus,
+      top.id,
+      top.score,
+      candidates[1]?.score,
+      1.0
+    );
+    if (blocked) {
+      return blocked;
+    }
     const entry = corpus.find((candidate) => candidate.id === top.id);
     if (!entry) {
       return answerFromBm25(question, corpus);
@@ -174,6 +247,10 @@ function answerFromBm25(
   const entry = corpus.find((candidate) => candidate.id === top.id);
   if (!entry) {
     return answerFromFaq(question, corpus);
+  }
+  // 双条款问题在规则检索里已是 ambiguous，语义分数不该为单条背书。
+  if (retrieveFaq(question, corpus).status === 'ambiguous') {
+    return insufficientForEvidence();
   }
   return {
     status: 'answered',

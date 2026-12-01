@@ -31,18 +31,20 @@ describe('RRF 融合', () => {
 });
 
 describe('重排适配器', () => {
+  // 逆序相关性：真正执行重排时顺序必须从 a,b,c 翻转为 c,b,a。
   const stub: RerankClient = {
     model: 'stub-rerank',
     rank: async (_query, documents) =>
-      documents.map((document, index) => ({ index, relevance: documents.length - index }))
+      documents.map((_document, index) => ({ index, relevance: index + 1 }))
   };
 
-  it('只对有限候选重排且按条款 ID 绑定，不改变出处与版本', async () => {
+  it('只对有限候选重排，真正改变顺序且保持出处与版本绑定', async () => {
     const candidates = [candidate('a', 1), candidate('b', 2), candidate('c', 3)];
-    const reranked = await rerankCandidates('换货期限', candidates, stub, 2);
-    expect(reranked).toHaveLength(2);
-    expect(reranked[0]!.id).toBe('a');
-    expect(reranked[0]!.excerpt).toBe('原文 a');
+    const reranked = await rerankCandidates('换货期限', candidates, stub, 3);
+    expect(reranked).toHaveLength(3);
+    expect(reranked.map((entry) => entry.id)).toEqual(['c', 'b', 'a']);
+    // 出处字段跟着条款走，不随名次错配。
+    expect(reranked[0]!.excerpt).toBe('原文 c');
     expect(reranked[0]!.version).toBe('v1');
   });
 

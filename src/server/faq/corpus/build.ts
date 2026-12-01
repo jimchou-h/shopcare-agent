@@ -62,9 +62,8 @@ function splitBlocks(content: string, kind: '政策' | 'FAQ'): Map<string, strin
     const heading = /^##\s+(\S+)\s*$/u.exec(line);
     if (heading) {
       currentId = heading[1];
-      if (blocks.has(currentId!)) {
-        blocks.get(currentId!)!.push(`__DUPLICATE__`);
-      } else {
+      // 同名条款在 parsed 层判重并丢弃；这里只保留首个块，不把标记写进政策正文。
+      if (!blocks.has(currentId!)) {
         blocks.set(currentId!, []);
       }
       continue;
@@ -81,9 +80,6 @@ function parsePolicyBlocks(documents: readonly CorpusDocument[], problems: strin
   const parsed = new Map<string, PolicyBlock>();
   for (const document of documents) {
     for (const [id, lines] of splitBlocks(document.content, '政策')) {
-      if (lines.includes('__DUPLICATE__')) {
-        problems.push(`${document.path}: 条款 ${id} 重复`);
-      }
       const excerptLines: string[] = [];
       let answer = '';
       let title = '';
@@ -100,7 +96,9 @@ function parsePolicyBlocks(documents: readonly CorpusDocument[], problems: strin
         }
       }
       if (parsed.has(id)) {
+        // 重复条款不能合并：两段正文拼接会产出无法核对的出处，直接丢弃后由 healthz 拒绝服务。
         problems.push(`${id}: 政策正文重复（${document.path}）`);
+        continue;
       }
       parsed.set(id, {
         excerpt: excerptLines.join('\n'),
@@ -117,9 +115,6 @@ function parseFaqBlocks(documents: readonly CorpusDocument[], problems: string[]
   const parsed = new Map<string, FaqBlock>();
   for (const document of documents) {
     for (const [id, lines] of splitBlocks(document.content, 'FAQ')) {
-      if (lines.includes('__DUPLICATE__')) {
-        problems.push(`${document.path}: 条款 ${id} 重复`);
-      }
       const questions: string[] = [];
       const keywords: string[] = [];
       for (const line of lines) {
@@ -137,6 +132,7 @@ function parseFaqBlocks(documents: readonly CorpusDocument[], problems: string[]
       }
       if (parsed.has(id)) {
         problems.push(`${id}: FAQ 问法重复（${document.path}）`);
+        continue;
       }
       parsed.set(id, { questions, keywords });
     }

@@ -21,6 +21,10 @@ import {
   createSiliconFlowEmbeddings,
   type EmbeddingClient
 } from './faq/vector.js';
+import {
+  createSiliconFlowRerank,
+  type RerankClient
+} from './faq/hybrid.js';
 import { findCorpusProblems } from './faq/validate.js';
 import { buildContentSecurityPolicy, createCspNonce } from './http/csp.js';
 import { DEFAULT_RATE_LIMIT, createRateLimiter } from './http/rate-limit.js';
@@ -32,6 +36,8 @@ export interface BuildAppOptions {
   generate?: DeepSeekGenerator;
   /** 向量适配器替身；未提供且有硅基流动 Key 时构造官方适配器。 */
   embeddingClient?: EmbeddingClient;
+  /** 重排适配器替身；未提供且显式启用重排并有 Key 时构造官方适配器。 */
+  rerankClient?: RerankClient;
   /** 测试可注入持久化替身；未提供时按配置打开 SQLite。 */
   repository?: DemoRepository;
   /** 测试可注入改地址存储；未提供时按配置打开同一 SQLite 文件。 */
@@ -72,6 +78,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       ? createSiliconFlowEmbeddings({
           apiKey: config.siliconFlowApiKey,
           ...(config.embeddingModel ? { model: config.embeddingModel } : {})
+        })
+      : undefined);
+
+  // 重排默认关闭；只有显式开启且有凭证时才构造官方适配器。
+  const rerankClient =
+    options.rerankClient ??
+    (config.rerankEnabled && config.siliconFlowApiKey
+      ? createSiliconFlowRerank({
+          apiKey: config.siliconFlowApiKey,
+          ...(config.rerankModel ? { model: config.rerankModel } : {})
         })
       : undefined);
 
@@ -144,6 +160,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     mode: config.chatMode,
     strategy: config.retrievalStrategy,
     embeddingClient,
+    rerankEnabled: config.rerankEnabled,
+    rerankClient,
     generate,
     repository,
     rateLimiter: chatRateLimiter,

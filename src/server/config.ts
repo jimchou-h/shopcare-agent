@@ -46,6 +46,10 @@ export interface ServerConfig {
   siliconFlowApiKey?: string;
   /** 向量模型名；缺省使用 BAAI/bge-large-zh-v1.5。 */
   embeddingModel?: string;
+  /** RRF 之后是否启用重排；缺省关闭，收益不足不改变默认。 */
+  rerankEnabled?: boolean;
+  /** 重排模型名；缺省使用 BAAI/bge-reranker-v2-m3。 */
+  rerankModel?: string;
 }
 
 const RETRIEVAL_STRATEGIES: readonly RetrievalStrategy[] = ['rule', 'bm25', 'vector', 'rrf'];
@@ -85,13 +89,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const retrievalStrategy = parseRetrievalStrategy(env.RETRIEVAL_STRATEGY);
   const siliconFlowApiKey = env.SILICONFLOW_API_KEY?.trim() || undefined;
   const embeddingModel = env.EMBEDDING_MODEL?.trim() || undefined;
+  const rerankEnabled = env.RERANK_ENABLED?.trim().toLowerCase() === 'true';
+  const rerankModel = env.RERANK_MODEL?.trim() || undefined;
 
   if (rawMode === 'preset') {
     return {
       chatMode: 'preset',
       ...(retrievalStrategy ? { retrievalStrategy } : {}),
       ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
-      ...(embeddingModel ? { embeddingModel } : {})
+      ...(embeddingModel ? { embeddingModel } : {}),
+      ...(rerankEnabled ? { rerankEnabled } : {}),
+      ...(rerankModel ? { rerankModel } : {})
     };
   }
 
@@ -106,6 +114,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     deepseekApiKey: apiKey,
     ...(retrievalStrategy ? { retrievalStrategy } : {}),
     ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
-    ...(embeddingModel ? { embeddingModel } : {})
+    ...(embeddingModel ? { embeddingModel } : {}),
+    ...(rerankEnabled ? { rerankEnabled } : {}),
+    ...(rerankModel ? { rerankModel } : {})
   };
 }

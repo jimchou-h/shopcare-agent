@@ -19,6 +19,7 @@ import { handleOrderQuestion } from '../orders/query.js';
 import { ChatUpstreamError, answerChatQuestion } from './answer-question.js';
 import { classifyInputGuardrail } from './input-guardrail.js';
 import type { EmbeddingClient } from '../faq/vector.js';
+import type { RerankClient } from '../faq/hybrid.js';
 
 export interface ChatRouteDeps {
   mode: DeploymentMode;
@@ -26,6 +27,9 @@ export interface ChatRouteDeps {
   strategy?: RetrievalStrategy;
   /** 向量适配器；没有时向量策略降级到 BM25。 */
   embeddingClient?: EmbeddingClient;
+  /** 重排是否启用；缺省关闭。 */
+  rerankEnabled?: boolean;
+  rerankClient?: RerankClient;
   generate?: DeepSeekGenerator;
   repository: DemoRepository;
   rateLimiter: RateLimiter;

@@ -60,6 +60,22 @@ describe('检索策略逐题对照', () => {
     expect(withoutVector.summary.vector!.executed).toBe(0);
   });
 
+  it('五策略同题对照，RRF 融合 BM25 与向量候选后按条款去重', async () => {
+    const dataset = await readEvaluationDataset();
+    const report = compareStrategies(dataset.samples, {
+      strategies: ['rule', 'bm25', 'vector', 'rrf'],
+      vectorCandidates: (question) =>
+        question.includes('换货') ? ['faq-exchange-window', 'faq-return-window'] : []
+    });
+    expect(report.strategies).toEqual(['rule', 'bm25', 'vector', 'rrf']);
+    const sample = report.samples.find((entry) => entry.sampleId === 'policy-window-01');
+    expect(sample).toBeDefined();
+    const ids = sample!.candidates.rrf!.ids;
+    expect(ids[0]).toBe('faq-exchange-window');
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(report.summary.rrf!.hitAt1.denominator).toBeGreaterThan(0);
+  });
+
   it('降级或未执行路线在报告中明确标记，不计作成功', async () => {
     const dataset = await readEvaluationDataset();
     const report = compareStrategies(dataset.samples, {

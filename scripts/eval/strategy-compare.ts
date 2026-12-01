@@ -2,6 +2,8 @@ import type { EvalSample } from './contracts.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
 import { bm25Retrieve } from '../../src/server/faq/bm25.js';
 import { retrieveFaq } from '../../src/server/faq/retrieve.js';
+import { reciprocalRankFusion } from '../../src/server/faq/hybrid.js';
+import type { RankedCandidate } from '../../src/server/faq/bm25.js';
 
 /** 参与对照的政策检索策略；vector/rrf 在后续票接入，这里先定义统一结构。 */
 export type CompareStrategy = 'rule' | 'bm25' | 'vector' | 'rrf';
@@ -80,6 +82,35 @@ function bm25Candidates(
   };
 }
 
+/** RRF 路线：把 BM25 与向量候选按条款 ID 融合，同一条款只占一个名次。 */
+function rrfCandidates(
+  question: string,
+  corpus: typeof FAQ_CORPUS,
+  version: string,
+  budget: number,
+  vectorCandidates: (question: string) => string[]
+): CandidateList {
+  const rankedBm25 = bm25Retrieve(question, corpus, version, budget).map(
+    (candidate): RankedCandidate => candidate
+  );
+  const rankedVector = (vectorCandidates?.(question) ?? [])
+    .slice(0, budget)
+    .map((id, index): RankedCandidate => {
+      const entry = corpus.find((candidate) => candidate.id === id);
+      return {
+        id,
+        title: entry?.title ?? id,
+        topic: entry?.topic ?? '',
+        excerpt: entry?.excerpt ?? '',
+        version,
+        score: 1 / (index + 1),
+        strategy: 'vector'
+      };
+    });
+  const fused = reciprocalRankFusion([rankedBm25, rankedVector], version, budget);
+  return { ids: fused.map((candidate) => candidate.id), score: fused[0]?.score ?? null };
+}
+
 function emptyMetric(): StrategyMetric {
   return { numerator: 0, denominator: 0 };
 }
@@ -146,7 +177,10 @@ export function compareStrategies(
             ? bm25Candidates(question, corpus, version, budget)
             : strategy === 'vector' && options.vectorCandidates
               ? { ids: options.vectorCandidates(question).slice(0, budget), score: null }
-              : { ids: [], score: null };
+              : strategy === 'rrf'
+                // 无向量适配器时 RRF 退化为单路 BM25，与问答降级行为一致。
+                ? rrfCandidates(question, corpus, version, budget, options.vectorCandidates)
+                : { ids: [], score: null };
     }
 
     const top = candidates[strategies[0]!]?.ids[0];

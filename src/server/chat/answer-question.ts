@@ -16,6 +16,11 @@ import {
   vectorRetrieve,
   type EmbeddingClient
 } from '../faq/vector.js';
+import {
+  reciprocalRankFusion,
+  rerankCandidates,
+  type RerankClient
+} from '../faq/hybrid.js';
 import { retrieveFaq } from '../faq/retrieve.js';
 import { validateGeneration } from './validate-generation.js';
 import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
@@ -34,6 +39,8 @@ export interface AnswerChatDeps {
   strategy?: RetrievalStrategy;
   /** 硅基流动向量适配器；缺失或失败时向量策略降级到 BM25。 */
   embeddingClient?: EmbeddingClient;
+  rerankEnabled?: boolean;
+  rerankClient?: RerankClient;
   generate?: DeepSeekGenerator;
   corpus?: readonly FaqEntry[];
 }
@@ -43,6 +50,58 @@ export interface AnswerChatDeps {
  * 领先不足说明问法落在多个条款之间，按"证据不足"澄清比猜一条更安全。
  */
 const BM25_LEAD_RATIO = 1.15;
+
+/**
+ * 混合策略：BM25 与向量双路召回后做 RRF 融合，可选重排。
+ *
+ * 向量不可用（无凭证或故障）时只用 BM25 一路，仍走同样的出处校验；
+ * 重排失败由 rerankCandidates 保留融合排序，不让第三方依赖影响回答。
+ */
+async function answerFromHybrid(
+  question: string,
+  corpus: readonly FaqEntry[],
+  deps: AnswerChatDeps
+): Promise<FaqAnswer> {
+  const bm25 = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
+  let vectorCandidates: ReturnType<typeof bm25Retrieve> = [];
+  if (deps.embeddingClient) {
+    try {
+      const index = await vectorIndex(corpus, FAQ_CORPUS_VERSION, deps.embeddingClient);
+      vectorCandidates = await vectorRetrieve(question, index, deps.embeddingClient);
+    } catch {
+      // 向量是增强路线：失败时只用 BM25 一路继续融合。
+      vectorCandidates = [];
+    }
+  }
+
+  let fused = reciprocalRankFusion([bm25, vectorCandidates], FAQ_CORPUS_VERSION);
+  if (deps.rerankEnabled && deps.rerankClient) {
+    fused = await rerankCandidates(question, fused, deps.rerankClient);
+  }
+
+  const top = fused[0];
+  if (!top) {
+    return {
+      status: 'insufficient_evidence',
+      message:
+        '没有找到与这个问题对应的政策说明。请补充涉及的商品、时间或具体诉求，例如「换货期限是多久？」。'
+    };
+  }
+  const entry = corpus.find((candidate) => candidate.id === top.id);
+  if (!entry) {
+    return answerFromBm25(question, corpus);
+  }
+  return {
+    status: 'answered',
+    answer: entry.answer,
+    source: {
+      id: entry.id,
+      title: entry.title,
+      excerpt: entry.excerpt,
+      version: FAQ_CORPUS_VERSION
+    }
+  };
+}
 
 /**
  * 向量策略：有适配器就用硅基流动向量检索；缺凭证、超时或格式异常都降级到 BM25。
@@ -175,7 +234,9 @@ export async function answerChatQuestion(
         ? answerFromBm25(question, corpus)
         : deps.strategy === 'vector'
           ? await answerFromVector(question, corpus, deps.embeddingClient)
-          : answerFromFaq(question, corpus);
+          : deps.strategy === 'rrf'
+            ? await answerFromHybrid(question, corpus, deps)
+            : answerFromFaq(question, corpus);
     return { ...answer, mode: 'preset' };
   }
 

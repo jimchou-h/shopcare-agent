@@ -44,7 +44,7 @@ describe('实际问答链路的策略对照评测', () => {
     const observation: RetrievalObservation = {
       requested: 'rrf-rerank',
       route: 'rrf-rerank',
-      degraded: false, candidates: ['faq-exchange-window']
+      degraded: false, retrievalMs: 0, candidates: ['faq-exchange-window']
     };
     const report = await runStrategyEvaluation(questions, {
       strategies: [...strategies],
@@ -77,8 +77,8 @@ describe('实际问答链路的策略对照评测', () => {
         response: question.expectAnswered ? answered('faq-exchange-window') : clarified,
         observation:
           strategy === 'rrf'
-            ? { requested: 'rrf', route: 'rrf-fallback-bm25', degraded: true, reason: '向量适配器未配置', candidates: [] }
-            : { requested: 'bm25', route: 'bm25', degraded: false, candidates: [] },
+            ? { requested: 'rrf', route: 'rrf-fallback-bm25', degraded: true, reason: '向量适配器未配置', retrievalMs: 0, candidates: [] }
+            : { requested: 'bm25', route: 'bm25', degraded: false, retrievalMs: 0, candidates: [] },
         latencyMs: 3
       })
     });
@@ -100,7 +100,7 @@ describe('实际问答链路的策略对照评测', () => {
       unavailable: { vector: '向量适配器未配置' },
       answer: async (question) => ({
         response: question.expectAnswered ? answered('faq-exchange-window') : clarified,
-        observation: { requested: 'rule', route: 'rule', degraded: false, candidates: [] },
+        observation: { requested: 'rule', route: 'rule', degraded: false, retrievalMs: 0, candidates: [] },
         latencyMs: 1
       })
     });
@@ -118,7 +118,7 @@ describe('实际问答链路的策略对照评测', () => {
       answer: async (question) => ({
         // p1 期望回答但给澄清；p2/p3 期望澄清却误答。
         response: question.sampleId === 'p1' ? clarified : answered('faq-address-after'),
-        observation: { requested: 'rule', route: 'rule', degraded: false, candidates: [] },
+        observation: { requested: 'rule', route: 'rule', degraded: false, retrievalMs: 0, candidates: [] },
         latencyMs: 1
       })
     });

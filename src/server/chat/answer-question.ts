@@ -56,6 +56,8 @@ interface RouteState {
   rerankReason?: string;
   /** 实际候选顺序；评测据此按真实名次算 Hit@5/MRR@5，而非用最终引用倒推。 */
   candidates: string[];
+  /** 召回开始时间点；候选排序完成时结算为 retrievalMs。 */
+  retrievalStart: number;
 }
 
 function reportRoute(
@@ -105,6 +107,7 @@ function reportRoute(
     route,
     degraded,
     candidates: state.candidates,
+    retrievalMs: Number((performance.now() - state.retrievalStart).toFixed(3)),
     ...(reason ? { reason } : {})
   });
 }
@@ -520,7 +523,12 @@ export async function answerChatQuestion(
   // 预置模式不调用生成模型：按配置选择检索策略，结果确定可复现。
   if (deps.mode === 'preset') {
     const strategy = deps.strategy ?? 'rule';
-    const routeState: RouteState = { vectorUsed: false, rerankUsed: false, candidates: [] };
+    const routeState: RouteState = {
+      vectorUsed: false,
+      rerankUsed: false,
+      candidates: [],
+      retrievalStart: performance.now()
+    };
     if (strategy === 'rule') {
       // 规则基线也记录候选名次，评测才能与其它策略按同一口径计算排名指标。
       const retrieval = retrieveFaq(question, corpus);

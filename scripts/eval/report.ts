@@ -157,7 +157,8 @@ function phaseCells(phase: StrategyPhase): string {
     phase.mrrAt5.denominator === 0
       ? 'N/A'
       : (phase.mrrAt5.numerator / phase.mrrAt5.denominator).toFixed(3),
-    String(phase.latency.p95Ms)
+    String(phase.latency.p95Ms),
+    String(phase.retrievalP95Ms)
   ].join(' | ');
 }
 
@@ -176,22 +177,22 @@ export function formatStrategyEvaluation(evaluation: StrategyEvaluation): string
   ];
 
   const lines: string[] = [...header, '## 端到端汇总', ''];
-  lines.push('| 策略 | 执行题数 | 正确率 | 无答案误答 | Hit@1 | Hit@5 | MRR@5 | P95(ms) |');
-  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  lines.push('| 策略 | 执行题数 | 正确率 | 无答案误答 | Hit@1 | Hit@5 | MRR@5 | 端到端P95(ms) | 检索P95(ms) |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   for (const strategy of evaluation.strategies) {
     lines.push(`| ${strategy} | ${phaseCells(evaluation.summary[strategy]!.endToend)} |`);
   }
 
   lines.push('', '## 完整路线（未降级）', '');
-  lines.push('| 策略 | 执行题数 | 正确率 | 无答案误答 | Hit@1 | Hit@5 | MRR@5 | P95(ms) |');
-  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  lines.push('| 策略 | 执行题数 | 正确率 | 无答案误答 | Hit@1 | Hit@5 | MRR@5 | 端到端P95(ms) | 检索P95(ms) |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   for (const strategy of evaluation.strategies) {
     lines.push(`| ${strategy} | ${phaseCells(evaluation.summary[strategy]!.full)} |`);
   }
 
   lines.push('', '## 降级路线（不计入完整收益）', '');
-  lines.push('| 策略 | 执行题数 | 正确率 | 无答案误答 | Hit@1 | Hit@5 | MRR@5 | P95(ms) |');
-  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  lines.push('| 策略 | 执行题数 | 正确率 | 无答案误答 | Hit@1 | Hit@5 | MRR@5 | 端到端P95(ms) | 检索P95(ms) |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   for (const strategy of evaluation.strategies) {
     lines.push(`| ${strategy} | ${phaseCells(evaluation.summary[strategy]!.degraded)} |`);
   }

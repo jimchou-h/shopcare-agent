@@ -47,6 +47,8 @@ export interface StrategyOutcome {
   keyFactsMatched: boolean;
   passed: boolean;
   latencyMs: number;
+  /** 检索阶段耗时；由服务端 observer 上报，不含生成与 HTTP。 */
+  retrievalMs: number;
 }
 
 export interface StrategyPhase {
@@ -56,7 +58,10 @@ export interface StrategyPhase {
   hitAt1: MetricCount;
   hitAt5: MetricCount;
   mrrAt5: MetricCount;
-  latency: { p95Ms: number };
+  /** 端到端 P95（整次问答），p95Ms 为兼容旧报告的别名。 */
+  latency: { p95Ms: number; e2eP95Ms: number };
+  /** 检索阶段 P95：从召回开始到候选排序完成，不含路由与生成。 */
+  retrievalP95Ms: number;
 }
 
 export interface StrategySummary {
@@ -99,7 +104,8 @@ function emptyPhase(): StrategyPhase {
     hitAt1: { numerator: 0, denominator: 0 },
     hitAt5: { numerator: 0, denominator: 0 },
     mrrAt5: { numerator: 0, denominator: 0 },
-    latency: { p95Ms: 0 }
+    latency: { p95Ms: 0, e2eP95Ms: 0 },
+    retrievalP95Ms: 0
   };
 }
 
@@ -171,8 +177,10 @@ export async function runStrategyEvaluation(
 
   const samples: StrategySample[] = [];
   const latencies: Record<string, number[]> = {};
+  const retrievalTimes: Record<string, number[]> = {};
   for (const strategy of strategies) {
     latencies[strategy] = [];
+    retrievalTimes[strategy] = [];
   }
 
   for (const question of questions) {
@@ -188,7 +196,8 @@ export async function runStrategyEvaluation(
           candidates: [],
           keyFactsMatched: false,
           passed: false,
-          latencyMs: 0
+          latencyMs: 0,
+          retrievalMs: 0
         };
         continue;
       }
@@ -219,7 +228,8 @@ export async function runStrategyEvaluation(
         candidates: [...answer.observation.candidates],
         keyFactsMatched,
         passed,
-        latencyMs: answer.latencyMs
+        latencyMs: answer.latencyMs,
+        retrievalMs: answer.observation.retrievalMs ?? 0
       };
       outcomes[strategy] = outcome;
 
@@ -228,6 +238,7 @@ export async function runStrategyEvaluation(
       accumulate(phase, outcome, question);
       accumulate(summary.endToend, outcome, question);
       latencies[strategy]!.push(answer.latencyMs);
+      retrievalTimes[strategy]!.push(answer.observation.retrievalMs ?? 0);
     }
     samples.push({
       sampleId: question.sampleId,
@@ -239,19 +250,23 @@ export async function runStrategyEvaluation(
 
   for (const strategy of strategies) {
     const summary = summaries[strategy]!;
-    summary.full.latency.p95Ms = p95(
-      samples.flatMap((sample) => {
-        const outcome = sample.outcomes[strategy]!;
-        return outcome.executed && !outcome.degraded ? [outcome.latencyMs] : [];
-      })
-    );
-    summary.degraded.latency.p95Ms = p95(
-      samples.flatMap((sample) => {
-        const outcome = sample.outcomes[strategy]!;
-        return outcome.executed && outcome.degraded ? [outcome.latencyMs] : [];
-      })
-    );
+    const fullOutcomes = samples.flatMap((sample) => {
+      const outcome = sample.outcomes[strategy]!;
+      return outcome.executed && !outcome.degraded ? [outcome] : [];
+    });
+    const degradedOutcomes = samples.flatMap((sample) => {
+      const outcome = sample.outcomes[strategy]!;
+      return outcome.executed && outcome.degraded ? [outcome] : [];
+    });
+    summary.full.latency.p95Ms = p95(fullOutcomes.map((outcome) => outcome.latencyMs));
+    summary.full.latency.e2eP95Ms = summary.full.latency.p95Ms;
+    summary.full.retrievalP95Ms = p95(fullOutcomes.map((outcome) => outcome.retrievalMs));
+    summary.degraded.latency.p95Ms = p95(degradedOutcomes.map((outcome) => outcome.latencyMs));
+    summary.degraded.latency.e2eP95Ms = summary.degraded.latency.p95Ms;
+    summary.degraded.retrievalP95Ms = p95(degradedOutcomes.map((outcome) => outcome.retrievalMs));
     summary.endToend.latency.p95Ms = p95(latencies[strategy]!);
+    summary.endToend.latency.e2eP95Ms = summary.endToend.latency.p95Ms;
+    summary.endToend.retrievalP95Ms = p95(retrievalTimes[strategy]!);
   }
 
   return {

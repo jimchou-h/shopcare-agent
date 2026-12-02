@@ -16,7 +16,7 @@ const questions: EvalQuestion[] = [
 ];
 
 function observation(candidates: string[]): RetrievalObservation {
-  return { requested: 'bm25', route: 'bm25', degraded: false, candidates };
+  return { requested: 'bm25', route: 'bm25', degraded: false, retrievalMs: 0, candidates };
 }
 
 describe('按真实候选排名计分的策略评测', () => {

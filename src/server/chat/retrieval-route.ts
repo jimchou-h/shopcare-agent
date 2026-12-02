@@ -26,6 +26,8 @@ export interface RetrievalObservation {
   reason?: string;
   /** 实际候选条款 ID 的顺序（名次即位置），供评测按真实排名计算 Hit@5 与 MRR@5。 */
   candidates: string[];
+  /** 从召回开始到候选排序完成的耗时，不含 HTTP 路由与生成开销。 */
+  retrievalMs: number;
 }
 
 /** 路线观测器由服务端调用方注入，不进入 HTTP 响应，避免暴露内部实现。 */

@@ -20,6 +20,8 @@ export interface RetrievalObservation {
   reason?: string;
   /** 实际候选名次；Hit@5/MRR@5 按此计算。 */
   candidates: string[];
+  /** 检索阶段耗时，从召回开始到候选排序完成。 */
+  retrievalMs: number;
 }
 
 export const ALL_COMPARE_STRATEGIES: readonly CompareStrategy[] = [

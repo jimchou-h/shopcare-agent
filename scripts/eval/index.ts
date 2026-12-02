@@ -135,13 +135,13 @@ async function main(): Promise<void> {
 
     const apiKey = process.env.SILICONFLOW_API_KEY?.trim();
     const apps = new Map<CompareStrategy, FastifyInstance>();
-    const observations = new Map<CompareStrategy, Array<{ route: string; degraded: boolean; requested: string; reason?: string; candidates: string[] }>>();
+    const observations = new Map<CompareStrategy, Array<{ route: string; degraded: boolean; requested: string; reason?: string; candidates: string[]; retrievalMs: number }>>();
     // 无 Key 不跳过 vector/rrf：仍走实际问答入口，由 observer 如实记录降级路线，
     // 这样报告能区分"完整双路"与"BM25 单路降级"，而不是把降级当成未执行或成功。
     const unavailable: Partial<Record<CompareStrategy, string>> = {};
 
     for (const strategy of options.strategies) {
-      const routes: Array<{ route: string; degraded: boolean; requested: string; reason?: string; candidates: string[] }> = [];
+      const routes: Array<{ route: string; degraded: boolean; requested: string; reason?: string; candidates: string[]; retrievalMs: number }> = [];
       observations.set(strategy, routes);
       apps.set(
         strategy,
@@ -165,6 +165,7 @@ async function main(): Promise<void> {
               degraded: observation.degraded,
               requested: observation.requested,
               candidates: observation.candidates,
+              retrievalMs: observation.retrievalMs,
               ...(observation.reason ? { reason: observation.reason } : {})
             });
           },
@@ -196,7 +197,8 @@ async function main(): Promise<void> {
             route: strategy,
             degraded: false,
             requested: strategy,
-            candidates: []
+            candidates: [],
+            retrievalMs: 0
           };
           return {
             response: response.json<ChatResponse>(),

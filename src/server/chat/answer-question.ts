@@ -53,6 +53,7 @@ interface RouteState {
   vectorUsed: boolean;
   vectorReason?: string;
   rerankUsed: boolean;
+  rerankReason?: string;
   /** 实际候选顺序；评测据此按真实名次算 Hit@5/MRR@5，而非用最终引用倒推。 */
   candidates: string[];
 }
@@ -88,6 +89,11 @@ function reportRoute(
       route = rerankRequested ? 'rrf-rerank-fallback-bm25' : 'rrf-fallback-bm25';
       degraded = true;
       reason = state.vectorReason ?? '向量适配器不可用';
+    } else if (rerankRequested && !state.rerankUsed) {
+      // 向量成功但重排失败：只能退回到 RRF 融合排序，不能记为完整 rrf-rerank。
+      route = 'rrf-rerank-fallback-rrf';
+      degraded = true;
+      reason = state.rerankReason ?? '重排服务不可用';
     } else {
       route = rerankRequested && state.rerankUsed ? 'rrf-rerank' : 'rrf';
     }
@@ -190,10 +196,14 @@ async function answerFromHybrid(
 
   let fused = reciprocalRankFusion([bm25, vectorCandidates], FAQ_CORPUS_VERSION);
   if ((forceRerank || deps.rerankEnabled) && deps.rerankClient) {
-    const before = fused.map((candidate) => candidate.id).join(',');
-    fused = await rerankCandidates(question, fused, deps.rerankClient);
-    // 重排失败会保留原序；顺序未变时不算"重排实际生效"。
-    routeState.rerankUsed = fused.map((candidate) => candidate.id).join(',') !== before;
+    // 用重排函数显式返回的执行状态判定，不用候选顺序推断：
+    // 截断或原本同序都会让顺序不变，无法据此区分成功与失败。
+    const outcome = await rerankCandidates(question, fused, deps.rerankClient);
+    fused = [...outcome.candidates];
+    routeState.rerankUsed = outcome.applied;
+    if (outcome.reason) {
+      routeState.rerankReason = outcome.reason;
+    }
   }
   // 记录最终融合（及重排后）的真实名次，评测按此计算 Hit@5/MRR@5。
   routeState.candidates = fused.map((candidate) => candidate.id);
@@ -351,6 +361,92 @@ function answerFromBm25(
   };
 }
 
+/**
+ * 生成模式的证据收集：按配置的检索策略取候选，与预置模式共用同一召回链。
+ *
+ * 返回唯一命中标记供上游失败时的降级判定；候选经证据门禁过滤，
+ * 避免把无依据或歧义问题交给模型自由发挥。
+ */
+async function collectGenerationCandidates(
+  question: string,
+  corpus: readonly FaqEntry[],
+  deps: AnswerChatDeps
+): Promise<{ entries: FaqEntry[]; matched: boolean }> {
+  const strategy = deps.strategy ?? 'rule';
+  if (strategy === 'rule') {
+    const retrieval = retrieveFaq(question, corpus);
+    if (retrieval.status === 'matched') {
+      return { entries: [retrieval.entry], matched: true };
+    }
+    if (retrieval.status === 'ambiguous') {
+      return { entries: [], matched: false };
+    }
+    return { entries: findEvidenceCandidates(question, corpus), matched: false };
+  }
+
+  let ranked: ReturnType<typeof bm25Retrieve>;
+  if (strategy === 'bm25') {
+    ranked = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
+  } else if (strategy === 'vector') {
+    if (!deps.embeddingClient) {
+      ranked = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
+    } else {
+      try {
+        const index = await vectorIndex(corpus, FAQ_CORPUS_VERSION, deps.embeddingClient);
+        ranked = await vectorRetrieve(question, index, deps.embeddingClient);
+      } catch {
+        ranked = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
+      }
+    }
+  } else {
+    // rrf / rrf-rerank：双路召回后融合，重排失败保留融合排序。
+    const bm25 = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
+    let vector: ReturnType<typeof bm25Retrieve> = [];
+    if (deps.embeddingClient) {
+      try {
+        const index = await vectorIndex(corpus, FAQ_CORPUS_VERSION, deps.embeddingClient);
+        vector = await vectorRetrieve(question, index, deps.embeddingClient);
+      } catch {
+        vector = [];
+      }
+    }
+    ranked = reciprocalRankFusion([bm25, vector], FAQ_CORPUS_VERSION);
+    if (deps.rerankClient && (strategy === 'rrf-rerank' || deps.rerankEnabled)) {
+      const outcome = await rerankCandidates(question, ranked, deps.rerankClient);
+      ranked = [...outcome.candidates];
+    }
+  }
+
+  const top = ranked[0];
+  if (!top) {
+    return { entries: [], matched: false };
+  }
+  const entry = corpus.find((candidate) => candidate.id === top.id);
+  if (!entry) {
+    return { entries: [], matched: false };
+  }
+  // 与预置模式一致：无政策主题、歧义或证据不足时不给模型候选。
+  const gate = semanticEvidenceGate(
+    question,
+    corpus,
+    top.id,
+    top.score,
+    ranked[1]?.score,
+    BM25_LEAD_RATIO
+  );
+  if (gate) {
+    return { entries: [], matched: false };
+  }
+  // 有限候选交给模型选择；唯一命中由规则检索判定，供降级路径使用。
+  return {
+    entries: ranked
+      .slice(0, 5)
+      .map((candidate) => corpus.find((item) => item.id === candidate.id))
+      .filter((item): item is FaqEntry => !!item),
+    matched: retrieveFaq(question, corpus).status === 'matched'
+  };
+}
+
 function toEvidenceCandidate(entry: FaqEntry): EvidenceCandidate {
   return {
     faqId: entry.id,
@@ -422,18 +518,9 @@ export async function answerChatQuestion(
     throw new Error('真实模式缺少模型调用实现。');
   }
 
-  // retrieveFaq 圈定唯一命中的政策；命中多条说明单条回答不完整。
-  const retrieval = retrieveFaq(question, corpus);
-  // 歧义时不猜答案，交给 answerFromFaq 返回补充引导文案。
-  if (retrieval.status === 'ambiguous') {
-    return answerFromFaq(question, corpus);
-  }
-
-  // 唯一命中就用该条目作证据；未命中但主题明确时由 findEvidenceCandidates 取该主题下候选。
-  const evidence =
-    retrieval.status === 'matched'
-      ? [retrieval.entry]
-      : findEvidenceCandidates(question, corpus);
+  // 证据按配置的检索策略收集；规则策略保持原有 retrieveFaq 行为，
+  // bm25/vector/rrf 则把实际召回的候选交给模型，验证多路召回对生成的影响。
+  const { entries: evidence, matched } = await collectGenerationCandidates(question, corpus, deps);
 
   // 没有任何证据就不发模型请求，直接澄清。
   if (evidence.length === 0) {
@@ -450,14 +537,14 @@ export async function answerChatQuestion(
 
     // 模型自认证据不足：按此前是否唯一命中决定复用预置结论还是澄清。
     if (generation.status === 'insufficient_evidence') {
-      return fallbackOrClarify(question, retrieval.status === 'matched', corpus);
+      return fallbackOrClarify(question, matched, corpus);
     }
 
     // validateGeneration 核对候选身份、引文、正文长度与政策事实，未通过不得展示。
     const validation = validateGeneration(generation, evidence);
     // 校验失败同样降级：唯一命中时复用预置结论，否则澄清。
     if (!validation.ok) {
-      return fallbackOrClarify(question, retrieval.status === 'matched', corpus);
+      return fallbackOrClarify(question, matched, corpus);
     }
 
     return {
@@ -471,7 +558,7 @@ export async function answerChatQuestion(
     // 只有上游 DeepSeek 故障才走降级；其它异常原样抛出交框架处理。
     if (error instanceof DeepSeekError) {
       // 此前唯一命中过政策时，即使上游挂了也能用预置结论作答。
-      if (retrieval.status === 'matched') {
+      if (matched) {
         return fallbackOrClarify(question, true, corpus);
       }
       // 没有可独立确认的政策，转成受控上游错误由路由返回可重试提示。

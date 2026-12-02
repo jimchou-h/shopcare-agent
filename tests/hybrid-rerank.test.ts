@@ -40,12 +40,13 @@ describe('重排适配器', () => {
 
   it('只对有限候选重排，真正改变顺序且保持出处与版本绑定', async () => {
     const candidates = [candidate('a', 1), candidate('b', 2), candidate('c', 3)];
-    const reranked = await rerankCandidates('换货期限', candidates, stub, 3);
-    expect(reranked).toHaveLength(3);
-    expect(reranked.map((entry) => entry.id)).toEqual(['c', 'b', 'a']);
+    const outcome = await rerankCandidates('换货期限', candidates, stub, 3);
+    expect(outcome.applied).toBe(true);
+    expect(outcome.candidates).toHaveLength(3);
+    expect(outcome.candidates.map((entry) => entry.id)).toEqual(['c', 'b', 'a']);
     // 出处字段跟着条款走，不随名次错配。
-    expect(reranked[0]!.excerpt).toBe('原文 c');
-    expect(reranked[0]!.version).toBe('v1');
+    expect(outcome.candidates[0]!.excerpt).toBe('原文 c');
+    expect(outcome.candidates[0]!.version).toBe('v1');
   });
 
   it('重排失败时保留原融合排序，不抛错给顾客', async () => {
@@ -56,8 +57,10 @@ describe('重排适配器', () => {
       }
     };
     const candidates = [candidate('a', 5), candidate('b', 3)];
-    const reranked = await rerankCandidates('问题', candidates, failing, 5);
-    expect(reranked.map((entry) => entry.id)).toEqual(['a', 'b']);
+    const outcome = await rerankCandidates('问题', candidates, failing, 5);
+    expect(outcome.applied).toBe(false);
+    expect(outcome.reason).toBeTruthy();
+    expect(outcome.candidates.map((entry) => entry.id)).toEqual(['a', 'b']);
   });
 
   it('硅基流动适配器把 Key 只放进鉴权头，查询先脱敏，失败按原因归类', async () => {

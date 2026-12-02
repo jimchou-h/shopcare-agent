@@ -114,20 +114,29 @@ export function createSiliconFlowRerank(options: SiliconFlowRerankOptions): Rera
   };
 }
 
+export interface RerankOutcome {
+  candidates: RankedCandidate[];
+  /** 重排是否真正执行成功；失败时上层必须把整条路线记为降级。 */
+  applied: boolean;
+  /** 失败原因；成功时不带此字段。 */
+  reason?: string;
+}
+
 /**
  * 对有限候选重排；输入输出的条款 ID、原文和版本保持不变。
  *
- * 重排失败时保留原顺序，避免第三方依赖影响政策回答；
- * 只处理前 `budget` 个候选，控制额外延迟与用量。
+ * 明确返回执行状态，不靠"顺序是否变化"推断成功：候选截断或原本同序
+ * 都会让顺序不变，据此判断会把重排失败误记为完整执行。
+ * 失败时保留融合排序的前 budget 个，回答可用但路线标记为降级。
  */
 export async function rerankCandidates(
   query: string,
   candidates: readonly RankedCandidate[],
   client: RerankClient,
   budget = 5
-): Promise<RankedCandidate[]> {
+): Promise<RerankOutcome> {
   if (candidates.length === 0) {
-    return [];
+    return { candidates: [], applied: true };
   }
   const limited = candidates.slice(0, Math.max(1, budget));
   try {
@@ -135,6 +144,13 @@ export async function rerankCandidates(
       query,
       limited.map((candidate) => candidate.excerpt)
     );
+    if (ranked.length === 0) {
+      return {
+        candidates: limited,
+        applied: false,
+        reason: '重排服务返回空结果'
+      };
+    }
     const byIndex = new Map(ranked.map((row) => [row.index, row.relevance]));
     const reordered = limited
       .map((candidate, index) => ({
@@ -149,10 +165,9 @@ export async function rerankCandidates(
         return limited.indexOf(left.candidate) - limited.indexOf(right.candidate);
       })
       .map((entry) => entry.candidate);
-    // 只返回预算内的重排结果；超出预算的候选不进入回答与评测排名。
-    return reordered;
-  } catch {
-    // 降级时保留融合排序的前 budget 个，数量与成功路径一致，便于对照。
-    return limited;
+    return { candidates: reordered, applied: true };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : '重排服务异常';
+    return { candidates: limited, applied: false, reason };
   }
 }

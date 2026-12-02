@@ -12,7 +12,8 @@ export type RetrievalRoute =
   | 'rrf-rerank'
   | 'vector-fallback-bm25'
   | 'rrf-fallback-bm25'
-  | 'rrf-rerank-fallback-bm25';
+  | 'rrf-rerank-fallback-bm25'
+  | 'rrf-rerank-fallback-rrf';
 
 export interface RetrievalObservation {
   /** 部署者配置的策略。 */

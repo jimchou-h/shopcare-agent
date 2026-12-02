@@ -141,6 +141,10 @@ describe('POST /api/chat 追踪', () => {
     expect(before[0]).toBe('faq-exchange-window');
     expect(after[0]).not.toBe('faq-exchange-window');
     expect(after.indexOf('faq-exchange-window')).toBeGreaterThan(0);
+    // 召回在重排之前结束，时间线不应看起来像「先重排、后召回」。
+    expect(span(record, 'retrieval.candidates')!.endedAt).toBeLessThanOrEqual(
+      span(record, 'retrieval.rerank')!.endedAt
+    );
     // 最终引用仍是期限条款，说明重排掉位没有让证据判定跟着改变。
     expect(span(record, 'evidence.decision')?.attributes.evidenceId).toBe('faq-exchange-window');
   });

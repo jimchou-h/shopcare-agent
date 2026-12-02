@@ -102,12 +102,14 @@ jq '.[] | select(.traceId=="<trace-id>")' reports/eval/traces.json
 
 ## 在 Langfuse 查看
 
-`TRACE_MODE=langfuse` 时，同一批 Span 以 `shopcare.*` 命名导出；父 Span 是 `shopcare.request`，子 Span 保留阶段名与属性。导出的 Trace ID 与响应头里的诊断 ID 相同，可直接按 ID 在查看端检索。只导出本服务选定的阶段，不会把其它库的 Span 一起送出。
+`TRACE_MODE=langfuse` 时，同一批 Span 以 `shopcare.*` 命名导出；父 Span 是 `shopcare.request`，子 Span 保留阶段名与属性。导出的 Trace ID 与响应头里的诊断 ID 相同，可直接按 ID 在查看端检索。根 Span 的父上下文来自诊断 ID 本身，导出端按 `is_app_root` 识别根节点；只导出本服务选定的阶段，不会把其它库的 Span 一起送出。
 
 导出是异步批处理：队列满、网络超时或上游报错都只丢轨迹，不影响问答与换货写入；关闭进程时会尽力刷新，失败也不阻塞退出。
 
 ## 数据边界
 
-导出前统一按允许列表裁剪，未登记的键直接丢弃。轨迹里不会出现：顾客问句与回答正文、订单号、访客标识、地址、手机号与证件号、Cookie、模型凭证、模型完整输入输出、异常堆栈。
+导出前统一按允许列表裁剪，未登记的键直接丢弃；枚举字段（`capability`、`status`、`outcome`、`decision`）只接受小写标识符，`evidenceId` 必须是 `faq-*` 语料 ID，`reason` 只接受登记过的稳定码（其它一律折叠为 `upstream_error`）。轨迹里不会出现：顾客问句与回答正文、订单号、访客标识、地址、手机号与证件号、Cookie、模型凭证、模型完整输入输出、异常堆栈。
 
-新增字段时先改 `src/server/tracing/attributes.ts` 的允许列表，再写轨迹；本地输出与 Langfuse 使用同一份裁剪结果。
+被限流或跨源拒绝的请求也会留一条轨迹，`capability` 与 `httpStatus` 能区分「被拦截」与「业务失败」；如果导出量成为负担，应在网关层先限流。
+
+新增字段时先改 `src/server/tracing/attributes.ts` 的允许列表与取值约束，再写轨迹；本地输出与 Langfuse 使用同一份裁剪结果。

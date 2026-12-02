@@ -42,19 +42,100 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'guardrailReason'
 ]);
 
+export type EvidenceReasonCode =
+  | 'ambiguous_request'
+  | 'topic_mismatch'
+  | 'intent_mismatch'
+  | 'insufficient_support'
+  | 'no_candidate';
+
+export const EVIDENCE_REASON_CODES: readonly EvidenceReasonCode[] = [
+  'ambiguous_request',
+  'topic_mismatch',
+  'intent_mismatch',
+  'insufficient_support',
+  'no_candidate'
+];
+
 /**
  * 允许进入轨迹的稳定原因码。
  *
  * `reason` 来自降级分支，第三方适配器可能往错误消息里拼查询、单号甚至手机号。
- * 只放行本服务自己产生的固定取值与形如 `rerank_http_503` 的状态码，
- * 其它一律折叠为 `upstream_error`，避免把异常正文当诊断字段导出。
+ * 这里只放行逐项登记过的取值与形如 `rerank_http_503` 的状态码；
+ * 通配符会让 `rerank_zhangsan`、`embedding_sk_live_...` 这类串混进来，因此不用前缀匹配。
  */
-const STABLE_REASON_PATTERN =
-  /^(?:timeout|quota|auth|unavailable|invalid_response|upstream_error|vector_unavailable|rerank_unavailable|rerank_empty|rerank_http_[0-9]{3}|embedding_[a-z_]+|rerank_[a-z_]+|向量适配器未配置|向量适配器异常|重排服务不可用|重排服务返回空结果)$/u;
+const STABLE_REASONS: ReadonlySet<string> = new Set([
+  'timeout',
+  'auth',
+  'quota',
+  'unavailable',
+  'invalid_response',
+  'dimension_mismatch',
+  'upstream_error',
+  'vector_unavailable',
+  'rerank_unavailable',
+  'rerank_empty',
+  '向量适配器未配置',
+  '向量适配器异常',
+  '向量适配器不可用',
+  '重排服务不可用',
+  '重排服务返回空结果'
+]);
+
+const RERANK_HTTP_STATUS = /^rerank_http_[0-9]{3}$/;
+
+/** 枚举型字段只接受小写标识符，避免上游文案或个人信息混入。 */
+const ENUM_TOKEN = /^[a-z][a-z0-9_]{0,31}$/;
+
+/** 条款 ID 必须指向语料，模型自报或订单号不会被当成引用。 */
+const FAQ_ID = /^faq-[a-z0-9-]{1,64}$/;
+
+/** 只对字符串做取值约束的字段；数值与布尔字段照常走类型校验。 */
+const ENUM_KEYS: ReadonlySet<string> = new Set([
+  'capability',
+  'status',
+  'outcome',
+  'mode',
+  'guardrailReason',
+  'decision'
+]);
+
+const EVIDENCE_REASON_CODE_SET: ReadonlySet<string> = new Set(EVIDENCE_REASON_CODES);
+
+/**
+ * 按字段收紧字符串取值。
+ *
+ * 返回 undefined 表示该值不合规，应当丢弃；返回 null 表示该字段不在此处限制。
+ */
+function restrictedString(key: string, value: string): string | undefined | null {
+  if (key === 'reason') {
+    const trimmed = value.trim();
+    return STABLE_REASONS.has(trimmed) || RERANK_HTTP_STATUS.test(trimmed)
+      ? trimmed
+      : 'upstream_error';
+  }
+  if (key === 'reasonCode') {
+    return EVIDENCE_REASON_CODE_SET.has(value) ? value : undefined;
+  }
+  if (key === 'evidenceId' || key === 'topId') {
+    return FAQ_ID.test(value) ? value : undefined;
+  }
+  if (ENUM_KEYS.has(key)) {
+    return ENUM_TOKEN.test(value) ? value : undefined;
+  }
+  return null;
+}
 
 /** 单个候选数组最多保留的条款 ID 数；超出部分只影响可读性，不影响结论。 */
 const MAX_ARRAY_ITEMS = 10;
 const MAX_STRING_LENGTH = 96;
+
+/**
+ * 稳定的证据拒绝原因码。
+ *
+ * 业务分支给出原因，评测与排障复用同一套取值；新增分支时先在这里登记，
+ * 避免用自由文案当原因导致报告无法聚合。
+ */
 
 /** 去掉控制字符并截断，避免超长正文或换行破坏单行输出。 */
 function safeString(value: string): string | undefined {
@@ -95,10 +176,16 @@ export function sanitizeAttributes(input: Readonly<Record<string, unknown>>): Tr
     if (!ALLOWED_ATTRIBUTE_KEYS.has(key)) {
       continue;
     }
-    // 降级原因单独收口：即使上游异常正文被传进来，也只保留稳定码。
-    if (key === 'reason' && typeof value === 'string') {
-      output[key] = STABLE_REASON_PATTERN.test(value) ? value : 'upstream_error';
-      continue;
+    if (typeof value === 'string') {
+      const restricted = restrictedString(key, value);
+      if (restricted === undefined) {
+        // 不合规的枚举/引用直接丢弃，不写占位值以免被误读为真实结论。
+        continue;
+      }
+      if (restricted !== null) {
+        output[key] = restricted;
+        continue;
+      }
     }
     const safe = safeValue(value);
     if (safe !== undefined) {
@@ -107,24 +194,3 @@ export function sanitizeAttributes(input: Readonly<Record<string, unknown>>): Tr
   }
   return output;
 }
-
-/**
- * 稳定的证据拒绝原因码。
- *
- * 业务分支给出原因，评测与排障复用同一套取值；新增分支时先在这里登记，
- * 避免用自由文案当原因导致报告无法聚合。
- */
-export type EvidenceReasonCode =
-  | 'ambiguous_request'
-  | 'topic_mismatch'
-  | 'intent_mismatch'
-  | 'insufficient_support'
-  | 'no_candidate';
-
-export const EVIDENCE_REASON_CODES: readonly EvidenceReasonCode[] = [
-  'ambiguous_request',
-  'topic_mismatch',
-  'intent_mismatch',
-  'insufficient_support',
-  'no_candidate'
-];

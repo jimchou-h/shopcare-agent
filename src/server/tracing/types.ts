@@ -69,7 +69,13 @@ export interface RequestTrace {
   readonly traceId: string;
   /** 关闭追踪时为 false；调用方据此跳过响应头等对外可见行为。 */
   readonly enabled: boolean;
-  addSpan(name: SpanName, attributes: TraceAttributes, durationMs: number): void;
+  /** endedAt 可显式指定结束时刻，便于补记在业务分支之后才结算的阶段。 */
+  addSpan(
+    name: SpanName,
+    attributes: TraceAttributes,
+    durationMs: number,
+    endedAt?: number
+  ): void;
   setAttribute(name: string, value: TraceValue): void;
   end(): void;
 }

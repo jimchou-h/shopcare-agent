@@ -64,6 +64,8 @@ interface RouteState {
   retrievalStart: number;
   /** 召回（含融合、重排）结束时结算；未设置时按请求结束时间兜底。 */
   retrievalMs?: number;
+  /** 召回结算时刻（epoch 毫秒），供 Span 落在正确的时间线上。 */
+  retrievalEndedAt?: number;
   /** 证据门禁的稳定原因；只在澄清分支填写，供评测聚合。 */
   evidenceReason?: EvidenceReasonCode;
   /** 证据判定耗时；与召回耗时分列，便于区分慢在哪一段。 */
@@ -130,6 +132,21 @@ function resolveRoute(
   return { route: 'rule', degraded: false };
 }
 
+/**
+ * 是否申请了重排。
+ *
+ * 只看策略与开关，不看是否真的拿到适配器：`rrf-rerank` 缺适配器属于
+ * 「申请了但没执行」，必须记为降级，不能悄悄退回完整 RRF。
+ * 预置问答与生成模式共用本函数，避免两条路径给出相反路线。
+ */
+function isRerankRequested(
+  strategy: RetrievalStrategy | 'rule',
+  deps: AnswerChatDeps
+): boolean {
+  return (strategy === 'rrf' && !!deps.rerankEnabled && !!deps.rerankClient) ||
+    strategy === 'rrf-rerank';
+}
+
 function reportRoute(
   deps: AnswerChatDeps,
   strategy: RetrievalStrategy | 'rule',
@@ -137,9 +154,7 @@ function reportRoute(
 ): void {
   // 召回结束时已结算就不再用请求结束时间，避免把证据判定和生成算进检索耗时。
   const retrievalMs = state.retrievalMs ?? Number((performance.now() - state.retrievalStart).toFixed(3));
-  const rerankRequested =
-    (strategy === 'rrf' && deps.rerankEnabled && !!deps.rerankClient) ||
-    strategy === 'rrf-rerank';
+  const rerankRequested = isRerankRequested(strategy, deps);
   const { route, degraded, reason } = resolveRoute(strategy, {
     vectorUsed: state.vectorUsed,
     ...(state.vectorReason ? { vectorReason: state.vectorReason } : {}),
@@ -170,7 +185,8 @@ function reportRoute(
       ...(state.candidates.length > 0 ? { candidateIds: state.candidates } : {}),
       candidateCount: state.candidates.length
     },
-    retrievalMs
+    retrievalMs,
+    state.retrievalEndedAt
   );
 }
 
@@ -322,6 +338,7 @@ async function answerFromHybrid(
   let fused = reciprocalRankFusion([bm25, vectorCandidates], FAQ_CORPUS_VERSION);
   // 融合完成即结算召回耗时；重排单独计时，查询耗时不再被证据判定拉长。
   routeState.retrievalMs = Number((performance.now() - routeState.retrievalStart).toFixed(3));
+  routeState.retrievalEndedAt = Date.now();
   if ((forceRerank || deps.rerankEnabled) && deps.rerankClient) {
     // 重排前的名次必须单独留存：轨迹要能回答"是不是重排把正确条款挤下去了"，
     // 只记录最终顺序无法区分重排生效与本来同序。
@@ -413,6 +430,7 @@ async function answerFromVector(
     routeState.vectorUsed = true;
     routeState.candidates = candidates.map((candidate) => candidate.id);
     routeState.retrievalMs = Number((performance.now() - routeState.retrievalStart).toFixed(3));
+    routeState.retrievalEndedAt = Date.now();
     const top = candidates[0];
     if (!top) {
       routeState.evidenceReason = 'no_candidate';
@@ -467,6 +485,7 @@ function answerFromBm25(
   const candidates = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
   routeState.candidates = candidates.map((candidate) => candidate.id);
   routeState.retrievalMs = Number((performance.now() - routeState.retrievalStart).toFixed(3));
+  routeState.retrievalEndedAt = Date.now();
   const top = candidates[0];
   if (!top) {
     routeState.evidenceReason = 'no_candidate';
@@ -640,8 +659,12 @@ async function collectGenerationCandidates(
       vectorReason = '向量适配器未配置';
     }
     ranked = reciprocalRankFusion([bm25, vector], FAQ_CORPUS_VERSION);
-    if (deps.rerankClient && (strategy === 'rrf-rerank' || deps.rerankEnabled)) {
-      rerankRequested = true;
+    rerankRequested = isRerankRequested(strategy, deps);
+    if (rerankRequested && !deps.rerankClient) {
+      // 申请了重排却没有适配器：与预置模式一致，记为降级而不是完整 RRF。
+      rerankReason = '重排服务不可用';
+    }
+    if (rerankRequested && deps.rerankClient) {
       beforeRerank = ranked.map((candidate) => candidate.id);
       const rerankStarted = performance.now();
       const outcome = await rerankCandidates(question, ranked, deps.rerankClient);
@@ -813,6 +836,7 @@ export async function answerChatQuestion(
       }
       // 规则基线没有独立召回段，检索即为这一次匹配；耗时与检索阶段一致。
       routeState.retrievalMs = Number((performance.now() - retrievalStart).toFixed(3));
+      routeState.retrievalEndedAt = Date.now();
       routeState.evidenceMs = routeState.retrievalMs;
     }
     const answer =
@@ -869,7 +893,9 @@ export async function answerChatQuestion(
    */
   const conclude = (
     answer: ChatResponse,
-    reasonCode?: EvidenceReasonCode
+    reasonCode?: EvidenceReasonCode,
+    /** 本轮证据判定耗时；调用方按实际发生的判定传入，避免把生成时间算进来。 */
+    evidenceDurationMs: number = performance.now() - evidenceStarted
   ): ChatResponse => {
     const answered = answer.status === 'answered';
     deps.trace?.addSpan(
@@ -880,7 +906,7 @@ export async function answerChatQuestion(
         ...(answered ? {} : { status: answer.status }),
         ...(!answered && reasonCode ? { reasonCode } : {})
       },
-      performance.now() - evidenceStarted
+      evidenceDurationMs
     );
     // 本轮最终采用的回答来源：generated / fallback / preset。
     if ('mode' in answer && answer.mode) {
@@ -925,12 +951,18 @@ export async function answerChatQuestion(
         { status: 'insufficient_evidence', fallback: matched },
         generationMs
       );
-      return conclude(fallbackOrClarify(question, matched, corpus), 'insufficient_support');
+      return conclude(
+        fallbackOrClarify(question, matched, corpus),
+        'insufficient_support',
+        0
+      );
     }
 
     // validateGeneration 核对候选身份、适用主题、引文、正文长度与政策事实，未通过不得展示。
     // 只有校验通过的条款 ID 才能作为 evidenceId 导出，模型自报的 faqId 一律不采信。
+    const validationStarted = performance.now();
     const validation = validateGeneration(generation, evidence, allowedEntryIds);
+    const validationMs = Number((performance.now() - validationStarted).toFixed(3));
     deps.trace?.addSpan(
       'generation.answer',
       {
@@ -941,22 +973,30 @@ export async function answerChatQuestion(
     );
     // 校验失败同样降级：唯一命中时复用预置结论，否则澄清。
     if (!validation.ok) {
-      return conclude(fallbackOrClarify(question, matched, corpus), 'insufficient_support');
+      return conclude(
+        fallbackOrClarify(question, matched, corpus),
+        'insufficient_support',
+        validationMs
+      );
     }
 
-    return conclude({
-      status: 'answered',
-      // 结构、引用与政策事实校验通过后才遮盖正文；出处是固定语料字段，不受影响。
-      answer: redactPii(validation.answer),
-      source: validation.source,
-      mode: 'generated'
-    });
+    return conclude(
+      {
+        status: 'answered',
+        // 结构、引用与政策事实校验通过后才遮盖正文；出处是固定语料字段，不受影响。
+        answer: redactPii(validation.answer),
+        source: validation.source,
+        mode: 'generated'
+      },
+      undefined,
+      validationMs
+    );
   } catch (error) {
     // 只有上游 DeepSeek 故障才走降级；其它异常原样抛出交框架处理。
     if (error instanceof DeepSeekError) {
       // 此前唯一命中过政策时，即使上游挂了也能用预置结论作答。
       if (matched) {
-        return conclude(fallbackOrClarify(question, true, corpus), 'insufficient_support');
+        return conclude(fallbackOrClarify(question, true, corpus), 'insufficient_support', 0);
       }
       // 没有可独立确认的政策，转成受控上游错误由路由返回可重试提示。
       throw new ChatUpstreamError(error.reason);

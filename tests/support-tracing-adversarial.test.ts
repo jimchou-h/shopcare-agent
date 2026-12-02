@@ -250,8 +250,7 @@ describe('对抗性回归：追踪边界', () => {
     await app.close();
   });
 
-  it('Langfuse 导出的 Trace ID 与响应头诊断 ID 一致', async () => {
-    const exported: Array<{ spanContext(): { traceId: string }; name: string }> = [];
+  it('Langfuse 导出的 Trace ID 与响应头诊断 ID 一致', async () => {    const exported: Array<{ spanContext(): { traceId: string }; name: string }> = [];
     const exporter = {
       export(spans: Array<{ spanContext(): { traceId: string }; name: string }>, done: (result: { code: number }) => void) {
         exported.push(...spans);
@@ -282,5 +281,140 @@ describe('对抗性回归：追踪边界', () => {
     const names = exported.map((item) => item.name);
     expect(names).toContain('shopcare.request');
     expect(names).toContain('shopcare.evidence.decision');
+  });
+});
+
+describe('对抗性回归：取值约束与阶段耗时', () => {
+  it('原因码只接受登记值，前缀相似的拼写不会被放行', () => {
+    expect(sanitizeAttributes({ reason: 'rerank_zhangsan' }).reason).toBe('upstream_error');
+    expect(sanitizeAttributes({ reason: 'embedding_sk_live_secret' }).reason).toBe(
+      'upstream_error'
+    );
+    expect(sanitizeAttributes({ reason: `rerank_${'a'.repeat(2000)}` }).reason).toBe(
+      'upstream_error'
+    );
+    // 合法的向量失败枚举不能被误伤。
+    expect(sanitizeAttributes({ reason: 'dimension_mismatch' }).reason).toBe(
+      'dimension_mismatch'
+    );
+    expect(sanitizeAttributes({ reason: 'rerank_http_503' }).reason).toBe('rerank_http_503');
+  });
+
+  it('枚举与引用字段拒绝自由文本，避免未来调用方把上游文案带进来', () => {
+    const sanitized = sanitizeAttributes({
+      status: 'phone=13812345678',
+      outcome: 'order SC-ABCDEFGHJKLM',
+      reasonCode: '换货期限是多久',
+      evidenceId: 'SC-ABCDEFGHJKLM',
+      capability: 'order_query'
+    });
+    expect(sanitized).toEqual({ capability: 'order_query' });
+
+    expect(
+      sanitizeAttributes({ status: 'insufficient_evidence', outcome: 'already_submitted' })
+    ).toEqual({ status: 'insufficient_evidence', outcome: 'already_submitted' });
+    expect(sanitizeAttributes({ evidenceId: 'faq-exchange-window' }).evidenceId).toBe(
+      'faq-exchange-window'
+    );
+    expect(sanitizeAttributes({ evidenceId: 'faq-<script>' }).evidenceId).toBeUndefined();
+  });
+
+  it('rrf-rerank 缺重排适配器时，预置与生成模式给出同一条降级路线', async () => {
+    const embedding: EmbeddingClient = {
+      model: 'fake',
+      dimensions: 4,
+      embed: async (inputs) =>
+        inputs.map((text) =>
+          text.includes('换货') && text.includes('期限') ? [1, 0, 0, 0] : [0, 1, 0, 0]
+        )
+    };
+
+    const preset = recording();
+    const presetApp = buildApp({
+      config: {
+        chatMode: 'preset',
+        retrievalStrategy: 'rrf-rerank',
+        databasePath: ':memory:'
+      },
+      embeddingClient: embedding,
+      tracer: preset.tracer
+    });
+    await ask(presetApp, '换货期限是多久？');
+    await presetApp.close();
+
+    const generated = recording();
+    const generatedApp = buildApp({
+      config: {
+        chatMode: 'deepseek',
+        retrievalStrategy: 'rrf-rerank',
+        databasePath: ':memory:',
+        deepseekApiKey: 'sk-test'
+      },
+      embeddingClient: embedding,
+      generate: generatorAnswering,
+      tracer: generated.tracer
+    });
+    await ask(generatedApp, '换货期限是多久？');
+    await generatedApp.close();
+
+    const presetRoute = span(preset.records[0]!, 'retrieval.candidates');
+    const generatedRoute = span(generated.records[0]!, 'retrieval.candidates');
+    expect(presetRoute?.attributes.actualRoute).toBe('rrf-rerank-fallback-rrf');
+    expect(generatedRoute?.attributes.actualRoute).toBe('rrf-rerank-fallback-rrf');
+    expect(generatedRoute?.attributes.degraded).toBe(true);
+    expect(generatedRoute?.attributes.reason).toBe('重排服务不可用');
+  });
+
+  it('证据判定耗时只算校验，不把模型生成时间算进去', async () => {
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const { records, tracer } = recording();
+    const slowRerank: RerankClient = {
+      model: 'slow',
+      rank: async (_query, documents) => {
+        await sleep(40);
+        return documents.map((_document, index) => ({ index, relevance: documents.length - index }));
+      }
+    };
+    const slowGenerator: DeepSeekGenerator = {
+      async generate() {
+        await sleep(40);
+        return {
+          status: 'answered',
+          faqId: 'faq-exchange-window',
+          evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请',
+          answer: '签收后 7 天内可以申请换货。'
+        };
+      }
+    };
+    const embedding: EmbeddingClient = {
+      model: 'fake',
+      dimensions: 4,
+      embed: async (inputs) =>
+        inputs.map((text) =>
+          text.includes('换货') && text.includes('期限') ? [1, 0, 0, 0] : [0, 1, 0, 0]
+        )
+    };
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek',
+        retrievalStrategy: 'rrf-rerank',
+        databasePath: ':memory:',
+        deepseekApiKey: 'sk-test'
+      },
+      embeddingClient: embedding,
+      rerankClient: slowRerank,
+      generate: slowGenerator,
+      tracer
+    });
+    await ask(app, '换货期限是多久？');
+    await app.close();
+
+    const generation = span(records[0]!, 'generation.answer');
+    const evidence = span(records[0]!, 'evidence.decision');
+    const rerank = span(records[0]!, 'retrieval.rerank');
+    expect(generation!.durationMs).toBeGreaterThanOrEqual(35);
+    expect(rerank!.durationMs).toBeGreaterThanOrEqual(35);
+    // 证据判定只是校验，远小于生成与重排。
+    expect(evidence!.durationMs).toBeLessThan(20);
   });
 });

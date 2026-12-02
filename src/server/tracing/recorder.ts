@@ -66,7 +66,12 @@ function createRequestTrace(
   return {
     traceId,
     enabled: true,
-    addSpan(name: SpanName, spanAttributes: TraceAttributes, durationMs: number) {
+    addSpan(
+      name: SpanName,
+      spanAttributes: TraceAttributes,
+      durationMs: number,
+      endedAt?: number
+    ) {
       // 结束后的写入来自迟到的异步回调，忽略即可，不能改写已导出的轨迹。
       if (ended) {
         return;
@@ -74,7 +79,7 @@ function createRequestTrace(
       const duration = roundMs(durationMs);
       spans.push({
         name,
-        endedAt: now(),
+        endedAt: endedAt ?? now(),
         durationMs: duration,
         attributes: sanitizeAttributes(spanAttributes)
       });

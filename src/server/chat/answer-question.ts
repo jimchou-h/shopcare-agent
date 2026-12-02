@@ -650,6 +650,8 @@ async function collectGenerationCandidates(
     if (!deps.embeddingClient) {
       vectorReason = '向量适配器未配置';
       ranked = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
+      // 没有适配器也实际跑了 BM25，召回耗时要如实结算，不能记成 0ms。
+      settleRetrieval();
     } else {
       try {
         const index = await vectorIndex(corpus, FAQ_CORPUS_VERSION, deps.embeddingClient);

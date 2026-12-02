@@ -424,4 +424,25 @@ describe('对抗性回归：取值约束与阶段耗时', () => {
       retrieval!.durationMs + rerank!.durationMs + generation!.durationMs + evidence!.durationMs;
     expect(total).toBeLessThanOrEqual(records[0]!.durationMs + 15);
   });
+
+  it('vector 策略缺适配器时仍如实结算 BM25 召回耗时', async () => {
+    const { records, tracer } = recording();
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek',
+        retrievalStrategy: 'vector',
+        databasePath: ':memory:',
+        deepseekApiKey: 'sk-test'
+      },
+      generate: generatorAnswering,
+      tracer
+    });
+    await ask(app, '换货期限是多久？');
+    await app.close();
+
+    const retrieval = span(records[0]!, 'retrieval.candidates');
+    expect(retrieval?.attributes.reason).toBe('向量适配器未配置');
+    // 实际执行了 BM25，就不能把召回阶段记成 0ms。
+    expect(retrieval!.durationMs).toBeGreaterThan(0);
+  });
 });

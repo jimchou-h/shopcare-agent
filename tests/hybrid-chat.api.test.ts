@@ -3,6 +3,8 @@ import { buildApp } from '../src/server/app';
 import type { EmbeddingClient } from '../src/server/faq/vector';
 import type { RerankClient } from '../src/server/faq/hybrid';
 import type { ChatResponse } from '../src/shared/chat';
+import { FAQ_CORPUS } from '../src/server/faq/corpus';
+import type { RetrievalObservation } from '../src/server/chat/retrieval-route';
 
 async function ask(
   question: string,
@@ -42,6 +44,50 @@ const rerank: RerankClient = {
 };
 
 describe('混合策略问答入口', () => {
+  it('退款条款被重排到第一时，退货期限问题仍引用期限条款', async () => {
+    const refund = FAQ_CORPUS.find((entry) => entry.id === 'faq-return-refund')!;
+    const deadline = FAQ_CORPUS.find((entry) => entry.id === 'faq-return-window')!;
+    const observations: RetrievalObservation[] = [];
+    const app = buildApp({
+      config: { chatMode: 'preset', retrievalStrategy: 'rrf-rerank', databasePath: ':memory:' },
+      embeddingClient: {
+        model: 'return-policy-fixture',
+        dimensions: 4,
+        embed: async (inputs) => inputs.map((text) => {
+          if (text.includes('退货') && text.includes('期限')) return [1, 0, 0, 0];
+          if (text.includes('退货') && text.includes('退款')) return [0.9, 0.1, 0, 0];
+          return [0, 0, 1, 0];
+        })
+      },
+      rerankClient: {
+        model: 'return-policy-fixture',
+        rank: async (_query, documents) => documents.map((document, index) => ({
+          index,
+          relevance: document === refund.excerpt ? 1 : document === deadline.excerpt ? 0.9 : 0.1
+        }))
+      },
+      observeRoute: (observation) => observations.push(observation)
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        payload: { question: '退货期限是多久？' }
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(observations[0]).toMatchObject({ route: 'rrf-rerank', degraded: false });
+      expect(observations[0]?.candidates.slice(0, 2)).toEqual([refund.id, deadline.id]);
+      expect(response.json<ChatResponse>()).toMatchObject({
+        status: 'answered',
+        answer: deadline.answer,
+        source: { id: deadline.id }
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
   it('RRF 从双路召回得到带原文出处的答复', async () => {
     let embedCalls = 0;
     const client: EmbeddingClient = {

@@ -208,7 +208,11 @@ async function answerFromHybrid(
   // 记录最终融合（及重排后）的真实名次，评测按此计算 Hit@5/MRR@5。
   routeState.candidates = fused.map((candidate) => candidate.id);
 
-  const top = fused[0];
+  const ruleMatch = routeState.rerankUsed ? retrieveFaq(question, corpus) : undefined;
+  // 重排可改变相关性名次。已唯一确认适用的条款仍须在候选预算内，才可作为回答证据。
+  const top = ruleMatch?.status === 'matched'
+    ? fused.find((candidate) => candidate.id === ruleMatch.entry.id)
+    : fused[0];
   if (!top) {
     return {
       status: 'insufficient_evidence',

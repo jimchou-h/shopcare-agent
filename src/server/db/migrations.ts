@@ -148,6 +148,15 @@ const MIGRATIONS: readonly Migration[] = [
         updated_at INTEGER NOT NULL
       ) STRICT;
     `
+  },
+  {
+    version: 6,
+    sql: `
+      -- 诊断关联标识：一次办理从开始到确认共用同一服务端生成的 ID。
+      -- 只用于把若干请求串成一条可回查的轨迹，不含业务含义，也不替代归属校验。
+      ALTER TABLE exchange_flows ADD COLUMN flow_trace_id TEXT;
+      ALTER TABLE exchange_summaries ADD COLUMN flow_trace_id TEXT;
+    `
   }
 ];
 

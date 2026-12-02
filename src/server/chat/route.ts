@@ -65,6 +65,26 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
   });
 }
 
+/**
+ * 读取当前会话的办理关联标识。
+ *
+ * 只在追踪开启时调用，避免为诊断多读一次库；没有会话或没有进度时返回 undefined。
+ */
+function readFlowId(
+  deps: ChatRouteDeps,
+  tokenHash: string | undefined,
+  currentTime: number
+): string | undefined {
+  if (!tokenHash) {
+    return undefined;
+  }
+  const session = deps.repository.findSession(tokenHash, currentTime);
+  if (!session) {
+    return undefined;
+  }
+  return deps.repository.findFlow(session.visitorId)?.flowId ?? undefined;
+}
+
 async function handleChatRequest(
   request: FastifyRequest,
   reply: FastifyReply,
@@ -77,6 +97,10 @@ async function handleChatRequest(
   // 能力分支：先记下本轮最终由谁处理，trace 结束时随请求属性导出。
   const routed = (capability: string, attributes: Record<string, string | number | boolean> = {}): void => {
     trace.setAttribute('capability', capability);
+    // 关联标识同时写到请求级，按办理回查时不必先猜是哪条 Span。
+    if (typeof attributes.flowId === 'string') {
+      trace.setAttribute('flowId', attributes.flowId);
+    }
     trace.addSpan(
       'chat.route',
       { capability, ...attributes },
@@ -166,6 +190,8 @@ async function handleChatRequest(
 
   // 换货：优先接管，办理中的补问与查单互斥，且全程不进入模型。
   // handleExchangeFlow 只认当前步骤能解析的输入，认领时返回响应，否则返回 null 继续往下。
+  // 追踪开启时先记下办理关联标识：本轮的「开始换货」会生成新标识，取消或提交后进度又被清掉。
+  const exchangeFlowBefore = trace.enabled ? readFlowId(deps, tokenHash, currentTime) : undefined;
   const exchangeResult = handleExchangeFlow(
     { question: parsed.data.question, action: parsed.data.action },
     {
@@ -175,8 +201,11 @@ async function handleChatRequest(
     }
   );
   if (exchangeResult) {
+    const flowId =
+      (trace.enabled ? readFlowId(deps, tokenHash, currentTime) : undefined) ?? exchangeFlowBefore;
     routed('exchange', {
-      outcome: 'outcome' in exchangeResult ? exchangeResult.outcome : 'unknown'
+      outcome: 'outcome' in exchangeResult ? exchangeResult.outcome : 'unknown',
+      ...(flowId ? { flowId } : {})
     });
     return exchangeResult;
   }

@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   exchangeConfirmRequestSchema,
   exchangePreviewRequestSchema,
@@ -12,7 +12,12 @@ import type { RateLimiter } from '../http/rate-limit.js';
 import { isTrustedSameOrigin } from '../http/same-origin.js';
 import { evaluateExchangeEligibility, type ExchangeIneligibleReason } from './eligibility.js';
 import { EXCHANGE_MESSAGES } from './messages.js';
-import type { SupportTracer } from '../tracing/index.js';
+import {
+  NOOP_REQUEST_TRACE,
+  TRACE_HEADER,
+  type RequestTrace,
+  type SupportTracer
+} from '../tracing/index.js';
 import {
   exchangeEligibilitySources,
   exchangeReasonLabel,
@@ -178,89 +183,151 @@ export function registerExchangeRoute(
    * 不会消耗顾客的待确认摘要。
    */
   app.post('/api/exchange/confirm', async (request, reply) => {
-    // 限流同样按来源 IP 独立扣减，超限不触碰任何待确认摘要。
-    if (!deps.rateLimiter.consume(request.ip)) {
-      return reply.code(429).send({
-        status: 'rate_limited',
-        message: EXCHANGE_MESSAGES.rateLimited
-      });
+    // 确认请求单独一条 Trace；启用时同样只对外暴露诊断 ID。
+    const trace = deps.tracer?.start({ route: 'exchange_confirm' }) ?? NOOP_REQUEST_TRACE;
+    if (trace.enabled) {
+      reply.header(TRACE_HEADER, trace.traceId);
     }
-
-    // 跨来源请求在读取 Cookie 前就被拒绝，不会消耗顾客的待确认摘要。
-    if (!isTrustedSameOrigin(request)) {
-      return reply.code(403).send({
-        status: 'forbidden',
-        message: EXCHANGE_MESSAGES.forbidden
-      });
-    }
-
-    // 确认请求只接受合法的确认标识，多余字段不影响写入。
-    const parsed = exchangeConfirmRequestSchema.safeParse(request.body);
-    if (!parsed.success) {
-      return reply.code(400).send({
-        status: 'invalid_request',
-        message: parsed.error.issues[0]?.message ?? EXCHANGE_MESSAGES.invalidRequest
-      });
-    }
-
     try {
-      const currentTime = now();
-      // 确认同样用 Cookie 摘要定位访客，确保提交归属当前会话。
-      const token = readCookie(request.headers.cookie, DEMO_SESSION_COOKIE);
-      const tokenHash = token ? hashSessionToken(token) : undefined;
-      const session = tokenHash ? deps.repository.findSession(tokenHash, currentTime) : null;
-      if (!session || !tokenHash) {
-        const body: ExchangeConfirmResponse = {
-          status: 'exchange_application',
-          outcome: 'session_required',
-          message: EXCHANGE_MESSAGES.sessionRequired
-        };
-        return body;
-      }
-
-      // 仓储在同一事务中复核摘要、归属与资格后写入，结果已涵盖幂等与各类失效情况。
-      const result = deps.repository.confirmExchange({
-        tokenHash,
-        visitorId: session.visitorId,
-        confirmationId: parsed.data.confirmationId,
-        now: currentTime
-      });
-
-      // 新写入或重试命中已有申请：统一回传申请回执。
-      if (result.outcome === 'submitted') {
-        const body: ExchangeConfirmResponse = {
-          status: 'exchange_application',
-          outcome: 'submitted',
-          application: result.application
-        };
-        return body;
-      }
-
-      // 写入时刻复核不通过：附上对应政策，提示重新核对。
-      if (result.outcome === 'ineligible') {
-        const body: ExchangeConfirmResponse = {
-          status: 'exchange_application',
-          outcome: 'ineligible',
-          reason: result.reason,
-          message: INELIGIBLE_MESSAGES[result.reason],
-          sources: exchangeEligibilitySources(result.reason)
-        };
-        return body;
-      }
-
-      // 其余是过期、被替换、无效标识或订单不存在，按固定文案返回可重试结果。
-      const body: ExchangeConfirmResponse = {
-        status: 'exchange_application',
-        outcome: result.outcome,
-        message: CONFIRM_MESSAGES[result.outcome]
-      };
-      return body;
-    } catch (error) {
-      request.log.error({ err: error }, '换货确认失败');
-      return reply.code(503).send({
-        status: 'unavailable',
-        message: EXCHANGE_MESSAGES.unavailable
-      });
+      return await handleConfirm(request, reply, deps, trace, now);
+    } finally {
+      trace.setAttribute('httpStatus', reply.statusCode);
+      trace.end();
     }
   });
+}
+
+/** 记录确认阶段：结果、是否真正写入以及同一条办理的关联标识。 */
+function recordConfirm(
+  trace: RequestTrace,
+  durationMs: number,
+  attributes: {
+    outcome: string;
+    firstWrite?: boolean;
+    flowId?: string;
+  }
+): void {
+  // 关联标识同时写到请求级，按办理回查时不必逐条 Span 比对。
+  if (attributes.flowId) {
+    trace.setAttribute('flowId', attributes.flowId);
+  }
+  trace.addSpan(
+    'business.exchange_confirm',
+    {
+      outcome: attributes.outcome,
+      ...(attributes.firstWrite === undefined ? {} : { firstWrite: attributes.firstWrite }),
+      ...(attributes.flowId ? { flowId: attributes.flowId } : {})
+    },
+    durationMs
+  );
+}
+
+async function handleConfirm(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  deps: ExchangeRouteDeps,
+  trace: RequestTrace,
+  now: () => number
+): Promise<unknown> {
+  const started = performance.now();
+  // 限流同样按来源 IP 独立扣减，超限不触碰任何待确认摘要。
+  if (!deps.rateLimiter.consume(request.ip)) {
+    trace.setAttribute('capability', 'rate_limited');
+    return reply.code(429).send({
+      status: 'rate_limited',
+      message: EXCHANGE_MESSAGES.rateLimited
+    });
+  }
+
+  // 跨来源请求在读取 Cookie 前就被拒绝，不会消耗顾客的待确认摘要。
+  if (!isTrustedSameOrigin(request)) {
+    trace.setAttribute('capability', 'forbidden');
+    return reply.code(403).send({
+      status: 'forbidden',
+      message: EXCHANGE_MESSAGES.forbidden
+    });
+  }
+
+  // 确认请求只接受合法的确认标识，多余字段不影响写入。
+  const parsed = exchangeConfirmRequestSchema.safeParse(request.body);
+  if (!parsed.success) {
+    trace.setAttribute('capability', 'invalid');
+    return reply.code(400).send({
+      status: 'invalid_request',
+      message: parsed.error.issues[0]?.message ?? EXCHANGE_MESSAGES.invalidRequest
+    });
+  }
+
+  try {
+    const currentTime = now();
+    // 确认同样用 Cookie 摘要定位访客，确保提交归属当前会话。
+    const token = readCookie(request.headers.cookie, DEMO_SESSION_COOKIE);
+    const tokenHash = token ? hashSessionToken(token) : undefined;
+    const session = tokenHash ? deps.repository.findSession(tokenHash, currentTime) : null;
+    if (!session || !tokenHash) {
+      trace.setAttribute('capability', 'confirm');
+      recordConfirm(trace, performance.now() - started, { outcome: 'session_required' });
+      const body: ExchangeConfirmResponse = {
+        status: 'exchange_application',
+        outcome: 'session_required',
+        message: EXCHANGE_MESSAGES.sessionRequired
+      };
+      return body;
+    }
+
+    // 仓储在同一事务中复核摘要、归属与资格后写入，结果已涵盖幂等与各类失效情况。
+    const result = deps.repository.confirmExchange({
+      tokenHash,
+      visitorId: session.visitorId,
+      confirmationId: parsed.data.confirmationId,
+      now: currentTime
+    });
+
+    trace.setAttribute('capability', 'confirm');
+
+    // 新写入或重试命中已有申请：统一回传申请回执，轨迹区分两者。
+    if (result.outcome === 'submitted') {
+      recordConfirm(trace, performance.now() - started, {
+        outcome: 'submitted',
+        firstWrite: result.firstWrite,
+        ...(result.flowId ? { flowId: result.flowId } : {})
+      });
+      const body: ExchangeConfirmResponse = {
+        status: 'exchange_application',
+        outcome: 'submitted',
+        application: result.application
+      };
+      return body;
+    }
+
+    // 写入时刻复核不通过：附上对应政策，提示重新核对。
+    if (result.outcome === 'ineligible') {
+      recordConfirm(trace, performance.now() - started, { outcome: 'ineligible' });
+      const body: ExchangeConfirmResponse = {
+        status: 'exchange_application',
+        outcome: 'ineligible',
+        reason: result.reason,
+        message: INELIGIBLE_MESSAGES[result.reason],
+        sources: exchangeEligibilitySources(result.reason)
+      };
+      return body;
+    }
+
+    // 其余是过期、被替换、无效标识或订单不存在，按固定文案返回可重试结果。
+    recordConfirm(trace, performance.now() - started, { outcome: result.outcome });
+    const body: ExchangeConfirmResponse = {
+      status: 'exchange_application',
+      outcome: result.outcome,
+      message: CONFIRM_MESSAGES[result.outcome]
+    };
+    return body;
+  } catch (error) {
+    request.log.error({ err: error }, '换货确认失败');
+    trace.setAttribute('capability', 'confirm');
+    recordConfirm(trace, performance.now() - started, { outcome: 'unavailable' });
+    return reply.code(503).send({
+      status: 'unavailable',
+      message: EXCHANGE_MESSAGES.unavailable
+    });
+  }
 }

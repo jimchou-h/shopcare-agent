@@ -448,7 +448,9 @@ function completeDeclaration(
     orderId: flow.orderId,
     reason: flow.reason,
     declaration,
-    now: deps.now
+    now: deps.now,
+    // 摘要继承办理的关联标识：确认请求无需再读进度也能回查到同一办理。
+    ...(flow.flowId ? { flowId: flow.flowId } : {})
   });
   // 进度推进到确认步骤，恢复时可据此重新展示摘要。
   deps.repository.setFlowConfirmation(

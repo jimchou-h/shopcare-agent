@@ -14,6 +14,8 @@ export interface ExchangePreviewInput {
   reason: ExchangeReason;
   declaration: ExchangeDeclaration;
   now: number;
+  /** 对话内办理的关联标识；预览接口直接提交时为空。 */
+  flowId?: string;
 }
 
 export interface ExchangePreviewRecord {
@@ -46,6 +48,13 @@ export interface ExchangeFlowRecord {
   interactionId: string | null;
   confirmationId: string | null;
   expiresAt: number | null;
+  /**
+   * 服务端生成的诊断关联标识；同一办理的聊天步骤与后续确认共用。
+   *
+   * 仅用于把若干请求串成一条轨迹，不含业务含义，也不参与归属或幂等判断。
+   * 迁移前的旧进度没有该值，恢复时按需补发。
+   */
+  flowId: string | null;
 }
 
 export interface StartExchangeFlowInput {
@@ -56,7 +65,14 @@ export interface StartExchangeFlowInput {
 
 /** 确认结果；只有 `submitted` 产生了或复用了已写入的申请。 */
 export type ConfirmExchangeResult =
-  | { outcome: 'submitted'; application: ExchangeApplicationRecord }
+  | {
+      outcome: 'submitted';
+      application: ExchangeApplicationRecord;
+      /** true 表示本次事务真正写入了申请；false 表示复用了已有回执（幂等重试）。 */
+      firstWrite: boolean;
+      /** 该办理的诊断关联标识；来自待确认摘要，供轨迹串联。 */
+      flowId?: string;
+    }
   | { outcome: 'ineligible'; reason: ExchangeIneligibleReason }
   | { outcome: 'expired' }
   | { outcome: 'superseded' }
@@ -135,6 +151,15 @@ function createInteractionId(): string {
   return randomBytes(9).toString('base64url');
 }
 
+/**
+ * 办理关联标识：每次重新开始办理生成一个新的不透明 ID。
+ *
+ * 仅用于诊断串联，不参与授权；重新发起时一并重置，避免两次办理被串成一条轨迹。
+ */
+function createFlowId(): string {
+  return `flow_${randomBytes(9).toString('base64url')}`;
+}
+
 function toApplication(row: Record<string, unknown>): ExchangeApplicationRecord {
   return {
     applicationId: String(row.application_id),
@@ -162,7 +187,11 @@ function toFlow(row: Record<string, unknown>): ExchangeFlowRecord {
       row.interaction_id === null || row.interaction_id === undefined
         ? null
         : String(row.interaction_id),
-    expiresAt: row.expires_at === null || row.expires_at === undefined ? null : Number(row.expires_at)
+    expiresAt: row.expires_at === null || row.expires_at === undefined ? null : Number(row.expires_at),
+    flowId:
+      row.flow_trace_id === null || row.flow_trace_id === undefined
+        ? null
+        : String(row.flow_trace_id)
   };
 }
 
@@ -179,7 +208,7 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
   const findSummary = db.prepare(`
     SELECT token_hash, visitor_id, order_id, reason,
            item_intact, accessories_complete, original_packaging, gift_complete,
-           expires_at, superseded_at, consumed_at
+           flow_trace_id, expires_at, superseded_at, consumed_at
     FROM exchange_summaries
     WHERE confirmation_id = ?
   `);
@@ -200,7 +229,7 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
   const findFlowRow = db.prepare(`
     SELECT visitor_id, order_id, step, reason,
            item_intact, accessories_complete, original_packaging, gift_complete,
-           interaction_id, confirmation_id, expires_at
+           interaction_id, confirmation_id, expires_at, flow_trace_id
     FROM exchange_flows
     WHERE visitor_id = ?
   `);
@@ -221,12 +250,13 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         ).run(input.now, input.orderId);
 
         // 写入新摘要，绑定会话摘要、原因、商品状态与有效期供确认时复核。
+        // 关联标识随摘要留存，确认请求即使换了一轮对话也能回查到同一办理。
         db.prepare(
           `INSERT INTO exchange_summaries
              (confirmation_id, token_hash, visitor_id, order_id, reason,
               item_intact, accessories_complete, original_packaging, gift_complete,
-              created_at, expires_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              flow_trace_id, created_at, expires_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           confirmationId,
           input.tokenHash,
@@ -237,6 +267,7 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
           toSqliteBoolean(input.declaration.accessoriesComplete),
           toSqliteBoolean(input.declaration.originalPackaging),
           toSqliteBoolean(input.declaration.giftComplete),
+          input.flowId ?? null,
           input.now,
           expiresAt
         );
@@ -262,6 +293,13 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
     },
 
     confirmExchange(input) {
+      // 摘要上的关联标识在确认后仍然保留，重试时也能回查到同一办理。
+      const flowIdOf = (confirmationId: string): string | undefined => {
+        const row = findSummary.get(confirmationId);
+        const value = row?.flow_trace_id;
+        return value === null || value === undefined ? undefined : String(value);
+      };
+
       db.exec('BEGIN IMMEDIATE');
       try {
         // 已完成的确认直接返回原申请，响应丢失后的重试因此安全；
@@ -269,9 +307,17 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         const existing = findApplicationByConfirmation.get(input.confirmationId);
         if (existing) {
           db.exec('COMMIT');
-          return String(existing.visitor_id) === input.visitorId
-            ? { outcome: 'submitted', application: toApplication(existing) }
-            : { outcome: 'invalid_confirmation' };
+          if (String(existing.visitor_id) !== input.visitorId) {
+            return { outcome: 'invalid_confirmation' };
+          }
+          const flowId = flowIdOf(input.confirmationId);
+          return {
+            outcome: 'submitted',
+            application: toApplication(existing),
+            // 复用已有回执：没有发生新的写入，轨迹据此区分首次与幂等。
+            firstWrite: false,
+            ...(flowId ? { flowId } : {})
+          };
         }
 
         const summary = findSummary.get(input.confirmationId);
@@ -286,14 +332,26 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         }
 
         const orderId = String(summary.order_id);
+        // 摘要上的关联标识随首次写入一起回传，供确认轨迹与办理轨迹对齐。
+        const summaryFlowId =
+          summary.flow_trace_id === null || summary.flow_trace_id === undefined
+            ? undefined
+            : String(summary.flow_trace_id);
 
         // 同一订单已有申请时复用原结果，保持「一单一申请」；归属不符按无效确认处理。
         const applicationForOrder = findApplicationByOrder.get(orderId);
         if (applicationForOrder) {
           db.exec('COMMIT');
-          return String(applicationForOrder.visitor_id) === input.visitorId
-            ? { outcome: 'submitted', application: toApplication(applicationForOrder) }
-            : { outcome: 'invalid_confirmation' };
+          if (String(applicationForOrder.visitor_id) !== input.visitorId) {
+            return { outcome: 'invalid_confirmation' };
+          }
+          const flowId = flowIdOf(input.confirmationId);
+          return {
+            outcome: 'submitted',
+            application: toApplication(applicationForOrder),
+            firstWrite: false,
+            ...(flowId ? { flowId } : {})
+          };
         }
 
         // 已消费的摘要不可再用，与其他无效标识返回同一结果避免泄露状态。
@@ -358,7 +416,12 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         db.prepare('DELETE FROM exchange_flows WHERE visitor_id = ?').run(input.visitorId);
 
         db.exec('COMMIT');
-        return { outcome: 'submitted', application: { applicationId, status: 'submitted' } };
+        return {
+          outcome: 'submitted',
+          application: { applicationId, status: 'submitted' },
+          firstWrite: true,
+          ...(summaryFlowId ? { flowId: summaryFlowId } : {})
+        };
       } catch (error) {
         db.exec('ROLLBACK');
 
@@ -367,9 +430,16 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         if (isUniqueConstraintError(error)) {
           const existing = findApplicationByConfirmation.get(input.confirmationId);
           if (existing) {
-            return String(existing.visitor_id) === input.visitorId
-              ? { outcome: 'submitted', application: toApplication(existing) }
-              : { outcome: 'invalid_confirmation' };
+            if (String(existing.visitor_id) !== input.visitorId) {
+              return { outcome: 'invalid_confirmation' };
+            }
+            const flowId = flowIdOf(input.confirmationId);
+            return {
+              outcome: 'submitted',
+              application: toApplication(existing),
+              firstWrite: false,
+              ...(flowId ? { flowId } : {})
+            };
           }
           const summary = findSummary.get(input.confirmationId);
           if (
@@ -382,7 +452,13 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
               applicationForOrder &&
               String(applicationForOrder.visitor_id) === input.visitorId
             ) {
-              return { outcome: 'submitted', application: toApplication(applicationForOrder) };
+              const flowId = flowIdOf(input.confirmationId);
+              return {
+                outcome: 'submitted',
+                application: toApplication(applicationForOrder),
+                firstWrite: false,
+                ...(flowId ? { flowId } : {})
+              };
             }
           }
         }
@@ -393,6 +469,8 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
 
     startFlow(input) {
       const interactionId = createInteractionId();
+      // 每次重新发起办理都换新关联标识：两次办理不能被串成同一条轨迹。
+      const flowId = createFlowId();
       db.exec('BEGIN IMMEDIATE');
       try {
         // 重新发起即作废该访客尚未提交的摘要，避免旧确认沿用旧原因和运费条件提交。
@@ -404,8 +482,8 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
 
         // 同一访客重新发起时重置已有进度，但始终绑定当前会话的订单。
         db.prepare(
-          `INSERT INTO exchange_flows (visitor_id, order_id, step, interaction_id, updated_at)
-           VALUES (?, ?, 'reason', ?, ?)
+          `INSERT INTO exchange_flows (visitor_id, order_id, step, interaction_id, flow_trace_id, updated_at)
+           VALUES (?, ?, 'reason', ?, ?, ?)
            ON CONFLICT(visitor_id) DO UPDATE SET
              order_id = excluded.order_id,
              step = 'reason',
@@ -415,10 +493,11 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
              original_packaging = 0,
              gift_complete = 0,
              interaction_id = excluded.interaction_id,
+             flow_trace_id = excluded.flow_trace_id,
              confirmation_id = NULL,
              expires_at = NULL,
              updated_at = excluded.updated_at`
-        ).run(input.visitorId, input.orderId, interactionId, input.now);
+        ).run(input.visitorId, input.orderId, interactionId, flowId, input.now);
 
         db.exec('COMMIT');
         return interactionId;

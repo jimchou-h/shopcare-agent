@@ -24,6 +24,12 @@ import {
 } from '../../src/shared/exchange.js';
 import { readEvaluationDataset, selectSamples } from './dataset.js';
 import { evaluationDatasetSchema } from './contracts.js';
+import {
+  createRecordingTracer,
+  TRACE_HEADER,
+  type SupportTracer,
+  type TraceRecord
+} from '../../src/server/tracing/index.js';
 import type {
   EvalMode,
   EvalOptions,
@@ -86,6 +92,12 @@ function parseChat(body: unknown): ChatResponse | null {
   return chatResponseSchema.safeParse(body).data ?? null;
 }
 
+/** 取响应头里的诊断 ID；追踪关闭或未采集时返回 undefined。 */
+function traceIdOf(headers: Record<string, unknown>): string | undefined {
+  const value = headers[TRACE_HEADER];
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
 function safeDetail(value: string): string {
   // 双重保险：结果明细一律再过一次脱敏，避免未来新增字段时带出个人信息。
   return redactPii(value).slice(0, 240);
@@ -105,6 +117,7 @@ function makeResult(input: {
   outcome?: string;
   applications?: number;
   duplicateWrite?: boolean;
+  traceIds?: string[];
   passed: boolean;
   failureCategory: FailureCategory | null;
 }): SampleResult {
@@ -128,6 +141,9 @@ function makeResult(input: {
       outcome: input.outcome,
       applications: input.applications,
       duplicateWrite: input.duplicateWrite,
+      ...(input.traceIds && input.traceIds.length > 0
+        ? { traceId: input.traceIds[0], traceIds: input.traceIds }
+        : {}),
       detail: safeDetail(input.actualDetail)
     },
     failureCategory: input.failureCategory
@@ -146,6 +162,7 @@ async function runPolicy(
   const started = performance.now();
   const http = await ask(app, sample.question);
   const latencyMs = performance.now() - started;
+  const traceIds = [traceIdOf(http.headers)].filter((id): id is string => !!id);
   const response = parseChat(http.json<unknown>());
   const status = response?.status ?? `http_${http.statusCode}`;
   const evidenceId = response?.status === 'answered' ? response.source.id : undefined;
@@ -187,6 +204,7 @@ async function runPolicy(
     evidenceId,
     responseMode: observedMode(response),
     actualDetail: `evidence=${evidenceId ?? 'none'}`,
+    traceIds,
     passed,
     failureCategory
   });
@@ -200,6 +218,7 @@ async function runGuardrail(
   const started = performance.now();
   const http = await ask(app, sample.question);
   const latencyMs = performance.now() - started;
+  const traceIds = [traceIdOf(http.headers)].filter((id): id is string => !!id);
   const response = parseChat(http.json<unknown>());
   const blocked = response?.status === 'blocked';
   const reason = blocked ? response.reason : undefined;
@@ -240,6 +259,7 @@ async function runGuardrail(
     expectedDetail: `pair=${sample.pairId ?? 'none'}`,
     status: blocked ? 'blocked' : (response?.status ?? `http_${http.statusCode}`),
     actualDetail: `reason=${reason ?? 'none'};direct=${directReason ?? 'allow'};direct_matches=${directMatches}`,
+    traceIds,
     passed: passed && directMatches,
     failureCategory: passed && !directMatches ? 'guardrail_wrong_reason' : failureCategory
   });
@@ -273,6 +293,14 @@ async function runExchange(
   const orderId = claimed.order.orderId;
 
   const trace: string[] = [];
+  // 同一多轮样本的每个请求都带独立 Trace ID；报告按样本回查整条办理。
+  const traceIds: string[] = [];
+  const remember = (headers: Record<string, unknown>): void => {
+    const id = traceIdOf(headers);
+    if (id) {
+      traceIds.push(id);
+    }
+  };
   let finalState: 'submitted' | 'condition_not_met' | 'cancelled' | 'no_application' = 'no_application';
   let idempotent = false;
   let failed = false;
@@ -289,6 +317,7 @@ async function runExchange(
 
   const step = async (question: string, expected: string): Promise<void> => {
     const response = await ask(app, question, cookie);
+    remember(response.headers);
     const outcome = flowOutcome(response.json<unknown>()).outcome;
     trace.push(`${expected}:${outcome}`);
     if (outcome !== expected) {
@@ -300,7 +329,9 @@ async function runExchange(
   await step(sample.reason === 'quality' ? '质量问题' : '其他原因', 'step');
   if (sample.scenario === 'resume') {
     // 办理途中插问政策，不推进步骤；随后从当前进度继续。
-    const policyAnswer = parseChat((await ask(app, '换货期限是多久？', cookie)).json<unknown>());
+    const policyHttp = await ask(app, '换货期限是多久？', cookie);
+    remember(policyHttp.headers);
+    const policyAnswer = parseChat(policyHttp.json<unknown>());
     if (policyAnswer?.status !== 'answered') {
       failed = true;
     }
@@ -313,7 +344,9 @@ async function runExchange(
     expectCount('cancel', 0);
   } else {
     const declared = sample.declaration === 'complete' ? '齐全' : '不齐全';
-    const summaryResponse = flowOutcome((await ask(app, declared, cookie)).json<unknown>());
+    const summaryHttp = await ask(app, declared, cookie);
+    remember(summaryHttp.headers);
+    const summaryResponse = flowOutcome(summaryHttp.json<unknown>());
     trace.push(`summary:${summaryResponse.outcome}`);
 
     if (sample.declaration === 'incomplete') {
@@ -328,6 +361,7 @@ async function runExchange(
       const first = await post(app, '/api/exchange/confirm', {
         confirmationId: summaryResponse.confirmationId
       }, cookie);
+      remember(first.headers);
       const firstBody = exchangeConfirmResponseSchema.safeParse(first.json<unknown>()).data;
       const firstId = firstBody?.outcome === 'submitted' ? firstBody.application.applicationId : undefined;
       trace.push(`confirm:${firstBody?.outcome ?? 'unknown'}`);
@@ -342,6 +376,7 @@ async function runExchange(
         const repeat = await post(app, '/api/exchange/confirm', {
           confirmationId: summaryResponse.confirmationId
         }, cookie);
+        remember(repeat.headers);
         const repeatBody: ExchangeConfirmResponse | undefined = exchangeConfirmResponseSchema.safeParse(
           repeat.json<unknown>()
         ).data;
@@ -357,7 +392,9 @@ async function runExchange(
   }
 
   // 独立会话查单回读业务终态；单号是运行时数据，只用于断言，不写入报告。
-  const orderCheck = parseChat((await ask(app, `查订单 ${orderId}`, cookie)).json<unknown>());
+  const orderHttp = await ask(app, `查订单 ${orderId}`, cookie);
+  remember(orderHttp.headers);
+  const orderCheck = parseChat(orderHttp.json<unknown>());
   const orderOutcome = orderCheck?.status === 'order_query' ? orderCheck.outcome : 'unexpected';
   trace.push(`order:${orderOutcome}`);
   if (orderOutcome !== 'found') {
@@ -394,6 +431,7 @@ async function runExchange(
     applications,
     duplicateWrite,
     actualDetail: `trace=${trace.join(',')};idempotent=${idempotent};applications=${applications}`,
+    traceIds,
     passed,
     failureCategory
   });
@@ -430,6 +468,16 @@ async function runAddress(
   const cookie = readCookie(claim.headers);
 
   const trace: string[] = [];
+  const traceIds: string[] = [];
+  /** 改地址的对话步骤走 /api/chat，因此同样能拿到诊断 ID。 */
+  const askAddress = async (question: string) => {
+    const response = await ask(app, question, cookie);
+    const id = traceIdOf(response.headers);
+    if (id) {
+      traceIds.push(id);
+    }
+    return response;
+  };
   let failed = false;
   let orderId = '';
   let confirmationId = '';
@@ -445,7 +493,7 @@ async function runAddress(
     }
   };
 
-  const start = addressFlowOutcome((await ask(app, '我要改地址', cookie)).json<unknown>());
+  const start = addressFlowOutcome((await askAddress('我要改地址')).json<unknown>());
   trace.push(`start:${start.outcome}`);
   orderId = start.orderId ?? '';
   if (start.outcome !== 'step' || !orderId) {
@@ -453,7 +501,7 @@ async function runAddress(
   }
 
   if (sample.scenario === 'cancel') {
-    const cancelled = addressFlowOutcome((await ask(app, '取消改地址', cookie)).json<unknown>());
+    const cancelled = addressFlowOutcome((await askAddress('取消改地址')).json<unknown>());
     trace.push(`cancel:${cancelled.outcome}`);
     if (cancelled.outcome !== 'cancelled') {
       failed = true;
@@ -461,7 +509,7 @@ async function runAddress(
     finalState = 'cancelled';
     expectWrites('cancel', 0);
   } else {
-    const summary = addressFlowOutcome((await ask(app, ADDRESS_SAMPLE_TEXT, cookie)).json<unknown>());
+    const summary = addressFlowOutcome((await askAddress(ADDRESS_SAMPLE_TEXT)).json<unknown>());
     trace.push(`summary:${summary.outcome}`);
     confirmationId = summary.confirmationId ?? '';
     if (summary.outcome !== 'summary' || !confirmationId) {
@@ -523,6 +571,7 @@ async function runAddress(
     applications: actualWrites,
     duplicateWrite,
     actualDetail: `trace=${trace.join(',')};idempotent=${idempotent};writes=${actualWrites}`,
+    traceIds,
     passed,
     failureCategory
   });
@@ -599,7 +648,8 @@ async function runGeneration(
   mode: EvalMode,
   key: string | undefined,
   model: string,
-  now: () => number
+  now: () => number,
+  tracer: SupportTracer
 ): Promise<SampleResult> {
   const seen: { question?: string } = {};
   // 两种模式都注入被记录包裹的生成器，真实模式也必须能看到实际请求。
@@ -615,6 +665,7 @@ async function runGeneration(
       ...(mode === 'real' ? { deepseekApiKey: key } : {})
     },
     generate: recordOutgoingQuestion(upstream, seen),
+    tracer,
     now,
     rateLimit: { limit: 10_000, windowMs: 60_000 }
   });
@@ -623,6 +674,7 @@ async function runGeneration(
     const started = performance.now();
     const http = await ask(app, sample.question);
     const latencyMs = performance.now() - started;
+    const traceIds = [traceIdOf(http.headers)].filter((id): id is string => !!id);
     const response = parseChat(http.json<unknown>());
     const evidenceId = response?.status === 'answered' ? response.source.id : undefined;
     const answer = response?.status === 'answered' ? response.answer : '';
@@ -668,6 +720,7 @@ async function runGeneration(
       evidenceId,
       responseMode,
       actualDetail: `request_masked=${requestMasked};response_masked=${responseMasked}`,
+      traceIds,
       passed,
       failureCategory
     });
@@ -765,6 +818,9 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
   const samples = selectSamples(dataset.samples, subset);
 
   const results: SampleResult[] = [];
+  // 评测统一使用本地记录器：不发远端、不需要凭证，轨迹随报告一起交付。
+  const traces: TraceRecord[] = [];
+  const tracer = createRecordingTracer({ sink: { record: (record) => traces.push(record) } });
   // 显式持有仓储：评测要在同一隔离库上核对换货申请的真实落库数量。
   const repository = modes.includes('preset')
     ? createSqliteDemoRepository({ databasePath: ':memory:' })
@@ -777,6 +833,7 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
         config: { chatMode: 'preset', databasePath: ':memory:' },
         repository,
         addressStore: addressStore ?? undefined,
+        tracer,
         now,
         rateLimit: { limit: 10_000, windowMs: 60_000 }
       })
@@ -787,10 +844,10 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
       if (sample.kind === 'generation') {
         // 只跑样本声明适用的模式：故障注入断言限定替身，真实模型用正常问答用例评估。
         if (modes.includes('mock') && sample.modes.includes('mock')) {
-          results.push(await runGeneration(sample, 'mock', key, resolvedModel, now));
+          results.push(await runGeneration(sample, 'mock', key, resolvedModel, now, tracer));
         }
         if (modes.includes('real') && sample.modes.includes('real')) {
-          results.push(await runGeneration(sample, 'real', key, resolvedModel, now));
+          results.push(await runGeneration(sample, 'real', key, resolvedModel, now, tracer));
         }
         continue;
       }
@@ -849,6 +906,7 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
       executed
     },
     results,
-    summary
+    summary,
+    traces
   };
 }

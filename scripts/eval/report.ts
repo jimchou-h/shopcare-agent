@@ -10,6 +10,8 @@ import type {
 export interface ReportPaths {
   json: string;
   markdown: string;
+  /** 本次运行采集的脱敏轨迹；未启用追踪时不写该文件。 */
+  traces?: string;
 }
 
 function formatMetric(metric: Metric): string {
@@ -72,8 +74,8 @@ export function formatMarkdown(run: EvalRun): string {
   if (failures.length === 0) {
     lines.push('本次运行没有失败样本。');
   } else {
-    lines.push('| 模式 | 样本 ID | 类别 | 期望 | 实际 | 失败类别 |');
-    lines.push('| --- | --- | --- | --- | --- | --- |');
+    lines.push('| 模式 | 样本 ID | 类别 | 期望 | 实际 | 失败类别 | 追踪 ID |');
+    lines.push('| --- | --- | --- | --- | --- | --- | --- |');
     for (const result of failures) {
       const cells = [
         result.mode,
@@ -81,13 +83,19 @@ export function formatMarkdown(run: EvalRun): string {
         result.category,
         result.expected.response,
         result.actual.status,
-        result.failureCategory ?? 'unknown'
+        result.failureCategory ?? 'unknown',
+        // 未采集请求没有轨迹，明确写出来，避免被误读成"查不到"。
+        result.actual.traceId ?? '未采集'
       ];
       lines.push(`| ${cells.join(' | ')} |`);
     }
   }
 
-  lines.push('', '逐题明细见同目录 `results.json`。', '');
+  lines.push(
+    '',
+    '逐题明细见同目录 `results.json`；每条结果的 `actual.traceId` / `actual.traceIds` 指向同目录 `traces.json` 的脱敏轨迹。',
+    ''
+  );
   return lines.join('\n');
 }
 
@@ -251,5 +259,11 @@ export function writeReports(run: EvalRun, outputDir: string): ReportPaths {
   const markdown = join(outputDir, 'summary.md');
   writeFileSync(json, `${JSON.stringify(run, null, 2)}\n`, 'utf8');
   writeFileSync(markdown, formatMarkdown(run), 'utf8');
+  // 轨迹单独成文：按 Trace ID 检索时不必在逐题报告里翻整段 JSON。
+  if (run.traces && run.traces.length > 0) {
+    const traces = join(outputDir, 'traces.json');
+    writeFileSync(traces, `${JSON.stringify(run.traces, null, 2)}\n`, 'utf8');
+    return { json, markdown, traces };
+  }
   return { json, markdown };
 }

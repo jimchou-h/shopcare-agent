@@ -115,6 +115,9 @@ async function main(): Promise<void> {
   process.stdout.write(`${formatMarkdown(run)}\n`);
   process.stdout.write(`逐题结果：${paths.json}\n`);
   process.stdout.write(`摘要报告：${paths.markdown}\n`);
+  if (paths.traces) {
+    process.stdout.write(`脱敏轨迹：${paths.traces}\n`);
+  }
 
   if (options.strategies) {
     const dataset = await readEvaluationDataset(options.datasetPath);

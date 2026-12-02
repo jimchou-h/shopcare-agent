@@ -1,0 +1,111 @@
+# 请求追踪与排障
+
+一份轨迹回答三件事：这轮请求走了哪条路、证据为什么被采纳或拒绝、卡在哪一段。追踪默认关闭，公开演示不产生任何轨迹。
+
+## 三种模式
+
+| `TRACE_MODE` | 行为 | 凭证 |
+| --- | --- | --- |
+| `off`（默认） | 不生成 ID、不记录、不导出；响应与未接入追踪时一致 | 无 |
+| `local` | 每次请求向标准输出写一行脱敏 JSON | 无 |
+| `langfuse` | 同一份记录转成 OpenTelemetry Span 导出到 Langfuse | `LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY` |
+
+```bash
+# 本地排障
+TRACE_MODE=local pnpm dev:server
+
+# 受控实例导出到 Langfuse（可加 LANGFUSE_BASE_URL 指向自建实例）
+TRACE_MODE=langfuse \
+LANGFUSE_PUBLIC_KEY=pk-lf-... \
+LANGFUSE_SECRET_KEY=sk-lf-... \
+CHAT_MODE=preset pnpm start
+```
+
+`langfuse` 模式缺任一凭证时**启动即失败**，错误只提变量名，不回显凭证。拼错模式同样直接报错，不会静默退回 `off`。
+
+## 诊断 ID 在哪里
+
+启用追踪后，`POST /api/chat` 与 `POST /api/exchange/confirm` 的响应头带 `x-shopcare-trace-id`（32 位十六进制）。响应体契约不变，浏览器拿不到轨迹内容。
+
+```bash
+curl -si -X POST localhost:3000/api/chat \
+  -H 'content-type: application/json' \
+  -d '{"question":"换货期限是多久？"}' | sed -n '1,12p'
+```
+
+## 本地按 Trace ID 回读
+
+本地模式每次请求输出一行 JSON，阶段都在 `spans` 里，字段固定为 `name`、`endedAt`、`durationMs`、`attributes`。
+
+```bash
+TRACE_MODE=local pnpm dev:server 2>&1 | tee trace.log
+
+# 按 ID 取出整条轨迹（ID 来自响应头）
+grep '<trace-id>' trace.log | jq .
+```
+
+一次政策问答通常包含：
+
+| Span | 关键属性 | 用途 |
+| --- | --- | --- |
+| `chat.guardrail` | `decision`、`guardrailReason` | 判断是否被输入护栏拦下 |
+| `chat.route` | `capability`、`outcome`、`flowId` | 本轮由查单、换货、改地址还是政策问答处理 |
+| `retrieval.candidates` | `requested`、`actualRoute`、`degraded`、`reason`、`candidateIds`、`candidateCount` | 实际走完的检索路线与候选名次 |
+| `retrieval.rerank` | `applied`、`reason`、`beforeIds`、`afterIds` | 重排是否生效，以及前后的名次变化 |
+| `evidence.decision` | `decision`、`evidenceId`、`reasonCode` | 采纳了哪条依据，或为什么澄清 |
+| `generation.answer` | `status`、`evidenceId` | 真实模式下模型的结论与降级 |
+| `business.order_query` | `outcome` | 查单结果 |
+| `business.exchange_confirm` | `outcome`、`firstWrite`、`flowId` | 确认是否真正写入，还是幂等回执 |
+
+证据拒绝的原因码是稳定值，评测与排障共用：`ambiguous_request`（问法落在多条政策之间）、`topic_mismatch`（问题主题与首位候选不一致）、`insufficient_support`（关键词或分数不足）、`no_candidate`（没有可用候选）、`intent_mismatch`（同主题但不回答该诉求）。
+
+## 案例一：重排把期限条款挤下去
+
+固定替身下询问「换货期限是多久？」，重排故意压低含「7 天」的条款：
+
+1. `retrieval.rerank.attributes.beforeIds[0]` 是 `faq-exchange-window`；
+2. `afterIds[0]` 已不是它，`afterIds.indexOf('faq-exchange-window') > 0`；
+3. `retrieval.candidates.actualRoute` 为 `rrf-rerank` 且 `degraded=false`；
+4. `evidence.decision.evidenceId` 仍是 `faq-exchange-window` —— 重排改变名次，但唯一适用的条款没被换掉，回答依旧引用期限政策。
+
+若第 3 步显示 `rrf-rerank-fallback-rrf`，看 `reason` 判断是重排报错还是空结果；若 `evidence.decision.reasonCode` 有值，说明名次变化后证据被拒，需要对照 `candidateIds` 检查召回。
+
+## 案例二：查单、换货与重复确认
+
+同一条办理的若干请求共用一个服务端生成的 `flow_*` 关联标识，但每个请求仍有独立 Trace ID：
+
+1. 「我想换货」的 `chat.route` 记录 `capability=exchange`、`outcome=step`，请求级 `flowId` 首次出现；
+2. 后续原因、申报与摘要步骤带同一个 `flowId`；
+3. `POST /api/exchange/confirm` 的 `business.exchange_confirm` 首次为 `firstWrite=true`；
+4. 对同一摘要再次确认，`firstWrite=false`，`flowId` 不变，隔离库里仍只有一条申请。
+
+按 `flowId` 过滤本地轨迹即可把整段办理拉出来：
+
+```bash
+grep '"flowId":"flow_' trace.log | jq -c '{traceId, spans: [.spans[].name]}'
+```
+
+## 评测报告回查
+
+`pnpm eval` 默认用本地记录器运行，不写标准输出、不需要凭证：
+
+- `results.json` 的每条结果带 `actual.traceId`（首个请求）与 `actual.traceIds`（该样本全部请求）；
+- 同目录 `traces.json` 是本次运行的全部脱敏轨迹，按 `traceId` 检索；
+- `summary.md` 的失败样本表直接列出追踪 ID，没有发出请求的样本（如纯规则脱敏题）显示「未采集」。
+
+```bash
+pnpm eval --subset=all --modes=preset,mock --out=reports/eval
+jq '.[] | select(.traceId=="<trace-id>")' reports/eval/traces.json
+```
+
+## 在 Langfuse 查看
+
+`TRACE_MODE=langfuse` 时，同一批 Span 以 `shopcare.*` 命名导出；父 Span 是 `shopcare.request`，子 Span 保留阶段名与属性。只导出本服务选定的阶段，不会把其它库的 Span 一起送出。
+
+导出是异步批处理：队列满、网络超时或上游报错都只丢轨迹，不影响问答与换货写入；关闭进程时会尽力刷新，失败也不阻塞退出。
+
+## 数据边界
+
+导出前统一按允许列表裁剪，未登记的键直接丢弃。轨迹里不会出现：顾客问句与回答正文、订单号、访客标识、地址、手机号与证件号、Cookie、模型凭证、模型完整输入输出、异常堆栈。
+
+新增字段时先改 `src/server/tracing/attributes.ts` 的允许列表，再写轨迹；本地输出与 Langfuse 使用同一份裁剪结果。

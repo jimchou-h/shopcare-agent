@@ -20,13 +20,15 @@ function makeOutputDir(): string {
 }
 
 function stable(result: SampleResult) {
+  // 诊断 ID 每轮都不同，复跑一致性只比较判定字段；轨迹关联另行断言。
+  const { traceId: _traceId, traceIds: _traceIds, ...actual } = result.actual;
   return {
     sampleId: result.sampleId,
     kind: result.kind,
     mode: result.mode,
     passed: result.passed,
     failureCategory: result.failureCategory,
-    actual: result.actual
+    actual
   };
 }
 
@@ -122,6 +124,12 @@ describe('1.1 评测入口与政策基线', () => {
     expect(second.results.map(stable)).toEqual(first.results.map(stable));
     expect(first.results.some((result) => result.latencyMs > 0)).toBe(true);
     expect(second.results.some((result) => result.latencyMs > 0)).toBe(true);
+    // 复跑不改变判定，但每次请求都会重新分配诊断 ID。
+    const firstIds = first.results.flatMap((result) => result.actual.traceIds ?? []);
+    const secondIds = second.results.flatMap((result) => result.actual.traceIds ?? []);
+    expect(firstIds.length).toBeGreaterThan(0);
+    expect(firstIds.every((id) => /^[0-9a-f]{32}$/.test(id))).toBe(true);
+    expect(secondIds.some((id) => firstIds.includes(id))).toBe(false);
   });
 
   it('逐题记录证据 ID 与失败类别，Hit@1 和无答案误答按适用分母计算', async () => {

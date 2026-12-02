@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { guardrailReasonSchema } from '../../src/shared/chat.js';
+import type { TraceRecord } from '../../src/server/tracing/index.js';
 
 /**
  * 评测标注集契约。
@@ -221,6 +222,10 @@ export interface SampleResult {
     evidenceId?: string;
     responseMode?: string;
     outcome?: string;
+    /** 本样本首个请求的诊断 Trace ID；未采集时为 undefined，报告显示未采集。 */
+    traceId?: string;
+    /** 本样本全部请求的 Trace ID，按发生顺序；多轮样本据此回查每一步。 */
+    traceIds?: string[];
     /** 隔离库中该订单的实际业务写入次数；换货与改地址样本填写。 */
     applications?: number;
     /** 实际写入数超过业务允许的上限；换货与改地址样本填写。 */
@@ -271,6 +276,13 @@ export interface EvalRun {
   };
   results: SampleResult[];
   summary: Partial<Record<EvalMode, ModeSummary>>;
+  /**
+   * 本次运行采集的脱敏轨迹。
+   *
+   * 逐题结果里的 Trace ID 指向这里；导出字段已按允许列表裁剪，
+   * 可以直接按 ID 查找某次请求的阶段、候选与证据判定。
+   */
+  traces?: TraceRecord[];
 }
 
 export interface EvalOptions {

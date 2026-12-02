@@ -172,6 +172,17 @@ pnpm test
 pnpm build
 ```
 
+## 请求追踪（排障）
+
+追踪默认关闭。需要按请求回查检索、证据判定或换货确认时，用 `TRACE_MODE` 显式开启：
+
+```bash
+# 本地：每次请求向标准输出写一行脱敏 JSON，无需凭证
+TRACE_MODE=local pnpm dev:server
+```
+
+启用后 `POST /api/chat` 与 `POST /api/exchange/confirm` 的响应头带 `x-shopcare-trace-id`；按该 ID 可看到护栏、检索实际路线与降级原因、重排前后候选名次、证据采纳或澄清原因、查单结果，以及换货首次写入与幂等回执。`TRACE_MODE=langfuse` 会把同一套脱敏 Span 导出到 Langfuse（需 `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`）。字段允许列表、两个诊断案例与评测联动见 [docs/tracing.md](docs/tracing.md)。
+
 ## 客服评测基线
 
 维护者用一条命令复跑客服链路基线，默认离线、无需模型 Key：

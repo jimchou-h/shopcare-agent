@@ -25,6 +25,35 @@ export function splitQuestionClauses(question: string): string[] {
 }
 
 /**
+ * 判断单个条款是否能回答问题的具体诉求。
+ *
+ * 与 retrieveFaq 同口径：主题词和该条款的关键词必须落在同一分句，
+ * 且明确否定该主题的分句不算。生成模式据此筛选候选与复核模型所选条款，
+ * 避免"换货"主题下的流程条款被拿来回答期限问题。
+ */
+export function entryAnswersQuestion(entry: FaqEntry, question: string): boolean {
+  for (const clause of splitQuestionClauses(question)) {
+    if (!clause.includes(normalizeQuestion(entry.topic))) {
+      continue;
+    }
+    // 否定该主题的分句（如"我不想换货"）不是咨询服务，不能作为诉求命中。
+    const beforeTopic = clause.slice(0, clause.indexOf(normalizeQuestion(entry.topic)));
+    if (/(?:不想|不打算|不要|不用|不需要|不支持|不能|无法|没打算|并非|不是)(?:再|继续)?$/u.test(beforeTopic)) {
+      // 「不能换货吗」这类疑问句仍在咨询资格，保留。
+      const asks = /(?:是否|能否|可否|能不能|可不可以|会不会|是不是)/u.test(clause) ||
+        /(?:吗|呢|吧|么)$/u.test(clause);
+      if (!asks) {
+        continue;
+      }
+    }
+    if (entry.keywords.some((keyword) => clause.includes(normalizeQuestion(keyword)))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * 在单个分句内匹配主题词和具体关键词，只有整体能唯一对应一个条目时才回答。
  *
  * 主题词（换货/退货）只决定条目的适用方向，单独命中不足以支持政策结论；

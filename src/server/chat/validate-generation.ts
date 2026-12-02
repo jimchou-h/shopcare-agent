@@ -123,7 +123,8 @@ function factsAreSupported(entry: FaqEntry, answer: string): boolean {
 export function validateGeneration(
   generation: DeepSeekGeneration,
   candidates: readonly FaqEntry[],
-  allowedTopics?: readonly string[]
+  /** 能回答本题诉求的条款白名单；缺省时只按候选取范围。 */
+  allowedEntryIds?: readonly string[]
 ): GenerationValidation {
   // 模型自认证据不足或状态异常，不能当答案展示。
   if (generation.status !== 'answered') {
@@ -136,9 +137,9 @@ export function validateGeneration(
     return { ok: false, problem: 'unknown_candidate' };
   }
 
-  // 候选身份合法不等于适用于本题：模型可能选中同批召回里主题不同的条款
-  // （如问换货期限却引用退货期限）。接受前必须复核所选主题。
-  if (allowedTopics && allowedTopics.length > 0 && !allowedTopics.includes(entry.topic)) {
+  // 候选身份合法不等于能回答用户诉求：同主题下问期限却引用流程/条件条款时，
+  // 正文对所选条款自身是自洽的，但答非所问。接受前必须核对所选条款在诉求白名单内。
+  if (allowedEntryIds && !allowedEntryIds.includes(entry.id)) {
     return { ok: false, problem: 'topic_mismatch' };
   }
 

@@ -21,7 +21,7 @@ import {
   rerankCandidates,
   type RerankClient
 } from '../faq/hybrid.js';
-import { retrieveFaq } from '../faq/retrieve.js';
+import { entryAnswersQuestion, retrieveFaq } from '../faq/retrieve.js';
 import { validateGeneration } from './validate-generation.js';
 import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
 import type { RetrievalRoute, RouteObserver } from './retrieval-route.js';
@@ -371,19 +371,24 @@ async function collectGenerationCandidates(
   question: string,
   corpus: readonly FaqEntry[],
   deps: AnswerChatDeps
-): Promise<{ entries: FaqEntry[]; matched: boolean; allowedTopics: string[] }> {
+): Promise<{ entries: FaqEntry[]; matched: boolean; allowedEntryIds: string[] }> {
   const strategy = deps.strategy ?? 'rule';
-  // 题目明确提到的主题即可适用条款范围；零主题时由 top1 条款主题兜底。
-  const questionTopics = findQuestionTopics(question, corpus);
   if (strategy === 'rule') {
     const retrieval = retrieveFaq(question, corpus);
     if (retrieval.status === 'matched') {
-      return { entries: [retrieval.entry], matched: true, allowedTopics: [retrieval.entry.topic] };
+      return { entries: [retrieval.entry], matched: true, allowedEntryIds: [retrieval.entry.id] };
     }
     if (retrieval.status === 'ambiguous') {
-      return { entries: [], matched: false, allowedTopics: [] };
+      return { entries: [], matched: false, allowedEntryIds: [] };
     }
-    return { entries: findEvidenceCandidates(question, corpus), matched: false, allowedTopics: questionTopics };
+    // 规则基线：未命中但主题明确时给该主题全部候选，沿用既有行为。
+    // 具体诉求筛选针对语义多路召回（候选跨条款混排），不改变规则基线口径。
+    const fallback = findEvidenceCandidates(question, corpus);
+    return {
+      entries: fallback,
+      matched: false,
+      allowedEntryIds: fallback.map((item) => item.id)
+    };
   }
 
   let ranked: ReturnType<typeof bm25Retrieve>;
@@ -421,11 +426,11 @@ async function collectGenerationCandidates(
 
   const top = ranked[0];
   if (!top) {
-    return { entries: [], matched: false, allowedTopics: [] };
+    return { entries: [], matched: false, allowedEntryIds: [] };
   }
   const entry = corpus.find((candidate) => candidate.id === top.id);
   if (!entry) {
-    return { entries: [], matched: false, allowedTopics: [] };
+    return { entries: [], matched: false, allowedEntryIds: [] };
   }
   // 与预置模式一致：无政策主题、歧义或证据不足时不给模型候选。
   const gate = semanticEvidenceGate(
@@ -437,24 +442,34 @@ async function collectGenerationCandidates(
     BM25_LEAD_RATIO
   );
   if (gate) {
-    return { entries: [], matched: false, allowedTopics: [] };
+    return { entries: [], matched: false, allowedEntryIds: [] };
   }
-  // 适用主题：问题明确提到主题时只保留这些主题；否则以 top1 主题为准。
-  // 融合召回会把同义词命中但主题不同的条款（如退货期限）排进来，
-  // 必须在交给模型前过滤，否则模型能合法引用不适用条款并通过对齐校验。
-  const allowedTopics = questionTopics.length > 0 ? questionTopics : [entry.topic];
-  const entries = ranked
-    .filter((candidate) => {
-      const item = corpus.find((candidateEntry) => candidateEntry.id === candidate.id);
-      return !!item && allowedTopics.includes(item.topic);
-    })
-    .slice(0, 5)
-    .map((candidate) => corpus.find((item) => item.id === candidate.id)!)
+  // 分层筛选：有具体诉求命中时只给能回答该诉求的条款；
+  // 纯主题问法（关键词未命中）沿用整个主题候选，避免把合法问法误判为无依据。
+  const resolved = ranked
+    .map((candidate) => corpus.find((item) => item.id === candidate.id))
     .filter((item): item is FaqEntry => !!item);
+  const intentEntries = resolved.filter((item) => entryAnswersQuestion(item, question));
+  if (intentEntries.length > 0) {
+    // 期限问题只留期限条款：流程/条件条款虽同主题，却答非所问。
+    const entries = intentEntries.slice(0, 5);
+    return {
+      entries,
+      matched: retrieveFaq(question, corpus).status === 'matched',
+      allowedEntryIds: entries.map((item) => item.id)
+    };
+  }
+
+  // 没有具体诉求命中时，只有主题明确才退回主题候选（保留既有"未命中但主题明确"行为）。
+  const topics = findQuestionTopics(question, corpus);
+  if (topics.length !== 1) {
+    return { entries: [], matched: false, allowedEntryIds: [] };
+  }
+  const topicEntries = resolved.filter((item) => topics.includes(item.topic));
   return {
-    entries,
-    allowedTopics,
-    matched: retrieveFaq(question, corpus).status === 'matched'
+    entries: topicEntries.slice(0, 5),
+    matched: false,
+    allowedEntryIds: topicEntries.map((item) => item.id)
   };
 }
 
@@ -531,7 +546,7 @@ export async function answerChatQuestion(
 
   // 证据按配置的检索策略收集；规则策略保持原有 retrieveFaq 行为，
   // bm25/vector/rrf 则把实际召回的候选交给模型，验证多路召回对生成的影响。
-  const { entries: evidence, matched, allowedTopics } = await collectGenerationCandidates(
+  const { entries: evidence, matched, allowedEntryIds } = await collectGenerationCandidates(
     question,
     corpus,
     deps
@@ -556,7 +571,7 @@ export async function answerChatQuestion(
     }
 
     // validateGeneration 核对候选身份、适用主题、引文、正文长度与政策事实，未通过不得展示。
-    const validation = validateGeneration(generation, evidence, allowedTopics);
+    const validation = validateGeneration(generation, evidence, allowedEntryIds);
     // 校验失败同样降级：唯一命中时复用预置结论，否则澄清。
     if (!validation.ok) {
       return fallbackOrClarify(question, matched, corpus);

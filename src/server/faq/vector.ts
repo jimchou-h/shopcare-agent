@@ -61,7 +61,10 @@ export function createSiliconFlowEmbeddings(
   options: SiliconFlowEmbeddingsOptions
 ): EmbeddingClient {
   const model = options.model ?? DEFAULT_EMBEDDING_MODEL;
+  // 多数硅基流动模型（如 BAAI/bge-large-zh-v1.5）维度由模型固定，不接受 dimensions 参数；
+  // 带上会被 API 以 400 拒绝。默认按固定维度处理，只有显式配置时才传给上游。
   const dimensions = options.dimensions ?? 1024;
+  const sendDimensions = options.dimensions !== undefined;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const doFetch = options.fetchImpl ?? fetch;
 
@@ -86,7 +89,7 @@ export function createSiliconFlowEmbeddings(
             // 与检索侧共用脱敏边界：个人信息与地址原文不得离开服务端。
             input: inputs.map((text) => redactAddressInfo(redactPii(text))),
             encoding_format: 'float',
-            ...(dimensions ? { dimensions } : {})
+            ...(sendDimensions ? { dimensions } : {})
           }),
           signal: controller.signal
         });

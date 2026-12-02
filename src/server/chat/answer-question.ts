@@ -127,6 +127,33 @@ function insufficientForEvidence(): FaqAnswer {
 }
 
 /**
+ * 问题里的政策关键词是否唯一聚焦在某个条款。
+ *
+ * 语义召回的合法改写常不含明确主题词（如"外包装扔了还能换新吗"没有"换货"二字），
+ * 规则检索按"同分句主题+关键词"会判 none；但关键词分布仍可唯一指向一个条款。
+ * 用"命中数严格最多"确认诉求重心，既放行这类改写，又不给无依据题背书。
+ */
+export function hasUniqueKeywordFocus(
+  question: string,
+  corpus: readonly FaqEntry[],
+  topId: string
+): boolean {
+  const normalized = question.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+  const countOf = (entry: FaqEntry): number =>
+    entry.keywords.filter((keyword) =>
+      normalized.includes(keyword.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, ''))
+    ).length;
+  const topCount = countOf(corpus.find((entry) => entry.id === topId)!);
+  if (topCount < 1) {
+    return false;
+  }
+  // 严格大于其它条款：并列命中说明诉求仍分散，不能靠单条回答。
+  return corpus.every(
+    (entry) => entry.id === topId || countOf(entry) < topCount
+  );
+}
+
+/**
  * 语义检索的通用证据门禁：规则检索若判为歧义就不采纳任何单条候选；
  * 问题提到的主题与 top1 不一致、或 top1 与次名分数几乎并列时同样澄清。
  *
@@ -140,12 +167,14 @@ function semanticEvidenceGate(
   secondScore: number | undefined,
   leadRatio: number
 ): FaqAnswer | null {
-  // 规则判定为多条款问题：语义分数再高也不足以支持单条回答。
-  if (retrieveFaq(question, corpus).status === 'ambiguous') {
-    return insufficientForEvidence();
-  }
   const top = corpus.find((entry) => entry.id === topId);
   if (!top) {
+    return insufficientForEvidence();
+  }
+  // 关键词唯一聚焦某条款时，规则判 none/ambiguous 多因同义改写缺主题词或
+  // 附带提到其它主题；此时 vm 召回的首位有明确诉求支撑，允许作为证据。
+  const focused = hasUniqueKeywordFocus(question, corpus, topId);
+  if (retrieveFaq(question, corpus).status === 'ambiguous' && !focused) {
     return insufficientForEvidence();
   }
   // 问题明确提到主题时，top1 必须落在其中；"会员积分"这类无政策主题不硬套条款。
@@ -156,9 +185,9 @@ function semanticEvidenceGate(
   if (topics.length === 1 && topics[0] !== top.topic) {
     return insufficientForEvidence();
   }
-  // 问题没有政策主题时，向量相似度高也不能当作证据：
-  // 退化向量对"会员积分"这类无依据问题仍会给某条款满分。
-  if (topics.length === 0 && retrieveFaq(question, corpus).status !== 'matched') {
+  // 问题没有政策主题时，只有关键词唯一聚焦才放行：
+  // 退化向量对"会员积分"这类无依据问题仍会给某条款满分，但关键词命中数为 0。
+  if (topics.length === 0 && !focused && retrieveFaq(question, corpus).status !== 'matched') {
     return insufficientForEvidence();
   }
   if (secondScore !== undefined && topScore > 0 && topScore < secondScore * leadRatio) {

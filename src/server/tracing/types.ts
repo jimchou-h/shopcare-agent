@@ -1,0 +1,82 @@
+/**
+ * 追踪领域类型。
+ *
+ * 一条请求级 Trace 只承载诊断所需的结构化字段：阶段名、耗时和允许列表内的属性。
+ * 顾客问句、回答正文、订单号、访客身份与凭证都不进入这里，调用方也不应把原始
+ * 异常对象直接塞进属性——类型只接受标量与短字符串数组。
+ */
+
+/** 追踪运行模式；`off` 为默认，`local` 无需凭证，`langfuse` 需要受控配置。 */
+export type TraceMode = 'off' | 'local' | 'langfuse';
+
+/** 诊断 ID 响应头；浏览器只看到这一标识，看不到详细轨迹。 */
+export const TRACE_HEADER = 'x-shopcare-trace-id';
+
+/** 请求入口；业务差异由 span 与属性表达，不靠 trace 类型区分。 */
+export type TraceRoute = 'chat' | 'exchange_confirm';
+
+/**
+ * 允许记录的执行阶段。
+ *
+ * 新增阶段时同步更新这里和 `attributes.ts` 的允许键，避免用自由字符串把
+ * 未审查的字段带进导出。
+ */
+export type SpanName =
+  | 'chat.guardrail'
+  | 'chat.route'
+  | 'retrieval.candidates'
+  | 'retrieval.rerank'
+  | 'evidence.decision'
+  | 'generation.answer'
+  | 'business.order_query'
+  | 'business.exchange_confirm';
+
+export type TraceValue = string | number | boolean | readonly string[];
+
+export type TraceAttributes = Record<string, TraceValue>;
+
+export interface TraceSpanRecord {
+  name: SpanName;
+  /** Span 结束时刻（epoch 毫秒）；开始时刻由 `startedAt - durationMs` 还原。 */
+  endedAt: number;
+  durationMs: number;
+  attributes: TraceAttributes;
+}
+
+export interface TraceRecord {
+  traceId: string;
+  route: TraceRoute;
+  /** 请求开始时刻（epoch 毫秒）。 */
+  startedAt: number;
+  durationMs: number;
+  /** 请求级属性，例如能力分支与 HTTP 状态码。 */
+  attributes: TraceAttributes;
+  spans: TraceSpanRecord[];
+}
+
+/** 轨迹出口：本地 JSONL 或 OpenTelemetry/Langfuse 导出共用同一份记录。 */
+export interface TraceSink {
+  record(record: TraceRecord): void;
+}
+
+/**
+ * 单次请求的追踪句柄。
+ *
+ * `addSpan` 记录已完成的阶段；调用方的计时逻辑保持不变，只把结果交给追踪。
+ * 结束后再次写入会被忽略，避免异步回调晚到污染已导出的轨迹。
+ */
+export interface RequestTrace {
+  readonly traceId: string;
+  /** 关闭追踪时为 false；调用方据此跳过响应头等对外可见行为。 */
+  readonly enabled: boolean;
+  addSpan(name: SpanName, attributes: TraceAttributes, durationMs: number): void;
+  setAttribute(name: string, value: TraceValue): void;
+  end(): void;
+}
+
+export interface SupportTracer {
+  readonly mode: TraceMode;
+  start(input: { route: TraceRoute }): RequestTrace;
+  /** 关闭导出端并尽力刷新队列；失败不影响已经返回的业务结果。 */
+  shutdown(): Promise<void>;
+}

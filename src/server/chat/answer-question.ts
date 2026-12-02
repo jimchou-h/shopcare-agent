@@ -25,6 +25,7 @@ import { entryAnswersQuestion, retrieveFaq } from '../faq/retrieve.js';
 import { validateGeneration } from './validate-generation.js';
 import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
 import type { RetrievalRoute, RouteObserver } from './retrieval-route.js';
+import type { EvidenceReasonCode, RequestTrace } from '../tracing/index.js';
 
 /** 上游不可用且无法降级时，由路由转换为受控的错误响应。 */
 export class ChatUpstreamError extends Error {
@@ -46,6 +47,8 @@ export interface AnswerChatDeps {
   corpus?: readonly FaqEntry[];
   /** 实际检索路线观测器；评测据此区分完整双路与降级，不进入对外响应。 */
   observeRoute?: RouteObserver;
+  /** 请求级追踪；缺省不记录。 */
+  trace?: RequestTrace;
 }
 
 /** 把检索分支里发生的降级累积下来，最后统一上报一条可核对的路线。 */
@@ -58,6 +61,10 @@ interface RouteState {
   candidates: string[];
   /** 召回开始时间点；候选排序完成时结算为 retrievalMs。 */
   retrievalStart: number;
+  /** 证据门禁的稳定原因；只在澄清分支填写，供评测聚合。 */
+  evidenceReason?: EvidenceReasonCode;
+  /** 证据判定耗时；与召回耗时分列，便于区分慢在哪一段。 */
+  evidenceMs: number;
 }
 
 function reportRoute(
@@ -65,9 +72,7 @@ function reportRoute(
   strategy: RetrievalStrategy | 'rule',
   state: RouteState
 ): void {
-  if (!deps.observeRoute) {
-    return;
-  }
+  const retrievalMs = Number((performance.now() - state.retrievalStart).toFixed(3));
   const rerankRequested =
     (strategy === 'rrf' && deps.rerankEnabled && !!deps.rerankClient) ||
     strategy === 'rrf-rerank';
@@ -102,14 +107,31 @@ function reportRoute(
   } else {
     route = 'rule';
   }
-  deps.observeRoute({
-    requested: strategy,
-    route,
-    degraded,
-    candidates: state.candidates,
-    retrievalMs: Number((performance.now() - state.retrievalStart).toFixed(3)),
-    ...(reason ? { reason } : {})
-  });
+
+  // 观察器与轨迹共用同一份路线结论，避免两个出口各算一遍出现口径漂移。
+  if (deps.observeRoute) {
+    deps.observeRoute({
+      requested: strategy,
+      route,
+      degraded,
+      candidates: state.candidates,
+      retrievalMs,
+      ...(reason ? { reason } : {})
+    });
+  }
+
+  deps.trace?.addSpan(
+    'retrieval.candidates',
+    {
+      requested: strategy,
+      actualRoute: route,
+      degraded,
+      ...(reason ? { reason } : {}),
+      ...(state.candidates.length > 0 ? { candidateIds: state.candidates } : {}),
+      candidateCount: state.candidates.length
+    },
+    retrievalMs
+  );
 }
 
 /**
@@ -158,6 +180,7 @@ export function hasUniqueKeywordFocus(
  * 问题提到的主题与 top1 不一致、或 top1 与次名分数几乎并列时同样澄清。
  *
  * 这条门禁对 BM25 / 向量 / 融合统一生效，避免增强路线绕过规则基线的证据校验。
+ * 拒绝时同时给出稳定原因码，供轨迹与评测按同一口径聚合。
  */
 function semanticEvidenceGate(
   question: string,
@@ -166,32 +189,62 @@ function semanticEvidenceGate(
   topScore: number,
   secondScore: number | undefined,
   leadRatio: number
-): FaqAnswer | null {
+): EvidenceRejection | null {
   const top = corpus.find((entry) => entry.id === topId);
   if (!top) {
-    return insufficientForEvidence();
+    return { reason: 'no_candidate', answer: insufficientForEvidence() };
   }
   // 关键词唯一聚焦某条款时，规则判 none/ambiguous 多因同义改写缺主题词或
   // 附带提到其它主题；此时 vm 召回的首位有明确诉求支撑，允许作为证据。
   const focused = hasUniqueKeywordFocus(question, corpus, topId);
   if (retrieveFaq(question, corpus).status === 'ambiguous' && !focused) {
-    return insufficientForEvidence();
+    return { reason: 'ambiguous_request', answer: insufficientForEvidence() };
   }
   // 问题明确提到主题时，top1 必须落在其中；"会员积分"这类无政策主题不硬套条款。
   const topics = findQuestionTopics(question, corpus);
   if (topics.length > 1) {
-    return insufficientForEvidence();
+    return { reason: 'topic_mismatch', answer: insufficientForEvidence() };
   }
   if (topics.length === 1 && topics[0] !== top.topic) {
-    return insufficientForEvidence();
+    return { reason: 'topic_mismatch', answer: insufficientForEvidence() };
   }
   // 问题没有政策主题时，只有关键词唯一聚焦才放行：
   // 退化向量对"会员积分"这类无依据问题仍会给某条款满分，但关键词命中数为 0。
   if (topics.length === 0 && !focused && retrieveFaq(question, corpus).status !== 'matched') {
-    return insufficientForEvidence();
+    return { reason: 'insufficient_support', answer: insufficientForEvidence() };
   }
   if (secondScore !== undefined && topScore > 0 && topScore < secondScore * leadRatio) {
-    return insufficientForEvidence();
+    return { reason: 'insufficient_support', answer: insufficientForEvidence() };
+  }
+  return null;
+}
+
+interface EvidenceRejection {
+  reason: EvidenceReasonCode;
+  answer: FaqAnswer;
+}
+
+/**
+ * 计时并执行证据门禁。
+ *
+ * 门禁耗时与召回耗时分列，排障时能区分"慢在检索"还是"慢在判定"；
+ * 拒绝原因写回状态，请求结束时统一记入 `evidence.decision`。
+ */
+function gateEvidence(
+  state: RouteState,
+  question: string,
+  corpus: readonly FaqEntry[],
+  topId: string,
+  topScore: number,
+  secondScore: number | undefined,
+  leadRatio: number
+): FaqAnswer | null {
+  const started = performance.now();
+  const rejection = semanticEvidenceGate(question, corpus, topId, topScore, secondScore, leadRatio);
+  state.evidenceMs = Number((performance.now() - started).toFixed(3));
+  if (rejection) {
+    state.evidenceReason = rejection.reason;
+    return rejection.answer;
   }
   return null;
 }
@@ -228,6 +281,10 @@ async function answerFromHybrid(
 
   let fused = reciprocalRankFusion([bm25, vectorCandidates], FAQ_CORPUS_VERSION);
   if ((forceRerank || deps.rerankEnabled) && deps.rerankClient) {
+    // 重排前的名次必须单独留存：轨迹要能回答"是不是重排把正确条款挤下去了"，
+    // 只记录最终顺序无法区分重排生效与本来同序。
+    const beforeRerank = fused.map((candidate) => candidate.id);
+    const rerankStarted = performance.now();
     // 用重排函数显式返回的执行状态判定，不用候选顺序推断：
     // 截断或原本同序都会让顺序不变，无法据此区分成功与失败。
     const outcome = await rerankCandidates(question, fused, deps.rerankClient);
@@ -236,6 +293,16 @@ async function answerFromHybrid(
     if (outcome.reason) {
       routeState.rerankReason = outcome.reason;
     }
+    deps.trace?.addSpan(
+      'retrieval.rerank',
+      {
+        applied: outcome.applied,
+        ...(outcome.reason ? { reason: outcome.reason } : {}),
+        beforeIds: beforeRerank,
+        afterIds: fused.map((candidate) => candidate.id)
+      },
+      performance.now() - rerankStarted
+    );
   }
   // 记录最终融合（及重排后）的真实名次，评测按此计算 Hit@5/MRR@5。
   routeState.candidates = fused.map((candidate) => candidate.id);
@@ -246,6 +313,7 @@ async function answerFromHybrid(
     ? fused.find((candidate) => candidate.id === ruleMatch.entry.id)
     : fused[0];
   if (!top) {
+    routeState.evidenceReason = 'no_candidate';
     return {
       status: 'insufficient_evidence',
       message:
@@ -258,7 +326,8 @@ async function answerFromHybrid(
   }
   // 融合排序只是排序，不替代证据校验：用 BM25 原始分数与规则歧义判定共同把关。
   const bm25Top = bm25[0];
-  const blocked = semanticEvidenceGate(
+  const blocked = gateEvidence(
+    routeState,
     question,
     corpus,
     top.id,
@@ -303,6 +372,7 @@ async function answerFromVector(
     routeState.candidates = candidates.map((candidate) => candidate.id);
     const top = candidates[0];
     if (!top) {
+      routeState.evidenceReason = 'no_candidate';
       return {
         status: 'insufficient_evidence',
         message:
@@ -311,7 +381,8 @@ async function answerFromVector(
     }
     // 余弦分数集中，不用领先比判歧义，但必须过主题与规则歧义门禁：
     // 退化向量会把所有条款排成同分，没有这道门禁就会给无答案题伪造出处。
-    const blocked = semanticEvidenceGate(
+    const blocked = gateEvidence(
+      routeState,
       question,
       corpus,
       top.id,
@@ -354,6 +425,7 @@ function answerFromBm25(
   routeState.candidates = candidates.map((candidate) => candidate.id);
   const top = candidates[0];
   if (!top) {
+    routeState.evidenceReason = 'no_candidate';
     return {
       status: 'insufficient_evidence',
       message:
@@ -362,6 +434,7 @@ function answerFromBm25(
   }
   const second = candidates[1];
   if (second && top.score < second.score * BM25_LEAD_RATIO) {
+    routeState.evidenceReason = 'insufficient_support';
     return {
       status: 'insufficient_evidence',
       message:
@@ -374,7 +447,8 @@ function answerFromBm25(
   }
   // 与向量/融合共用同一证据门禁：无政策主题的问法（如"分期付款""积分"）
   // 即使 BM25 有词项重叠命中候选，也必须澄清，不能套用无关条款的出处。
-  const blocked = semanticEvidenceGate(
+  const blocked = gateEvidence(
+    routeState,
     question,
     corpus,
     top.id,
@@ -407,7 +481,13 @@ async function collectGenerationCandidates(
   question: string,
   corpus: readonly FaqEntry[],
   deps: AnswerChatDeps
-): Promise<{ entries: FaqEntry[]; matched: boolean; allowedEntryIds: string[] }> {
+): Promise<{
+  entries: FaqEntry[];
+  matched: boolean;
+  allowedEntryIds: string[];
+  /** 没有候选时的稳定原因；有候选时不填。 */
+  reason?: EvidenceReasonCode;
+}> {
   const strategy = deps.strategy ?? 'rule';
   if (strategy === 'rule') {
     const retrieval = retrieveFaq(question, corpus);
@@ -415,7 +495,12 @@ async function collectGenerationCandidates(
       return { entries: [retrieval.entry], matched: true, allowedEntryIds: [retrieval.entry.id] };
     }
     if (retrieval.status === 'ambiguous') {
-      return { entries: [], matched: false, allowedEntryIds: [] };
+      return {
+        entries: [],
+        matched: false,
+        allowedEntryIds: [],
+        reason: 'ambiguous_request'
+      };
     }
     // 规则基线：未命中但主题明确时给该主题全部候选，沿用既有行为。
     // 具体诉求筛选针对语义多路召回（候选跨条款混排），不改变规则基线口径。
@@ -423,7 +508,8 @@ async function collectGenerationCandidates(
     return {
       entries: fallback,
       matched: false,
-      allowedEntryIds: fallback.map((item) => item.id)
+      allowedEntryIds: fallback.map((item) => item.id),
+      ...(fallback.length === 0 ? { reason: 'no_candidate' as const } : {})
     };
   }
 
@@ -462,11 +548,11 @@ async function collectGenerationCandidates(
 
   const top = ranked[0];
   if (!top) {
-    return { entries: [], matched: false, allowedEntryIds: [] };
+    return { entries: [], matched: false, allowedEntryIds: [], reason: 'no_candidate' };
   }
   const entry = corpus.find((candidate) => candidate.id === top.id);
   if (!entry) {
-    return { entries: [], matched: false, allowedEntryIds: [] };
+    return { entries: [], matched: false, allowedEntryIds: [], reason: 'no_candidate' };
   }
   // 与预置模式一致：无政策主题、歧义或证据不足时不给模型候选。
   const gate = semanticEvidenceGate(
@@ -478,7 +564,7 @@ async function collectGenerationCandidates(
     BM25_LEAD_RATIO
   );
   if (gate) {
-    return { entries: [], matched: false, allowedEntryIds: [] };
+    return { entries: [], matched: false, allowedEntryIds: [], reason: gate.reason };
   }
   // 分层筛选：有具体诉求命中时只给能回答该诉求的条款；
   // 纯主题问法（关键词未命中）沿用整个主题候选，避免把合法问法误判为无依据。
@@ -499,13 +585,14 @@ async function collectGenerationCandidates(
   // 没有具体诉求命中时，只有主题明确才退回主题候选（保留既有"未命中但主题明确"行为）。
   const topics = findQuestionTopics(question, corpus);
   if (topics.length !== 1) {
-    return { entries: [], matched: false, allowedEntryIds: [] };
+    return { entries: [], matched: false, allowedEntryIds: [], reason: 'topic_mismatch' };
   }
   const topicEntries = resolved.filter((item) => topics.includes(item.topic));
   return {
     entries: topicEntries.slice(0, 5),
     matched: false,
-    allowedEntryIds: topicEntries.map((item) => item.id)
+    allowedEntryIds: topicEntries.map((item) => item.id),
+    ...(topicEntries.length === 0 ? { reason: 'intent_mismatch' as const } : {})
   };
 }
 
@@ -552,11 +639,13 @@ export async function answerChatQuestion(
   // 预置模式不调用生成模型：按配置选择检索策略，结果确定可复现。
   if (deps.mode === 'preset') {
     const strategy = deps.strategy ?? 'rule';
+    const retrievalStart = performance.now();
     const routeState: RouteState = {
       vectorUsed: false,
       rerankUsed: false,
       candidates: [],
-      retrievalStart: performance.now()
+      retrievalStart,
+      evidenceMs: 0
     };
     if (strategy === 'rule') {
       // 规则基线也记录候选名次，评测才能与其它策略按同一口径计算排名指标。
@@ -567,6 +656,13 @@ export async function answerChatQuestion(
           : retrieval.status === 'ambiguous'
             ? corpus.map((entry) => entry.id)
             : [];
+      // 规则基线不走语义门禁，澄清原因直接来自检索结果。
+      if (retrieval.status === 'ambiguous') {
+        routeState.evidenceReason = 'ambiguous_request';
+      } else if (retrieval.status === 'none') {
+        routeState.evidenceReason = 'no_candidate';
+      }
+      routeState.evidenceMs = Number((performance.now() - retrievalStart).toFixed(3));
     }
     const answer =
       strategy === 'bm25'
@@ -577,6 +673,17 @@ export async function answerChatQuestion(
           ? await answerFromHybrid(question, corpus, deps, routeState, strategy === 'rrf-rerank')
           : answerFromFaq(question, corpus);
     reportRoute(deps, strategy, routeState);
+    // 证据判定单独成段：拒答原因与最终引用都在这里，排障不必再猜是哪条分支。
+    deps.trace?.addSpan(
+      'evidence.decision',
+      {
+        decision: answer.status === 'answered' ? 'accepted' : 'clarify',
+        ...(answer.status === 'answered' ? { evidenceId: answer.source.id } : {}),
+        ...(answer.status === 'answered' ? {} : { status: answer.status }),
+        ...(routeState.evidenceReason ? { reasonCode: routeState.evidenceReason } : {})
+      },
+      routeState.evidenceMs
+    );
     return { ...answer, mode: 'preset' };
   }
 
@@ -587,24 +694,50 @@ export async function answerChatQuestion(
 
   // 证据按配置的检索策略收集；规则策略保持原有 retrieveFaq 行为，
   // bm25/vector/rrf 则把实际召回的候选交给模型，验证多路召回对生成的影响。
-  const { entries: evidence, matched, allowedEntryIds } = await collectGenerationCandidates(
-    question,
-    corpus,
-    deps
-  );
+  const evidenceStarted = performance.now();
+  const {
+    entries: evidence,
+    matched,
+    allowedEntryIds,
+    reason
+  } = await collectGenerationCandidates(question, corpus, deps);
 
   // 没有任何证据就不发模型请求，直接澄清。
   if (evidence.length === 0) {
+    deps.trace?.addSpan(
+      'evidence.decision',
+      {
+        decision: 'clarify',
+        ...(reason ? { reasonCode: reason } : {}),
+        status: 'insufficient_evidence'
+      },
+      performance.now() - evidenceStarted
+    );
     return answerFromFaq(question, corpus);
   }
+
+  deps.trace?.addSpan(
+    'evidence.decision',
+    { decision: 'accepted', evidenceId: evidence[0]!.id, candidateCount: evidence.length },
+    performance.now() - evidenceStarted
+  );
 
   try {
     // 检索与证据判断用原始问题；只有构造模型请求时才脱敏个人信息与地址原文。
     // 地址属于顾客业务数据，不能发给第三方模型；generate 只拿到脱敏问题和有限候选。
+    const generationStarted = performance.now();
     const generation = await deps.generate.generate({
       question: redactAddressInfo(redactPii(question)),
       candidates: evidence.map(toEvidenceCandidate)
     });
+    deps.trace?.addSpan(
+      'generation.answer',
+      {
+        status: generation.status,
+        ...(generation.status === 'answered' ? { evidenceId: generation.faqId } : {})
+      },
+      performance.now() - generationStarted
+    );
 
     // 模型自认证据不足：按此前是否唯一命中决定复用预置结论还是澄清。
     if (generation.status === 'insufficient_evidence') {

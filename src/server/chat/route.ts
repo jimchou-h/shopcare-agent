@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   chatRequestSchema,
   GUARDRAIL_BLOCKED_MESSAGE,
@@ -21,6 +21,12 @@ import { classifyInputGuardrail } from './input-guardrail.js';
 import type { EmbeddingClient } from '../faq/vector.js';
 import type { RerankClient } from '../faq/hybrid.js';
 import type { RouteObserver } from './retrieval-route.js';
+import {
+  NOOP_REQUEST_TRACE,
+  TRACE_HEADER,
+  type RequestTrace,
+  type SupportTracer
+} from '../tracing/index.js';
 
 export interface ChatRouteDeps {
   mode: DeploymentMode;
@@ -32,6 +38,8 @@ export interface ChatRouteDeps {
   rerankEnabled?: boolean;
   rerankClient?: RerankClient;
   observeRoute?: RouteObserver;
+  /** 请求级追踪；缺省关闭，不影响响应契约。 */
+  tracer?: SupportTracer;
   generate?: DeepSeekGenerator;
   repository: DemoRepository;
   rateLimiter: RateLimiter;
@@ -41,151 +49,209 @@ export interface ChatRouteDeps {
 }
 
 export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): void {
+  app.post('/api/chat', async (request, reply) => {
+    // 请求级 Trace：启用时生成诊断 ID 并写入响应头；关闭时是零开销替身。
+    const trace = deps.tracer?.start({ route: 'chat' }) ?? NOOP_REQUEST_TRACE;
+    if (trace.enabled) {
+      reply.header(TRACE_HEADER, trace.traceId);
+    }
+    try {
+      return await handleChatRequest(request, reply, deps, trace);
+    } finally {
+      // 无论成功、拒绝还是异常都结算一次；内部只在结束时导出。
+      trace.setAttribute('httpStatus', reply.statusCode);
+      trace.end();
+    }
+  });
+}
+
+async function handleChatRequest(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  deps: ChatRouteDeps,
+  trace: RequestTrace
+): Promise<unknown> {
   // 时间源：测试注入固定时钟可复现会话过期和资格边界，生产用真实时间。
   const now = deps.now ?? Date.now;
+  const startedAt = performance.now();
+  // 能力分支：先记下本轮最终由谁处理，trace 结束时随请求属性导出。
+  const routed = (capability: string, attributes: Record<string, string | number | boolean> = {}): void => {
+    trace.setAttribute('capability', capability);
+    trace.addSpan(
+      'chat.route',
+      { capability, ...attributes },
+      performance.now() - startedAt
+    );
+  };
 
-  app.post('/api/chat', async (request, reply) => {
-    // 限流：consume 按来源 IP 扣减本轮额度，超限直接拒绝，不再进入任何业务用例。
-    // 换货、查单、问答三条线各有独立窗口，互不挤占。
-    if (!deps.rateLimiter.consume(request.ip)) {
-      const limited: ChatErrorResponse = {
-        status: 'rate_limited',
-        message: '请求过于频繁，请稍后重试。'
+  // 限流：consume 按来源 IP 扣减本轮额度，超限直接拒绝，不再进入任何业务用例。
+  // 换货、查单、问答三条线各有独立窗口，互不挤占。
+  if (!deps.rateLimiter.consume(request.ip)) {
+    routed('rate_limited');
+    const limited: ChatErrorResponse = {
+      status: 'rate_limited',
+      message: '请求过于频繁，请稍后重试。'
+    };
+    return reply.code(429).send(limited);
+  }
+
+  // 同源校验：isTrustedSameOrigin 检查请求来自本站页面，挡住外部站点直接调用公开接口。
+  if (!isTrustedSameOrigin(request)) {
+    routed('forbidden');
+    const forbidden: ChatErrorResponse = {
+      status: 'forbidden',
+      message: '请求来源不受信任。'
+    };
+    return reply.code(403).send(forbidden);
+  }
+
+  // 解析：用 shared 的 zod schema 把外部输入收敛成「文本问题」或「换货按钮动作」之一。
+  // safeParse 不抛异常，结构不合法时走统一的错误响应，不进入后续分发。
+  const parsed = chatRequestSchema.safeParse(request.body);
+  if (!parsed.success) {
+    routed('invalid');
+    const error: ChatErrorResponse = {
+      status: 'invalid_request',
+      message: parsed.error.issues[0]?.message ?? '请求格式不正确，请提供 question 字段。'
+    };
+    return reply.code(400).send(error);
+  }
+
+  // 输入护栏：文本在读取或推进业务流程前校验。命中即返回稳定拦截结果，
+  // 不读订单、不推进换货、不调用模型；结构化按钮动作不带 question，不受文本规则影响。
+  if (parsed.data.question) {
+    // 注入识别：classifyInputGuardrail 返回注入/跑题原因，null 表示放行；
+    // 话题不明确时不拦，交给澄清路径，避免误伤正常售后问法。
+    const guardrailStarted = performance.now();
+    const reason = classifyInputGuardrail(parsed.data.question);
+    trace.addSpan(
+      'chat.guardrail',
+      { decision: reason ? 'blocked' : 'allow', ...(reason ? { guardrailReason: reason } : {}) },
+      performance.now() - guardrailStarted
+    );
+    if (reason) {
+      routed('guardrail', { guardrailReason: reason });
+      const blocked: ChatBlockedResponse = {
+        status: 'blocked',
+        reason,
+        message: GUARDRAIL_BLOCKED_MESSAGE
       };
-      return reply.code(429).send(limited);
+      // 拦截结果：算一次已处理的对话，HTTP 200 让页面按助手消息展示固定提示。
+      return reply.code(200).send(blocked);
     }
+  }
 
-    // 同源校验：isTrustedSameOrigin 检查请求来自本站页面，挡住外部站点直接调用公开接口。
-    if (!isTrustedSameOrigin(request)) {
-      const forbidden: ChatErrorResponse = {
-        status: 'forbidden',
-        message: '请求来源不受信任。'
-      };
-      return reply.code(403).send(forbidden);
+  // 会话识别：响应来源由服务端确定，浏览器提交的字段无法改变部署模式。
+  // readCookie 取出会话令牌，hashSessionToken 转成摘要供仓储按访客归属查询；
+  // 原始令牌不传给业务层，也不进日志。
+  const token = readCookie(request.headers.cookie, DEMO_SESSION_COOKIE);
+  const tokenHash = token ? hashSessionToken(token) : undefined;
+  const currentTime = now();
+
+  // 跨流程互斥：改地址办理中发起换货时先给出提示，避免同一访客双流程并存。
+  if (deps.addressStore) {
+    const activeSession = tokenHash
+      ? deps.repository.findSession(tokenHash, currentTime)
+      : null;
+    const crossFlowBlock = blockExchangeStart(
+      deps.addressStore,
+      activeSession?.visitorId,
+      parsed.data.question
+    );
+    if (crossFlowBlock) {
+      routed('address', { outcome: 'cross_flow_block' });
+      return crossFlowBlock;
     }
+  }
 
-    // 解析：用 shared 的 zod schema 把外部输入收敛成「文本问题」或「换货按钮动作」之一。
-    // safeParse 不抛异常，结构不合法时走统一的错误响应，不进入后续分发。
-    const parsed = chatRequestSchema.safeParse(request.body);
-    if (!parsed.success) {
-      const error: ChatErrorResponse = {
-        status: 'invalid_request',
-        message: parsed.error.issues[0]?.message ?? '请求格式不正确，请提供 question 字段。'
-      };
-      return reply.code(400).send(error);
+  // 换货：优先接管，办理中的补问与查单互斥，且全程不进入模型。
+  // handleExchangeFlow 只认当前步骤能解析的输入，认领时返回响应，否则返回 null 继续往下。
+  const exchangeResult = handleExchangeFlow(
+    { question: parsed.data.question, action: parsed.data.action },
+    {
+      repository: deps.repository,
+      tokenHash,
+      now: currentTime
     }
+  );
+  if (exchangeResult) {
+    routed('exchange', {
+      outcome: 'outcome' in exchangeResult ? exchangeResult.outcome : 'unknown'
+    });
+    return exchangeResult;
+  }
 
-    // 输入护栏：文本在读取或推进业务流程前校验。命中即返回稳定拦截结果，
-    // 不读订单、不推进换货、不调用模型；结构化按钮动作不带 question，不受文本规则影响。
-    if (parsed.data.question) {
-      // 注入识别：classifyInputGuardrail 返回注入/跑题原因，null 表示放行；
-      // 话题不明确时不拦，交给澄清路径，避免误伤正常售后问法。
-      const reason = classifyInputGuardrail(parsed.data.question);
-      if (reason) {
-        const blocked: ChatBlockedResponse = {
-          status: 'blocked',
-          reason,
-          message: GUARDRAIL_BLOCKED_MESSAGE
-        };
-        // 拦截结果：算一次已处理的对话，HTTP 200 让页面按助手消息展示固定提示。
-        return reply.code(200).send(blocked);
-      }
-    }
-
-    // 会话识别：响应来源由服务端确定，浏览器提交的字段无法改变部署模式。
-    // readCookie 取出会话令牌，hashSessionToken 转成摘要供仓储按访客归属查询；
-    // 原始令牌不传给业务层，也不进日志。
-    const token = readCookie(request.headers.cookie, DEMO_SESSION_COOKIE);
-    const tokenHash = token ? hashSessionToken(token) : undefined;
-    const currentTime = now();
-
-    // 跨流程互斥：改地址办理中发起换货时先给出提示，避免同一访客双流程并存。
-    if (deps.addressStore) {
-      const activeSession = tokenHash
-        ? deps.repository.findSession(tokenHash, currentTime)
-        : null;
-      const crossFlowBlock = blockExchangeStart(
-        deps.addressStore,
-        activeSession?.visitorId,
-        parsed.data.question
-      );
-      if (crossFlowBlock) {
-        return crossFlowBlock;
-      }
-    }
-
-    // 换货：优先接管，办理中的补问与查单互斥，且全程不进入模型。
-    // handleExchangeFlow 只认当前步骤能解析的输入，认领时返回响应，否则返回 null 继续往下。
-    const exchangeResult = handleExchangeFlow(
+  // 改地址：与换货并列的第二条流程，共用运行器；全程不调用模型。
+  // 只有配置了地址存储且本轮有会话或地址命令时才可能认领，否则继续分发。
+  if (deps.addressStore) {
+    const session = tokenHash ? deps.repository.findSession(tokenHash, currentTime) : null;
+    const addressResult = handleAddressFlow(
       { question: parsed.data.question, action: parsed.data.action },
       {
-        repository: deps.repository,
+        store: deps.addressStore,
+        visitorId: session?.visitorId,
         tokenHash,
         now: currentTime
       }
     );
-    if (exchangeResult) {
-      return exchangeResult;
+    if (addressResult) {
+      routed('address', {
+        outcome: 'outcome' in addressResult ? addressResult.outcome : 'unknown'
+      });
+      return addressResult;
     }
+  }
 
-    // 改地址：与换货并列的第二条流程，共用运行器；全程不调用模型。
-    // 只有配置了地址存储且本轮有会话或地址命令时才可能认领，否则继续分发。
-    if (deps.addressStore) {
-      const session = tokenHash ? deps.repository.findSession(tokenHash, currentTime) : null;
-      const addressResult = handleAddressFlow(
-        { question: parsed.data.question, action: parsed.data.action },
-        {
-          store: deps.addressStore,
-          visitorId: session?.visitorId,
-          tokenHash,
-          now: currentTime
-        }
-      );
-      if (addressResult) {
-        return addressResult;
-      }
-    }
+  // 动作校验：结构化动作由办理流程处理；到这里仍没有文本时不再进入问答。
+  if (!parsed.data.question) {
+    routed('invalid');
+    const error: ChatErrorResponse = {
+      status: 'invalid_request',
+      message: '请求格式不正确，请提供 question 字段。'
+    };
+    return reply.code(400).send(error);
+  }
 
-    // 动作校验：结构化动作由办理流程处理；到这里仍没有文本时不再进入问答。
-    if (!parsed.data.question) {
-      const error: ChatErrorResponse = {
-        status: 'invalid_request',
-        message: '请求格式不正确，请提供 question 字段。'
-      };
-      return reply.code(400).send(error);
-    }
-
-    // 查单：先于 FAQ 和模型分发；handleOrderQuestion 识别查单问法并查库，
-    // 命中后直接返回，不再发起任何外部生成请求。
-    const orderResult = handleOrderQuestion(parsed.data.question, {
-      repository: deps.repository,
-      tokenHash,
-      now: currentTime
-    });
-    if (orderResult) {
-      return orderResult;
-    }
-
-    // 话题切换：查单和换货都没接手，说明是新话题；setPending 清掉「等待补单号」状态，
-    // 避免下一轮单独输入单号被误当成补问消费。
-    if (tokenHash) {
-      deps.repository.setPending(tokenHash, false, currentTime);
-    }
-
-    try {
-      // 问答：answerChatQuestion 编排政策回答——预置检索 / 模型生成 / 证据校验 / 降级澄清，
-      // 并在构造模型请求与展示正文时做个人信息脱敏。
-      return await answerChatQuestion(parsed.data.question, deps);
-    } catch (error) {
-      // 错误转换：只有上游故障转成受控错误文案；其它异常继续抛出，交给框架记录和处理。
-      if (error instanceof ChatUpstreamError) {
-        const body: ChatErrorResponse = {
-          status: 'upstream_error',
-          message: '生成服务暂时不可用，请稍后重试。'
-        };
-        return reply.code(502).send(body);
-      }
-      throw error;
-    }
+  // 查单：先于 FAQ 和模型分发；handleOrderQuestion 识别查单问法并查库，
+  // 命中后直接返回，不再发起任何外部生成请求。
+  const orderStarted = performance.now();
+  const orderResult = handleOrderQuestion(parsed.data.question, {
+    repository: deps.repository,
+    tokenHash,
+    now: currentTime
   });
+  if (orderResult) {
+    const outcome =
+      orderResult.status === 'order_query' ? orderResult.outcome : orderResult.status;
+    trace.addSpan(
+      'business.order_query',
+      { outcome },
+      performance.now() - orderStarted
+    );
+    routed('order_query', { outcome });
+    return orderResult;
+  }
+
+  // 话题切换：查单和换货都没接手，说明是新话题；setPending 清掉「等待补单号」状态，
+  // 避免下一轮单独输入单号被误当成补问消费。
+  if (tokenHash) {
+    deps.repository.setPending(tokenHash, false, currentTime);
+  }
+
+  routed('policy');
+  try {
+    // 问答：answerChatQuestion 编排政策回答——预置检索 / 模型生成 / 证据校验 / 降级澄清，
+    // 并在构造模型请求与展示正文时做个人信息脱敏。
+    return await answerChatQuestion(parsed.data.question, { ...deps, trace });
+  } catch (error) {
+    // 错误转换：只有上游故障转成受控错误文案；其它异常继续抛出，交给框架记录和处理。
+    if (error instanceof ChatUpstreamError) {
+      const body: ChatErrorResponse = {
+        status: 'upstream_error',
+        message: '生成服务暂时不可用，请稍后重试。'
+      };
+      return reply.code(502).send(body);
+    }
+    throw error;
+  }
 }

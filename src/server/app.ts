@@ -29,6 +29,7 @@ import type { RouteObserver } from './chat/retrieval-route.js';
 import { findCorpusProblems } from './faq/validate.js';
 import { buildContentSecurityPolicy, createCspNonce } from './http/csp.js';
 import { DEFAULT_RATE_LIMIT, createRateLimiter } from './http/rate-limit.js';
+import { createTracing, type SupportTracer } from './tracing/index.js';
 
 export interface BuildAppOptions {
   /** 部署模式；测试可直接注入，生产由 index.ts 从环境变量解析。 */
@@ -49,6 +50,8 @@ export interface BuildAppOptions {
   now?: () => number;
   /** 公开接口限流参数；测试可调小窗口和额度，生产使用默认值。 */
   rateLimit?: { limit?: number; windowMs?: number };
+  /** 追踪器替身；未提供时按配置构造，默认关闭。 */
+  tracer?: SupportTracer;
 }
 
 /**
@@ -61,6 +64,26 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 注入配置的策略也走同一校验；浏览器传来的字段无法绕过这里的取值约束。
   config.retrievalStrategy = parseRetrievalStrategy(config.retrievalStrategy);
   const app = Fastify({ logger: false, bodyLimit: 16 * 1024 });
+
+  // 追踪默认关闭：注入替身时用替身，否则按配置构造；关闭模式不创建任何出口。
+  const tracing = options.tracer
+    ? { tracer: options.tracer, shutdown: () => options.tracer!.shutdown() }
+    : createTracing({
+        mode: config.traceMode ?? 'off',
+        ...(config.traceMode === 'langfuse'
+          ? {
+              langfuse: {
+                publicKey: config.langfusePublicKey,
+                secretKey: config.langfuseSecretKey,
+                ...(config.langfuseBaseUrl ? { baseUrl: config.langfuseBaseUrl } : {})
+              }
+            }
+          : {})
+      });
+  // 关闭时刷新导出队列；shutdown 内部吞掉导出故障，不影响进程退出。
+  app.addHook('onClose', async () => {
+    await tracing.shutdown();
+  });
 
   let generate = options.generate;
   // 只有真实模式且外部没注入替身时才准备官方客户端；预置模式不触碰密钥。
@@ -167,6 +190,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     rerankEnabled: config.rerankEnabled,
     rerankClient,
     observeRoute: options.observeRoute,
+    tracer: tracing.tracer,
     generate,
     repository,
     rateLimiter: chatRateLimiter,
@@ -177,6 +201,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   registerExchangeRoute(app, {
     repository,
     rateLimiter: exchangeRateLimiter,
+    tracer: tracing.tracer,
     now: options.now
   });
   // 注册改地址确认入口：地址摘要绑定访客与会话，写入与幂等同事务完成。

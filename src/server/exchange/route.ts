@@ -12,6 +12,7 @@ import type { RateLimiter } from '../http/rate-limit.js';
 import { isTrustedSameOrigin } from '../http/same-origin.js';
 import { evaluateExchangeEligibility, type ExchangeIneligibleReason } from './eligibility.js';
 import { EXCHANGE_MESSAGES } from './messages.js';
+import type { SupportTracer } from '../tracing/index.js';
 import {
   exchangeEligibilitySources,
   exchangeReasonLabel,
@@ -22,6 +23,8 @@ import {
 export interface ExchangeRouteDeps {
   repository: DemoRepository;
   rateLimiter: RateLimiter;
+  /** 请求级追踪；缺省关闭，不影响响应契约。 */
+  tracer?: SupportTracer;
   now?: () => number;
 }
 

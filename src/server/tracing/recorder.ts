@@ -1,0 +1,150 @@
+import { randomBytes } from 'node:crypto';
+import { sanitizeAttributes } from './attributes.js';
+import type {
+  RequestTrace,
+  SpanName,
+  SupportTracer,
+  TraceAttributes,
+  TraceMode,
+  TraceRecord,
+  TraceRoute,
+  TraceSink,
+  TraceSpanRecord,
+  TraceValue
+} from './types.js';
+
+/** 诊断 Trace ID 采用 32 位十六进制，与 OpenTelemetry 的 traceId 格式一致。 */
+export function createTraceId(): string {
+  return randomBytes(16).toString('hex');
+}
+
+function roundMs(value: number): number {
+  return Number.isFinite(value) ? Number(Math.max(0, value).toFixed(3)) : 0;
+}
+
+/**
+ * 本地输出：每次请求一行 JSON，人工或脚本都能按 Trace ID 检索。
+ *
+ * 时间写成 ISO 便于对照日志，耗时保留毫秒小数。输出失败（例如管道关闭）
+ * 由调用方吞掉，不影响业务响应。
+ */
+export function createJsonLineSink(
+  write: (line: string) => void = (line) => process.stdout.write(line)
+): TraceSink {
+  return {
+    record(record) {
+      write(
+        `${JSON.stringify({
+          traceId: record.traceId,
+          route: record.route,
+          startedAt: new Date(record.startedAt).toISOString(),
+          durationMs: record.durationMs,
+          attributes: record.attributes,
+          spans: record.spans.map((span) => ({
+            name: span.name,
+            endedAt: new Date(span.endedAt).toISOString(),
+            durationMs: span.durationMs,
+            attributes: span.attributes
+          }))
+        })}\n`
+      );
+    }
+  };
+}
+
+function createRequestTrace(
+  route: TraceRoute,
+  sink: TraceSink,
+  now: () => number
+): RequestTrace {
+  const traceId = createTraceId();
+  const startedAt = now();
+  const attributes: Record<string, unknown> = {};
+  const spans: TraceSpanRecord[] = [];
+  let ended = false;
+
+  return {
+    traceId,
+    enabled: true,
+    addSpan(name: SpanName, spanAttributes: TraceAttributes, durationMs: number) {
+      // 结束后的写入来自迟到的异步回调，忽略即可，不能改写已导出的轨迹。
+      if (ended) {
+        return;
+      }
+      const duration = roundMs(durationMs);
+      spans.push({
+        name,
+        endedAt: now(),
+        durationMs: duration,
+        attributes: sanitizeAttributes(spanAttributes)
+      });
+    },
+    setAttribute(name: string, value: TraceValue) {
+      if (!ended) {
+        attributes[name] = value;
+      }
+    },
+    end() {
+      if (ended) {
+        return;
+      }
+      ended = true;
+      const record: TraceRecord = {
+        traceId,
+        route,
+        startedAt,
+        durationMs: roundMs(now() - startedAt),
+        attributes: sanitizeAttributes(attributes),
+        spans
+      };
+      try {
+        sink.record(record);
+      } catch {
+        // 本地输出或远端导出故障不得影响已经返回给顾客的结果。
+      }
+    }
+  };
+}
+
+const NOOP_TRACE: RequestTrace = {
+  traceId: '',
+  enabled: false,
+  addSpan() {},
+  setAttribute() {},
+  end() {}
+};
+
+/** 共享的关闭态句柄；无状态，可在任意请求间复用。 */
+export const NOOP_REQUEST_TRACE = NOOP_TRACE;
+
+/** 关闭模式：不生成 ID、不记录、不导出，供默认配置与未注入追踪的测试使用。 */
+export function createNoopTracer(): SupportTracer {
+  return {
+    mode: 'off',
+    start: () => NOOP_TRACE,
+    shutdown: async () => {}
+  };
+}
+
+export interface LocalTracerOptions {
+  /** 轨迹出口；默认写单行 JSON 到标准输出，测试与评测可注入内存收集器。 */
+  sink?: TraceSink;
+  now?: () => number;
+  mode?: Extract<TraceMode, 'local' | 'langfuse'>;
+}
+
+/**
+ * 记录型追踪器。
+ *
+ * 本地模式与 Langfuse 模式共用同一份记录构造逻辑，只有出口不同，
+ * 因此两种查看端的阶段名、字段与耗时口径一致。
+ */
+export function createRecordingTracer(options: LocalTracerOptions = {}): SupportTracer {
+  const now = options.now ?? Date.now;
+  const sink = options.sink ?? createJsonLineSink();
+  return {
+    mode: options.mode ?? 'local',
+    start: ({ route }) => createRequestTrace(route, sink, now),
+    shutdown: async () => {}
+  };
+}

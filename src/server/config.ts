@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import type { TraceMode } from './tracing/types.js';
 
 /** 部署配置错误只暴露变量名，绝不拼接 Key 值。 */
 export class ConfigError extends Error {
@@ -50,6 +51,47 @@ export interface ServerConfig {
   rerankEnabled?: boolean;
   /** 重排模型名；缺省使用 BAAI/bge-reranker-v2-m3。 */
   rerankModel?: string;
+  /** 追踪模式；缺省关闭，公开演示不产生轨迹。 */
+  traceMode?: TraceMode;
+  /** Langfuse 公钥；只在 traceMode=langfuse 时需要。 */
+  langfusePublicKey?: string;
+  /** Langfuse 密钥；只在服务端导出轨迹时使用，不进入对外响应。 */
+  langfuseSecretKey?: string;
+  /** Langfuse 实例地址；缺省使用云端默认区域。 */
+  langfuseBaseUrl?: string;
+}
+
+const TRACE_MODES: readonly TraceMode[] = ['off', 'local', 'langfuse'];
+
+/**
+ * 解析追踪模式。
+ *
+ * 默认关闭：公开演示不输出轨迹。拼错的值直接报错，避免以为是开启却没有任何记录；
+ * langfuse 模式要求两把凭证同时存在，缺失时启动即失败且错误只提变量名。
+ */
+export function parseTraceMode(
+  value: string | undefined,
+  env: NodeJS.ProcessEnv = process.env
+): { traceMode: TraceMode; langfusePublicKey?: string; langfuseSecretKey?: string; langfuseBaseUrl?: string } {
+  const normalized = (value ?? 'off').trim().toLowerCase();
+  if (!TRACE_MODES.includes(normalized as TraceMode)) {
+    throw new ConfigError('TRACE_MODE 只支持 off、local 或 langfuse。');
+  }
+  if (normalized !== 'langfuse') {
+    return { traceMode: normalized as TraceMode };
+  }
+  const langfusePublicKey = env.LANGFUSE_PUBLIC_KEY?.trim() || undefined;
+  const langfuseSecretKey = env.LANGFUSE_SECRET_KEY?.trim() || undefined;
+  if (!langfusePublicKey || !langfuseSecretKey) {
+    throw new ConfigError('追踪模式 langfuse 需要 LANGFUSE_PUBLIC_KEY 与 LANGFUSE_SECRET_KEY。');
+  }
+  const langfuseBaseUrl = env.LANGFUSE_BASE_URL?.trim() || undefined;
+  return {
+    traceMode: 'langfuse',
+    langfusePublicKey,
+    langfuseSecretKey,
+    ...(langfuseBaseUrl ? { langfuseBaseUrl } : {})
+  };
 }
 
 const RETRIEVAL_STRATEGIES: readonly RetrievalStrategy[] = ['rule', 'bm25', 'vector', 'rrf', 'rrf-rerank'];
@@ -91,6 +133,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const embeddingModel = env.EMBEDDING_MODEL?.trim() || undefined;
   const rerankEnabled = env.RERANK_ENABLED?.trim().toLowerCase() === 'true';
   const rerankModel = env.RERANK_MODEL?.trim() || undefined;
+  // 追踪默认关闭：只有显式配置时才把模式写进返回值，未启用时配置对象保持原样。
+  const tracing = parseTraceMode(env.TRACE_MODE, env);
+  const traceConfig = tracing.traceMode === 'off' ? {} : tracing;
 
   if (rawMode === 'preset') {
     return {
@@ -99,7 +144,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
       ...(embeddingModel ? { embeddingModel } : {}),
       ...(rerankEnabled ? { rerankEnabled } : {}),
-      ...(rerankModel ? { rerankModel } : {})
+      ...(rerankModel ? { rerankModel } : {}),
+      ...traceConfig
     };
   }
 
@@ -116,6 +162,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
     ...(embeddingModel ? { embeddingModel } : {}),
     ...(rerankEnabled ? { rerankEnabled } : {}),
-    ...(rerankModel ? { rerankModel } : {})
+    ...(rerankModel ? { rerankModel } : {}),
+    ...traceConfig
   };
 }

@@ -8,8 +8,8 @@
 
 - OpenSpec 严格校验通过；`pnpm typecheck`、518→539 项测试、`pnpm build` 全绿。
 - GitHub Actions `ShopCare CI`（无 Key）跑 typecheck / test / build：
-  run `46874080713`（headSha `81baa08`）结论 success，
-  地址 https://github.com/jimchou-h/shopcare-agent/actions/runs/46874080713
+  run `46884247395`（headSha `064e3a0`）结论 success，
+  地址 https://github.com/jimchou-h/shopcare-agent/actions/runs/46884247395
 - 语料版本 `2026-12-02.1`，22 条政策条款。
 - 配置：真实硅基流动 Key（Embeddings `BAAI/bge-large-zh-v1.5`、Rerank `BAAI/bge-reranker-v2-m3`），
   预置模式经 `POST /api/chat` 实际执行；未调用线上 DeepSeek。

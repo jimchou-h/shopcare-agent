@@ -540,10 +540,18 @@ function answerFromBm25(
  * 返回唯一命中标记供上游失败时的降级判定；候选经证据门禁过滤，
  * 避免把无依据或歧义问题交给模型自由发挥。
  */
+/** 召回与门禁的实际耗时；由调用方传入并回填，避免 Span 结算晚于真实阶段。 */
+interface CandidateTimings {
+  retrievalMs: number;
+  retrievalEndedAt: number;
+  gateMs: number;
+}
+
 async function collectGenerationCandidates(
   question: string,
   corpus: readonly FaqEntry[],
-  deps: AnswerChatDeps
+  deps: AnswerChatDeps,
+  timings: CandidateTimings
 ): Promise<{
   entries: FaqEntry[];
   matched: boolean;
@@ -569,9 +577,16 @@ async function collectGenerationCandidates(
   };
 }> {
   const strategy = deps.strategy ?? 'rule';
+  const retrievalStarted = performance.now();
+  // 召回在融合完成时结算：重排与证据判定各自计时，不再混进召回阶段。
+  const settleRetrieval = (): void => {
+    timings.retrievalMs = Number((performance.now() - retrievalStarted).toFixed(3));
+    timings.retrievalEndedAt = Date.now();
+  };
   if (strategy === 'rule') {
     const retrieval = retrieveFaq(question, corpus);
     if (retrieval.status === 'matched') {
+      settleRetrieval();
       return {
         entries: [retrieval.entry],
         matched: true,
@@ -585,6 +600,7 @@ async function collectGenerationCandidates(
       };
     }
     if (retrieval.status === 'ambiguous') {
+      settleRetrieval();
       return {
         entries: [],
         matched: false,
@@ -601,6 +617,7 @@ async function collectGenerationCandidates(
     // 规则基线：未命中但主题明确时给该主题全部候选，沿用既有行为。
     // 具体诉求筛选针对语义多路召回（候选跨条款混排），不改变规则基线口径。
     const fallback = findEvidenceCandidates(question, corpus);
+    settleRetrieval();
     return {
       entries: fallback,
       matched: false,
@@ -628,6 +645,7 @@ async function collectGenerationCandidates(
   let ranked: ReturnType<typeof bm25Retrieve>;
   if (strategy === 'bm25') {
     ranked = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
+    settleRetrieval();
   } else if (strategy === 'vector') {
     if (!deps.embeddingClient) {
       vectorReason = '向量适配器未配置';
@@ -637,9 +655,11 @@ async function collectGenerationCandidates(
         const index = await vectorIndex(corpus, FAQ_CORPUS_VERSION, deps.embeddingClient);
         ranked = await vectorRetrieve(question, index, deps.embeddingClient);
         vectorUsed = true;
+        settleRetrieval();
       } catch (error) {
         vectorReason = error instanceof EmbeddingError ? error.reason : '向量适配器异常';
         ranked = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
+        settleRetrieval();
       }
     }
   } else {
@@ -659,6 +679,7 @@ async function collectGenerationCandidates(
       vectorReason = '向量适配器未配置';
     }
     ranked = reciprocalRankFusion([bm25, vector], FAQ_CORPUS_VERSION);
+    settleRetrieval();
     rerankRequested = isRerankRequested(strategy, deps);
     if (rerankRequested && !deps.rerankClient) {
       // 申请了重排却没有适配器：与预置模式一致，记为降级而不是完整 RRF。
@@ -717,6 +738,7 @@ async function collectGenerationCandidates(
     return withMeta({ entries: [], matched: false, allowedEntryIds: [], reason: 'no_candidate' as const });
   }
   // 与预置模式一致：无政策主题、歧义或证据不足时不给模型候选。
+  const gateStarted = performance.now();
   const gate = semanticEvidenceGate(
     question,
     corpus,
@@ -725,6 +747,7 @@ async function collectGenerationCandidates(
     ranked[1]?.score,
     BM25_LEAD_RATIO
   );
+  timings.gateMs = Number((performance.now() - gateStarted).toFixed(3));
   if (gate) {
     return withMeta({
       entries: [],
@@ -869,9 +892,8 @@ export async function answerChatQuestion(
 
   // 证据按配置的检索策略收集；规则策略保持原有 retrieveFaq 行为，
   // bm25/vector/rrf 则把实际召回的候选交给模型，验证多路召回对生成的影响。
-  const evidenceStarted = performance.now();
-  const collected = await collectGenerationCandidates(question, corpus, deps);
-  const retrievalMs = Number((performance.now() - evidenceStarted).toFixed(3));
+  const timings: CandidateTimings = { retrievalMs: 0, retrievalEndedAt: 0, gateMs: 0 };
+  const collected = await collectGenerationCandidates(question, corpus, deps, timings);
   const { entries: evidence, matched, allowedEntryIds, reason } = collected;
 
   // 生成模式同样记录实际召回路线与候选：降级、空候选都要能解释。
@@ -879,7 +901,8 @@ export async function answerChatQuestion(
   deps.trace?.addSpan(
     'retrieval.candidates',
     { ...routeAttributes, candidateIds: candidates, candidateCount: candidates.length },
-    retrievalMs
+    timings.retrievalMs,
+    timings.retrievalEndedAt || undefined
   );
   if (collected.rerank) {
     const { durationMs, ...rerankAttributes } = collected.rerank;
@@ -893,9 +916,9 @@ export async function answerChatQuestion(
    */
   const conclude = (
     answer: ChatResponse,
-    reasonCode?: EvidenceReasonCode,
-    /** 本轮证据判定耗时；调用方按实际发生的判定传入，避免把生成时间算进来。 */
-    evidenceDurationMs: number = performance.now() - evidenceStarted
+    reasonCode: EvidenceReasonCode | undefined,
+    /** 本轮证据判定耗时；只含门禁与校验，不含生成。 */
+    evidenceDurationMs: number
   ): ChatResponse => {
     const answered = answer.status === 'answered';
     deps.trace?.addSpan(
@@ -917,7 +940,7 @@ export async function answerChatQuestion(
 
   // 没有任何证据就不发模型请求，直接澄清（或由确定性检索给出结论）。
   if (evidence.length === 0) {
-    return conclude(answerFromFaq(question, corpus), reason ?? 'no_candidate');
+    return conclude(answerFromFaq(question, corpus), reason ?? 'no_candidate', timings.gateMs);
   }
 
   try {
@@ -954,7 +977,7 @@ export async function answerChatQuestion(
       return conclude(
         fallbackOrClarify(question, matched, corpus),
         'insufficient_support',
-        0
+        timings.gateMs
       );
     }
 
@@ -976,7 +999,7 @@ export async function answerChatQuestion(
       return conclude(
         fallbackOrClarify(question, matched, corpus),
         'insufficient_support',
-        validationMs
+        timings.gateMs + validationMs
       );
     }
 
@@ -989,14 +1012,18 @@ export async function answerChatQuestion(
         mode: 'generated'
       },
       undefined,
-      validationMs
+      timings.gateMs + validationMs
     );
   } catch (error) {
     // 只有上游 DeepSeek 故障才走降级；其它异常原样抛出交框架处理。
     if (error instanceof DeepSeekError) {
       // 此前唯一命中过政策时，即使上游挂了也能用预置结论作答。
       if (matched) {
-        return conclude(fallbackOrClarify(question, true, corpus), 'insufficient_support', 0);
+        return conclude(
+          fallbackOrClarify(question, true, corpus),
+          'insufficient_support',
+          timings.gateMs
+        );
       }
       // 没有可独立确认的政策，转成受控上游错误由路由返回可重试提示。
       throw new ChatUpstreamError(error.reason);

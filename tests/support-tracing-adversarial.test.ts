@@ -412,9 +412,16 @@ describe('对抗性回归：取值约束与阶段耗时', () => {
     const generation = span(records[0]!, 'generation.answer');
     const evidence = span(records[0]!, 'evidence.decision');
     const rerank = span(records[0]!, 'retrieval.rerank');
+    const retrieval = span(records[0]!, 'retrieval.candidates');
     expect(generation!.durationMs).toBeGreaterThanOrEqual(35);
     expect(rerank!.durationMs).toBeGreaterThanOrEqual(35);
-    // 证据判定只是校验，远小于生成与重排。
+    // 证据判定只是门禁与校验，远小于生成与重排。
     expect(evidence!.durationMs).toBeLessThan(20);
+    // 召回在融合处结算，不把重排算进去。
+    expect(retrieval!.durationMs).toBeLessThan(rerank!.durationMs);
+    // 四段互不重叠：相加应接近请求总耗时，而不是成倍放大。
+    const total =
+      retrieval!.durationMs + rerank!.durationMs + generation!.durationMs + evidence!.durationMs;
+    expect(total).toBeLessThanOrEqual(records[0]!.durationMs + 15);
   });
 });

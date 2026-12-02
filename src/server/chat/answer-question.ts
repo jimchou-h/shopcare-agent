@@ -24,6 +24,7 @@ import {
 import { retrieveFaq } from '../faq/retrieve.js';
 import { validateGeneration } from './validate-generation.js';
 import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
+import type { RetrievalRoute, RouteObserver } from './retrieval-route.js';
 
 /** 上游不可用且无法降级时，由路由转换为受控的错误响应。 */
 export class ChatUpstreamError extends Error {
@@ -43,6 +44,55 @@ export interface AnswerChatDeps {
   rerankClient?: RerankClient;
   generate?: DeepSeekGenerator;
   corpus?: readonly FaqEntry[];
+  /** 实际检索路线观测器；评测据此区分完整双路与降级，不进入对外响应。 */
+  observeRoute?: RouteObserver;
+}
+
+/** 把检索分支里发生的降级累积下来，最后统一上报一条可核对的路线。 */
+interface RouteState {
+  vectorUsed: boolean;
+  vectorReason?: string;
+  rerankUsed: boolean;
+}
+
+function reportRoute(
+  deps: AnswerChatDeps,
+  strategy: RetrievalStrategy | 'rule',
+  state: RouteState
+): void {
+  if (!deps.observeRoute) {
+    return;
+  }
+  const rerankRequested =
+    (strategy === 'rrf' && deps.rerankEnabled && !!deps.rerankClient) ||
+    strategy === 'rrf-rerank';
+  let route: RetrievalRoute;
+  let degraded = false;
+  let reason: string | undefined;
+
+  if (strategy === 'bm25') {
+    route = 'bm25';
+  } else if (strategy === 'vector') {
+    if (state.vectorUsed) {
+      route = 'vector';
+    } else {
+      route = 'vector-fallback-bm25';
+      degraded = true;
+      reason = state.vectorReason ?? '向量适配器不可用';
+    }
+  } else if (strategy === 'rrf' || strategy === 'rrf-rerank') {
+    if (!state.vectorUsed) {
+      // 无向量时无法做双路融合，重排即便执行也不构成完整双路；统一记为降级。
+      route = rerankRequested ? 'rrf-rerank-fallback-bm25' : 'rrf-fallback-bm25';
+      degraded = true;
+      reason = state.vectorReason ?? '向量适配器不可用';
+    } else {
+      route = rerankRequested && state.rerankUsed ? 'rrf-rerank' : 'rrf';
+    }
+  } else {
+    route = 'rule';
+  }
+  deps.observeRoute({ requested: strategy, route, degraded, ...(reason ? { reason } : {}) });
 }
 
 /**
@@ -109,23 +159,33 @@ function semanticEvidenceGate(
 async function answerFromHybrid(
   question: string,
   corpus: readonly FaqEntry[],
-  deps: AnswerChatDeps
+  deps: AnswerChatDeps,
+  routeState: RouteState,
+  forceRerank: boolean
 ): Promise<FaqAnswer> {
   const bm25 = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
   let vectorCandidates: ReturnType<typeof bm25Retrieve> = [];
-  if (deps.embeddingClient) {
+  if (!deps.embeddingClient) {
+    routeState.vectorReason = '向量适配器未配置';
+  } else {
     try {
       const index = await vectorIndex(corpus, FAQ_CORPUS_VERSION, deps.embeddingClient);
       vectorCandidates = await vectorRetrieve(question, index, deps.embeddingClient);
-    } catch {
-      // 向量是增强路线：失败时只用 BM25 一路继续融合。
+      routeState.vectorUsed = true;
+    } catch (error) {
+      // 向量是增强路线：失败时只用 BM25 一路继续融合，并记录原因供评测区分。
       vectorCandidates = [];
+      routeState.vectorReason =
+        error instanceof EmbeddingError ? error.reason : '向量适配器异常';
     }
   }
 
   let fused = reciprocalRankFusion([bm25, vectorCandidates], FAQ_CORPUS_VERSION);
-  if (deps.rerankEnabled && deps.rerankClient) {
+  if ((forceRerank || deps.rerankEnabled) && deps.rerankClient) {
+    const before = fused.map((candidate) => candidate.id).join(',');
     fused = await rerankCandidates(question, fused, deps.rerankClient);
+    // 重排失败会保留原序；顺序未变时不算"重排实际生效"。
+    routeState.rerankUsed = fused.map((candidate) => candidate.id).join(',') !== before;
   }
 
   const top = fused[0];
@@ -172,15 +232,18 @@ async function answerFromHybrid(
 async function answerFromVector(
   question: string,
   corpus: readonly FaqEntry[],
-  client: EmbeddingClient | undefined
+  client: EmbeddingClient | undefined,
+  routeState: RouteState
 ): Promise<FaqAnswer> {
   if (!client) {
+    routeState.vectorReason = '向量适配器未配置';
     return answerFromBm25(question, corpus);
   }
   try {
     // 小语料每次构建精确索引，适配器可替换为硅基流动向量库而无需改业务用例。
     const index = await vectorIndex(corpus, FAQ_CORPUS_VERSION, client);
     const candidates = await vectorRetrieve(question, index, client);
+    routeState.vectorUsed = true;
     const top = candidates[0];
     if (!top) {
       return {
@@ -216,9 +279,11 @@ async function answerFromVector(
         version: FAQ_CORPUS_VERSION
       }
     };
-  } catch {
+  } catch (error) {
     // 向量是增强路线：任何适配器故障（含替身抛出的普通错误）都降级到 BM25，
     // 不让第三方依赖影响问答可用性；降级结果仍走同一出处与证据校验。
+    routeState.vectorReason =
+      error instanceof EmbeddingError ? error.reason : '向量适配器异常';
     return answerFromBm25(question, corpus);
   }
 }
@@ -306,14 +371,17 @@ export async function answerChatQuestion(
 
   // 预置模式不调用生成模型：按配置选择检索策略，结果确定可复现。
   if (deps.mode === 'preset') {
+    const strategy = deps.strategy ?? 'rule';
+    const routeState: RouteState = { vectorUsed: false, rerankUsed: false };
     const answer =
-      deps.strategy === 'bm25'
+      strategy === 'bm25'
         ? answerFromBm25(question, corpus)
-        : deps.strategy === 'vector'
-          ? await answerFromVector(question, corpus, deps.embeddingClient)
-          : deps.strategy === 'rrf'
-            ? await answerFromHybrid(question, corpus, deps)
-            : answerFromFaq(question, corpus);
+        : strategy === 'vector'
+          ? await answerFromVector(question, corpus, deps.embeddingClient, routeState)
+          : strategy === 'rrf' || strategy === 'rrf-rerank'
+          ? await answerFromHybrid(question, corpus, deps, routeState, strategy === 'rrf-rerank')
+          : answerFromFaq(question, corpus);
+    reportRoute(deps, strategy, routeState);
     return { ...answer, mode: 'preset' };
   }
 

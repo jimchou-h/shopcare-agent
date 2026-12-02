@@ -5,8 +5,9 @@ import { retrieveFaq } from '../../src/server/faq/retrieve.js';
 import { reciprocalRankFusion } from '../../src/server/faq/hybrid.js';
 import type { RankedCandidate } from '../../src/server/faq/bm25.js';
 
-/** 参与对照的政策检索策略；vector/rrf 在后续票接入，这里先定义统一结构。 */
-export type CompareStrategy = 'rule' | 'bm25' | 'vector' | 'rrf';
+/** 参与对照的政策检索策略；与运行器共用同一组定义。 */
+export type { CompareStrategy } from './strategy-types.js';
+import type { CompareStrategy } from './strategy-types.js';
 
 export interface StrategyMetric {
   numerator: number;

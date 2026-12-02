@@ -2,6 +2,10 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EvalRun, Metric, ModeSummary } from './contracts.js';
 import type { StrategyComparison } from './strategy-compare.js';
+import type {
+  StrategyEvaluation,
+  StrategyPhase
+} from './strategy-runner.js';
 
 export interface ReportPaths {
   json: string;
@@ -136,6 +140,94 @@ export function writeStrategyComparison(
   const markdown = join(outputDir, 'strategy-compare.md');
   writeFileSync(json, `${JSON.stringify(comparison, null, 2)}\n`, 'utf8');
   writeFileSync(markdown, formatStrategyComparison(comparison), 'utf8');
+  return { json, markdown };
+}
+
+function phaseCells(phase: StrategyPhase): string {
+  const ratio = (metric: { numerator: number; denominator: number }): string =>
+    metric.denominator === 0
+      ? `N/A (0/${metric.denominator})`
+      : `${((metric.numerator / metric.denominator) * 100).toFixed(1)}% (${metric.numerator}/${metric.denominator})`;
+  return [
+    String(phase.executed),
+    ratio(phase.responseAccuracy),
+    ratio(phase.noAnswerFalseAnswer),
+    ratio(phase.hitAt1),
+    ratio(phase.hitAt5),
+    phase.mrrAt5.denominator === 0
+      ? 'N/A'
+      : (phase.mrrAt5.numerator / phase.mrrAt5.denominator).toFixed(3),
+    String(phase.latency.p95Ms)
+  ].join(' | ');
+}
+
+/** 实际问答链路的对照报告：完整路线、降级路线、端到端分表呈现。 */
+export function formatStrategyEvaluation(evaluation: StrategyEvaluation): string {
+  const header = [
+    '# 检索策略对照报告（实际问答链路）',
+    '',
+    `- 语料版本：${evaluation.version}`,
+    `- 对照策略：${evaluation.strategies.join(', ')}`,
+    `- 参与题数：${evaluation.samples.length}`,
+    '',
+    '> 每题经 `POST /api/chat` 实际执行，route 为服务端记录的真实检索路线；',
+    '> 「完整」仅含未降级路线，「降级」单列，两者不混算收益。',
+    ''
+  ];
+
+  const lines: string[] = [...header, '## 端到端汇总', ''];
+  lines.push('| 策略 | 执行题数 | 正确率 | 无答案误答 | Hit@1 | Hit@5 | MRR@5 | P95(ms) |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  for (const strategy of evaluation.strategies) {
+    lines.push(`| ${strategy} | ${phaseCells(evaluation.summary[strategy]!.endToend)} |`);
+  }
+
+  lines.push('', '## 完整路线（未降级）', '');
+  lines.push('| 策略 | 执行题数 | 正确率 | 无答案误答 | Hit@1 | Hit@5 | MRR@5 | P95(ms) |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  for (const strategy of evaluation.strategies) {
+    lines.push(`| ${strategy} | ${phaseCells(evaluation.summary[strategy]!.full)} |`);
+  }
+
+  lines.push('', '## 降级路线（不计入完整收益）', '');
+  lines.push('| 策略 | 执行题数 | 正确率 | 无答案误答 | Hit@1 | Hit@5 | MRR@5 | P95(ms) |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  for (const strategy of evaluation.strategies) {
+    lines.push(`| ${strategy} | ${phaseCells(evaluation.summary[strategy]!.degraded)} |`);
+  }
+
+  lines.push('', '## 未执行与逐题路线', '');
+  const unavailable = Object.entries(evaluation.degraded);
+  lines.push(
+    unavailable.length === 0
+      ? '所有策略均已执行。'
+      : unavailable
+          .map(([strategy, reason]) => `- ${strategy}：${reason}（全题未执行，不计作成功）`)
+          .join('\n')
+  );
+  lines.push('', '| 样本 ID | 期望 | 实际路线(每题按策略顺序) |', '| --- | --- | --- |');
+  for (const sample of evaluation.samples) {
+    const routes = evaluation.strategies
+      .map((strategy) => {
+        const outcome = sample.outcomes[strategy]!;
+        return `${strategy}=${outcome.executed ? outcome.route : 'not_executed'}`;
+      })
+      .join('; ');
+    lines.push(`| ${sample.sampleId} | ${sample.expectedIds.join(',') || '无依据'} | ${routes} |`);
+  }
+  lines.push('', '逐题判定与延迟见同目录 `strategy-evaluation.json`。', '');
+  return lines.join('\n');
+}
+
+export function writeStrategyEvaluation(
+  evaluation: StrategyEvaluation,
+  outputDir: string
+): ReportPaths {
+  mkdirSync(outputDir, { recursive: true });
+  const json = join(outputDir, 'strategy-evaluation.json');
+  const markdown = join(outputDir, 'strategy-evaluation.md');
+  writeFileSync(json, `${JSON.stringify(evaluation, null, 2)}\n`, 'utf8');
+  writeFileSync(markdown, formatStrategyEvaluation(evaluation), 'utf8');
   return { json, markdown };
 }
 

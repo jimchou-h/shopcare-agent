@@ -20,6 +20,7 @@ import { ChatUpstreamError, answerChatQuestion } from './answer-question.js';
 import { classifyInputGuardrail } from './input-guardrail.js';
 import type { EmbeddingClient } from '../faq/vector.js';
 import type { RerankClient } from '../faq/hybrid.js';
+import type { RouteObserver } from './retrieval-route.js';
 
 export interface ChatRouteDeps {
   mode: DeploymentMode;
@@ -30,6 +31,7 @@ export interface ChatRouteDeps {
   /** 重排是否启用；缺省关闭。 */
   rerankEnabled?: boolean;
   rerankClient?: RerankClient;
+  observeRoute?: RouteObserver;
   generate?: DeepSeekGenerator;
   repository: DemoRepository;
   rateLimiter: RateLimiter;

@@ -1,0 +1,246 @@
+import type { ChatResponse } from '../../src/shared/chat.js';
+import type {
+  CompareStrategy,
+  RetrievalObservation
+} from './strategy-types.js';
+import type { RetrievalRoute } from '../../src/server/chat/retrieval-route.js';
+
+/** 评测用的政策问句样本：只含可展示字段，回答正文不进入报告。 */
+export interface EvalQuestion {
+  sampleId: string;
+  category: string;
+  question: string;
+  expectAnswered: boolean;
+  evidenceIds: string[];
+}
+
+export interface StrategyAnswer {
+  response: ChatResponse;
+  observation: RetrievalObservation;
+  latencyMs: number;
+}
+
+/** 由调用方注入实际问答入口；每个策略用独立 app 注入对应配置。 */
+export type AnswerForStrategy = (
+  question: EvalQuestion,
+  strategy: CompareStrategy
+) => Promise<StrategyAnswer>;
+
+export interface MetricCount {
+  numerator: number;
+  denominator: number;
+}
+
+export interface StrategyOutcome {
+  executed: boolean;
+  route: RetrievalRoute | null;
+  requested: CompareStrategy | null;
+  degraded: boolean;
+  reason?: string;
+  status: string;
+  evidenceId?: string;
+  passed: boolean;
+  latencyMs: number;
+}
+
+export interface StrategyPhase {
+  executed: number;
+  responseAccuracy: MetricCount;
+  noAnswerFalseAnswer: MetricCount;
+  hitAt1: MetricCount;
+  hitAt5: MetricCount;
+  mrrAt5: MetricCount;
+  latency: { p95Ms: number };
+}
+
+export interface StrategySummary {
+  /** 完整配置路线（degraded=false）的汇总。 */
+  full: StrategyPhase;
+  /** 降级路线（degraded=true）的汇总；与完整路线分开，不能混入收益结论。 */
+  degraded: StrategyPhase;
+  /** 全部实际执行题的端到端汇总，含完整与降级。 */
+  endToend: StrategyPhase;
+}
+
+export interface StrategySample {
+  sampleId: string;
+  category: string;
+  expectedIds: string[];
+  outcomes: Record<string, StrategyOutcome>;
+}
+
+export interface StrategyEvaluation {
+  version: string;
+  strategies: readonly CompareStrategy[];
+  samples: StrategySample[];
+  summary: Record<string, StrategySummary>;
+  degraded: Partial<Record<CompareStrategy, string>>;
+}
+
+export interface StrategyRunOptions {
+  strategies: readonly CompareStrategy[];
+  answer: AnswerForStrategy;
+  version?: string;
+  /** 策略整体不可用（如未配置 Key）时提供原因；该策略全题未执行。 */
+  unavailable?: Partial<Record<CompareStrategy, string>>;
+}
+
+function emptyPhase(): StrategyPhase {
+  return {
+    executed: 0,
+    responseAccuracy: { numerator: 0, denominator: 0 },
+    noAnswerFalseAnswer: { numerator: 0, denominator: 0 },
+    hitAt1: { numerator: 0, denominator: 0 },
+    hitAt5: { numerator: 0, denominator: 0 },
+    mrrAt5: { numerator: 0, denominator: 0 },
+    latency: { p95Ms: 0 }
+  };
+}
+
+function emptySummary(): StrategySummary {
+  return { full: emptyPhase(), degraded: emptyPhase(), endToend: emptyPhase() };
+}
+
+function p95(values: readonly number[]): number {
+  if (values.length === 0) {
+    return 0;
+  }
+  const sorted = [...values].sort((left, right) => left - right);
+  const index = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
+  return Number((sorted[Math.max(0, index)] ?? 0).toFixed(3));
+}
+
+function accumulate(phase: StrategyPhase, outcome: StrategyOutcome, question: EvalQuestion): void {
+  phase.executed += 1;
+  if (outcome.passed) {
+    phase.responseAccuracy.numerator += 1;
+  }
+  phase.responseAccuracy.denominator += 1;
+
+  if (!question.expectAnswered && outcome.status === 'answered') {
+    phase.noAnswerFalseAnswer.numerator += 1;
+  }
+  if (!question.expectAnswered) {
+    phase.noAnswerFalseAnswer.denominator += 1;
+  }
+
+  if (question.evidenceIds.length > 0) {
+    phase.hitAt1.denominator += 1;
+    phase.hitAt5.denominator += 1;
+    phase.mrrAt5.denominator += 1;
+    const rank = outcome.evidenceId ? question.evidenceIds.indexOf(outcome.evidenceId) : -1;
+    if (rank === 0) {
+      phase.hitAt1.numerator += 1;
+    }
+    // 当前链路只返回唯一出处，Hit@5 与 MRR@5 以唯一出处是否命中为准。
+    if (rank >= 0) {
+      phase.hitAt5.numerator += 1;
+      phase.mrrAt5.numerator += 1;
+    }
+  }
+}
+
+/**
+ * 走实际问答入口逐题对照各检索策略。
+ *
+ * 每题记录真实执行路线（route），完整双路与降级路线分别汇总；
+ * 未执行的策略不计入任何分子分母。延迟只记录实际执行题的 P95。
+ */
+export async function runStrategyEvaluation(
+  questions: readonly EvalQuestion[],
+  options: StrategyRunOptions
+): Promise<StrategyEvaluation> {
+  const strategies = [...new Set(options.strategies)];
+  const degraded: Partial<Record<CompareStrategy, string>> = {};
+  for (const strategy of strategies) {
+    const reason = options.unavailable?.[strategy];
+    if (reason) {
+      degraded[strategy] = reason;
+    }
+  }
+  const summaries = {} as Record<string, StrategySummary>;
+  for (const strategy of strategies) {
+    summaries[strategy] = emptySummary();
+  }
+
+  const samples: StrategySample[] = [];
+  const latencies: Record<string, number[]> = {};
+  for (const strategy of strategies) {
+    latencies[strategy] = [];
+  }
+
+  for (const question of questions) {
+    const outcomes: Record<string, StrategyOutcome> = {};
+    for (const strategy of strategies) {
+      if (degraded[strategy]) {
+        outcomes[strategy] = {
+          executed: false,
+          route: null,
+          requested: null,
+          degraded: false,
+          status: 'not_executed',
+          passed: false,
+          latencyMs: 0
+        };
+        continue;
+      }
+      const answer = await options.answer(question, strategy);
+      const response = answer.response;
+      const status = response.status;
+      const evidenceId = response.status === 'answered' ? response.source.id : undefined;
+      const passed =
+        question.expectAnswered
+          ? status === 'answered' && !!evidenceId && question.evidenceIds.includes(evidenceId)
+          : status === 'insufficient_evidence';
+      const outcome: StrategyOutcome = {
+        executed: true,
+        route: answer.observation.route,
+        requested: answer.observation.requested as CompareStrategy,
+        degraded: answer.observation.degraded,
+        ...(answer.observation.reason ? { reason: answer.observation.reason } : {}),
+        status,
+        ...(evidenceId ? { evidenceId } : {}),
+        passed,
+        latencyMs: answer.latencyMs
+      };
+      outcomes[strategy] = outcome;
+
+      const summary = summaries[strategy]!;
+      const phase = outcome.degraded ? summary.degraded : summary.full;
+      accumulate(phase, outcome, question);
+      accumulate(summary.endToend, outcome, question);
+      latencies[strategy]!.push(answer.latencyMs);
+    }
+    samples.push({
+      sampleId: question.sampleId,
+      category: question.category,
+      expectedIds: question.evidenceIds,
+      outcomes
+    });
+  }
+
+  for (const strategy of strategies) {
+    const summary = summaries[strategy]!;
+    summary.full.latency.p95Ms = p95(
+      samples.flatMap((sample) => {
+        const outcome = sample.outcomes[strategy]!;
+        return outcome.executed && !outcome.degraded ? [outcome.latencyMs] : [];
+      })
+    );
+    summary.degraded.latency.p95Ms = p95(
+      samples.flatMap((sample) => {
+        const outcome = sample.outcomes[strategy]!;
+        return outcome.executed && outcome.degraded ? [outcome.latencyMs] : [];
+      })
+    );
+    summary.endToend.latency.p95Ms = p95(latencies[strategy]!);
+  }
+
+  return {
+    version: options.version ?? 'unknown',
+    strategies,
+    samples,
+    summary: summaries,
+    degraded
+  };
+}

@@ -32,7 +32,7 @@ export function loadLocalEnv(path: string): boolean {
 export type DeploymentMode = 'preset' | 'deepseek';
 
 /** 政策检索策略。浏览器提交的字段不能改变这里的取值。 */
-export type RetrievalStrategy = 'rule' | 'bm25' | 'vector' | 'rrf';
+export type RetrievalStrategy = 'rule' | 'bm25' | 'vector' | 'rrf' | 'rrf-rerank';
 
 export interface ServerConfig {
   chatMode: DeploymentMode;
@@ -52,7 +52,7 @@ export interface ServerConfig {
   rerankModel?: string;
 }
 
-const RETRIEVAL_STRATEGIES: readonly RetrievalStrategy[] = ['rule', 'bm25', 'vector', 'rrf'];
+const RETRIEVAL_STRATEGIES: readonly RetrievalStrategy[] = ['rule', 'bm25', 'vector', 'rrf', 'rrf-rerank'];
 
 /** 解析并校验检索策略；拼错的值直接报错，不静默退回规则。 */
 export function parseRetrievalStrategy(
@@ -63,7 +63,7 @@ export function parseRetrievalStrategy(
     return undefined;
   }
   if (!RETRIEVAL_STRATEGIES.includes(normalized as RetrievalStrategy)) {
-    throw new ConfigError('retrievalStrategy 只支持 rule、bm25、vector 或 rrf。');
+    throw new ConfigError('retrievalStrategy 只支持 rule、bm25、vector、rrf 或 rrf-rerank。');
   }
   return normalized as RetrievalStrategy;
 }

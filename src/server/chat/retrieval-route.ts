@@ -1,0 +1,29 @@
+import type { RetrievalStrategy } from '../config.js';
+
+/**
+ * 实际执行的检索路线。与"配置的策略"分离：
+ * 同一策略在向量缺失或失败时会降级，评测必须记录真实走过的路线。
+ */
+export type RetrievalRoute =
+  | 'rule'
+  | 'bm25'
+  | 'vector'
+  | 'rrf'
+  | 'rrf-rerank'
+  | 'vector-fallback-bm25'
+  | 'rrf-fallback-bm25'
+  | 'rrf-rerank-fallback-bm25';
+
+export interface RetrievalObservation {
+  /** 部署者配置的策略。 */
+  requested: RetrievalStrategy | 'rule';
+  /** 本题实际执行的路线。 */
+  route: RetrievalRoute;
+  /** 是否偏离配置策略走了降级路线。 */
+  degraded: boolean;
+  /** 降级原因；正常路线不带此字段。 */
+  reason?: string;
+}
+
+/** 路线观测器由服务端调用方注入，不进入 HTTP 响应，避免暴露内部实现。 */
+export type RouteObserver = (observation: RetrievalObservation) => void;

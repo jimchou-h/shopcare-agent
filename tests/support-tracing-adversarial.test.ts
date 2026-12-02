@@ -1,0 +1,286 @@
+import { describe, expect, it } from 'vitest';
+import { buildApp } from '../src/server/app';
+import type { DeepSeekGenerator } from '../src/server/deepseek/client';
+import { DeepSeekError } from '../src/server/deepseek/client';
+import type { EmbeddingClient } from '../src/server/faq/vector';
+import { EmbeddingError } from '../src/server/faq/vector';
+import type { RerankClient } from '../src/server/faq/hybrid';
+import {
+  createRecordingTracer,
+  sanitizeAttributes,
+  type TraceRecord
+} from '../src/server/tracing';
+import { createLangfuseExporter } from '../src/server/tracing/langfuse';
+import type { ChatResponse } from '../src/shared/chat';
+
+function recording() {
+  const records: TraceRecord[] = [];
+  return {
+    records,
+    tracer: createRecordingTracer({ sink: { record: (record) => records.push(record) } })
+  };
+}
+
+function ask(app: ReturnType<typeof buildApp>, question: string) {
+  return app.inject({ method: 'POST', url: '/api/chat', payload: { question } });
+}
+
+function span(record: TraceRecord, name: string) {
+  return record.spans.find((item) => item.name === name);
+}
+
+const vectorFailing: EmbeddingClient = {
+  model: 'failing',
+  dimensions: 4,
+  embed: async () => {
+    throw new EmbeddingError('timeout');
+  }
+};
+
+const generatorAnswering: DeepSeekGenerator = {
+  async generate() {
+    return {
+      status: 'answered',
+      faqId: 'faq-exchange-window',
+      evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请',
+      answer: '签收后 7 天内可以申请换货。'
+    };
+  }
+};
+
+describe('对抗性回归：追踪边界', () => {
+  it('生成模式的向量降级记录实际路线与稳定原因', async () => {
+    const { records, tracer } = recording();
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek',
+        retrievalStrategy: 'vector',
+        databasePath: ':memory:',
+        deepseekApiKey: 'sk-test'
+      },
+      generate: generatorAnswering,
+      embeddingClient: vectorFailing,
+      tracer
+    });
+    await ask(app, '换货期限是多久？');
+    await app.close();
+
+    const retrieval = span(records[0]!, 'retrieval.candidates');
+    expect(retrieval).toBeDefined();
+    expect(retrieval?.attributes.actualRoute).toBe('vector-fallback-bm25');
+    expect(retrieval?.attributes.degraded).toBe(true);
+    expect(retrieval?.attributes.reason).toBe('timeout');
+    expect(retrieval?.attributes.candidateIds).toContain('faq-exchange-window');
+    // 模型成功时同样有生成阶段。
+    expect(span(records[0]!, 'generation.answer')?.attributes.status).toBe('accepted');
+  });
+
+  it('模型上游失败时记录错误阶段与原因，502 仍按原契约返回', async () => {
+    const { records, tracer } = recording();
+    const app = buildApp({
+      config: { chatMode: 'deepseek', databasePath: ':memory:', deepseekApiKey: 'sk-test' },
+      generate: {
+        async generate() {
+          throw new DeepSeekError('timeout');
+        }
+      },
+      tracer
+    });
+    const response = await ask(app, '换货期限是多久？');
+    await app.close();
+
+    // 唯一命中时可以降级，本例模型失败但规则可答，返回 answered。
+    expect(response.statusCode).toBe(200);
+    const generation = span(records[0]!, 'generation.answer');
+    expect(generation?.attributes.status).toBe('error');
+    expect(generation?.attributes.reason).toBe('timeout');
+    // 最终结果与证据判定保持一致：真的回答了才记 accepted。
+    expect(span(records[0]!, 'evidence.decision')?.attributes.decision).toBe('accepted');
+  });
+
+  it('未处理异常返回 500 时，轨迹记录真实的 HTTP 状态而不是默认 200', async () => {
+    const { records, tracer } = recording();
+    const app = buildApp({
+      config: { chatMode: 'deepseek', databasePath: ':memory:', deepseekApiKey: 'sk-test' },
+      generate: {
+        async generate() {
+          throw new Error('unexpected bug');
+        }
+      },
+      tracer
+    });
+    const response = await ask(app, '换货期限是多久？');
+    await app.close();
+
+    expect(response.statusCode).toBe(500);
+    expect(records[0]!.attributes.httpStatus).toBe(500);
+  });
+
+  it('重排异常正文不会进入轨迹：只保留稳定原因码', async () => {
+    const { records, tracer } = recording();
+    const leakyRerank: RerankClient = {
+      model: 'leaky',
+      rank: async () => {
+        throw new Error('upstream rejected query=换货期限是多久 phone=13812345678 order=SC-ABCDEFGHJKLM');
+      }
+    };
+    const embedding: EmbeddingClient = {
+      model: 'fake',
+      dimensions: 4,
+      embed: async (inputs) => inputs.map(() => [1, 0, 0, 0])
+    };
+    const app = buildApp({
+      config: {
+        chatMode: 'preset',
+        retrievalStrategy: 'rrf-rerank',
+        databasePath: ':memory:'
+      },
+      embeddingClient: embedding,
+      rerankClient: leakyRerank,
+      tracer
+    });
+    await ask(app, '换货期限是多久？');
+    await app.close();
+
+    const raw = JSON.stringify(records[0]);
+    expect(raw).not.toContain('13812345678');
+    expect(raw).not.toContain('SC-ABCDEFGHJKLM');
+    expect(raw).not.toContain('upstream rejected');
+    const rerank = span(records[0]!, 'retrieval.rerank');
+    expect(rerank?.attributes.reason).toBe('upstream_error');
+    expect(span(records[0]!, 'retrieval.candidates')?.attributes.reason).toBe('upstream_error');
+
+    // 允许列表本身也不会放行任意异常正文。
+    expect(sanitizeAttributes({ reason: 'failed for phone=13812345678' }).reason).toBe(
+      'upstream_error'
+    );
+    expect(sanitizeAttributes({ reason: 'rerank_http_503' }).reason).toBe('rerank_http_503');
+  });
+
+  it('模型自报的 faqId 不进入轨迹，只记录校验通过的条款', async () => {
+    const { records, tracer } = recording();
+    const app = buildApp({
+      config: { chatMode: 'deepseek', databasePath: ':memory:', deepseekApiKey: 'sk-test' },
+      generate: {
+        async generate() {
+          return {
+            status: 'answered',
+            faqId: 'SC-ABCDEFGHJKLM',
+            evidenceQuote: '7 天内可申请',
+            answer: '7 天内可以申请换货。'
+          };
+        }
+      },
+      tracer
+    });
+    await ask(app, '换货期限是多久？');
+    await app.close();
+
+    const raw = JSON.stringify(records[0]);
+    expect(raw).not.toContain('SC-ABCDEFGHJKLM');
+    const generation = span(records[0]!, 'generation.answer');
+    expect(generation?.attributes.status).toBe('rejected');
+    expect(generation?.attributes.evidenceId).toBeUndefined();
+  });
+
+  it('生成模式证据为空但由规则作答时，证据判定与最终结果一致', async () => {
+    const { records, tracer } = recording();
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek',
+        retrievalStrategy: 'rrf',
+        databasePath: ':memory:',
+        deepseekApiKey: 'sk-test'
+      },
+      generate: generatorAnswering,
+      tracer
+    });
+    const response = await ask(app, '换货期限是多久？');
+    await app.close();
+
+    const body = response.json<ChatResponse>();
+    expect(body.status).toBe('answered');
+    if (body.status !== 'answered') {
+      return;
+    }
+    const evidence = span(records[0]!, 'evidence.decision');
+    expect(evidence?.attributes.decision).toBe('accepted');
+    expect(evidence?.attributes.evidenceId).toBe(body.source.id);
+  });
+
+  it('查单请求带上当前办理的关联标识', async () => {
+    const { records, tracer } = recording();
+    const app = buildApp({
+      config: { chatMode: 'preset', databasePath: ':memory:' },
+      tracer
+    });
+    const claim = await app.inject({
+      method: 'POST',
+      url: '/api/demo/session',
+      payload: {}
+    });
+    const rawCookie = claim.headers['set-cookie'];
+    const cookie = (Array.isArray(rawCookie) ? rawCookie[0] : rawCookie)!.split(';')[0]!;
+
+    const start = await app.inject({
+      method: 'POST',
+      url: '/api/chat',
+      headers: { cookie },
+      payload: { question: '我想换货' }
+    });
+    const flowId = records.find(
+      (record) => record.traceId === start.headers['x-shopcare-trace-id']
+    )?.attributes.flowId;
+    expect(flowId).toBeTruthy();
+
+    const order = await app.inject({
+      method: 'POST',
+      url: '/api/chat',
+      headers: { cookie },
+      payload: { question: '查订单 SC-ABCDEFGHJKLM' }
+    });
+    const orderRecord = records.find(
+      (record) => record.traceId === order.headers['x-shopcare-trace-id']
+    );
+    expect(orderRecord?.attributes.capability).toBe('order_query');
+    // 查单与进行中的办理属于同一条服务路径，带同一个服务端关联标识。
+    expect(orderRecord?.attributes.flowId).toBe(flowId);
+    expect(JSON.stringify(orderRecord)).not.toContain('SC-ABCDEFGHJKLM');
+
+    await app.close();
+  });
+
+  it('Langfuse 导出的 Trace ID 与响应头诊断 ID 一致', async () => {
+    const exported: Array<{ spanContext(): { traceId: string }; name: string }> = [];
+    const exporter = {
+      export(spans: Array<{ spanContext(): { traceId: string }; name: string }>, done: (result: { code: number }) => void) {
+        exported.push(...spans);
+        done({ code: 0 });
+      },
+      shutdown: async () => {},
+      forceFlush: async () => {}
+    };
+    const langfuse = createLangfuseExporter({
+      publicKey: 'pk-lf-test',
+      secretKey: 'sk-lf-test',
+      baseUrl: 'http://127.0.0.1:9',
+      exporter: exporter as never
+    });
+    const tracer = createRecordingTracer({ sink: langfuse.sink });
+    const app = buildApp({
+      config: { chatMode: 'preset', databasePath: ':memory:' },
+      tracer
+    });
+    const response = await ask(app, '换货期限是多久？');
+    await app.close();
+    await langfuse.shutdown();
+
+    const traceId = response.headers['x-shopcare-trace-id'];
+    expect(typeof traceId).toBe('string');
+    expect(exported.length).toBeGreaterThanOrEqual(4);
+    expect(exported.every((item) => item.spanContext().traceId === traceId)).toBe(true);
+    const names = exported.map((item) => item.name);
+    expect(names).toContain('shopcare.request');
+    expect(names).toContain('shopcare.evidence.decision');
+  });
+});

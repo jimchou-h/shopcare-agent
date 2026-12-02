@@ -52,3 +52,16 @@ try {
   app.log.error(error);
   process.exit(1);
 }
+
+// 收到终止信号时正常关闭：onClose 会刷新追踪导出队列并释放数据库连接，
+// 避免容器重建时丢掉最后一批轨迹。
+let closing = false;
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, () => {
+    if (closing) {
+      return;
+    }
+    closing = true;
+    void app.close().finally(() => process.exit(0));
+  });
+}

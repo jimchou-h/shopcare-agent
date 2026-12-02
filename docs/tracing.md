@@ -49,7 +49,7 @@ grep '<trace-id>' trace.log | jq .
 | Span | 关键属性 | 用途 |
 | --- | --- | --- |
 | `chat.guardrail` | `decision`、`guardrailReason` | 判断是否被输入护栏拦下 |
-| `chat.route` | `capability`、`outcome`、`flowId` | 本轮由查单、换货、改地址还是政策问答处理 |
+| `chat.route` | `capability`、`outcome`、`step`、`flowId` | 本轮由查单、换货、改地址还是政策问答处理 |
 | `retrieval.candidates` | `requested`、`actualRoute`、`degraded`、`reason`、`candidateIds`、`candidateCount` | 实际走完的检索路线与候选名次 |
 | `retrieval.rerank` | `applied`、`reason`、`beforeIds`、`afterIds` | 重排是否生效，以及前后的名次变化 |
 | `evidence.decision` | `decision`、`evidenceId`、`reasonCode` | 采纳了哪条依据，或为什么澄清 |
@@ -85,11 +85,13 @@ grep '<trace-id>' trace.log | jq .
 grep '"flowId":"flow_' trace.log | jq -c '{traceId, spans: [.spans[].name]}'
 ```
 
+查单请求本身也会带上当前进行中办理的 `flowId`，所以「查单 → 换货 → 确认」可以用一个 ID 串起来。从迁移前就开始、尚未结束的旧办理没有关联标识，轨迹中省略；重新发起后会生成新标识。
+
 ## 评测报告回查
 
 `pnpm eval` 默认用本地记录器运行，不写标准输出、不需要凭证：
 
-- `results.json` 的每条结果带 `actual.traceId`（首个请求）与 `actual.traceIds`（该样本全部请求）；
+- `results.json` 的每条结果带 `actual.traceId`（首个请求）与 `actual.traceIds`（该样本全部请求），文件本身不含轨迹；
 - 同目录 `traces.json` 是本次运行的全部脱敏轨迹，按 `traceId` 检索；
 - `summary.md` 的失败样本表直接列出追踪 ID，没有发出请求的样本（如纯规则脱敏题）显示「未采集」。
 
@@ -100,7 +102,7 @@ jq '.[] | select(.traceId=="<trace-id>")' reports/eval/traces.json
 
 ## 在 Langfuse 查看
 
-`TRACE_MODE=langfuse` 时，同一批 Span 以 `shopcare.*` 命名导出；父 Span 是 `shopcare.request`，子 Span 保留阶段名与属性。只导出本服务选定的阶段，不会把其它库的 Span 一起送出。
+`TRACE_MODE=langfuse` 时，同一批 Span 以 `shopcare.*` 命名导出；父 Span 是 `shopcare.request`，子 Span 保留阶段名与属性。导出的 Trace ID 与响应头里的诊断 ID 相同，可直接按 ID 在查看端检索。只导出本服务选定的阶段，不会把其它库的 Span 一起送出。
 
 导出是异步批处理：队列满、网络超时或上游报错都只丢轨迹，不影响问答与换货写入；关闭进程时会尽力刷新，失败也不阻塞退出。
 

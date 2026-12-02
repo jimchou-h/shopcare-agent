@@ -111,6 +111,10 @@ describe('查单与换货办理追踪', () => {
     const startRecord = recordOf(harness.records, start);
     expect(startRecord.route).toBe('chat');
     expect(startRecord.attributes.capability).toBe('exchange');
+    // 步骤名直接可读，不必用 outcome=step 反推当前问的是哪一步。
+    expect(
+      startRecord.spans.find((span) => span.name === 'chat.route')?.attributes.step
+    ).toBe('reason');
     const flowId = startRecord.attributes.flowId;
     expect(flowId).toMatch(/^flow_/);
 

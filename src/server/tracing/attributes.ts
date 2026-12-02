@@ -34,12 +34,23 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'fallback',
   // 业务办理
   'outcome',
+  'step',
   'firstWrite',
   'flowId',
   'writeCount',
   // 护栏
   'guardrailReason'
 ]);
+
+/**
+ * 允许进入轨迹的稳定原因码。
+ *
+ * `reason` 来自降级分支，第三方适配器可能往错误消息里拼查询、单号甚至手机号。
+ * 只放行本服务自己产生的固定取值与形如 `rerank_http_503` 的状态码，
+ * 其它一律折叠为 `upstream_error`，避免把异常正文当诊断字段导出。
+ */
+const STABLE_REASON_PATTERN =
+  /^(?:timeout|quota|auth|unavailable|invalid_response|upstream_error|vector_unavailable|rerank_unavailable|rerank_empty|rerank_http_[0-9]{3}|embedding_[a-z_]+|rerank_[a-z_]+|向量适配器未配置|向量适配器异常|重排服务不可用|重排服务返回空结果)$/u;
 
 /** 单个候选数组最多保留的条款 ID 数；超出部分只影响可读性，不影响结论。 */
 const MAX_ARRAY_ITEMS = 10;
@@ -82,6 +93,11 @@ export function sanitizeAttributes(input: Readonly<Record<string, unknown>>): Tr
   const output: TraceAttributes = {};
   for (const [key, value] of Object.entries(input)) {
     if (!ALLOWED_ATTRIBUTE_KEYS.has(key)) {
+      continue;
+    }
+    // 降级原因单独收口：即使上游异常正文被传进来，也只保留稳定码。
+    if (key === 'reason' && typeof value === 'string') {
+      output[key] = STABLE_REASON_PATTERN.test(value) ? value : 'upstream_error';
       continue;
     }
     const safe = safeValue(value);

@@ -55,11 +55,20 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
     if (trace.enabled) {
       reply.header(TRACE_HEADER, trace.traceId);
     }
+    let failed = false;
     try {
       return await handleChatRequest(request, reply, deps, trace);
+    } catch (error) {
+      // 未处理异常由 Fastify 转成 500，此时 reply.statusCode 还是默认 200；
+      // 先标记失败，结束轨迹时写真实结果。
+      failed = true;
+      trace.setAttribute('httpStatus', 500);
+      throw error;
     } finally {
-      // 无论成功、拒绝还是异常都结算一次；内部只在结束时导出。
-      trace.setAttribute('httpStatus', reply.statusCode);
+      if (!failed) {
+        // 正常返回以框架最终状态码为准（200/429/403/400/502 等）。
+        trace.setAttribute('httpStatus', reply.statusCode);
+      }
       trace.end();
     }
   });
@@ -205,6 +214,8 @@ async function handleChatRequest(
       (trace.enabled ? readFlowId(deps, tokenHash, currentTime) : undefined) ?? exchangeFlowBefore;
     routed('exchange', {
       outcome: 'outcome' in exchangeResult ? exchangeResult.outcome : 'unknown',
+      // 步骤名让轨迹能直接对上「原因 / 申报 / 摘要」，不必再猜 outcome=step 是哪一步。
+      ...('step' in exchangeResult ? { step: exchangeResult.step } : {}),
       ...(flowId ? { flowId } : {})
     });
     return exchangeResult;
@@ -257,7 +268,10 @@ async function handleChatRequest(
       { outcome },
       performance.now() - orderStarted
     );
-    routed('order_query', { outcome });
+    // 查单与正在进行的办理属于同一条服务路径：带上当前有效关联标识，
+    // 让「查单 → 换货 → 确认」可以用一个 ID 串起来。
+    const flowId = trace.enabled ? readFlowId(deps, tokenHash, currentTime) : undefined;
+    routed('order_query', { outcome, ...(flowId ? { flowId } : {}) });
     return orderResult;
   }
 

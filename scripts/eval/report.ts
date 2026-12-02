@@ -257,13 +257,14 @@ export function writeReports(run: EvalRun, outputDir: string): ReportPaths {
   mkdirSync(outputDir, { recursive: true });
   const json = join(outputDir, 'results.json');
   const markdown = join(outputDir, 'summary.md');
-  writeFileSync(json, `${JSON.stringify(run, null, 2)}\n`, 'utf8');
+  // 逐题报告只放判定与 Trace ID；轨迹单独成文，避免同一份数据写两遍。
+  const { traces, ...resultsOnly } = run;
+  writeFileSync(json, `${JSON.stringify(resultsOnly, null, 2)}\n`, 'utf8');
   writeFileSync(markdown, formatMarkdown(run), 'utf8');
-  // 轨迹单独成文：按 Trace ID 检索时不必在逐题报告里翻整段 JSON。
-  if (run.traces && run.traces.length > 0) {
-    const traces = join(outputDir, 'traces.json');
-    writeFileSync(traces, `${JSON.stringify(run.traces, null, 2)}\n`, 'utf8');
-    return { json, markdown, traces };
+  if (traces && traces.length > 0) {
+    const tracesPath = join(outputDir, 'traces.json');
+    writeFileSync(tracesPath, `${JSON.stringify(traces, null, 2)}\n`, 'utf8');
+    return { json, markdown, traces: tracesPath };
   }
   return { json, markdown };
 }

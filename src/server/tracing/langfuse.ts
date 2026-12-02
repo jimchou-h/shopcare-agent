@@ -1,7 +1,10 @@
 import { LangfuseSpanProcessor } from '@langfuse/otel';
-import { ROOT_CONTEXT, SpanStatusCode, trace as otelTrace } from '@opentelemetry/api';
+import { ROOT_CONTEXT, SpanStatusCode, TraceFlags, trace as otelTrace } from '@opentelemetry/api';
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
+import { randomBytes } from 'node:crypto';
 import type { TraceAttributes, TraceRecord, TraceSink } from './types.js';
+
+type SpanProcessorParams = NonNullable<ConstructorParameters<typeof LangfuseSpanProcessor>[0]>;
 
 /** Langfuse 导出所需的最小配置；凭证只在服务端读取。 */
 export interface LangfuseExportOptions {
@@ -11,6 +14,8 @@ export interface LangfuseExportOptions {
   environment?: string;
   /** 导出超时（秒）；超时只影响轨迹送达，不影响业务响应。 */
   timeoutSeconds?: number;
+  /** 测试可注入自定义 SpanExporter，避免真实网络；生产不传。 */
+  exporter?: SpanProcessorParams['exporter'];
 }
 
 export interface ExportedTracer {
@@ -45,6 +50,7 @@ export function createLangfuseExporter(options: LangfuseExportOptions): Exported
     ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
     ...(options.environment ? { environment: options.environment } : {}),
     ...(options.timeoutSeconds ? { timeout: options.timeoutSeconds } : {}),
+    ...(options.exporter ? { exporter: options.exporter } : {}),
     shouldExportSpan: ({ otelSpan }) => otelSpan.name.startsWith(SPAN_PREFIX)
   });
 
@@ -56,12 +62,19 @@ export function createLangfuseExporter(options: LangfuseExportOptions): Exported
     sink: {
       record(record: TraceRecord) {
         try {
+          // 用记录自身的 traceId 作为父上下文，导出端看到的 Trace ID 与响应头诊断 ID
+          // 完全一致；否则 OTel 会另生成一个 ID，排障时无法按响应头回查。
+          const parentContext = otelTrace.setSpanContext(ROOT_CONTEXT, {
+            traceId: record.traceId,
+            spanId: randomBytes(8).toString('hex'),
+            traceFlags: TraceFlags.SAMPLED
+          });
           const root = tracer.startSpan(
             `${SPAN_PREFIX}request`,
             { startTime: record.startedAt, attributes: toOtelAttributes(record.attributes) },
-            ROOT_CONTEXT
+            parentContext
           );
-          const parentContext = otelTrace.setSpanContext(ROOT_CONTEXT, root.spanContext());
+          const rootContext = otelTrace.setSpanContext(ROOT_CONTEXT, root.spanContext());
           for (const span of record.spans) {
             const child = tracer.startSpan(
               `${SPAN_PREFIX}${span.name}`,
@@ -69,7 +82,7 @@ export function createLangfuseExporter(options: LangfuseExportOptions): Exported
                 startTime: span.endedAt - span.durationMs,
                 attributes: toOtelAttributes(span.attributes)
               },
-              parentContext
+              rootContext
             );
             child.setStatus({ code: SpanStatusCode.OK });
             child.end(span.endedAt);

@@ -41,8 +41,13 @@ describe('重排失败的路线判定', () => {
     });
     expect(response.statusCode).toBe(200);
     const body = response.json<ChatResponse>();
+    // 先收窄到 answered 分支再读 source，避免 TS2339。
     expect(body.status).toBe('answered');
-    expect(body.source?.id).toBe('faq-exchange-window');
+    if (body.status !== 'answered') {
+      await app.close();
+      return;
+    }
+    expect(body.source.id).toBe('faq-exchange-window');
     expect(observations).toHaveLength(1);
     expect(observations[0]!.route).toBe('rrf-rerank-fallback-rrf');
     expect(observations[0]!.degraded).toBe(true);

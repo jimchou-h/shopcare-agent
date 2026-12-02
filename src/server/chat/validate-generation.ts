@@ -6,7 +6,8 @@ export type GenerationProblem =
   | 'unknown_candidate'
   | 'quote_mismatch'
   | 'answer_invalid'
-  | 'fact_mismatch';
+  | 'fact_mismatch'
+  | 'topic_mismatch';
 
 export type GenerationValidation =
   | {
@@ -121,7 +122,8 @@ function factsAreSupported(entry: FaqEntry, answer: string): boolean {
  */
 export function validateGeneration(
   generation: DeepSeekGeneration,
-  candidates: readonly FaqEntry[]
+  candidates: readonly FaqEntry[],
+  allowedTopics?: readonly string[]
 ): GenerationValidation {
   // 模型自认证据不足或状态异常，不能当答案展示。
   if (generation.status !== 'answered') {
@@ -132,6 +134,12 @@ export function validateGeneration(
   const entry = candidates.find((candidate) => candidate.id === generation.faqId);
   if (!entry) {
     return { ok: false, problem: 'unknown_candidate' };
+  }
+
+  // 候选身份合法不等于适用于本题：模型可能选中同批召回里主题不同的条款
+  // （如问换货期限却引用退货期限）。接受前必须复核所选主题。
+  if (allowedTopics && allowedTopics.length > 0 && !allowedTopics.includes(entry.topic)) {
+    return { ok: false, problem: 'topic_mismatch' };
   }
 
   // normalizeQuestion 抹平大小写与标点差异后，引文仍须是原文摘录的连续子串。

@@ -129,18 +129,19 @@ async function main(): Promise<void> {
         category: sample.category,
         question: sample.question,
         expectAnswered: sample.expectation.response === 'answered',
-        evidenceIds: [...sample.expectation.evidenceIds]
+        evidenceIds: [...sample.expectation.evidenceIds],
+        keyFacts: [...sample.expectation.keyFacts]
       }));
 
     const apiKey = process.env.SILICONFLOW_API_KEY?.trim();
     const apps = new Map<CompareStrategy, FastifyInstance>();
-    const observations = new Map<CompareStrategy, Array<{ route: string; degraded: boolean; requested: string; reason?: string }>>();
+    const observations = new Map<CompareStrategy, Array<{ route: string; degraded: boolean; requested: string; reason?: string; candidates: string[] }>>();
     // 无 Key 不跳过 vector/rrf：仍走实际问答入口，由 observer 如实记录降级路线，
     // 这样报告能区分"完整双路"与"BM25 单路降级"，而不是把降级当成未执行或成功。
     const unavailable: Partial<Record<CompareStrategy, string>> = {};
 
     for (const strategy of options.strategies) {
-      const routes: Array<{ route: string; degraded: boolean; requested: string; reason?: string }> = [];
+      const routes: Array<{ route: string; degraded: boolean; requested: string; reason?: string; candidates: string[] }> = [];
       observations.set(strategy, routes);
       apps.set(
         strategy,
@@ -148,6 +149,8 @@ async function main(): Promise<void> {
           config: {
             chatMode: 'preset',
             retrievalStrategy: strategy,
+            // 策略对照与默认评测一致使用内存 SQLite，不创建或读取外部数据库文件。
+            databasePath: ':memory:',
             ...(apiKey ? { siliconFlowApiKey: apiKey } : {}),
             ...(strategy === 'rrf-rerank' ? { rerankEnabled: true } : {})
           },
@@ -161,6 +164,7 @@ async function main(): Promise<void> {
               route: observation.route,
               degraded: observation.degraded,
               requested: observation.requested,
+              candidates: observation.candidates,
               ...(observation.reason ? { reason: observation.reason } : {})
             });
           },
@@ -191,7 +195,8 @@ async function main(): Promise<void> {
           const observation = routes.shift() ?? {
             route: strategy,
             degraded: false,
-            requested: strategy
+            requested: strategy,
+            candidates: []
           };
           return {
             response: response.json<ChatResponse>(),

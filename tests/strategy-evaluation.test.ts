@@ -9,21 +9,21 @@ const questions: EvalQuestion[] = [
     category: 'synonym',
     question: '换货期限是多久？',
     expectAnswered: true,
-    evidenceIds: ['faq-exchange-window']
+    evidenceIds: ['faq-exchange-window'], keyFacts: []
   },
   {
     sampleId: 'p2',
     category: 'ambiguous',
     question: '换货期限和退货期限分别是多久？',
     expectAnswered: false,
-    evidenceIds: []
+    evidenceIds: [], keyFacts: []
   },
   {
     sampleId: 'p3',
     category: 'gap',
     question: '会员积分兑换规则',
     expectAnswered: false,
-    evidenceIds: []
+    evidenceIds: [], keyFacts: []
   }
 ];
 
@@ -44,7 +44,7 @@ describe('实际问答链路的策略对照评测', () => {
     const observation: RetrievalObservation = {
       requested: 'rrf-rerank',
       route: 'rrf-rerank',
-      degraded: false
+      degraded: false, candidates: ['faq-exchange-window']
     };
     const report = await runStrategyEvaluation(questions, {
       strategies: [...strategies],
@@ -77,8 +77,8 @@ describe('实际问答链路的策略对照评测', () => {
         response: question.expectAnswered ? answered('faq-exchange-window') : clarified,
         observation:
           strategy === 'rrf'
-            ? { requested: 'rrf', route: 'rrf-fallback-bm25', degraded: true, reason: '向量适配器未配置' }
-            : { requested: 'bm25', route: 'bm25', degraded: false },
+            ? { requested: 'rrf', route: 'rrf-fallback-bm25', degraded: true, reason: '向量适配器未配置', candidates: [] }
+            : { requested: 'bm25', route: 'bm25', degraded: false, candidates: [] },
         latencyMs: 3
       })
     });
@@ -100,7 +100,7 @@ describe('实际问答链路的策略对照评测', () => {
       unavailable: { vector: '向量适配器未配置' },
       answer: async (question) => ({
         response: question.expectAnswered ? answered('faq-exchange-window') : clarified,
-        observation: { requested: 'rule', route: 'rule', degraded: false },
+        observation: { requested: 'rule', route: 'rule', degraded: false, candidates: [] },
         latencyMs: 1
       })
     });
@@ -118,7 +118,7 @@ describe('实际问答链路的策略对照评测', () => {
       answer: async (question) => ({
         // p1 期望回答但给澄清；p2/p3 期望澄清却误答。
         response: question.sampleId === 'p1' ? clarified : answered('faq-address-after'),
-        observation: { requested: 'rule', route: 'rule', degraded: false },
+        observation: { requested: 'rule', route: 'rule', degraded: false, candidates: [] },
         latencyMs: 1
       })
     });

@@ -205,7 +205,11 @@ export function formatStrategyEvaluation(evaluation: StrategyEvaluation): string
           .map(([strategy, reason]) => `- ${strategy}：${reason}（全题未执行，不计作成功）`)
           .join('\n')
   );
-  lines.push('', '| 样本 ID | 期望 | 实际路线(每题按策略顺序) |', '| --- | --- | --- |');
+  lines.push(
+    '',
+    '| 样本 ID | 期望 | 实际路线(每题按策略顺序) | 候选名次(首位策略) |',
+    '| --- | --- | --- | --- |'
+  );
   for (const sample of evaluation.samples) {
     const routes = evaluation.strategies
       .map((strategy) => {
@@ -213,9 +217,18 @@ export function formatStrategyEvaluation(evaluation: StrategyEvaluation): string
         return `${strategy}=${outcome.executed ? outcome.route : 'not_executed'}`;
       })
       .join('; ');
-    lines.push(`| ${sample.sampleId} | ${sample.expectedIds.join(',') || '无依据'} | ${routes} |`);
+    const first = sample.outcomes[evaluation.strategies[0]!]!;
+    const ranking = first.candidates.slice(0, 5).join(' > ') || '无';
+    lines.push(
+      `| ${sample.sampleId} | ${sample.expectedIds.join(',') || '无依据'} | ${routes} | ${ranking} |`
+    );
   }
-  lines.push('', '逐题判定与延迟见同目录 `strategy-evaluation.json`。', '');
+  lines.push(
+    '',
+    '排名指标按候选名次计算：Hit@1 看第 1 位，Hit@5 看前 5 位，MRR@5 按首位命中名次取倒数。',
+    '逐题候选、关键事实核对与延迟见同目录 `strategy-evaluation.json`。',
+    ''
+  );
   return lines.join('\n');
 }
 

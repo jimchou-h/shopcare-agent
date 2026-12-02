@@ -17,6 +17,8 @@ export interface RetrievalObservation {
   route: RetrievalRoute;
   degraded: boolean;
   reason?: string;
+  /** 实际候选名次；Hit@5/MRR@5 按此计算。 */
+  candidates: string[];
 }
 
 export const ALL_COMPARE_STRATEGIES: readonly CompareStrategy[] = [

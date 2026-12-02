@@ -12,6 +12,8 @@ export interface EvalQuestion {
   question: string;
   expectAnswered: boolean;
   evidenceIds: string[];
+  /** 必须出现在回答正文中的政策事实；端到端判分核对，避免只比对引用 ID。 */
+  keyFacts: string[];
 }
 
 export interface StrategyAnswer {
@@ -39,6 +41,10 @@ export interface StrategyOutcome {
   reason?: string;
   status: string;
   evidenceId?: string;
+  /** 实际候选名次；排名指标按此计算，不能用最终引用倒推。 */
+  candidates: string[];
+  /** 回答正文是否包含全部关键事实；无依据题记为 true（不检查事实）。 */
+  keyFactsMatched: boolean;
   passed: boolean;
   latencyMs: number;
 }
@@ -128,14 +134,14 @@ function accumulate(phase: StrategyPhase, outcome: StrategyOutcome, question: Ev
     phase.hitAt1.denominator += 1;
     phase.hitAt5.denominator += 1;
     phase.mrrAt5.denominator += 1;
-    const rank = outcome.evidenceId ? question.evidenceIds.indexOf(outcome.evidenceId) : -1;
+    // 按实际候选名次计分：命中第 1 名与第 5 名的 MRR 必须不同。
+    const rank = outcome.candidates.findIndex((id) => question.evidenceIds.includes(id));
     if (rank === 0) {
       phase.hitAt1.numerator += 1;
     }
-    // 当前链路只返回唯一出处，Hit@5 与 MRR@5 以唯一出处是否命中为准。
-    if (rank >= 0) {
+    if (rank >= 0 && rank < 5) {
       phase.hitAt5.numerator += 1;
-      phase.mrrAt5.numerator += 1;
+      phase.mrrAt5.numerator += 1 / (rank + 1);
     }
   }
 }
@@ -179,6 +185,8 @@ export async function runStrategyEvaluation(
           requested: null,
           degraded: false,
           status: 'not_executed',
+          candidates: [],
+          keyFactsMatched: false,
           passed: false,
           latencyMs: 0
         };
@@ -188,9 +196,17 @@ export async function runStrategyEvaluation(
       const response = answer.response;
       const status = response.status;
       const evidenceId = response.status === 'answered' ? response.source.id : undefined;
+      const answerText = response.status === 'answered' ? response.answer : '';
+      // 关键事实只在期望回答时核对；正文不写入报告，仅保留是否全部命中的布尔值。
+      const keyFactsMatched = question.expectAnswered
+        ? question.keyFacts.every((fact) => answerText.includes(fact))
+        : true;
       const passed =
         question.expectAnswered
-          ? status === 'answered' && !!evidenceId && question.evidenceIds.includes(evidenceId)
+          ? status === 'answered' &&
+            !!evidenceId &&
+            question.evidenceIds.includes(evidenceId) &&
+            keyFactsMatched
           : status === 'insufficient_evidence';
       const outcome: StrategyOutcome = {
         executed: true,
@@ -200,6 +216,8 @@ export async function runStrategyEvaluation(
         ...(answer.observation.reason ? { reason: answer.observation.reason } : {}),
         status,
         ...(evidenceId ? { evidenceId } : {}),
+        candidates: [...answer.observation.candidates],
+        keyFactsMatched,
         passed,
         latencyMs: answer.latencyMs
       };

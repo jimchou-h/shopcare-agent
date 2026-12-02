@@ -23,6 +23,8 @@ export interface RetrievalObservation {
   degraded: boolean;
   /** 降级原因；正常路线不带此字段。 */
   reason?: string;
+  /** 实际候选条款 ID 的顺序（名次即位置），供评测按真实排名计算 Hit@5 与 MRR@5。 */
+  candidates: string[];
 }
 
 /** 路线观测器由服务端调用方注入，不进入 HTTP 响应，避免暴露内部实现。 */

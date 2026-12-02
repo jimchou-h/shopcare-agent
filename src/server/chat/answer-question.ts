@@ -53,6 +53,8 @@ interface RouteState {
   vectorUsed: boolean;
   vectorReason?: string;
   rerankUsed: boolean;
+  /** 实际候选顺序；评测据此按真实名次算 Hit@5/MRR@5，而非用最终引用倒推。 */
+  candidates: string[];
 }
 
 function reportRoute(
@@ -92,7 +94,13 @@ function reportRoute(
   } else {
     route = 'rule';
   }
-  deps.observeRoute({ requested: strategy, route, degraded, ...(reason ? { reason } : {}) });
+  deps.observeRoute({
+    requested: strategy,
+    route,
+    degraded,
+    candidates: state.candidates,
+    ...(reason ? { reason } : {})
+  });
 }
 
 /**
@@ -187,6 +195,8 @@ async function answerFromHybrid(
     // 重排失败会保留原序；顺序未变时不算"重排实际生效"。
     routeState.rerankUsed = fused.map((candidate) => candidate.id).join(',') !== before;
   }
+  // 记录最终融合（及重排后）的真实名次，评测按此计算 Hit@5/MRR@5。
+  routeState.candidates = fused.map((candidate) => candidate.id);
 
   const top = fused[0];
   if (!top) {
@@ -198,7 +208,7 @@ async function answerFromHybrid(
   }
   const entry = corpus.find((candidate) => candidate.id === top.id);
   if (!entry) {
-    return answerFromBm25(question, corpus);
+    return answerFromBm25(question, corpus, routeState);
   }
   // 融合排序只是排序，不替代证据校验：用 BM25 原始分数与规则歧义判定共同把关。
   const bm25Top = bm25[0];
@@ -237,13 +247,14 @@ async function answerFromVector(
 ): Promise<FaqAnswer> {
   if (!client) {
     routeState.vectorReason = '向量适配器未配置';
-    return answerFromBm25(question, corpus);
+    return answerFromBm25(question, corpus, routeState);
   }
   try {
     // 小语料每次构建精确索引，适配器可替换为硅基流动向量库而无需改业务用例。
     const index = await vectorIndex(corpus, FAQ_CORPUS_VERSION, client);
     const candidates = await vectorRetrieve(question, index, client);
     routeState.vectorUsed = true;
+    routeState.candidates = candidates.map((candidate) => candidate.id);
     const top = candidates[0];
     if (!top) {
       return {
@@ -267,7 +278,7 @@ async function answerFromVector(
     }
     const entry = corpus.find((candidate) => candidate.id === top.id);
     if (!entry) {
-      return answerFromBm25(question, corpus);
+      return answerFromBm25(question, corpus, routeState);
     }
     return {
       status: 'answered',
@@ -284,15 +295,17 @@ async function answerFromVector(
     // 不让第三方依赖影响问答可用性；降级结果仍走同一出处与证据校验。
     routeState.vectorReason =
       error instanceof EmbeddingError ? error.reason : '向量适配器异常';
-    return answerFromBm25(question, corpus);
+    return answerFromBm25(question, corpus, routeState);
   }
 }
 
 function answerFromBm25(
   question: string,
-  corpus: readonly FaqEntry[]
+  corpus: readonly FaqEntry[],
+  routeState: RouteState
 ): FaqAnswer {
   const candidates = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
+  routeState.candidates = candidates.map((candidate) => candidate.id);
   const top = candidates[0];
   if (!top) {
     return {
@@ -313,9 +326,18 @@ function answerFromBm25(
   if (!entry) {
     return answerFromFaq(question, corpus);
   }
-  // 双条款问题在规则检索里已是 ambiguous，语义分数不该为单条背书。
-  if (retrieveFaq(question, corpus).status === 'ambiguous') {
-    return insufficientForEvidence();
+  // 与向量/融合共用同一证据门禁：无政策主题的问法（如"分期付款""积分"）
+  // 即使 BM25 有词项重叠命中候选，也必须澄清，不能套用无关条款的出处。
+  const blocked = semanticEvidenceGate(
+    question,
+    corpus,
+    top.id,
+    top.score,
+    second?.score,
+    BM25_LEAD_RATIO
+  );
+  if (blocked) {
+    return blocked;
   }
   return {
     status: 'answered',
@@ -372,10 +394,20 @@ export async function answerChatQuestion(
   // 预置模式不调用生成模型：按配置选择检索策略，结果确定可复现。
   if (deps.mode === 'preset') {
     const strategy = deps.strategy ?? 'rule';
-    const routeState: RouteState = { vectorUsed: false, rerankUsed: false };
+    const routeState: RouteState = { vectorUsed: false, rerankUsed: false, candidates: [] };
+    if (strategy === 'rule') {
+      // 规则基线也记录候选名次，评测才能与其它策略按同一口径计算排名指标。
+      const retrieval = retrieveFaq(question, corpus);
+      routeState.candidates =
+        retrieval.status === 'matched'
+          ? [retrieval.entry.id]
+          : retrieval.status === 'ambiguous'
+            ? corpus.map((entry) => entry.id)
+            : [];
+    }
     const answer =
       strategy === 'bm25'
-        ? answerFromBm25(question, corpus)
+        ? answerFromBm25(question, corpus, routeState)
         : strategy === 'vector'
           ? await answerFromVector(question, corpus, deps.embeddingClient, routeState)
           : strategy === 'rrf' || strategy === 'rrf-rerank'

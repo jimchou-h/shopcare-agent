@@ -73,11 +73,14 @@ export type ConfirmExchangeResult =
       /** 该办理的诊断关联标识；来自待确认摘要，供轨迹串联。 */
       flowId?: string;
     }
-  | { outcome: 'ineligible'; reason: ExchangeIneligibleReason }
-  | { outcome: 'expired' }
-  | { outcome: 'superseded' }
+  // 失败结果同样回传关联标识：确认没成功不代表这次办理不值得回查，
+  // 过期/失效/资格不符恰恰是最需要按办理串起来定位的几类。
+  // `invalid_confirmation` 例外：摘要不存在或不属于该访客，不能借用他人的标识。
+  | { outcome: 'ineligible'; reason: ExchangeIneligibleReason; flowId?: string }
+  | { outcome: 'expired'; flowId?: string }
+  | { outcome: 'superseded'; flowId?: string }
   | { outcome: 'invalid_confirmation' }
-  | { outcome: 'not_found' };
+  | { outcome: 'not_found'; flowId?: string };
 
 /** 换货持久化操作；HTTP 层只依赖该接口，事务边界留在实现内。 */
 export interface ExchangeStore {
@@ -360,21 +363,25 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
           return { outcome: 'invalid_confirmation' };
         }
         // 被新摘要替换后旧确认一律失效，提示顾客改用最新信息。
+        // 旧摘要仍带着当时那次办理的标识，轨迹据此能回到被替换的那一段。
         if (summary.superseded_at !== null) {
           db.exec('COMMIT');
-          return { outcome: 'superseded' };
+          return {
+            outcome: 'superseded',
+            ...(summaryFlowId ? { flowId: summaryFlowId } : {})
+          };
         }
         // 以写入时刻判断是否过期，跨过有效期的摘要需重新预览。
         if (Number(summary.expires_at) <= input.now) {
           db.exec('COMMIT');
-          return { outcome: 'expired' };
+          return { outcome: 'expired', ...(summaryFlowId ? { flowId: summaryFlowId } : {}) };
         }
 
         // 订单不存在或不属于该访客时按未找到处理，不泄露订单归属。
         const order = findOrderState.get(orderId);
         if (!order || String(order.visitor_id) !== input.visitorId) {
           db.exec('COMMIT');
-          return { outcome: 'not_found' };
+          return { outcome: 'not_found', ...(summaryFlowId ? { flowId: summaryFlowId } : {}) };
         }
 
         // 预览与确认之间可能跨过期限或订单状态变化，以写入时刻重新判断。
@@ -391,7 +398,11 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         // 复核不通过则不写入申请，返回原因由接口附上对应政策。
         if (!eligibility.eligible) {
           db.exec('COMMIT');
-          return { outcome: 'ineligible', reason: eligibility.reason };
+          return {
+            outcome: 'ineligible',
+            reason: eligibility.reason,
+            ...(summaryFlowId ? { flowId: summaryFlowId } : {})
+          };
         }
 
         // 写入申请并把摘要标记为已消费，避免同一确认再次提交。

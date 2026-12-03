@@ -87,11 +87,13 @@ grep '"flowId":"flow_' trace.log | jq -c '{traceId, spans: [.spans[].name]}'
 
 查单请求本身也会带上当前进行中办理的 `flowId`，所以「查单 → 换货 → 确认」可以用一个 ID 串起来。从迁移前就开始、尚未结束的旧办理没有关联标识，轨迹中省略；重新发起后会生成新标识。
 
+确认失败时同样保留原办理标识：`expired`、`superseded`、`ineligible` 与 `not_found` 的 `business.exchange_confirm.flowId` 指向该摘要所属的那次办理，`invalid_confirmation` 不带，避免借用他人的标识。同一访客重复或并发发起时，后一次会覆盖进度并生成新 `flowId`，先返回的轨迹指向已被替换的办理——这也正是需要用失败确认上的 `flowId` 回查旧办理的原因。
+
 ## 评测报告回查
 
 `pnpm eval` 默认用本地记录器运行，不写标准输出、不需要凭证：
 
-- `results.json` 的每条结果带 `actual.traceId`（首个请求）与 `actual.traceIds`（该样本全部请求），文件本身不含轨迹；
+- `results.json` 中发出过 HTTP 请求的结果带 `actual.traceId`（首个请求）与 `actual.traceIds`（该样本全部请求）；纯规则脱敏这类没有发出请求的样本不含这两个字段，文件本身也不含轨迹；
 - 同目录 `traces.json` 是本次运行的全部脱敏轨迹，按 `traceId` 检索；
 - `summary.md` 的失败样本表直接列出追踪 ID，没有发出请求的样本（如纯规则脱敏题）显示「未采集」。
 

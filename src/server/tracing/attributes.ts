@@ -102,6 +102,15 @@ const ENUM_KEYS: ReadonlySet<string> = new Set([
 
 const EVIDENCE_REASON_CODE_SET: ReadonlySet<string> = new Set(EVIDENCE_REASON_CODES);
 
+/** 形如 `flow_xxx` 的办理标识；由服务端生成，格式固定。 */
+const FLOW_ID = /^flow_[A-Za-z0-9_-]{1,64}$/;
+/** 候选名次类数组；每一项都必须是语料标识，不能混入自由文本。 */
+const FAQ_ID_ARRAY_KEYS: ReadonlySet<string> = new Set([
+  'candidateIds',
+  'beforeIds',
+  'afterIds'
+]);
+
 /**
  * 按字段收紧字符串取值。
  *
@@ -119,6 +128,9 @@ function restrictedString(key: string, value: string): string | undefined | null
   }
   if (key === 'evidenceId' || key === 'topId') {
     return FAQ_ID.test(value) ? value : undefined;
+  }
+  if (key === 'flowId') {
+    return FLOW_ID.test(value) ? value : undefined;
   }
   if (ENUM_KEYS.has(key)) {
     return ENUM_TOKEN.test(value) ? value : undefined;
@@ -186,6 +198,17 @@ export function sanitizeAttributes(input: Readonly<Record<string, unknown>>): Tr
         output[key] = restricted;
         continue;
       }
+    }
+    // 名次数组逐项校验：即使调用方误把问句片段或订单号塞进 candidateIds，
+    // 也只会留下合法的语料标识，不会整段透传。
+    if (FAQ_ID_ARRAY_KEYS.has(key) && Array.isArray(value)) {
+      const ids = value
+        .filter((item): item is string => typeof item === 'string' && FAQ_ID.test(item))
+        .slice(0, MAX_ARRAY_ITEMS);
+      if (ids.length > 0) {
+        output[key] = ids;
+      }
+      continue;
     }
     const safe = safeValue(value);
     if (safe !== undefined) {

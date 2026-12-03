@@ -230,6 +230,36 @@ describe('查单与换货办理追踪', () => {
     await harness.close();
   });
 
+  it('摘要被新办理替换后确认失败，仍按原办理标识回查', async () => {
+    const harness = await createHarness({ tracing: true });
+    const { cookie } = await claim(harness.app);
+
+    const start = await ask(harness.app, '我想换货', cookie);
+    const staleFlowId = recordOf(harness.records, start).attributes.flowId;
+    expect(staleFlowId).toMatch(/^flow_/);
+    await ask(harness.app, '质量问题', cookie);
+    const summary = await ask(harness.app, '齐全', cookie);
+    const staleConfirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+
+    // 重新发起会作废旧摘要，并生成新的办理标识。
+    const restart = await ask(harness.app, '我想换货', cookie);
+    const nextFlowId = recordOf(harness.records, restart).attributes.flowId;
+    expect(nextFlowId).not.toBe(staleFlowId);
+
+    // 失败结果同样要能回到被替换的那次办理，而不是新办理或空值。
+    const stale = await confirm(harness.app, staleConfirmationId, cookie);
+    expect(stale.json<ExchangeConfirmResponse>().outcome).toBe('superseded');
+    const staleRecord = recordOf(harness.records, stale);
+    const span = staleRecord.spans.find((item) => item.name === 'business.exchange_confirm');
+    expect(span?.attributes.outcome).toBe('superseded');
+    expect(span?.attributes.flowId).toBe(staleFlowId);
+    expect(staleRecord.attributes.flowId).toBe(staleFlowId);
+    // 关联标识只进轨迹，响应契约不变。
+    expect(stale.json<ExchangeConfirmResponse>()).not.toHaveProperty('flowId');
+
+    await harness.close();
+  });
+
   it('追踪关闭时确认请求没有诊断头，回执与幂等行为不变', async () => {
     const harness = await createHarness({ tracing: false });
     const { cookie } = await claim(harness.app);

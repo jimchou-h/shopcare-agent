@@ -302,7 +302,10 @@ async function handleConfirm(
 
     // 写入时刻复核不通过：附上对应政策，提示重新核对。
     if (result.outcome === 'ineligible') {
-      recordConfirm(trace, performance.now() - started, { outcome: 'ineligible' });
+      recordConfirm(trace, performance.now() - started, {
+        outcome: 'ineligible',
+        ...(result.flowId ? { flowId: result.flowId } : {})
+      });
       const body: ExchangeConfirmResponse = {
         status: 'exchange_application',
         outcome: 'ineligible',
@@ -314,7 +317,11 @@ async function handleConfirm(
     }
 
     // 其余是过期、被替换、无效标识或订单不存在，按固定文案返回可重试结果。
-    recordConfirm(trace, performance.now() - started, { outcome: result.outcome });
+    // 除无效标识外仍带关联标识：失败结果也要能回到对应那次办理。
+    recordConfirm(trace, performance.now() - started, {
+      outcome: result.outcome,
+      ...('flowId' in result && result.flowId ? { flowId: result.flowId } : {})
+    });
     const body: ExchangeConfirmResponse = {
       status: 'exchange_application',
       outcome: result.outcome,

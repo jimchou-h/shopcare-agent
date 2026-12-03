@@ -155,6 +155,13 @@ describe('对抗性回归：追踪边界', () => {
       'upstream_error'
     );
     expect(sanitizeAttributes({ reason: 'rerank_http_503' }).reason).toBe('rerank_http_503');
+    // 名次数组逐项过滤：混进数组的自由文本同样不会透传。
+    expect(
+      sanitizeAttributes({ candidateIds: ['faq-exchange-window', '13812345678'] }).candidateIds
+    ).toEqual(['faq-exchange-window']);
+    // 办理标识格式固定，任意字符串不能冒充。
+    expect(sanitizeAttributes({ flowId: 'flow_abc123' }).flowId).toBe('flow_abc123');
+    expect(sanitizeAttributes({ flowId: 'phone=13812345678' }).flowId).toBeUndefined();
   });
 
   it('模型自报的 faqId 不进入轨迹，只记录校验通过的条款', async () => {

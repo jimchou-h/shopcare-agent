@@ -34,6 +34,8 @@ describe('检索用的同义扩展', () => {
     expect(rewritten).toContain('质量问题');
     expect(rewritePolicyQuery('换货期限是多久？')).toBe('换货期限是多久？');
     expect(rewritePolicyQuery('没有质量问题，签收后七天能退货吗？')).toBe('没有质量问题，签收后七天能退货吗？');
+    expect(rewritePolicyQuery('商品没有瑕疵，还需要付运费吗？')).toBe('商品没有瑕疵，还需要付运费吗？');
+    expect(rewritePolicyQuery('东西没坏掉能退吗')).toBe('东西没坏掉能退吗');
     expect(rewritePolicyQuery('签收后 7 天内换货吗？')).toContain('7 天');
   });
 
@@ -169,6 +171,14 @@ describe('显式配置与三组对照', () => {
     expect(() => parsePolicyAnswerChain('rewrite-all')).toThrow(ConfigError);
     expect(loadConfig({ CHAT_MODE: 'preset' }).policyAnswerChain).toBeUndefined();
     expect(loadConfig({ CHAT_MODE: 'preset', POLICY_ANSWER_CHAIN: 'candidate' }).policyAnswerChain).toBe('candidate');
+    // 候选链路只在生成模式生效，真实部署配置不能把它丢掉。
+    expect(
+      loadConfig({
+        CHAT_MODE: 'deepseek',
+        DEEPSEEK_API_KEY: 'stub',
+        POLICY_ANSWER_CHAIN: 'candidate'
+      }).policyAnswerChain
+    ).toBe('candidate');
   });
 
   it('三组对照共享题集与判分，只切换回答链路', async () => {
@@ -228,5 +238,7 @@ describe('显式配置与三组对照', () => {
       expect(markdown).toContain(`| ${chain} |`);
     }
     expect(markdown).toContain('有答案题正确率');
+    expect(markdown).toContain('完整路线（未降级');
+    expect(markdown).toContain('降级路线（不计入完整收益）');
   });
 });

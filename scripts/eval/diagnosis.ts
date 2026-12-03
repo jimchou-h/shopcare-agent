@@ -49,15 +49,27 @@ const USABLE_CANDIDATE_DEPTH = 5;
 /**
  * 按阶段给出稳定归因。
  *
- * 正确条款不在候选里是召回问题；在候选但排在前五之外是排序问题；
- * 已进入前五却没答，是证据判定拒绝；给出答复才继续核对引用和关键事实。
- * 只有期望回答的题参与这套归因，无答案题的误答单独记为最终失败。
+ * 已经答复的题先核对引用与关键事实；仍未答复时才按候选名次归因：
+ * 正确条款不在候选里是召回问题，在候选但排在前五之外是排序问题，
+ * 已进入前五却没答则是证据判定拒绝。无答案题的误答单独记为最终失败。
  */
 export function diagnosePolicyOutcome(input: PolicyDiagnosisInput): PolicyDiagnosisResult {
   if (!input.expectAnswered) {
     return input.status === 'answered'
       ? { stage: 'final', reason: 'false_answer', failureCategory: 'answer_unexpected' }
       : { stage: null, reason: null, failureCategory: null };
+  }
+
+  // 已经给出答复时，引用与事实就是最早能验证的偏差；候选名次只用于解释未答复的题。
+  // 观测器缺失导致 candidates 为空，也不能把回答正确的题倒推成召回失败。
+  if (input.status === 'answered') {
+    if (!input.evidenceId || !input.expectedIds.includes(input.evidenceId)) {
+      return { stage: 'final', reason: 'wrong_citation', failureCategory: 'final_citation' };
+    }
+    if (!input.keyFactsMatched) {
+      return { stage: 'final', reason: 'key_fact_missing', failureCategory: 'final_fact' };
+    }
+    return { stage: null, reason: null, failureCategory: null };
   }
 
   const rank = input.candidates.findIndex((id) => input.expectedIds.includes(id));
@@ -68,27 +80,16 @@ export function diagnosePolicyOutcome(input: PolicyDiagnosisInput): PolicyDiagno
       failureCategory: 'recall_miss'
     };
   }
-
-  if (input.status !== 'answered') {
-    if (rank >= USABLE_CANDIDATE_DEPTH) {
-      return {
-        stage: 'ranking',
-        reason: 'expected_evidence_below_top5',
-        failureCategory: 'ranking_miss'
-      };
-    }
+  if (rank >= USABLE_CANDIDATE_DEPTH) {
     return {
-      stage: 'evidence',
-      reason: input.evidenceReason ?? 'evidence_rejected',
-      failureCategory: 'evidence_rejected'
+      stage: 'ranking',
+      reason: 'expected_evidence_below_top5',
+      failureCategory: 'ranking_miss'
     };
   }
-
-  if (!input.evidenceId || !input.expectedIds.includes(input.evidenceId)) {
-    return { stage: 'final', reason: 'wrong_citation', failureCategory: 'final_citation' };
-  }
-  if (!input.keyFactsMatched) {
-    return { stage: 'final', reason: 'key_fact_missing', failureCategory: 'final_fact' };
-  }
-  return { stage: null, reason: null, failureCategory: null };
+  return {
+    stage: 'evidence',
+    reason: input.evidenceReason ?? 'evidence_rejected',
+    failureCategory: 'evidence_rejected'
+  };
 }

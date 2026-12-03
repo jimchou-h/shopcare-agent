@@ -29,7 +29,8 @@ export const releaseReportSchema = z
       .object({
         hitAt5: countSchema,
         answeredAccuracy: countSchema,
-        baselineAnsweredAccuracy: countSchema.optional(),
+        /** 同版规则基线必填：缺失就无法证明相对收益，不能进入发布判断。 */
+        baselineAnsweredAccuracy: countSchema,
         noAnswerFalseAnswer: countSchema,
         criticalRegressions: z.number().int().min(0),
         newCriticalMistakes: z.number().int().min(0),
@@ -80,6 +81,10 @@ function ratio(metric: ReleaseMetric): number {
 export function decideDefaultStrategy(report: ReleaseDecisionInput): ReleaseDecision {
   if (report.unavailable) {
     return { status: 'not_evaluated', reasons: [report.unavailable], report };
+  }
+  // 替身结果只能做诊断，不能替代真机留出集的发布判断。
+  if (report.answerMode !== 'real') {
+    return { status: 'not_evaluated', reasons: ['real_model_not_evaluated'], report };
   }
 
   const reasons: string[] = [];

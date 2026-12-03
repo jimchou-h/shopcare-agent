@@ -300,7 +300,7 @@ export function formatChainComparison(comparison: ChainComparison): string {
     `- 对照策略：${comparison.strategies.join(', ')}`,
     `- 参与题数：${comparison.samples}`,
     '',
-    '> 同一回答模式与题集，仅切换回答链路；「完整」与「降级」分开统计，不能把降级当作完整收益。',
+    '> 同一回答模式与题集，仅切换回答链路。下表为端到端混合口径（完整+降级），只供观察；收益判断请看后面的完整路线与降级路线分表。',
     '',
     '| 链路 | 策略 | 有答案题正确率 | 全题正确率 | Hit@5 | 无答案误答 | 召回失败 | 排序靠后 | 证据拒绝 | 最终失败 | 端到端P95(ms) | 检索P95(ms) |',
     '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
@@ -331,6 +331,34 @@ export function formatChainComparison(comparison: ChainComparison): string {
       lines.push(`| ${cells.join(' | ')} |`);
     }
   }
+  const renderPhaseTable = (title: string, key: 'full' | 'degraded'): void => {
+    lines.push('', `## ${title}`, '');
+    lines.push(
+      '| 链路 | 策略 | 执行题数 | 有答案题正确率 | Hit@5 | 无答案误答 | 端到端P95(ms) |',
+      '| --- | --- | ---: | ---: | ---: | ---: | ---: |'
+    );
+    for (const chain of comparison.chains) {
+      const evaluation = comparison.evaluations[chain];
+      if (!evaluation) {
+        continue;
+      }
+      for (const strategy of comparison.strategies) {
+        const phase = evaluation.summary[strategy]?.[key];
+        if (!phase) {
+          continue;
+        }
+        lines.push(
+          `| ${chain} | ${strategy} | ${phase.executed} | ` +
+            `${formatRatio(phase.answeredAccuracy.numerator, phase.answeredAccuracy.denominator)} | ` +
+            `${formatRatio(phase.hitAt5.numerator, phase.hitAt5.denominator)} | ` +
+            `${formatRatio(phase.noAnswerFalseAnswer.numerator, phase.noAnswerFalseAnswer.denominator)} | ` +
+            `${phase.latency.e2eP95Ms} |`
+        );
+      }
+    }
+  };
+  renderPhaseTable('完整路线（未降级，收益判断只看这里）', 'full');
+  renderPhaseTable('降级路线（不计入完整收益）', 'degraded');
   lines.push('', '逐题候选、实际路线与失败原因见同目录 `chain-comparison.json`。', '');
   return lines.join('\n');
 }

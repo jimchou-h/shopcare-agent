@@ -23,6 +23,7 @@ function missingReport(): ReleaseDecisionInput {
     metrics: {
       hitAt5: { numerator: 0, denominator: 0 },
       answeredAccuracy: { numerator: 0, denominator: 0 },
+      baselineAnsweredAccuracy: { numerator: 0, denominator: 0 },
       noAnswerFalseAnswer: { numerator: 0, denominator: 0 },
       criticalRegressions: 0,
       newCriticalMistakes: 0,

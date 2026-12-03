@@ -21,7 +21,7 @@ const REWRITE_RULES: readonly RewriteRule[] = [
   {
     match: /瑕疵|有瑕疵|质量有问题|东西坏了|坏掉/u,
     add: '质量问题',
-    skipIf: /没有质量问题|非质量|不是质量|无质量/u
+    skipIf: /没有质量问题|没有瑕疵|没瑕疵|无瑕疵|没坏掉|没坏|未损坏|非质量|不是质量|无质量/u
   },
   { match: /不想要了|不想要/u, add: '无理由退货', requires: /退货/u },
   { match: /换过两回|换了两回|换过几次|再换第三|多次换/u, add: '换货次数' },

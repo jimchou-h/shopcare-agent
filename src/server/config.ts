@@ -234,6 +234,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     chatMode: 'deepseek',
     deepseekApiKey: apiKey,
     ...(retrievalStrategy ? { retrievalStrategy } : {}),
+    ...(policyAnswerChain ? { policyAnswerChain } : {}),
     ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
     ...(embeddingModel ? { embeddingModel } : {}),
     ...(rerankEnabled ? { rerankEnabled } : {}),

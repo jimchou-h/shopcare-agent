@@ -40,6 +40,8 @@ describe('独立聚合报告契约', () => {
       })
     ).toThrow();
     expect(() => parseReleaseReport({ ...report, metrics: { ...metrics, p95Ms: '120' } })).toThrow();
+    const { baselineAnsweredAccuracy: _baseline, ...withoutBaseline } = metrics;
+    expect(() => parseReleaseReport({ ...report, metrics: withoutBaseline })).toThrow();
   });
 });
 
@@ -53,7 +55,6 @@ describe('默认策略发布门槛', () => {
   it('诊断集 19/24 未达 85% 时保留规则策略', () => {
     const decision = decideDefaultStrategy({
       ...report,
-      answerMode: 'mock',
       metrics: {
         ...metrics,
         hitAt5: { numerator: 24, denominator: 24 },
@@ -66,6 +67,12 @@ describe('默认策略发布门槛', () => {
     });
     expect(decision.status).toBe('keep_rule');
     expect(decision.reasons).toContain('answered_accuracy_below_threshold');
+  });
+
+  it('替身模式即使指标达标也不能作为发布依据', () => {
+    const decision = decideDefaultStrategy({ ...report, answerMode: 'mock' });
+    expect(decision.status).toBe('not_evaluated');
+    expect(decision.reasons).toEqual(['real_model_not_evaluated']);
   });
 
   it('收益不足、关键回归或延迟超预算分别给出稳定原因', () => {

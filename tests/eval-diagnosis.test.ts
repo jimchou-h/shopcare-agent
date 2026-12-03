@@ -69,6 +69,18 @@ describe('政策问答的阶段失败归因', () => {
       candidates: ['faq-exchange-window']
     });
     expect(passed.failureCategory).toBeNull();
+    // 观测器缺失也不能把回答正确的题倒推成召回失败。
+    expect(
+      diagnosePolicyOutcome({
+        expectAnswered: true,
+        expectedIds: ['faq-exchange-window'],
+        keyFacts: [],
+        status: 'answered',
+        evidenceId: 'faq-exchange-window',
+        keyFactsMatched: true,
+        candidates: []
+      }).failureCategory
+    ).toBeNull();
     expect(
       diagnosePolicyOutcome({
         expectAnswered: false,

@@ -124,6 +124,25 @@ function inferTopic(question: string, corpus: readonly FaqEntry[]): string | und
 }
 
 /**
+ * 退款链路的阶段定位。
+ *
+ * 「退货退款」条款属于退款链路，却挂在「退货」主题下；只按主题过滤会把
+ * 「验收后发起退款」的候选剔掉，只剩「退款到账」条款，模型答非所问。
+ * 这里用明确的阶段词先把候选收窄到对应条款，再走既有支撑与引用校验。
+ * 到账是退款的终点，优先于发起词，避免「发起退款后多久到账」落回发起条款。
+ */
+function refundStageFaqId(question: string): string | undefined {
+  const normalized = normalizeQuestion(question);
+  if (/到账|原路|收款账户|银行卡|提现/u.test(normalized)) {
+    return 'faq-refund-timeline';
+  }
+  if (/验收|发起|签收后|退货后|退回/u.test(normalized)) {
+    return 'faq-return-refund';
+  }
+  return undefined;
+}
+
+/**
  * 从重排后的候选中选出可交给模型的条款。
  *
  * 排名靠前的候选只支持相近政策、原问否定该主题、多个主题混在一起或缺少字面支撑时，
@@ -148,9 +167,15 @@ export function selectCandidateEvidence(
   }
   const topic = explicitTopics[0] ?? inferTopic(question, corpus);
   const hasExplicitTopic = explicitTopics.length === 1;
+  // 退款链路按阶段收窄，允许「退货」条款服务退款诉求；其它主题继续按主题词过滤。
+  const refundStage = refundStageFaqId(question);
 
   const eligible = entries.filter((entry) => {
-    if (topic && entry.topic !== topic) {
+    if (refundStage) {
+      if (entry.id !== refundStage) {
+        return false;
+      }
+    } else if (topic && entry.topic !== topic) {
       return false;
     }
     if (!hasExplicitTopic && negatesTopic(question, entry.topic)) {

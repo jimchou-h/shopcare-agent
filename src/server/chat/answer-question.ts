@@ -827,13 +827,33 @@ function toEvidenceCandidate(entry: FaqEntry): EvidenceCandidate {
   };
 }
 
-/** 只有唯一命中时才用同一政策做确定性降级；否则保持原有澄清文案。 */
+/**
+ * 模型拒答或校验失败时的确定性回退。
+ *
+ * 不能直接重跑规则检索取结论：同一问法可能被规则判到相近但不适用的条款
+ * （如把「验收后发起退款」判成「退款到账」）。回退优先复用本轮证据里唯一
+ * 命中的条款；没有唯一证据时才走规则检索，且不把规则结论当成本轮采纳的依据。
+ */
 function fallbackOrClarify(
   question: string,
   matched: boolean,
-  corpus: readonly FaqEntry[]
+  corpus: readonly FaqEntry[],
+  evidence: readonly FaqEntry[] = []
 ): ChatResponse {
-  // answerFromFaq 走确定性检索产出带出处的政策回答；无唯一命中时返回补充引导文案。
+  if (evidence.length === 1) {
+    const entry = evidence[0]!;
+    return {
+      status: 'answered',
+      answer: entry.answer,
+      source: {
+        id: entry.id,
+        title: entry.title,
+        excerpt: entry.excerpt,
+        version: FAQ_CORPUS_VERSION
+      },
+      mode: 'fallback'
+    };
+  }
   const preset = answerFromFaq(question, corpus);
   // 只有模型这条线此前唯一命中过同一政策、且预置回答确实给出结论时，
   // 才以 fallback 模式复用该结论；否则保留澄清文案，不臆造政策。

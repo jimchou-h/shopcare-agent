@@ -37,6 +37,11 @@
 - **WHEN** 两条包含合成个人信息的请求并发运行
 - **THEN** 两条轨迹按其 Trace ID 隔离，导出中只有允许的诊断字段，浏览器可见的追踪信息限于响应头的诊断 ID
 
+#### Scenario: 在 Langfuse 定位指定服务与发布的轨迹
+
+- **WHEN** 维护者在指定部署环境启动服务并将一条合成问答导出到 Langfuse
+- **THEN** 用响应头的 Trace ID 能找到该轨迹，导出记录带有 `service.name=shopcare-agent`、发布版本及 `deployment.environment.name`，查看端能区分该服务与环境并核对发布版本
+
 #### Scenario: 追踪关闭或导出不可用
 
 - **WHEN** 追踪关闭，或配置的导出端报错或超时

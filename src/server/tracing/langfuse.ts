@@ -1,6 +1,7 @@
 import { LangfuseSpanProcessor } from '@langfuse/otel';
 import type { SpanStatus } from '@opentelemetry/api';
 import { ROOT_CONTEXT, SpanStatusCode, TraceFlags, trace as otelTrace } from '@opentelemetry/api';
+import { resourceFromAttributes } from '@opentelemetry/resources';
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import { randomBytes } from 'node:crypto';
 import type { TraceAttributes, TraceRecord, TraceSink } from './types.js';
@@ -15,6 +16,10 @@ export interface LangfuseExportOptions {
   environment?: string;
   /** 导出超时（秒）；超时只影响轨迹送达，不影响业务响应。 */
   timeoutSeconds?: number;
+  /** 发布版本；同时写入 OpenTelemetry Resource 与 Langfuse release。 */
+  serviceVersion?: string;
+  /** 部署环境名；同时写入 Resource 与 Langfuse environment，缺省 local。 */
+  deploymentEnvironment?: string;
   /** 测试可注入自定义 SpanExporter，避免真实网络；生产不传。 */
   exporter?: SpanProcessorParams['exporter'];
 }
@@ -25,6 +30,9 @@ export interface ExportedTracer {
 }
 
 const SPAN_PREFIX = 'shopcare.';
+
+/** 服务名固定，便于同一 Langfuse 项目里区分本服务与其它接入方。 */
+const SERVICE_NAME = 'shopcare-agent';
 
 /** 阶段状态消息最多保留的字符数；来源已是稳定码，这里只做兜底截断。 */
 const MAX_STATUS_MESSAGE = 64;
@@ -188,13 +196,25 @@ export async function verifyLangfuseCredentials(options: {
 }
 
 export function createLangfuseExporter(options: LangfuseExportOptions): ExportedTracer {
+  const deploymentEnvironment = options.deploymentEnvironment ?? 'local';
+  // Resource 决定查看端的服务、环境与版本维度；三者来自部署配置，不随请求变化。
+  const resource = resourceFromAttributes({
+    'service.name': SERVICE_NAME,
+    ...(options.serviceVersion ? { 'service.version': options.serviceVersion } : {}),
+    'deployment.environment.name': deploymentEnvironment
+  });
+
   // processor 负责批量与超时；shouldExportSpan 显式放行本服务自定义阶段，
   // 默认过滤器只认 Langfuse/GenAI Span，会把 RAG 与业务阶段丢掉。
   const processor = new LangfuseSpanProcessor({
     publicKey: options.publicKey,
     secretKey: options.secretKey,
     ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
-    ...(options.environment ? { environment: options.environment } : {}),
+    // Langfuse 的 environment/release 与 Resource 用同一组值，查看端筛选才一致。
+    ...(options.environment
+      ? { environment: options.environment }
+      : { environment: deploymentEnvironment }),
+    ...(options.serviceVersion ? { release: options.serviceVersion } : {}),
     ...(options.timeoutSeconds ? { timeout: options.timeoutSeconds } : {}),
     ...(options.exporter ? { exporter: options.exporter } : {}),
     shouldExportSpan: ({ otelSpan }) => otelSpan.name.startsWith(SPAN_PREFIX)
@@ -209,7 +229,7 @@ export function createLangfuseExporter(options: LangfuseExportOptions): Exported
   }
 
   // 只为本服务创建 tracer，不 register 到全局：避免影响同进程其它库的追踪配置。
-  const provider = new NodeTracerProvider({ spanProcessors: [processor] });
+  const provider = new NodeTracerProvider({ resource, spanProcessors: [processor] });
   const tracer = provider.getTracer('shopcare-support', '1.0.0');
 
   return {

@@ -23,6 +23,18 @@ CHAT_MODE=preset pnpm start
 
 `langfuse` 模式缺任一凭证时**启动即失败**，错误只提变量名，不回显凭证。拼错模式同样直接报错，不会静默退回 `off`。
 
+## 服务、发布与环境标识
+
+开启追踪时，导出的每条 Span 都带同一组 OpenTelemetry Resource 属性，用来在 Langfuse 里区分服务和发布：
+
+| 属性 | 取值 | 配置 |
+| --- | --- | --- |
+| `service.name` | 固定 `shopcare-agent` | 不可配置 |
+| `service.version` | 发布版本或 Git SHA | `SERVICE_VERSION` → `GIT_SHA` → `package.json` 的 `version` |
+| `deployment.environment.name` | 部署环境 | `DEPLOYMENT_ENVIRONMENT`，缺省 `local` |
+
+同一组值也会写进 Langfuse 的 `release` 与 `environment` 字段，所以查看端按环境筛选、按发布对比时看到的是同一口径。两个变量只在开启追踪时解析；未开追踪的部署不受影响。取值有格式约束（版本：字母数字与 `._+-`；环境：小写标识符），拼错会在启动时报出变量名，不会把任意文案带进导出。
+
 ## 诊断 ID 在哪里
 
 启用追踪后，`POST /api/chat` 与 `POST /api/exchange/confirm` 的响应头带 `x-shopcare-trace-id`（32 位十六进制）。响应体契约不变，浏览器拿不到轨迹内容。

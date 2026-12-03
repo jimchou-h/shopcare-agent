@@ -13,6 +13,7 @@
 **Non-Goals**
 
 - 公网 Trace 查询页、订单 MCP、检索质量调参和新留出集分别安排后续变更。
+- 模型名、Token 用量及成本统计单独规划。
 
 ## Decisions
 
@@ -20,6 +21,7 @@
 
 - 用 OpenTelemetry Trace 与 Span 建模。服务端为每个 `POST /api/chat` 和 `POST /api/exchange/confirm` 生成请求级 Trace ID，响应头仅提供诊断 ID。业务结果与错误响应沿用原契约。
 - 采用 Langfuse TypeScript SDK 在受控环境导出 Agent 轨迹。配置显式区分关闭、本地输出和 Langfuse 导出。追踪关闭为默认，本地模式无需凭证；有 Langfuse 配置时才启用远端导出。配置处理器保留选定的自定义 RAG 与业务 Span，验收这些 Span 在查看端可见。
+- 给导出用的 `NodeTracerProvider` 设置 OpenTelemetry Resource。`service.name` 固定为 `shopcare-agent`，`service.version` 优先取部署提供的发布版本或 Git SHA，缺省回退到应用包版本。`deployment.environment.name` 由部署显式配置，默认 `local`，以便预发与生产使用相同 `NODE_ENV` 时仍可区分。Langfuse 的环境与版本字段使用同一组值映射，并在真实页面核对可见性和可用筛选项。
 - 评测和测试使用可控的本地记录器，以同一请求的 Trace ID 关联报告和轨迹。远端导出异步处理，失败、超时及队列满均不阻塞业务请求。未采集请求的评测行省略 Trace ID 或明确显示未采集。
 
 ### 问答诊断
@@ -36,3 +38,4 @@
 
 - 轨迹字段越多，排查越细，存储与敏感信息风险也越高。初版只保留诊断必要字段并限制候选数与导出队列。
 - 每轮请求有独立 Trace。多轮流程用安全关联标识查询，后续 MCP 接入时再验证跨服务上下文传播。
+- 保留已验证的响应头与导出 Trace ID 的匹配方式，并在说明中记录根节点父标识可能没有对应观测的限制。时间线若出现毫秒级偏移，先核对时钟来源和精度；仅在确认计算误差后统一计时，保留真实阶段重叠。

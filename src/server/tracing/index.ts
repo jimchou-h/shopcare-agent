@@ -31,6 +31,10 @@ export interface TracingOptions {
     environment?: string;
     timeoutSeconds?: number;
   };
+  /** 导出用发布版本；缺省回退包版本。 */
+  serviceVersion?: string;
+  /** 导出用部署环境名；缺省 local。 */
+  deploymentEnvironment?: string;
   now?: () => number;
 }
 
@@ -77,6 +81,10 @@ export function createTracing(options: TracingOptions = {}): Tracing {
     ...(options.langfuse?.environment ? { environment: options.langfuse.environment } : {}),
     ...(options.langfuse?.timeoutSeconds
       ? { timeoutSeconds: options.langfuse.timeoutSeconds }
+      : {}),
+    ...(options.serviceVersion ? { serviceVersion: options.serviceVersion } : {}),
+    ...(options.deploymentEnvironment
+      ? { deploymentEnvironment: options.deploymentEnvironment }
       : {})
   });
 

@@ -96,6 +96,41 @@ describe('追踪模式配置与导出边界', () => {
     await app.close();
   });
 
+  it('导出携带服务名、发布版本与部署环境', async () => {
+    const spans: Array<{ resource: { attributes: Record<string, unknown> } }> = [];
+    const langfuse = createLangfuseExporter({
+      publicKey: 'pk-lf-test',
+      secretKey: 'sk-lf-test',
+      baseUrl: 'http://127.0.0.1:9',
+      serviceVersion: '2026.12.3+abc1234',
+      deploymentEnvironment: 'staging',
+      exporter: {
+        export(items: typeof spans, done: (result: { code: number }) => void) {
+          spans.push(...items);
+          done({ code: 0 });
+        },
+        shutdown: async () => {},
+        forceFlush: async () => {}
+      } as never
+    });
+    const tracer = createRecordingTracer({ sink: langfuse.sink });
+    const app = buildApp({
+      config: { chatMode: 'preset', databasePath: ':memory:' },
+      tracer
+    });
+    await ask(app, '换货期限是多久？');
+    await app.close();
+    await langfuse.shutdown();
+
+    // Resource 是所有 Span 共享的，逐个核对可确保没有丢到某一批。
+    expect(spans.length).toBeGreaterThan(0);
+    for (const item of spans) {
+      expect(item.resource.attributes['service.name']).toBe('shopcare-agent');
+      expect(item.resource.attributes['service.version']).toBe('2026.12.3+abc1234');
+      expect(item.resource.attributes['deployment.environment.name']).toBe('staging');
+    }
+  });
+
   it('导出失败时打一条脱敏告警，不包含凭证', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const langfuse = createLangfuseExporter({

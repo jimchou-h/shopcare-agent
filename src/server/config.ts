@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import type { TraceMode } from './tracing/types.js';
 
 /** 部署配置错误只暴露变量名，绝不拼接 Key 值。 */
@@ -59,6 +59,51 @@ export interface ServerConfig {
   langfuseSecretKey?: string;
   /** Langfuse 实例地址；缺省使用云端默认区域。 */
   langfuseBaseUrl?: string;
+  /** 导出用发布版本；缺省回退到 package.json 的版本。 */
+  serviceVersion?: string;
+  /** 导出用部署环境名；缺省 local。 */
+  deploymentEnvironment?: string;
+}
+
+/** 发布版本允许的字符：语义化版本、Git SHA 和镜像标签都在这个范围内。 */
+const SERVICE_VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+/** 环境名用小写标识符，避免把任意文案带进导出的环境维度。 */
+const ENVIRONMENT_PATTERN = /^[a-z][a-z0-9._-]{0,31}$/;
+
+/** 读取应用包版本；解析失败返回 undefined，由调用方决定是否省略字段。 */
+function readPackageVersion(): string | undefined {
+  try {
+    // src/server 与 dist/server 到仓库根目录的层级相同，构建后仍指向 package.json。
+    const raw = readFileSync(new URL('../../package.json', import.meta.url), 'utf8');
+    const parsed = JSON.parse(raw) as { version?: unknown };
+    return typeof parsed.version === 'string' ? parsed.version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 解析导出标识：服务名固定，版本与环境由部署提供。
+ *
+ * 版本优先取显式的 SERVICE_VERSION，其次 CI 常见的 GIT_SHA，最后回退包版本，
+ * 保证导出里不会出现空版本。环境默认 local，避免预发与生产同用 NODE_ENV 时无法区分。
+ */
+function parseResourceIdentity(env: NodeJS.ProcessEnv): {
+  serviceVersion?: string;
+  deploymentEnvironment: string;
+} {
+  const rawVersion = env.SERVICE_VERSION?.trim() || env.GIT_SHA?.trim() || readPackageVersion();
+  if (rawVersion && !SERVICE_VERSION_PATTERN.test(rawVersion)) {
+    throw new ConfigError('SERVICE_VERSION 只支持字母、数字、点、下划线、加号和连字符，最多 64 字符。');
+  }
+  const rawEnvironment = env.DEPLOYMENT_ENVIRONMENT?.trim() || 'local';
+  if (!ENVIRONMENT_PATTERN.test(rawEnvironment)) {
+    throw new ConfigError('DEPLOYMENT_ENVIRONMENT 只支持小写字母开头的标识符，最多 32 字符。');
+  }
+  return {
+    ...(rawVersion ? { serviceVersion: rawVersion } : {}),
+    deploymentEnvironment: rawEnvironment
+  };
 }
 
 const TRACE_MODES: readonly TraceMode[] = ['off', 'local', 'langfuse'];
@@ -136,6 +181,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   // 追踪默认关闭：只有显式配置时才把模式写进返回值，未启用时配置对象保持原样。
   const tracing = parseTraceMode(env.TRACE_MODE, env);
   const traceConfig = tracing.traceMode === 'off' ? {} : tracing;
+  // 服务名固定；版本与环境只在开启追踪时解析，未开追踪的部署不会被新变量影响。
+  const resourceIdentity = tracing.traceMode === 'off' ? {} : parseResourceIdentity(env);
 
   if (rawMode === 'preset') {
     return {
@@ -145,7 +192,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       ...(embeddingModel ? { embeddingModel } : {}),
       ...(rerankEnabled ? { rerankEnabled } : {}),
       ...(rerankModel ? { rerankModel } : {}),
-      ...traceConfig
+      ...traceConfig,
+      ...resourceIdentity
     };
   }
 
@@ -163,6 +211,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(embeddingModel ? { embeddingModel } : {}),
     ...(rerankEnabled ? { rerankEnabled } : {}),
     ...(rerankModel ? { rerankModel } : {}),
-    ...traceConfig
+    ...traceConfig,
+    ...resourceIdentity
   };
 }

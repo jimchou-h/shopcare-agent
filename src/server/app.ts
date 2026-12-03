@@ -70,6 +70,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     ? { tracer: options.tracer, shutdown: () => options.tracer!.shutdown() }
     : createTracing({
         mode: config.traceMode ?? 'off',
+        ...(config.serviceVersion ? { serviceVersion: config.serviceVersion } : {}),
+        ...(config.deploymentEnvironment
+          ? { deploymentEnvironment: config.deploymentEnvironment }
+          : {}),
         ...(config.traceMode === 'langfuse'
           ? {
               langfuse: {

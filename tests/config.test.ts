@@ -43,6 +43,53 @@ describe('loadConfig', () => {
   it('拒绝无法识别的模式', () => {
     expect(() => loadConfig({ CHAT_MODE: 'generated' })).toThrowError(/CHAT_MODE/);
   });
+
+  it('开启追踪时解析发布版本与部署环境', () => {
+    expect(
+      loadConfig({
+        TRACE_MODE: 'local',
+        DEPLOYMENT_ENVIRONMENT: 'staging',
+        SERVICE_VERSION: '2026.12.3+abc1234'
+      })
+    ).toMatchObject({
+      traceMode: 'local',
+      deploymentEnvironment: 'staging',
+      serviceVersion: '2026.12.3+abc1234'
+    });
+  });
+
+  it('版本与环境缺省时回退到包版本和 local', () => {
+    const config = loadConfig({ TRACE_MODE: 'local' });
+    expect(config.deploymentEnvironment).toBe('local');
+    // 回退值来自 package.json，避免导出里出现空版本。
+    expect(config.serviceVersion).toMatch(/^\d+\.\d+\.\d+/);
+  });
+
+  it('版本优先取 SERVICE_VERSION，其次 GIT_SHA', () => {
+    expect(loadConfig({ TRACE_MODE: 'local', GIT_SHA: 'abc1234' }).serviceVersion).toBe('abc1234');
+    expect(
+      loadConfig({ TRACE_MODE: 'local', GIT_SHA: 'abc1234', SERVICE_VERSION: 'v1.2.3' }).serviceVersion
+    ).toBe('v1.2.3');
+  });
+
+  it('拒绝可疑的版本与环境取值，错误只提变量名', () => {
+    expect(() =>
+      loadConfig({ TRACE_MODE: 'local', SERVICE_VERSION: 'v 1 with space' })
+    ).toThrowError(/SERVICE_VERSION/);
+    expect(() =>
+      loadConfig({ TRACE_MODE: 'local', DEPLOYMENT_ENVIRONMENT: 'Prod Env' })
+    ).toThrowError(/DEPLOYMENT_ENVIRONMENT/);
+    // 非 ASCII 环境名同样拒绝，避免把展示文案带进导出维度。
+    expect(() =>
+      loadConfig({ TRACE_MODE: 'local', DEPLOYMENT_ENVIRONMENT: '生产' })
+    ).toThrowError(/DEPLOYMENT_ENVIRONMENT/);
+  });
+
+  it('未开启追踪时不解析部署标识，旧配置行为不变', () => {
+    expect(loadConfig({})).toEqual({ chatMode: 'preset' });
+    // 未开追踪时，无关变量拼错也不影响启动。
+    expect(loadConfig({ SERVICE_VERSION: 'bad value' })).toEqual({ chatMode: 'preset' });
+  });
 });
 
 describe('loadLocalEnv', () => {

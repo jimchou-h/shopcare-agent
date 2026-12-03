@@ -1,5 +1,5 @@
 import { ConfigError } from '../config.js';
-import { createLangfuseExporter } from './langfuse.js';
+import { createLangfuseExporter, verifyLangfuseCredentials } from './langfuse.js';
 import { createNoopTracer, createRecordingTracer } from './recorder.js';
 import type { SupportTracer, TraceMode, TraceSink } from './types.js';
 
@@ -78,6 +78,14 @@ export function createTracing(options: TracingOptions = {}): Tracing {
     ...(options.langfuse?.timeoutSeconds
       ? { timeoutSeconds: options.langfuse.timeoutSeconds }
       : {})
+  });
+
+  // 启动后异步核对一次凭证与区域；失败只告警，不阻塞服务启动。
+  // 区域填错时导出会全部 401，提前一行日志比事后排查轨迹缺失省事。
+  void verifyLangfuseCredentials({
+    publicKey,
+    secretKey,
+    ...(options.langfuse?.baseUrl ? { baseUrl: options.langfuse.baseUrl } : {})
   });
   const tracer = createRecordingTracer({
     sink: exporter.sink,

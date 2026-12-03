@@ -93,6 +93,100 @@ function toOtelAttributes(attributes: TraceAttributes): Record<string, string | 
   return output;
 }
 
+/** Langfuse Cloud 默认区域；Key 属于 US 区域时必须显式改地址。 */
+const DEFAULT_BASE_URL = 'https://cloud.langfuse.com';
+
+/** 导出失败告警的最小间隔：批量导出会连续失败，避免刷屏。 */
+const FAILURE_WARN_INTERVAL_MS = 60_000;
+
+/** OTLP 导出结果的成功码；失败时 callback 会带 error。 */
+const EXPORT_SUCCESS = 0;
+
+/**
+ * 导出器的最小结构。
+ *
+ * 不直接依赖 `@opentelemetry/sdk-trace-base` 的 `SpanExporter` 类型：
+ * 它只是 Langfuse SDK 的传递依赖，显式引用会让本模块与 SDK 内部版本绑死。
+ */
+interface SpanExporterLike {
+  export(spans: unknown[], done: (result: { code: number; error?: Error }) => void): void;
+  shutdown?(): Promise<void>;
+  forceFlush?(): Promise<void>;
+}
+
+/** 从异常里只取 HTTP 状态码，避免把服务端返回的整段文本写进日志。 */
+function exportFailureReason(error: Error | undefined, code: number): string {
+  // OTLP 导出器把状态码放在 error.code 上，message 往往只有一句泛化描述。
+  const status = (error as { code?: unknown } | undefined)?.code;
+  if (typeof status === 'number' && status >= 400 && status < 600) {
+    return `HTTP ${status}`;
+  }
+  const matched = error?.message.match(/\b([45][0-9]{2})\b/);
+  return matched ? `HTTP ${matched[1]}` : (error?.name ?? `code_${code}`);
+}
+
+/**
+ * 给底层导出器加一层失败告警。
+ *
+ * Langfuse 的批量导出在后台运行，401、区域填错或网络超时都会静默丢弃，
+ * 业务不受影响、但排障时无法确认「到底发没发」。这里只记录错误类型与状态码，
+ * 不打印 URL、请求头或凭证。
+ */
+function withFailureLogging(exporter: SpanExporterLike): SpanExporterLike {
+  let lastWarnAt = 0;
+  return {
+    export(spans, done) {
+      exporter.export(spans, (result) => {
+        if (result.code !== EXPORT_SUCCESS) {
+          const now = Date.now();
+          if (now - lastWarnAt >= FAILURE_WARN_INTERVAL_MS) {
+            lastWarnAt = now;
+            const reason = exportFailureReason(result.error, result.code);
+            console.warn(
+              `[tracing] Langfuse 导出失败（${reason}），轨迹未送达；请检查 LANGFUSE_BASE_URL 与凭证所属区域。`
+            );
+          }
+        }
+        done(result);
+      });
+    },
+    ...(exporter.shutdown ? { shutdown: () => exporter.shutdown!() } : {}),
+    ...(exporter.forceFlush ? { forceFlush: () => exporter.forceFlush!() } : {})
+  };
+}
+
+/**
+ * 启动时校验 Langfuse 凭证与区域。
+ *
+ * 只发一个只读请求，失败时打印告警而不阻塞启动：追踪是诊断能力，
+ * 不应因为远端不可用导致演示起不来。告警只含地址与状态码，不含 Key。
+ */
+export async function verifyLangfuseCredentials(options: {
+  publicKey: string;
+  secretKey: string;
+  baseUrl?: string;
+}): Promise<void> {
+  const baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
+  const authorization = `Basic ${Buffer.from(
+    `${options.publicKey}:${options.secretKey}`
+  ).toString('base64')}`;
+  try {
+    const response = await fetch(`${baseUrl}/api/public/projects`, {
+      headers: { Authorization: authorization },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok) {
+      console.warn(
+        `[tracing] Langfuse 凭证校验失败：${baseUrl} 返回 HTTP ${response.status}。请确认 Key 所属区域与 LANGFUSE_BASE_URL 一致。`
+      );
+    }
+  } catch (error) {
+    // 网络不可达或超时：同样只报地址与错误类型。
+    const reason = error instanceof Error ? error.name : 'unknown';
+    console.warn(`[tracing] Langfuse 连通性检查失败：无法访问 ${baseUrl}（${reason}）。`);
+  }
+}
+
 export function createLangfuseExporter(options: LangfuseExportOptions): ExportedTracer {
   // processor 负责批量与超时；shouldExportSpan 显式放行本服务自定义阶段，
   // 默认过滤器只认 Langfuse/GenAI Span，会把 RAG 与业务阶段丢掉。
@@ -105,6 +199,14 @@ export function createLangfuseExporter(options: LangfuseExportOptions): Exported
     ...(options.exporter ? { exporter: options.exporter } : {}),
     shouldExportSpan: ({ otelSpan }) => otelSpan.name.startsWith(SPAN_PREFIX)
   });
+
+  // 真正的导出器在内部批量处理器里；取出来包一层失败告警。
+  // SDK 内部结构变化时取不到就跳过，导出本身不受影响。
+  const batch = (processor as unknown as { processor?: { _exporter?: SpanExporterLike } })
+    .processor;
+  if (batch?._exporter) {
+    batch._exporter = withFailureLogging(batch._exporter);
+  }
 
   // 只为本服务创建 tracer，不 register 到全局：避免影响同进程其它库的追踪配置。
   const provider = new NodeTracerProvider({ spanProcessors: [processor] });

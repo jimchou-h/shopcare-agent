@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
 import { createRecordingTracer, createTracing, type TraceRecord } from '../src/server/tracing';
+import {
+  createLangfuseExporter,
+  verifyLangfuseCredentials
+} from '../src/server/tracing/langfuse';
 import type { ChatResponse } from '../src/shared/chat';
 
 function ask(app: ReturnType<typeof buildApp>, question: string) {
@@ -90,5 +94,76 @@ describe('追踪模式配置与导出边界', () => {
     expect(response.headers['x-shopcare-trace-id']).toBeTruthy();
 
     await app.close();
+  });
+
+  it('导出失败时打一条脱敏告警，不包含凭证', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const langfuse = createLangfuseExporter({
+      publicKey: 'pk-lf-should-not-leak',
+      secretKey: 'sk-lf-should-not-leak',
+      baseUrl: 'http://127.0.0.1:9',
+      exporter: {
+        export(_spans: unknown, done: (result: { code: number; error?: Error }) => void) {
+          // 与真实 OTLP 导出器一致：状态码在 error.code 上，message 不含数字。
+          const error = Object.assign(new Error('OTLP export failed'), { code: 401 });
+          done({ code: 1, error });
+        },
+        shutdown: async () => {},
+        forceFlush: async () => {}
+      } as never
+    });
+
+    const startedAt = Date.now() - 5;
+    langfuse.sink.record({
+      traceId: 'b'.repeat(32),
+      route: 'chat',
+      startedAt,
+      durationMs: 5,
+      attributes: { capability: 'policy', httpStatus: 200 },
+      spans: []
+    });
+    await langfuse.shutdown();
+
+    expect(warn).toHaveBeenCalled();
+    const text = warn.mock.calls.map((call) => call.join(' ')).join('\n');
+    expect(text).toContain('Langfuse 导出失败');
+    // 只带状态码，不把异常正文写进日志。
+    expect(text).toContain('HTTP 401');
+    expect(text).not.toContain('OTLP export failed');
+    expect(text).not.toContain('pk-lf-should-not-leak');
+    expect(text).not.toContain('sk-lf-should-not-leak');
+    warn.mockRestore();
+  });
+
+  it('启动校验能识别凭证或区域错误，且不回显 Key', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 401 })));
+
+    await verifyLangfuseCredentials({
+      publicKey: 'pk-lf-startup-secret',
+      secretKey: 'sk-lf-startup-secret',
+      baseUrl: 'https://us.cloud.langfuse.com/'
+    });
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    const text = String(warn.mock.calls[0]![0]);
+    expect(text).toContain('HTTP 401');
+    // 地址保留主机名，便于判断区域是否填错。
+    expect(text).toContain('https://us.cloud.langfuse.com');
+    expect(text).not.toContain('pk-lf-startup-secret');
+    expect(text).not.toContain('sk-lf-startup-secret');
+
+    // 凭证正确时不打扰启动日志。
+    warn.mockClear();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"data":[]}', { status: 200 })));
+    await verifyLangfuseCredentials({
+      publicKey: 'pk-lf-ok',
+      secretKey: 'sk-lf-ok',
+      baseUrl: 'https://us.cloud.langfuse.com'
+    });
+    expect(warn).not.toHaveBeenCalled();
+
+    vi.unstubAllGlobals();
+    warn.mockRestore();
   });
 });

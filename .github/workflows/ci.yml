@@ -25,3 +25,5 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      # 无 Key、固定题集的政策回归；CI 不接触真实凭证，报告留在构建产物里。
+      - run: pnpm eval --subset=dev --modes=preset --out=reports/eval/ci

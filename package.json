@@ -17,7 +17,8 @@
     "smoke": "node scripts/smoke.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "vitest run",
-    "eval": "tsx scripts/eval/index.ts"
+    "eval": "tsx scripts/eval/index.ts",
+    "eval:release": "tsx scripts/eval/release.ts"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

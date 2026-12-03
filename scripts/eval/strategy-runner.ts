@@ -5,6 +5,7 @@ import type {
 } from './strategy-types.js';
 import type { RetrievalRoute } from '../../src/server/chat/retrieval-route.js';
 import type { FailureCategory } from './contracts.js';
+import { keyFactsMatched } from './key-facts.js';
 import {
   diagnosePolicyOutcome,
   POLICY_FAILURE_STAGES,
@@ -243,8 +244,9 @@ export async function runStrategyEvaluation(
       const evidenceId = response.status === 'answered' ? response.source.id : undefined;
       const answerText = response.status === 'answered' ? response.answer : '';
       // 关键事实只在期望回答时核对；正文不写入报告，仅保留是否全部命中的布尔值。
-      const keyFactsMatched = question.expectAnswered
-        ? question.keyFacts.every((fact) => answerText.includes(fact))
+      // 与主评测共用判分器，避免同一回答在两份报告里得到不同分数。
+      const factsMatched = question.expectAnswered
+        ? keyFactsMatched(question.keyFacts, answerText)
         : true;
       const diagnosis = diagnosePolicyOutcome({
         expectAnswered: question.expectAnswered,
@@ -253,7 +255,7 @@ export async function runStrategyEvaluation(
         status,
         ...(evidenceId ? { evidenceId } : {}),
         candidates: answer.observation.candidates,
-        keyFactsMatched,
+        keyFactsMatched: factsMatched,
         ...(answer.evidenceReason ? { evidenceReason: answer.evidenceReason } : {})
       });
       let passed = diagnosis.failureCategory === null;
@@ -273,7 +275,7 @@ export async function runStrategyEvaluation(
         status,
         ...(evidenceId ? { evidenceId } : {}),
         candidates: [...answer.observation.candidates],
-        keyFactsMatched,
+        keyFactsMatched: factsMatched,
         passed,
         ...(diagnosis.stage ? { failureStage: diagnosis.stage } : {}),
         ...(diagnosis.reason ? { failureReason: diagnosis.reason } : {}),

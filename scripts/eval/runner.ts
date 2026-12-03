@@ -24,6 +24,7 @@ import {
 } from '../../src/shared/exchange.js';
 import { readEvaluationDataset, selectSamples } from './dataset.js';
 import { evaluationDatasetSchema } from './contracts.js';
+import { keyFactsMatched } from './key-facts.js';
 import {
   diagnosePolicyOutcome,
   POLICY_FAILURE_STAGES,
@@ -198,10 +199,8 @@ async function runPolicy(
   const candidates = observation?.candidates ?? [];
   const evidenceReason = evidenceReasonOf(options.traces ?? [], traceIds[0]);
   // 关键事实只在期望回答时核对；原始正文不进入报告，只保留是否全部命中的布尔值。
-  const keyFactsMatched =
-    expected.response === 'answered'
-      ? expected.keyFacts.every((fact) => answer.includes(fact))
-      : true;
+  const factsMatched =
+    expected.response === 'answered' ? keyFactsMatched(expected.keyFacts, answer) : true;
   const diagnosis = diagnosePolicyOutcome({
     expectAnswered: expected.response === 'answered',
     expectedIds: expected.evidenceIds,
@@ -209,7 +208,7 @@ async function runPolicy(
     status,
     ...(evidenceId ? { evidenceId } : {}),
     candidates,
-    keyFactsMatched,
+    keyFactsMatched: factsMatched,
     ...(evidenceReason ? { evidenceReason } : {})
   });
 

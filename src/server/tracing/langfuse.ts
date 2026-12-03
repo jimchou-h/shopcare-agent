@@ -122,6 +122,32 @@ export function clampStageTimes(
   return { start, end };
 }
 
+/**
+ * 生成阶段映射到 Langfuse Generation 的原生属性。
+ *
+ * 只有真实模型调用才有 generation.answer 阶段，因此该阶段统一标记为 GENERATION；
+ * 模型名与用量经客户端和允许列表双重校验，这里只做字段映射，不写问句、输出正文
+ * 或凭证。usage_details 是 JSON 字符串——OpenTelemetry 属性不接受嵌套对象。
+ */
+function generationOtelAttributes(attributes: TraceAttributes): Record<string, string> {
+  const native: Record<string, string> = {
+    'langfuse.observation.type': 'GENERATION'
+  };
+  const model = attributes.model;
+  if (typeof model === 'string') {
+    native['langfuse.observation.model.name'] = model;
+  }
+  const input = attributes.inputTokens;
+  const output = attributes.outputTokens;
+  if (typeof input === 'number' || typeof output === 'number') {
+    native['langfuse.observation.usage_details'] = JSON.stringify({
+      ...(typeof input === 'number' ? { input } : {}),
+      ...(typeof output === 'number' ? { output } : {})
+    });
+  }
+  return native;
+}
+
 /** Langfuse Cloud 默认区域；Key 属于 US 区域时必须显式改地址。 */
 const DEFAULT_BASE_URL = 'https://cloud.langfuse.com';
 
@@ -278,7 +304,11 @@ export function createLangfuseExporter(options: LangfuseExportOptions): Exported
               `${SPAN_PREFIX}${span.name}`,
               {
                 startTime: start,
-                attributes: toOtelAttributes(span.attributes)
+                attributes: {
+                  ...toOtelAttributes(span.attributes),
+                  // 真实调用的回答生成阶段额外写 Langfuse 原生字段；其它阶段保持普通 Span。
+                  ...(span.name === 'generation.answer' ? generationOtelAttributes(span.attributes) : {})
+                }
               },
               rootContext
             );

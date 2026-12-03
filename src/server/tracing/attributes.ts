@@ -32,6 +32,10 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'topicMatch',
   'status',
   'fallback',
+  // 回答生成遥测：模型标识与单次调用的 token 计数。
+  'model',
+  'inputTokens',
+  'outputTokens',
   // 业务办理
   'outcome',
   'step',
@@ -100,6 +104,12 @@ const ENUM_KEYS: ReadonlySet<string> = new Set([
   'decision'
 ]);
 
+/** 模型标识只允许服务端登记的标识符形式，拒绝任意文案、空格与密钥串。 */
+const MODEL_NAME = /^[a-z][a-z0-9-]{0,63}$/;
+
+/** token 计数只接受非负安全整数，零合法。 */
+const TOKEN_KEYS: ReadonlySet<string> = new Set(['inputTokens', 'outputTokens']);
+
 const EVIDENCE_REASON_CODE_SET: ReadonlySet<string> = new Set(EVIDENCE_REASON_CODES);
 
 /** 形如 `flow_xxx` 的办理标识；由服务端生成，格式固定。 */
@@ -132,6 +142,9 @@ function restrictedString(key: string, value: string): string | undefined | null
   if (key === 'flowId') {
     return FLOW_ID.test(value) ? value : undefined;
   }
+  if (key === 'model') {
+    return MODEL_NAME.test(value) ? value : undefined;
+  }
   if (ENUM_KEYS.has(key)) {
     return ENUM_TOKEN.test(value) ? value : undefined;
   }
@@ -159,7 +172,7 @@ function safeString(value: string): string | undefined {
   return cleaned.slice(0, MAX_STRING_LENGTH);
 }
 
-function safeValue(value: unknown): TraceValue | undefined {
+function safeValue(key: string, value: unknown): TraceValue | undefined {
   if (typeof value === 'string') {
     return safeString(value);
   }
@@ -168,6 +181,10 @@ function safeValue(value: unknown): TraceValue | undefined {
   }
   if (typeof value === 'number') {
     // NaN/Infinity 无法序列化为合法 JSON，直接丢弃而不是写成 null 误导排障。
+    // token 计数额外要求非负安全整数，零是合法值。
+    if (TOKEN_KEYS.has(key)) {
+      return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+    }
     return Number.isFinite(value) ? value : undefined;
   }
   if (Array.isArray(value)) {
@@ -213,7 +230,7 @@ export function sanitizeAttributes(input: Readonly<Record<string, unknown>>): Tr
       }
       continue;
     }
-    const safe = safeValue(value);
+    const safe = safeValue(key, value);
     if (safe !== undefined) {
       output[key] = safe;
     }

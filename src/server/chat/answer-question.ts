@@ -950,11 +950,20 @@ export async function answerChatQuestion(
     // 地址属于顾客业务数据，不能发给第三方模型；generate 只拿到脱敏问题和有限候选。
     const generationStarted = performance.now();
     let generation: DeepSeekGeneration;
+    let telemetryAttributes: Record<string, string | number> = {};
     try {
       generation = await deps.generate.generate({
         question: redactAddressInfo(redactPii(question)),
         candidates: evidence.map(toEvidenceCandidate)
       });
+      // 遥测来自同一次调用：模型名与用量随结果返回，接受/拒绝/回退都记录同一份，
+      // 避免在不同分支重复计数或漏记。
+      const telemetry = generation.telemetry;
+      telemetryAttributes = {
+        ...(telemetry?.model ? { model: telemetry.model } : {}),
+        ...(telemetry?.inputTokens !== undefined ? { inputTokens: telemetry.inputTokens } : {}),
+        ...(telemetry?.outputTokens !== undefined ? { outputTokens: telemetry.outputTokens } : {})
+      };
     } catch (error) {
       // 上游失败也要留下阶段与稳定原因，否则只看到 502 却不知道卡在模型。
       deps.trace?.addSpan(
@@ -973,7 +982,7 @@ export async function answerChatQuestion(
     if (generation.status === 'insufficient_evidence') {
       deps.trace?.addSpan(
         'generation.answer',
-        { status: 'insufficient_evidence', fallback: matched },
+        { status: 'insufficient_evidence', fallback: matched, ...telemetryAttributes },
         generationMs
       );
       return conclude(
@@ -992,7 +1001,8 @@ export async function answerChatQuestion(
       'generation.answer',
       {
         status: validation.ok ? 'accepted' : 'rejected',
-        ...(validation.ok ? { evidenceId: validation.source.id } : { fallback: matched })
+        ...(validation.ok ? { evidenceId: validation.source.id } : { fallback: matched }),
+        ...telemetryAttributes
       },
       generationMs
     );

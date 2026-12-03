@@ -65,7 +65,7 @@ grep '<trace-id>' trace.log | jq .
 | `retrieval.candidates` | `requested`、`actualRoute`、`degraded`、`reason`、`candidateIds`、`candidateCount` | 实际走完的检索路线与候选名次 |
 | `retrieval.rerank` | `applied`、`reason`、`beforeIds`、`afterIds` | 重排是否生效，以及前后的名次变化 |
 | `evidence.decision` | `decision`、`evidenceId`、`reasonCode` | 采纳了哪条依据，或为什么澄清 |
-| `generation.answer` | `status`、`evidenceId` | 真实模式下模型的结论与降级 |
+| `generation.answer` | `status`、`evidenceId`、`model`、`inputTokens`、`outputTokens` | 真实模式下模型的结论、降级，以及本次调用的模型与 token 用量 |
 | `business.order_query` | `outcome` | 查单结果 |
 | `business.exchange_confirm` | `outcome`、`firstWrite`、`flowId` | 确认是否真正写入，还是幂等回执 |
 
@@ -133,9 +133,22 @@ Span 状态按实际结果设置，不是一律 `OK`：
 - 阶段 Span：生成 `status=error`（上游不可用）或 `rejected`（输出未通过校验）、确认 `outcome=unavailable` 记为 Error，消息取已裁剪的 `reason` 或状态码。
 - 降级成功时会出现「子 Span 失败、请求 Span 成功」：例如模型超时后用预置结论答完，整轮仍是 200，`shopcare.generation.answer` 为 Error 而 `shopcare.request` 为 OK。证据不足与正常澄清不算失败。
 
+子阶段的时间在导出时会被夹紧到根 Span 区间 `[startedAt, startedAt + durationMs]`：先夹结束，再夹起点，保证非负数且不晚于结束。这样反推起点与根开始之间约 1 ms 的时钟精度偏差不会画出「子阶段早于父请求」的时间线；原本落在区间内的阶段（含并行重叠）保持原样，本地 JSONL 里的 `endedAt` 与 `durationMs` 也仍是原始计时。
+
+真实模型调用的 `shopcare.generation.answer` 会额外映射为 Langfuse 的 `GENERATION`，写入原生字段：`langfuse.observation.model.name` 是供应商回传并校验过的模型名，`langfuse.observation.usage_details` 是 `{"input":N,"output":M}` 形式的 token 计数。模型名只接受 `deepseek-chat` 与 `deepseek-reasoner`；输入、输出计数必须同时为非负安全整数（零合法），缺失或非法时相应字段留空、不编造计数。用量归属单次调用：回答被证据拒绝并回退时仍只有一条生成观测，带同一份模型与用量。预置模式不发模型请求，没有生成阶段与用量。
+
+### 受控实例复验
+
+自动化验收用固定响应和导出替身完成；真实 Langfuse Generation 需要在受控实例上按 Trace ID 回查一次：
+
+1. 以 `TRACE_MODE=langfuse` 启动，配置 `CHAT_MODE=deepseek` 与受控凭证，发一条合成政策问答（如「换货期限是多久？」），从响应头取 `x-shopcare-trace-id`。
+2. 打开本地追踪输出，确认该 ID 的 `generation.answer` 带 `model`、`inputTokens`、`outputTokens`；若回答被证据拒绝，确认只有一条生成观测且用量仍在。
+3. 在 Langfuse 按该 ID 检索，确认 `shopcare.generation.answer` 的类型显示为 Generation，原生模型字段等于本地 `model`，用量字段显示为本地的 input/output 值；同一条轨迹的其它阶段仍是普通 Span，时间线不早于根 Span。
+4. 记录模型名、token 数与是否符合预期。真实用量随供应商响应变化，费用显示不是通过条件。
+
 ## 数据边界
 
-导出前统一按允许列表裁剪，未登记的键直接丢弃；枚举字段（`capability`、`status`、`outcome`、`decision`）只接受小写标识符，`evidenceId` 必须是 `faq-*` 语料 ID，`reason` 只接受登记过的稳定码（其它一律折叠为 `upstream_error`）。轨迹里不会出现：顾客问句与回答正文、订单号、访客标识、地址、手机号与证件号、Cookie、模型凭证、模型完整输入输出、异常堆栈。
+导出前统一按允许列表裁剪，未登记的键直接丢弃；枚举字段（`capability`、`status`、`outcome`、`decision`）只接受小写标识符，`evidenceId` 必须是 `faq-*` 语料 ID，`reason` 只接受登记过的稳定码（其它一律折叠为 `upstream_error`）。新增的 `model` 只接受登记过的标识符形式，`inputTokens` / `outputTokens` 只接受非负安全整数。轨迹里不会出现：顾客问句与回答正文、订单号、访客标识、地址、手机号与证件号、Cookie、模型凭证、模型完整输入输出、异常堆栈。
 
 被限流或跨源拒绝的请求也会留一条轨迹，`capability` 与 `httpStatus` 能区分「被拦截」与「业务失败」；如果导出量成为负担，应在网关层先限流。
 

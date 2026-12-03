@@ -7,6 +7,17 @@ export const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
 export const DEFAULT_MODEL = 'deepseek-chat';
 const DEFAULT_TIMEOUT_MS = 15_000;
 
+/**
+ * 允许写进遥测的模型名。
+ *
+ * 供应商返回的 model 是外部数据，白名单之外的名字（含任意文案、密钥串）一律不记录，
+ * 避免把不可信文本带进本地轨迹或导出。新增官方模型时在这里登记。
+ */
+const ALLOWED_TELEMETRY_MODELS: ReadonlySet<string> = new Set(['deepseek-chat', 'deepseek-reasoner']);
+
+/** 模型名长度上限；超过即视为异常响应，不做截取以免误导。 */
+const MAX_MODEL_NAME_LENGTH = 64;
+
 /** 传给模型的有限政策证据，只包含公开描述和原文摘录。 */
 export interface EvidenceCandidate {
   faqId: string;
@@ -15,14 +26,23 @@ export interface EvidenceCandidate {
   excerpt: string;
 }
 
+/** 单次真实调用的供应商遥测；模型与两项计数都经过校验，缺失时字段省略。 */
+export interface GenerationTelemetry {
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
 export type DeepSeekGeneration =
   | {
       status: 'answered';
       faqId: string;
       evidenceQuote: string;
       answer: string;
+      /** 供应商返回的模型与用量；预置回答或非法元数据不带此字段。 */
+      telemetry?: GenerationTelemetry;
     }
-  | { status: 'insufficient_evidence' };
+  | { status: 'insufficient_evidence'; telemetry?: GenerationTelemetry };
 
 /** 模型只能返回这两种结构，正文和引用仍需服务端进一步校验。 */
 export const deepseekGenerationSchema = z.discriminatedUnion('status', [
@@ -38,6 +58,10 @@ export const deepseekGenerationSchema = z.discriminatedUnion('status', [
 ]);
 
 const completionSchema = z.object({
+  model: z.string().optional(),
+  // 用量字段保持 unknown：供应商可能返回任意类型，校验交给下面的专用函数，
+  // 不让异常计数把整条消息判成结构错误导致业务失败。
+  usage: z.unknown().optional(),
   choices: z
     .array(
       z.object({
@@ -48,6 +72,39 @@ const completionSchema = z.object({
     )
     .min(1)
 });
+
+/**
+ * 解析供应商返回的遥测元数据。
+ *
+ * 模型名只接受登记值且限制长度；输入、输出计数必须同时是非负安全整数，零合法。
+ * 任何一项不合规就省略相应字段，业务结果仍按原路径返回，绝不编造计数。
+ */
+function parseTelemetry(payload: z.infer<typeof completionSchema>): GenerationTelemetry | undefined {
+  const telemetry: GenerationTelemetry = {};
+  const model = payload.model;
+  if (
+    typeof model === 'string' &&
+    model.length > 0 &&
+    model.length <= MAX_MODEL_NAME_LENGTH &&
+    ALLOWED_TELEMETRY_MODELS.has(model)
+  ) {
+    telemetry.model = model;
+  }
+
+  const usage = payload.usage;
+  if (typeof usage === 'object' && usage !== null && !Array.isArray(usage)) {
+    const { prompt_tokens: input, completion_tokens: output } = usage as Record<string, unknown>;
+    if (
+      typeof input === 'number' && Number.isSafeInteger(input) && input >= 0 &&
+      typeof output === 'number' && Number.isSafeInteger(output) && output >= 0
+    ) {
+      telemetry.inputTokens = input;
+      telemetry.outputTokens = output;
+    }
+  }
+
+  return Object.keys(telemetry).length > 0 ? telemetry : undefined;
+}
 
 export type DeepSeekFailureReason =
   | 'auth'
@@ -198,7 +255,9 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
           throw new DeepSeekError('invalid_response');
         }
 
-        return generation.data;
+        // 遥测与业务结果来自同一次调用，随结果一起返回；非法元数据只省略字段，不影响业务。
+        const telemetry = parseTelemetry(completion.data);
+        return telemetry ? { ...generation.data, telemetry } : generation.data;
       } catch (error) {
         // 已归类的受控错误原样上抛；网络中断等未归类异常按是否超时收敛成稳定原因。
         if (error instanceof DeepSeekError) {

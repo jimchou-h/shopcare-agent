@@ -6,6 +6,7 @@ import { registerChatRoute } from './chat/route.js';
 import {
   DEFAULT_DATABASE_PATH,
   ConfigError,
+  parsePolicyAnswerChain,
   parseRetrievalStrategy,
   type ServerConfig
 } from './config.js';
@@ -63,6 +64,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const config = options.config ?? { chatMode: 'preset' };
   // 注入配置的策略也走同一校验；浏览器传来的字段无法绕过这里的取值约束。
   config.retrievalStrategy = parseRetrievalStrategy(config.retrievalStrategy);
+  config.policyAnswerChain = parsePolicyAnswerChain(config.policyAnswerChain);
   const app = Fastify({ logger: false, bodyLimit: 16 * 1024 });
 
   // 追踪默认关闭：注入替身时用替身，否则按配置构造；关闭模式不创建任何出口。
@@ -190,6 +192,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   registerChatRoute(app, {
     mode: config.chatMode,
     strategy: config.retrievalStrategy,
+    answerChain: config.policyAnswerChain,
     embeddingClient,
     rerankEnabled: config.rerankEnabled,
     rerankClient,

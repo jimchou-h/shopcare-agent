@@ -5,7 +5,7 @@ import {
   type ChatBlockedResponse,
   type ChatErrorResponse
 } from '../../shared/chat.js';
-import type { DeploymentMode, RetrievalStrategy } from '../config.js';
+import type { DeploymentMode, PolicyAnswerChain, RetrievalStrategy } from '../config.js';
 import type { DeepSeekGenerator } from '../deepseek/client.js';
 import type { DemoRepository } from '../demo-session/repository.js';
 import { hashSessionToken } from '../demo-session/token.js';
@@ -32,6 +32,8 @@ export interface ChatRouteDeps {
   mode: DeploymentMode;
   /** 政策检索策略；缺省按规则基线，与公开演示默认一致。 */
   strategy?: RetrievalStrategy;
+  /** 政策回答链路；缺省沿用旧门禁，服务端配置决定。 */
+  answerChain?: PolicyAnswerChain;
   /** 向量适配器；没有时向量策略降级到 BM25。 */
   embeddingClient?: EmbeddingClient;
   /** 重排是否启用；缺省关闭。 */

@@ -59,6 +59,8 @@ export interface StrategyOutcome {
   failureCategory?: FailureCategory;
   /** 最终采用的回答来源：preset / generated / fallback；澄清时省略。 */
   answerMode?: string;
+  /** 本轮实际回答链路；缺省为旧链路。 */
+  answerChain?: string;
   latencyMs: number;
   /** 检索阶段耗时；由服务端 observer 上报，不含生成与 HTTP。 */
   retrievalMs: number;
@@ -267,6 +269,7 @@ export async function runStrategyEvaluation(
         requested: answer.observation.requested as CompareStrategy,
         degraded: answer.observation.degraded,
         ...(answer.observation.reason ? { reason: answer.observation.reason } : {}),
+        ...(answer.observation.answerChain ? { answerChain: answer.observation.answerChain } : {}),
         status,
         ...(evidenceId ? { evidenceId } : {}),
         candidates: [...answer.observation.candidates],

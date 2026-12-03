@@ -15,6 +15,7 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'route',
   // 检索与降级
   'requested',
+  'answerChain',
   'actualRoute',
   'degraded',
   'reason',

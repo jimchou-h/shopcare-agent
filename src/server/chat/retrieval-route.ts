@@ -1,4 +1,4 @@
-import type { RetrievalStrategy } from '../config.js';
+import type { PolicyAnswerChain, RetrievalStrategy } from '../config.js';
 
 /**
  * 实际执行的检索路线。与"配置的策略"分离：
@@ -24,6 +24,8 @@ export interface RetrievalObservation {
   degraded: boolean;
   /** 降级原因；正常路线不带此字段。 */
   reason?: string;
+  /** 本次实际使用的回答链路；对照评测据此区分现有链路与候选链路。 */
+  answerChain?: PolicyAnswerChain;
   /** 实际候选条款 ID 的顺序（名次即位置），供评测按真实排名计算 Hit@5 与 MRR@5。 */
   candidates: string[];
   /** 从召回开始到候选排序完成的耗时，不含 HTTP 路由与生成开销。 */

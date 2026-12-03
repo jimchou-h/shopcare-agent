@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EvalRun, Metric, ModeSummary } from './contracts.js';
 import { POLICY_FAILURE_STAGES, type PolicyFailureStage } from './diagnosis.js';
+import type { ChainComparison } from './chain-runner.js';
 import type { StrategyComparison } from './strategy-compare.js';
 import type {
   StrategyEvaluation,
@@ -287,6 +288,62 @@ export function writeStrategyEvaluation(
   const markdown = join(outputDir, 'strategy-evaluation.md');
   writeFileSync(json, `${JSON.stringify(evaluation, null, 2)}\n`, 'utf8');
   writeFileSync(markdown, formatStrategyEvaluation(evaluation), 'utf8');
+  return { json, markdown };
+}
+
+/** 三组回答链路对照：只切换链路，其余检索、判分与回答模式保持冻结。 */
+export function formatChainComparison(comparison: ChainComparison): string {
+  const lines: string[] = [
+    '# 政策回答链路三组对照报告',
+    '',
+    `- 语料版本：${comparison.version}`,
+    `- 对照策略：${comparison.strategies.join(', ')}`,
+    `- 参与题数：${comparison.samples}`,
+    '',
+    '> 同一回答模式与题集，仅切换回答链路；「完整」与「降级」分开统计，不能把降级当作完整收益。',
+    '',
+    '| 链路 | 策略 | 有答案题正确率 | 全题正确率 | Hit@5 | 无答案误答 | 召回失败 | 排序靠后 | 证据拒绝 | 最终失败 | 端到端P95(ms) | 检索P95(ms) |',
+    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
+  ];
+  for (const chain of comparison.chains) {
+    const evaluation = comparison.evaluations[chain];
+    if (!evaluation) {
+      continue;
+    }
+    for (const strategy of comparison.strategies) {
+      const phase = evaluation.summary[strategy]?.endToend;
+      if (!phase) {
+        continue;
+      }
+      const cells = [
+        chain,
+        strategy,
+        formatRatio(phase.answeredAccuracy.numerator, phase.answeredAccuracy.denominator),
+        formatRatio(phase.responseAccuracy.numerator, phase.responseAccuracy.denominator),
+        formatRatio(phase.hitAt5.numerator, phase.hitAt5.denominator),
+        formatRatio(phase.noAnswerFalseAnswer.numerator, phase.noAnswerFalseAnswer.denominator),
+        ...(['recall', 'ranking', 'evidence', 'final'] as const).map((stage) =>
+          formatRatio(phase.failureStages[stage].numerator, phase.failureStages[stage].denominator)
+        ),
+        String(phase.latency.e2eP95Ms),
+        String(phase.retrievalP95Ms)
+      ];
+      lines.push(`| ${cells.join(' | ')} |`);
+    }
+  }
+  lines.push('', '逐题候选、实际路线与失败原因见同目录 `chain-comparison.json`。', '');
+  return lines.join('\n');
+}
+
+export function writeChainComparison(
+  comparison: ChainComparison,
+  outputDir: string
+): ReportPaths {
+  mkdirSync(outputDir, { recursive: true });
+  const json = join(outputDir, 'chain-comparison.json');
+  const markdown = join(outputDir, 'chain-comparison.md');
+  writeFileSync(json, `${JSON.stringify(comparison, null, 2)}\n`, 'utf8');
+  writeFileSync(markdown, formatChainComparison(comparison), 'utf8');
   return { json, markdown };
 }
 

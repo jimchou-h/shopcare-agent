@@ -1,5 +1,5 @@
 import type { ChatResponse } from '../../shared/chat.js';
-import type { DeploymentMode, RetrievalStrategy } from '../config.js';
+import type { DeploymentMode, PolicyAnswerChain, RetrievalStrategy } from '../config.js';
 import {
   DeepSeekError,
   type DeepSeekFailureReason,
@@ -24,6 +24,8 @@ import {
 } from '../faq/hybrid.js';
 import { entryAnswersQuestion, retrieveFaq } from '../faq/retrieve.js';
 import { validateGeneration } from './validate-generation.js';
+import { rewritePolicyQuery } from './query-rewrite.js';
+import { selectCandidateEvidence } from './candidate-evidence.js';
 import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
 import type { RetrievalRoute, RouteObserver } from './retrieval-route.js';
 import type { EvidenceReasonCode, RequestTrace } from '../tracing/index.js';
@@ -40,6 +42,8 @@ export interface AnswerChatDeps {
   mode: DeploymentMode;
   /** 政策检索策略；缺省为规则基线。 */
   strategy?: RetrievalStrategy;
+  /** 回答链路；缺省沿用旧门禁，只有显式启用才改写检索或改证据判定。 */
+  answerChain?: PolicyAnswerChain;
   /** 硅基流动向量适配器；缺失或失败时向量策略降级到 BM25。 */
   embeddingClient?: EmbeddingClient;
   rerankEnabled?: boolean;
@@ -169,6 +173,7 @@ function reportRoute(
       requested: strategy,
       route,
       degraded,
+      ...(deps.answerChain ? { answerChain: deps.answerChain } : {}),
       candidates: state.candidates,
       retrievalMs,
       ...(reason ? { reason } : {})
@@ -181,6 +186,7 @@ function reportRoute(
       requested: strategy,
       actualRoute: route,
       degraded,
+      ...(deps.answerChain ? { answerChain: deps.answerChain } : {}),
       ...(reason ? { reason } : {}),
       ...(state.candidates.length > 0 ? { candidateIds: state.candidates } : {}),
       candidateCount: state.candidates.length
@@ -577,6 +583,9 @@ async function collectGenerationCandidates(
   };
 }> {
   const strategy = deps.strategy ?? 'rule';
+  const chain = deps.answerChain ?? 'legacy';
+  // 改写只用于召回与重排；规则判歧义、证据判定和模型提问都继续用用户原问。
+  const retrievalQuestion = chain === 'legacy' ? question : rewritePolicyQuery(question);
   const retrievalStarted = performance.now();
   // 召回在融合完成时结算：重排与证据判定各自计时，不再混进召回阶段。
   const settleRetrieval = (): void => {
@@ -584,7 +593,7 @@ async function collectGenerationCandidates(
     timings.retrievalEndedAt = Date.now();
   };
   if (strategy === 'rule') {
-    const retrieval = retrieveFaq(question, corpus);
+    const retrieval = retrieveFaq(retrievalQuestion, corpus);
     if (retrieval.status === 'matched') {
       settleRetrieval();
       return {
@@ -616,7 +625,7 @@ async function collectGenerationCandidates(
     }
     // 规则基线：未命中但主题明确时给该主题全部候选，沿用既有行为。
     // 具体诉求筛选针对语义多路召回（候选跨条款混排），不改变规则基线口径。
-    const fallback = findEvidenceCandidates(question, corpus);
+    const fallback = findEvidenceCandidates(retrievalQuestion, corpus);
     settleRetrieval();
     return {
       entries: fallback,
@@ -644,34 +653,34 @@ async function collectGenerationCandidates(
 
   let ranked: ReturnType<typeof bm25Retrieve>;
   if (strategy === 'bm25') {
-    ranked = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
+    ranked = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
     settleRetrieval();
   } else if (strategy === 'vector') {
     if (!deps.embeddingClient) {
       vectorReason = '向量适配器未配置';
-      ranked = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
+      ranked = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
       // 没有适配器也实际跑了 BM25，召回耗时要如实结算，不能记成 0ms。
       settleRetrieval();
     } else {
       try {
         const index = await vectorIndex(corpus, FAQ_CORPUS_VERSION, deps.embeddingClient);
-        ranked = await vectorRetrieve(question, index, deps.embeddingClient);
+        ranked = await vectorRetrieve(retrievalQuestion, index, deps.embeddingClient);
         vectorUsed = true;
         settleRetrieval();
       } catch (error) {
         vectorReason = error instanceof EmbeddingError ? error.reason : '向量适配器异常';
-        ranked = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
+        ranked = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
         settleRetrieval();
       }
     }
   } else {
     // rrf / rrf-rerank：双路召回后融合，重排失败保留融合排序。
-    const bm25 = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
+    const bm25 = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
     let vector: ReturnType<typeof bm25Retrieve> = [];
     if (deps.embeddingClient) {
       try {
         const index = await vectorIndex(corpus, FAQ_CORPUS_VERSION, deps.embeddingClient);
-        vector = await vectorRetrieve(question, index, deps.embeddingClient);
+        vector = await vectorRetrieve(retrievalQuestion, index, deps.embeddingClient);
         vectorUsed = true;
       } catch (error) {
         vectorReason = error instanceof EmbeddingError ? error.reason : '向量适配器异常';
@@ -690,7 +699,7 @@ async function collectGenerationCandidates(
     if (rerankRequested && deps.rerankClient) {
       beforeRerank = ranked.map((candidate) => candidate.id);
       const rerankStarted = performance.now();
-      const outcome = await rerankCandidates(question, ranked, deps.rerankClient);
+      const outcome = await rerankCandidates(retrievalQuestion, ranked, deps.rerankClient);
       rerankMs = Number((performance.now() - rerankStarted).toFixed(3));
       ranked = [...outcome.candidates];
       rerankUsed = outcome.applied;
@@ -710,6 +719,7 @@ async function collectGenerationCandidates(
   });
   const routeMeta = {
     requested: strategy,
+    answerChain: chain,
     actualRoute: resolvedRoute.route,
     degraded: resolvedRoute.degraded,
     ...(resolvedRoute.reason ? { reason: resolvedRoute.reason } : {}),
@@ -730,6 +740,21 @@ async function collectGenerationCandidates(
     route: routeMeta,
     ...(rerankMeta ? { rerank: rerankMeta } : {})
   });
+
+  // 候选链路：重排分数只排序，是否可用由候选支撑与后续引文/事实校验决定。
+  // 这里刻意不调用旧前置门禁，避免规则判歧义或分差不足否决已召回的适用条款。
+  if (chain === 'candidate') {
+    const candidateStarted = performance.now();
+    const selected = selectCandidateEvidence(question, ranked, corpus);
+    timings.gateMs = Number((performance.now() - candidateStarted).toFixed(3));
+    return withMeta({
+      entries: selected.entries,
+      // 降级是否复用预置结论仍以原问的唯一命中为准，不能用改写结果放宽。
+      matched: retrieveFaq(question, corpus).status === 'matched',
+      allowedEntryIds: selected.allowedEntryIds,
+      ...(selected.reason ? { reason: selected.reason } : {})
+    });
+  }
 
   const top = ranked[0];
   if (!top) {
@@ -898,7 +923,18 @@ export async function answerChatQuestion(
   const collected = await collectGenerationCandidates(question, corpus, deps, timings);
   const { entries: evidence, matched, allowedEntryIds, reason } = collected;
 
-  // 生成模式同样记录实际召回路线与候选：降级、空候选都要能解释。
+  // 生成模式同样向观测器上报真实路线与候选：降级、空候选都要能解释。
+  // 之前这里只写轨迹不写观测器，导致生成评测拿不到候选名次。
+  deps.observeRoute?.({
+    requested: collected.route.requested,
+    route: collected.route.actualRoute,
+    degraded: collected.route.degraded,
+    ...(collected.route.reason ? { reason: collected.route.reason } : {}),
+    ...(deps.answerChain ? { answerChain: deps.answerChain } : {}),
+    candidates: [...collected.route.candidates],
+    retrievalMs: timings.retrievalMs
+  });
+
   const { candidates, ...routeAttributes } = collected.route;
   deps.trace?.addSpan(
     'retrieval.candidates',

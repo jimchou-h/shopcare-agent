@@ -35,6 +35,13 @@ export type DeploymentMode = 'preset' | 'deepseek';
 /** 政策检索策略。浏览器提交的字段不能改变这里的取值。 */
 export type RetrievalStrategy = 'rule' | 'bm25' | 'vector' | 'rrf' | 'rrf-rerank';
 
+/**
+ * 政策回答链路。默认 `legacy` 保持原有门禁与无 Key 演示；
+ * `rewrite` 只扩展检索词，`candidate` 进一步用候选条款做证据选择。
+ * 浏览器提交的字段不能改变这里的取值。
+ */
+export type PolicyAnswerChain = 'legacy' | 'rewrite' | 'candidate';
+
 export interface ServerConfig {
   chatMode: DeploymentMode;
   /** 只在真实模式下存在，仅用于服务端直达 DeepSeek 官方端点。 */
@@ -43,6 +50,8 @@ export interface ServerConfig {
   databasePath?: string;
   /** 政策检索策略；缺省为规则基线，保证公开演示无需凭证。 */
   retrievalStrategy?: RetrievalStrategy;
+  /** 政策回答链路；缺省沿用原有门禁，候选链路只在受控配置启用。 */
+  policyAnswerChain?: PolicyAnswerChain;
   /** 硅基流动 Key；只在服务端构造向量适配器时使用，不进入对外响应。 */
   siliconFlowApiKey?: string;
   /** 向量模型名；缺省使用 BAAI/bge-large-zh-v1.5。 */
@@ -141,6 +150,22 @@ export function parseTraceMode(
 
 const RETRIEVAL_STRATEGIES: readonly RetrievalStrategy[] = ['rule', 'bm25', 'vector', 'rrf', 'rrf-rerank'];
 
+const POLICY_ANSWER_CHAINS: readonly PolicyAnswerChain[] = ['legacy', 'rewrite', 'candidate'];
+
+/** 解析回答链路；拼错的值直接报错，避免以为启用了候选链路却仍走旧门禁。 */
+export function parsePolicyAnswerChain(
+  value: string | undefined
+): PolicyAnswerChain | undefined {
+  const normalized = value?.trim().toLowerCase();
+  if (!normalized) {
+    return undefined;
+  }
+  if (!POLICY_ANSWER_CHAINS.includes(normalized as PolicyAnswerChain)) {
+    throw new ConfigError('policyAnswerChain 只支持 legacy、rewrite 或 candidate。');
+  }
+  return normalized as PolicyAnswerChain;
+}
+
 /** 解析并校验检索策略；拼错的值直接报错，不静默退回规则。 */
 export function parseRetrievalStrategy(
   value: string | undefined
@@ -174,6 +199,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
 
   // 预置模式不需要任何凭证，公开演示直接返回最小配置。
   const retrievalStrategy = parseRetrievalStrategy(env.RETRIEVAL_STRATEGY);
+  const policyAnswerChain = parsePolicyAnswerChain(env.POLICY_ANSWER_CHAIN);
   const siliconFlowApiKey = env.SILICONFLOW_API_KEY?.trim() || undefined;
   const embeddingModel = env.EMBEDDING_MODEL?.trim() || undefined;
   const rerankEnabled = env.RERANK_ENABLED?.trim().toLowerCase() === 'true';
@@ -188,6 +214,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     return {
       chatMode: 'preset',
       ...(retrievalStrategy ? { retrievalStrategy } : {}),
+      ...(policyAnswerChain ? { policyAnswerChain } : {}),
       ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
       ...(embeddingModel ? { embeddingModel } : {}),
       ...(rerankEnabled ? { rerankEnabled } : {}),

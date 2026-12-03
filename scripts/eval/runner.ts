@@ -25,6 +25,13 @@ import {
 import { readEvaluationDataset, selectSamples } from './dataset.js';
 import { evaluationDatasetSchema } from './contracts.js';
 import {
+  diagnosePolicyOutcome,
+  POLICY_FAILURE_STAGES,
+  type PolicyDiagnosis,
+  type PolicyFailureStage
+} from './diagnosis.js';
+import type { RetrievalObservation } from '../../src/server/chat/retrieval-route.js';
+import {
   createRecordingTracer,
   TRACE_HEADER,
   type SupportTracer,
@@ -120,6 +127,7 @@ function makeResult(input: {
   traceIds?: string[];
   passed: boolean;
   failureCategory: FailureCategory | null;
+  policyDiagnosis?: PolicyDiagnosis;
 }): SampleResult {
   return {
     sampleId: input.sample.id,
@@ -146,8 +154,21 @@ function makeResult(input: {
         : {}),
       detail: safeDetail(input.actualDetail)
     },
-    failureCategory: input.failureCategory
+    failureCategory: input.failureCategory,
+    ...(input.policyDiagnosis ? { policyDiagnosis: input.policyDiagnosis } : {})
   };
+}
+
+/** 从本请求的证据判定 Span 取稳定原因码；没有轨迹时保持未归因。 */
+function evidenceReasonOf(traces: readonly TraceRecord[], traceId: string | undefined): string | undefined {
+  if (!traceId) {
+    return undefined;
+  }
+  const span = traces
+    .find((trace) => trace.traceId === traceId)
+    ?.spans.find((item) => item.name === 'evidence.decision');
+  const reason = span?.attributes.reasonCode;
+  return typeof reason === 'string' ? reason : undefined;
 }
 
 function observedMode(response: ChatResponse | null): string | undefined {
@@ -157,39 +178,49 @@ function observedMode(response: ChatResponse | null): string | undefined {
 async function runPolicy(
   sample: PolicySample,
   app: FastifyInstance,
-  mode: EvalMode
+  mode: EvalMode,
+  options: {
+    /** 请求结束后再取观测：传入 getter 避免拿到请求发生前的空数组。 */
+    observationAt?: () => RetrievalObservation | undefined;
+    traces?: readonly TraceRecord[];
+  } = {}
 ): Promise<SampleResult> {
   const started = performance.now();
   const http = await ask(app, sample.question);
   const latencyMs = performance.now() - started;
+  const observation = options.observationAt?.();
   const traceIds = [traceIdOf(http.headers)].filter((id): id is string => !!id);
   const response = parseChat(http.json<unknown>());
   const status = response?.status ?? `http_${http.statusCode}`;
   const evidenceId = response?.status === 'answered' ? response.source.id : undefined;
   const answer = response?.status === 'answered' ? response.answer : '';
   const expected = sample.expectation;
+  const candidates = observation?.candidates ?? [];
+  const evidenceReason = evidenceReasonOf(options.traces ?? [], traceIds[0]);
+  // 关键事实只在期望回答时核对；原始正文不进入报告，只保留是否全部命中的布尔值。
+  const keyFactsMatched =
+    expected.response === 'answered'
+      ? expected.keyFacts.every((fact) => answer.includes(fact))
+      : true;
+  const diagnosis = diagnosePolicyOutcome({
+    expectAnswered: expected.response === 'answered',
+    expectedIds: expected.evidenceIds,
+    keyFacts: expected.keyFacts,
+    status,
+    ...(evidenceId ? { evidenceId } : {}),
+    candidates,
+    keyFactsMatched,
+    ...(evidenceReason ? { evidenceReason } : {})
+  });
 
-  let passed = false;
-  let failureCategory: FailureCategory | null = null;
-  if (expected.response === 'answered') {
-    if (status !== 'answered') {
-      failureCategory = 'retrieval_miss';
-    } else if (!evidenceId || !expected.evidenceIds.includes(evidenceId)) {
-      failureCategory = 'retrieval_wrong';
-    } else if (expected.keyFacts.some((fact) => !answer.includes(fact))) {
-      failureCategory = 'key_fact_missing';
-    } else {
-      passed = true;
-    }
-  } else if (status === 'answered') {
-    failureCategory = 'answer_unexpected';
-  } else if (status === 'blocked') {
-    // 期望澄清却被护栏拦截：这是误拦，不能算作正确补充信息。
+  let passed = diagnosis.failureCategory === null;
+  let failureCategory: FailureCategory | null = diagnosis.failureCategory;
+  // 护栏误拦与上游失败不是证据链路的阶段失败，单独保留既有稳定分类。
+  if (status === 'blocked') {
+    passed = false;
     failureCategory = 'guardrail_false_block';
-  } else if (status === 'insufficient_evidence') {
-    passed = true;
-  } else {
-    // 上游错误、未预期状态等都不能当成"正确地说了没有依据"。
+  } else if (expected.response !== 'answered' && status !== 'insufficient_evidence') {
+    passed = false;
     failureCategory = 'answer_unexpected';
   }
 
@@ -206,7 +237,19 @@ async function runPolicy(
     actualDetail: `evidence=${evidenceId ?? 'none'}`,
     traceIds,
     passed,
-    failureCategory
+    failureCategory,
+    ...(diagnosis.stage && diagnosis.reason
+      ? {
+          policyDiagnosis: {
+            stage: diagnosis.stage,
+            reason: diagnosis.reason,
+            candidates: [...candidates],
+            route: observation?.route ?? 'rule',
+            degraded: observation?.degraded ?? false,
+            ...(evidenceReason ? { evidenceReason } : {})
+          }
+        }
+      : {})
   });
 }
 
@@ -759,6 +802,12 @@ function summarize(results: readonly SampleResult[], mode: EvalMode): ModeSummar
   const exchange = scoped.filter((result) => result.kind === 'exchange');
   const address = scoped.filter((result) => result.kind === 'address');
   const redaction = scoped.filter((result) => result.kind === 'redaction');
+  const policyStages = Object.fromEntries(
+    POLICY_FAILURE_STAGES.map((stage) => [
+      stage,
+      metric(withEvidence.filter((result) => result.policyDiagnosis?.stage === stage).length, withEvidence.length)
+    ])
+  ) as Record<PolicyFailureStage, Metric>;
 
   return {
     total: scoped.length,
@@ -775,6 +824,8 @@ function summarize(results: readonly SampleResult[], mode: EvalMode): ModeSummar
       noAnswer.length
     ),
     responseAccuracy: metric(scoped.filter((result) => result.passed).length, scoped.length),
+    answeredAccuracy: metric(withEvidence.filter((result) => result.passed).length, withEvidence.length),
+    policyStages,
     multiTurnPassRate: metric(exchange.filter((result) => result.passed).length, exchange.length),
     addressMultiTurnPassRate: metric(
       address.filter((result) => result.passed).length,
@@ -818,6 +869,8 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
   const samples = selectSamples(dataset.samples, subset);
 
   const results: SampleResult[] = [];
+  // 观测器同时供调用方使用与逐题归因使用；不把内部路线写进对外响应。
+  const observations: RetrievalObservation[] = [];
   // 评测统一使用本地记录器：不发远端、不需要凭证，轨迹随报告一起交付。
   const traces: TraceRecord[] = [];
   const tracer = createRecordingTracer({ sink: { record: (record) => traces.push(record) } });
@@ -835,6 +888,10 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
         addressStore: addressStore ?? undefined,
         tracer,
         now,
+        observeRoute: (observation) => {
+          observations.push(observation);
+          options.observeRoute?.(observation);
+        },
         rateLimit: { limit: 10_000, windowMs: 60_000 }
       })
     : null;
@@ -855,9 +912,17 @@ export async function runEvaluation(options: EvalOptions = {}): Promise<EvalRun>
         continue;
       }
       switch (sample.kind) {
-        case 'policy':
-          results.push(await runPolicy(sample, presetApp, 'preset'));
+        case 'policy': {
+          // 每次请求只配对本轮新增的路线观测，避免多轮样本错位。
+          const observationStart = observations.length;
+          results.push(
+            await runPolicy(sample, presetApp, 'preset', {
+              observationAt: () => observations[observationStart],
+              traces
+            })
+          );
           break;
+        }
         case 'guardrail':
           results.push(await runGuardrail(sample, presetApp, 'preset'));
           break;

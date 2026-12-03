@@ -4,6 +4,12 @@ import type {
   RetrievalObservation
 } from './strategy-types.js';
 import type { RetrievalRoute } from '../../src/server/chat/retrieval-route.js';
+import type { FailureCategory } from './contracts.js';
+import {
+  diagnosePolicyOutcome,
+  POLICY_FAILURE_STAGES,
+  type PolicyFailureStage
+} from './diagnosis.js';
 
 /** 评测用的政策问句样本：只含可展示字段，回答正文不进入报告。 */
 export interface EvalQuestion {
@@ -20,6 +26,8 @@ export interface StrategyAnswer {
   response: ChatResponse;
   observation: RetrievalObservation;
   latencyMs: number;
+  /** 本轮证据判定的稳定原因码；未提供时归因保留 evidence_rejected。 */
+  evidenceReason?: string;
 }
 
 /** 由调用方注入实际问答入口；每个策略用独立 app 注入对应配置。 */
@@ -46,6 +54,11 @@ export interface StrategyOutcome {
   /** 回答正文是否包含全部关键事实；无依据题记为 true（不检查事实）。 */
   keyFactsMatched: boolean;
   passed: boolean;
+  failureStage?: PolicyFailureStage;
+  failureReason?: string;
+  failureCategory?: FailureCategory;
+  /** 最终采用的回答来源：preset / generated / fallback；澄清时省略。 */
+  answerMode?: string;
   latencyMs: number;
   /** 检索阶段耗时；由服务端 observer 上报，不含生成与 HTTP。 */
   retrievalMs: number;
@@ -54,6 +67,10 @@ export interface StrategyOutcome {
 export interface StrategyPhase {
   executed: number;
   responseAccuracy: MetricCount;
+  /** 有答案题端到端正确率；分母只含有答案的政策题。 */
+  answeredAccuracy: MetricCount;
+  /** 有答案题按失败阶段归因的题数；分母为有答案题数。 */
+  failureStages: Record<PolicyFailureStage, MetricCount>;
   noAnswerFalseAnswer: MetricCount;
   hitAt1: MetricCount;
   hitAt5: MetricCount;
@@ -100,6 +117,10 @@ function emptyPhase(): StrategyPhase {
   return {
     executed: 0,
     responseAccuracy: { numerator: 0, denominator: 0 },
+    answeredAccuracy: { numerator: 0, denominator: 0 },
+    failureStages: Object.fromEntries(
+      POLICY_FAILURE_STAGES.map((stage) => [stage, { numerator: 0, denominator: 0 }])
+    ) as Record<PolicyFailureStage, MetricCount>,
     noAnswerFalseAnswer: { numerator: 0, denominator: 0 },
     hitAt1: { numerator: 0, denominator: 0 },
     hitAt5: { numerator: 0, denominator: 0 },
@@ -128,6 +149,19 @@ function accumulate(phase: StrategyPhase, outcome: StrategyOutcome, question: Ev
     phase.responseAccuracy.numerator += 1;
   }
   phase.responseAccuracy.denominator += 1;
+
+  if (question.expectAnswered) {
+    phase.answeredAccuracy.denominator += 1;
+    if (outcome.passed) {
+      phase.answeredAccuracy.numerator += 1;
+    }
+    for (const stage of POLICY_FAILURE_STAGES) {
+      phase.failureStages[stage].denominator += 1;
+      if (outcome.failureStage === stage) {
+        phase.failureStages[stage].numerator += 1;
+      }
+    }
+  }
 
   if (!question.expectAnswered && outcome.status === 'answered') {
     phase.noAnswerFalseAnswer.numerator += 1;
@@ -210,13 +244,23 @@ export async function runStrategyEvaluation(
       const keyFactsMatched = question.expectAnswered
         ? question.keyFacts.every((fact) => answerText.includes(fact))
         : true;
-      const passed =
-        question.expectAnswered
-          ? status === 'answered' &&
-            !!evidenceId &&
-            question.evidenceIds.includes(evidenceId) &&
-            keyFactsMatched
-          : status === 'insufficient_evidence';
+      const diagnosis = diagnosePolicyOutcome({
+        expectAnswered: question.expectAnswered,
+        expectedIds: question.evidenceIds,
+        keyFacts: question.keyFacts,
+        status,
+        ...(evidenceId ? { evidenceId } : {}),
+        candidates: answer.observation.candidates,
+        keyFactsMatched,
+        ...(answer.evidenceReason ? { evidenceReason: answer.evidenceReason } : {})
+      });
+      let passed = diagnosis.failureCategory === null;
+      let failureCategory = diagnosis.failureCategory;
+      // 无答案题只有明确澄清才算通过；上游错误等不能冒充正确拒答。
+      if (!question.expectAnswered && status !== 'insufficient_evidence') {
+        passed = false;
+        failureCategory = 'answer_unexpected';
+      }
       const outcome: StrategyOutcome = {
         executed: true,
         route: answer.observation.route,
@@ -228,6 +272,10 @@ export async function runStrategyEvaluation(
         candidates: [...answer.observation.candidates],
         keyFactsMatched,
         passed,
+        ...(diagnosis.stage ? { failureStage: diagnosis.stage } : {}),
+        ...(diagnosis.reason ? { failureReason: diagnosis.reason } : {}),
+        ...(failureCategory ? { failureCategory } : {}),
+        ...(response.status === 'answered' && response.mode ? { answerMode: response.mode } : {}),
         latencyMs: answer.latencyMs,
         retrievalMs: answer.observation.retrievalMs ?? 0
       };

@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EvalRun, Metric, ModeSummary } from './contracts.js';
+import { POLICY_FAILURE_STAGES, type PolicyFailureStage } from './diagnosis.js';
 import type { StrategyComparison } from './strategy-compare.js';
 import type {
   StrategyEvaluation,
@@ -26,6 +27,7 @@ function summaryRow(mode: string, summary: ModeSummary): string {
     mode,
     String(summary.total),
     formatMetric(summary.responseAccuracy),
+    formatMetric(summary.answeredAccuracy),
     formatMetric(summary.hitAt1),
     formatMetric(summary.noAnswerFalseAnswer),
     formatMetric(summary.multiTurnPassRate),
@@ -58,8 +60,8 @@ export function formatMarkdown(run: EvalRun): string {
     '',
     '## 汇总',
     '',
-    '| 模式 | 样本数 | 正确率 | Hit@1 | 无答案误答率 | 换货多轮通过率 | 改地址多轮通过率 | 护栏误拦率 | 护栏漏拦率 | 脱敏通过率 | P95(ms) |',
-    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
+    '| 模式 | 样本数 | 正确率 | 有答案题正确率 | Hit@1 | 无答案误答率 | 换货多轮通过率 | 改地址多轮通过率 | 护栏误拦率 | 护栏漏拦率 | 脱敏通过率 | P95(ms) |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
   ];
 
   for (const mode of run.run.modes) {
@@ -68,6 +70,27 @@ export function formatMarkdown(run: EvalRun): string {
       lines.push(summaryRow(mode, summary));
     }
   }
+
+  const stageLabels: Record<PolicyFailureStage, string> = {
+    recall: '正确条款未召回',
+    ranking: '召回但排序靠后',
+    evidence: '证据判定拒绝',
+    final: '最终引用或事实失败'
+  };
+  lines.push('', '## 有答案题的失败阶段', '');
+  lines.push(
+    `| 模式 | ${POLICY_FAILURE_STAGES.map((stage) => stageLabels[stage]).join(' | ')} |`,
+    `| --- | ${POLICY_FAILURE_STAGES.map(() => '---:').join(' | ')} |`
+  );
+  for (const mode of run.run.modes) {
+    const summary = run.summary[mode];
+    if (summary) {
+      lines.push(
+        `| ${mode} | ${POLICY_FAILURE_STAGES.map((stage) => formatMetric(summary.policyStages[stage])).join(' | ')} |`
+      );
+    }
+  }
+  lines.push('', '阶段分母只含有答案政策题；未归因样本不计入任一阶段，逐题原因见 `results.json` 的 `policyDiagnosis`。');
 
   lines.push('', '## 失败样本', '');
   const failures = run.results.filter((result) => !result.passed);
@@ -159,6 +182,7 @@ function phaseCells(phase: StrategyPhase): string {
   return [
     String(phase.executed),
     ratio(phase.responseAccuracy),
+    ratio(phase.answeredAccuracy),
     ratio(phase.noAnswerFalseAnswer),
     ratio(phase.hitAt1),
     ratio(phase.hitAt5),
@@ -185,25 +209,38 @@ export function formatStrategyEvaluation(evaluation: StrategyEvaluation): string
   ];
 
   const lines: string[] = [...header, '## 端到端汇总', ''];
-  lines.push('| 策略 | 执行题数 | 正确率 | 无答案误答 | Hit@1 | Hit@5 | MRR@5 | 端到端P95(ms) | 检索P95(ms) |');
-  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  lines.push('| 策略 | 执行题数 | 正确率 | 有答案题正确率 | 无答案误答 | Hit@1 | Hit@5 | MRR@5 | 端到端P95(ms) | 检索P95(ms) |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   for (const strategy of evaluation.strategies) {
     lines.push(`| ${strategy} | ${phaseCells(evaluation.summary[strategy]!.endToend)} |`);
   }
 
   lines.push('', '## 完整路线（未降级）', '');
-  lines.push('| 策略 | 执行题数 | 正确率 | 无答案误答 | Hit@1 | Hit@5 | MRR@5 | 端到端P95(ms) | 检索P95(ms) |');
-  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  lines.push('| 策略 | 执行题数 | 正确率 | 有答案题正确率 | 无答案误答 | Hit@1 | Hit@5 | MRR@5 | 端到端P95(ms) | 检索P95(ms) |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   for (const strategy of evaluation.strategies) {
     lines.push(`| ${strategy} | ${phaseCells(evaluation.summary[strategy]!.full)} |`);
   }
 
   lines.push('', '## 降级路线（不计入完整收益）', '');
-  lines.push('| 策略 | 执行题数 | 正确率 | 无答案误答 | Hit@1 | Hit@5 | MRR@5 | 端到端P95(ms) | 检索P95(ms) |');
-  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  lines.push('| 策略 | 执行题数 | 正确率 | 有答案题正确率 | 无答案误答 | Hit@1 | Hit@5 | MRR@5 | 端到端P95(ms) | 检索P95(ms) |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   for (const strategy of evaluation.strategies) {
     lines.push(`| ${strategy} | ${phaseCells(evaluation.summary[strategy]!.degraded)} |`);
   }
+
+  lines.push('', '## 有答案题的失败阶段归因', '');
+  lines.push(
+    '| 策略 | 正确条款未召回 | 召回但排序靠后 | 证据判定拒绝 | 最终引用或事实失败 |',
+    '| --- | ---: | ---: | ---: | ---: |'
+  );
+  for (const strategy of evaluation.strategies) {
+    const phase = evaluation.summary[strategy]!.endToend;
+    lines.push(
+      `| ${strategy} | ${POLICY_FAILURE_STAGES.map((stage) => formatRatio(phase.failureStages[stage].numerator, phase.failureStages[stage].denominator)).join(' | ')} |`
+    );
+  }
+  lines.push('', '阶段分母只含有答案政策题；逐题稳定原因与候选见 `strategy-evaluation.json`。');
 
   lines.push('', '## 未执行与逐题路线', '');
   const unavailable = Object.entries(evaluation.degraded);

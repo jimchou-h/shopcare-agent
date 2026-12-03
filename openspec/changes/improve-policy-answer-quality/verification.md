@@ -1,0 +1,50 @@
+# 验证记录
+
+## 1.1 诊断集 v1 基线与失败归因
+
+冻结条件：
+
+| 项 | 值 |
+|---|---|
+| 题集 | `holdout-independent-1`（诊断集 v1，27 题，全部 `test` 子集） |
+| 题集位置 | 仓库外只读备份 `D:/Learn/NewProject/company-agent-holdout/diagnostic-v1/dataset.json` |
+| 语料版本 | `2026-12-02.1` |
+| 代码版本 | `51b81ae`（复跑时 HEAD；本次只改评测归因模块，未改政策问答行为） |
+| 回答模式 | `preset + mock`，显式清除 DeepSeek / SiliconFlow / Langfuse 凭证；模型不参与 |
+| 对照策略 | `rule,bm25,vector,rrf,rrf-rerank`，同一入口 `POST /api/chat` |
+| 判分 | 沿用 `scripts/eval/contracts.ts` 与冻结的 keyFacts 标注，未改题集和判分契约 |
+| P95 预算 | 沿用上一轮归档的冻结口径；本次无 Key 路线延迟单列完整/降级，不混算收益 |
+
+复跑命令：
+
+```bash
+env -u DEEPSEEK_API_KEY -u SILICONFLOW_API_KEY -u TRACE_MODE -u CHAT_MODE \
+  pnpm exec tsx scripts/eval/index.ts \
+  --dataset="D:/Learn/NewProject/company-agent-holdout/diagnostic-v1/dataset.json" \
+  --strategies=rule,bm25,vector,rrf,rrf-rerank \
+  --out=reports/eval/improve-policy-baseline
+```
+
+逐题与轨迹报告保存在 `reports/eval/improve-policy-baseline/`（构建产物目录，不纳入版本控制）。汇总如下：
+
+| 策略 | 全题正确率 | 有答案题端到端正确率 | Hit@5 | 无答案误答 | 端到端 P95 | 检索 P95 | 路线 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| rule | 33.3% (9/27) | 25.0% (6/24) | 25.0% (6/24) | 0/3 | 0.96 ms | 0.04 ms | 完整 |
+| bm25 | 48.1% (13/27) | 41.7% (10/24) | 100.0% (24/24) | 0/3 | 3.797 ms | 1.616 ms | 完整 |
+| vector | 48.1% (13/27) | 41.7% (10/24) | 100.0% (24/24) | 0/3 | 1.961 ms | 0.606 ms | 无 Key，降级 BM25 |
+| rrf | 48.1% (13/27) | 41.7% (10/24) | 100.0% (24/24) | 0/3 | 1.413 ms | 0.831 ms | 无 Key，降级 BM25 |
+| rrf-rerank | 48.1% (13/27) | 41.7% (10/24) | 100.0% (24/24) | 0/3 | 1.6 ms | 0.52 ms | 无 Key，降级 BM25 |
+
+有答案题失败阶段（分母均为 24）：
+
+| 策略 | 正确条款未召回 | 召回但排序靠后 | 证据判定拒绝 | 最终引用或事实失败 |
+|---|---:|---:|---:|---:|
+| rule | 15/24 | 3/24 | 0/24 | 0/24 |
+| bm25 | 0/24 | 0/24 | 13/24 | 1/24 |
+| vector | 0/24 | 0/24 | 13/24 | 1/24 |
+| rrf | 0/24 | 0/24 | 13/24 | 1/24 |
+| rrf-rerank | 0/24 | 0/24 | 13/24 | 1/24 |
+
+结论：语义路线已把正确条款全部召回并排进前五，但旧前置门禁拒绝了 13/24 的有答案题；这是 2.1 要验证的主要失败阶段。无 Key 下向量与融合均降级为 BM25 单路，完整双路收益本次记为未评估，不与降级路线混算。
+
+冻结的候选试验口径：同一回答模式（preset + mock）、同一检索与重排配置（默认 `rrf-rerank`）、同一诊断集与判分，只切换回答链路为「现有链路 / 仅查询改写 / 完整候选链路」三组；仍以有答案题 Hit@5 ≥ 90%、有答案题端到端正确率 ≥ 85%、关键回归全过与 P95 预算为观察指标。正式发布结论只来自独立评测侧的聚合报告。

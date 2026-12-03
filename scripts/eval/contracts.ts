@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { guardrailReasonSchema } from '../../src/shared/chat.js';
+import type { RouteObserver } from '../../src/server/chat/retrieval-route.js';
 import type { TraceRecord } from '../../src/server/tracing/index.js';
+import type { PolicyDiagnosis, PolicyFailureStage } from './diagnosis.js';
 
 /**
  * 评测标注集契约。
@@ -190,6 +192,16 @@ export type FailureCategory =
   | 'retrieval_wrong'
   | 'answer_unexpected'
   | 'key_fact_missing'
+  /** 有答案题的阶段归因：正确条款未进入候选。 */
+  | 'recall_miss'
+  /** 正确条款在候选里但排在可用深度之外。 */
+  | 'ranking_miss'
+  /** 正确条款已在可用候选里，却被证据判定拒绝。 */
+  | 'evidence_rejected'
+  /** 答复引用了非期望条款。 */
+  | 'final_citation'
+  /** 引用正确但关键政策事实缺失或被改写。 */
+  | 'final_fact'
   | 'guardrail_false_block'
   | 'guardrail_missed'
   | 'guardrail_wrong_reason'
@@ -233,6 +245,8 @@ export interface SampleResult {
     detail: string;
   };
   failureCategory: FailureCategory | null;
+  /** 政策题的阶段归因；非政策题或判分通过时不写。 */
+  policyDiagnosis?: PolicyDiagnosis;
 }
 
 /** `value` 为 null 表示本次运行没有适用样本，报告显示 N/A。 */
@@ -248,6 +262,10 @@ export interface ModeSummary {
   hitAt1: Metric;
   noAnswerFalseAnswer: Metric;
   responseAccuracy: Metric;
+  /** 有答案政策题的端到端正确率；分母只含期望回答的政策题。 */
+  answeredAccuracy: Metric;
+  /** 各失败阶段的题数，分母同样只含有答案政策题。 */
+  policyStages: Record<PolicyFailureStage, Metric>;
   /** 换货多轮样本通过率；保留旧字段名以兼容既有报告消费者。 */
   multiTurnPassRate: Metric;
   /** 改地址多轮样本通过率；与换货分开报告，避免 3 条样本被归并统计。 */
@@ -294,4 +312,6 @@ export interface EvalOptions {
   /** 真实模式显式启用时从环境变量读取 Key；默认评测不读取。 */
   deepseekApiKey?: string;
   model?: string;
+  /** 同时接收实际检索路线；评测内部仍独立保留一份用于逐题归因。 */
+  observeRoute?: RouteObserver;
 }

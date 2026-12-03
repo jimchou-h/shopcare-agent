@@ -316,15 +316,15 @@ describe('验收缺陷回归', () => {
     const header = lines.find((line) => line.startsWith('| 模式 |'))!;
     const cells = header.split('|').map((cell) => cell.trim());
 
-    expect(cells[6]).toBe('换货多轮通过率');
-    expect(cells[7]).toBe('改地址多轮通过率');
+    expect(cells[7]).toBe('换货多轮通过率');
+    expect(cells[8]).toBe('改地址多轮通过率');
     expect(markdown).not.toContain('| 多轮通过率 |');
 
     const exchanges = run.results.filter((result) => result.kind === 'exchange' && result.mode === 'preset');
     const addresses = run.results.filter((result) => result.kind === 'address' && result.mode === 'preset');
     const row = lines.find((line) => line.startsWith('| preset |'))!.split('|').map((cell) => cell.trim());
-    expect(row[6]).toBe(`100.0% (${exchanges.length}/${exchanges.length})`);
-    expect(row[7]).toBe(`100.0% (${addresses.length}/${addresses.length})`);
+    expect(row[7]).toBe(`100.0% (${exchanges.length}/${exchanges.length})`);
+    expect(row[8]).toBe(`100.0% (${addresses.length}/${addresses.length})`);
   });
 
   it('生成评测不创建 DATABASE_PATH 指向的数据库文件', async () => {

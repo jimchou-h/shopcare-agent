@@ -135,7 +135,7 @@ Span 状态按实际结果设置，不是一律 `OK`：
 
 子阶段的时间在导出时会被夹紧到根 Span 区间 `[startedAt, startedAt + durationMs]`：先夹结束，再夹起点，保证非负数且不晚于结束。这样反推起点与根开始之间约 1 ms 的时钟精度偏差不会画出「子阶段早于父请求」的时间线；原本落在区间内的阶段（含并行重叠）保持原样，本地 JSONL 里的 `endedAt` 与 `durationMs` 也仍是原始计时。
 
-真实模型调用的 `shopcare.generation.answer` 会额外映射为 Langfuse 的 `GENERATION`，写入原生字段：`langfuse.observation.model.name` 是供应商回传并校验过的模型名，`langfuse.observation.usage_details` 是 `{"input":N,"output":M}` 形式的 token 计数。模型名只接受 `deepseek-chat` 与 `deepseek-reasoner`；输入、输出计数必须同时为非负安全整数（零合法），缺失或非法时相应字段留空、不编造计数。用量归属单次调用：回答被证据拒绝并回退时仍只有一条生成观测，带同一份模型与用量。预置模式不发模型请求，没有生成阶段与用量。
+真实模型调用的 `shopcare.generation.answer` 会额外映射为 Langfuse 的 Generation 观测（原生属性 `langfuse.observation.type` 取值小写 `generation`），写入原生字段：`langfuse.observation.model.name` 是供应商回传并校验过的模型名，`langfuse.observation.usage_details` 是 `{"input":N,"output":M}` 形式的 token 计数。模型名只接受 `deepseek-chat` 与 `deepseek-reasoner`；输入、输出计数必须同时为非负安全整数（零合法），缺失或非法时相应字段留空、不编造计数。用量归属单次调用：回答被证据拒绝并回退时仍只有一条生成观测，带同一份模型与用量。预置模式不发模型请求，没有生成阶段与用量。
 
 ### 受控实例复验
 

@@ -71,6 +71,20 @@ env -u DEEPSEEK_API_KEY -u SILICONFLOW_API_KEY -u TRACE_MODE -u CHAT_MODE \
 
 结论：在正确条款已进入前五的条件下，候选链路把有答案题正确率从 6/24 提升到 19/24，消除了阶段归因中的证据拒绝；仅改写不改变证据判定，保持 6/24。无 Key 默认规则路径与公开演示未受影响。候选链路剩余 5 题中 2 题是替身引用了次优候选（服务端正确拒绝错误引用），3 题是替身逐字摘录与标注的关键事实措辞不同；这不是默认切换的依据。诊断集已被用于修复指导，正式发布判断按 3.1 交给独立评测侧的冻结聚合报告。
 
+## 真机评测（诊断集 v1，非发布依据）
+
+版本与配置：代码 `6bb9d8a`，题集 `holdout-independent-1`，语料 `2026-12-02.1`；真实 DeepSeek 与硅基流动适配器，策略 `rrf-rerank`，三组均走完整路线（无降级），三组并行、每组 27 题串行。逐题报告保存在 `C:/Users/huangjingzhou/AppData/Local/Temp/shopcare-policy-real-1796310728166/real-chain-comparison.json`。
+
+| 链路 | 有答案题正确率 | Hit@5 | 无答案误答 | 证据拒绝 | 端到端 P95 |
+|---|---:|---:|---:|---:|---:|
+| legacy（现有链路） | 25.0% (6/24) | 24/24 | 0/3 | 16/24 | 613 ms |
+| rewrite（仅查询改写） | 25.0% (6/24) | 24/24 | 0/3 | 16/24 | 611 ms |
+| candidate（完整候选链路） | 79.2% (19/24) | 24/24 | 0/3 | 0/24 | 1,598 ms |
+
+逐题变化：15 道由错转对、2 道由对转错、10 道不变，净增 13 道（54.2 个百分点）。候选链路剩余 5 道失败中 1 道引用未通过判分，4 道关键事实未通过判分。收益来自替换旧证据门禁，单独查询改写没有增加正确答案。
+
+两道由对转错的复核结论：`holdout-return-window-a1` 与 `holdout-warranty-damage-a1` 在 legacy 与 candidate 下引用的条款完全相同（`faq-return-window` / `faq-warranty-damage`），差异只在 `keyFactsMatched` 从 true 变为 false。两题都归入 `final_fact`，属于真机生成正文与标注关键事实的字面措辞差异，不是引用错条款或政策事实错误；判分按字面包含匹配，报告按设计不保留回答正文，因此无法逐字核对措辞。这与替身评测中已记录的措辞判分局限同源，不据此改动候选链路的证据规则或判分契约（design 明确禁止为达标修改判分）。后续若调整关键事实判分口径，应另开 change。
+
 ## 3.1 独立复评与默认策略决策
 
 评测侧聚合契约只接受报告 ID、题集/语料/代码版本、回答模式、指标分子分母、关键回归数与 P95；使用 strict schema，未知字段、带问号或冒号的自由文本、夹带题集与逐题作答均拒绝解析。同版规则基线必填，分母为 0 或与候选分母不一致记为 `not_evaluated`；`mock` 回答模式即使指标达标也只记为 `real_model_not_evaluated`。门槛判定覆盖冻结的 Hit@5 ≥ 0.9、有答案题正确率 ≥ 0.85、同版规则收益为正、关键回归与新增误答为 0、P95 不超预算。
@@ -84,6 +98,8 @@ env -u DEEPSEEK_API_KEY -u SILICONFLOW_API_KEY -u TRACE_MODE -u CHAT_MODE \
 | 原因 | `no_independent_report` |
 | 默认策略 | 保持 `rule` |
 
-因此本次不切换默认策略。诊断集 v1 的候选链路 19/24 也低于 85%，即使把替身结果当作观察指标也不足以触发切换；真机与独立留出集仍未评估，不能把替身结果写成发布收益。CI 已固定无 Key、固定题集的 `pnpm eval --subset=dev --modes=preset --out=reports/eval/ci` 回归，本地复跑 40/40 通过。决策记录保存在 `reports/eval/release/`（构建产物目录，不纳入版本控制）。
+因此本次不切换默认策略。真机诊断集 v1 的候选链路为 19/24（79.2%），低于 85% 门槛，端到端 P95 1,598 ms 也高于 200 ms 预算；它已参与修复指导，按约定不能充当发布留出集。独立评测侧的新留出集汇总尚未提供，发布命令实跑仍返回 `not_evaluated`。CI 已固定无 Key、固定题集的 `pnpm eval --subset=dev --modes=preset --out=reports/eval/ci` 回归，本地复跑 40/40 通过。决策记录保存在 `reports/eval/release/`（构建产物目录，不纳入版本控制）。
+
+下一步：先复核上述两道由对转错题的正文措辞与标注口径，再由独立评测侧在受控环境跑新留出集并提供冻结聚合报告；拿到报告后重新运行 `pnpm eval:release` 按同一门槛决策。在此之前默认策略保持 `rule`，本次不归档。
 
 后续若独立评测侧提供冻结聚合报告，重新运行 `pnpm eval:release` 即可按同一门槛产出 `switch_to_candidate`、`keep_rule` 或 `not_evaluated`；门槛与原因码不因报告内容而改写。

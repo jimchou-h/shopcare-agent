@@ -156,6 +156,9 @@ const POLICY_ANSWER_CHAINS: readonly PolicyAnswerChain[] = ['legacy', 'rewrite',
 export function parsePolicyAnswerChain(
   value: string | undefined
 ): PolicyAnswerChain | undefined {
+  if (value !== undefined && typeof value !== 'string') {
+    throw new ConfigError('policyAnswerChain 只支持字符串取值。');
+  }
   const normalized = value?.trim().toLowerCase();
   if (!normalized) {
     return undefined;
@@ -200,6 +203,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   // 预置模式不需要任何凭证，公开演示直接返回最小配置。
   const retrievalStrategy = parseRetrievalStrategy(env.RETRIEVAL_STRATEGY);
   const policyAnswerChain = parsePolicyAnswerChain(env.POLICY_ANSWER_CHAIN);
+  // 候选链路依赖生成模式；预置模式显式启用时直接报错，不能静默回到旧门禁。
+  if (rawMode === 'preset' && policyAnswerChain && policyAnswerChain !== 'legacy') {
+    throw new ConfigError('候选链路需要 CHAT_MODE=deepseek，预置模式只支持 legacy。');
+  }
   const siliconFlowApiKey = env.SILICONFLOW_API_KEY?.trim() || undefined;
   const embeddingModel = env.EMBEDDING_MODEL?.trim() || undefined;
   const rerankEnabled = env.RERANK_ENABLED?.trim().toLowerCase() === 'true';

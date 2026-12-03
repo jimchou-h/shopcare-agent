@@ -151,6 +151,18 @@ describe('候选链路从现有聊天入口作答', () => {
     expect(clarify.status).toBe('insufficient_evidence');
   });
 
+  it('相近政策缺区分条件时不把互斥条款同时交给模型', async () => {
+    const generate = stubGenerator();
+    const answer = await answerChatQuestion('运费谁承担？', {
+      mode: 'deepseek',
+      strategy: 'rrf',
+      answerChain: 'candidate',
+      generate
+    });
+    expect(generate.generate).not.toHaveBeenCalled();
+    expect(answer.status).toBe('insufficient_evidence');
+  });
+
   it('多个政策诉求混在一轮时仍按原问澄清', async () => {
     const generate = stubGenerator();
     const answer = await answerChatQuestion('换货期限和退货期限分别是多久？', {
@@ -170,7 +182,8 @@ describe('显式配置与三组对照', () => {
     expect(parsePolicyAnswerChain(' candidate ')).toBe('candidate');
     expect(() => parsePolicyAnswerChain('rewrite-all')).toThrow(ConfigError);
     expect(loadConfig({ CHAT_MODE: 'preset' }).policyAnswerChain).toBeUndefined();
-    expect(loadConfig({ CHAT_MODE: 'preset', POLICY_ANSWER_CHAIN: 'candidate' }).policyAnswerChain).toBe('candidate');
+    expect(() => loadConfig({ CHAT_MODE: 'preset', POLICY_ANSWER_CHAIN: 'candidate' })).toThrow(ConfigError);
+    expect(() => parsePolicyAnswerChain(123 as never)).toThrow(ConfigError);
     // 候选链路只在生成模式生效，真实部署配置不能把它丢掉。
     expect(
       loadConfig({

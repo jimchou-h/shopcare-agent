@@ -14,15 +14,22 @@ const countSchema = z
   })
   .strict();
 
+/** 聚合报告里的标识字段只接受短标签，不能夹带问句或回答正文。 */
+const safeLabel = z
+  .string()
+  .min(1)
+  .max(120)
+  .refine((value) => !/[?？。！!；;：:]/u.test(value), '聚合报告标识不能包含问句或正文');
+
 export const releaseReportSchema = z
   .object({
     schemaVersion: z.literal('1.0'),
-    reportId: z.string().min(1).max(120),
-    datasetVersion: z.string().min(1).max(120),
-    corpusVersion: z.string().min(1).max(120),
-    codeVersion: z.string().min(1).max(120),
+    reportId: safeLabel,
+    datasetVersion: safeLabel,
+    corpusVersion: safeLabel,
+    codeVersion: safeLabel,
     generatedAt: z.string().min(1).max(64),
-    evaluator: z.string().min(1).max(120),
+    evaluator: safeLabel,
     strategy: z.literal('candidate'),
     answerMode: z.enum(['mock', 'real']),
     metrics: z
@@ -95,10 +102,12 @@ export function decideDefaultStrategy(report: ReleaseDecisionInput): ReleaseDeci
   if (ratio(metrics.answeredAccuracy) < RELEASE_THRESHOLDS.answeredAccuracy) {
     reasons.push('answered_accuracy_below_threshold');
   }
-  if (
-    metrics.baselineAnsweredAccuracy &&
-    ratio(metrics.answeredAccuracy) <= ratio(metrics.baselineAnsweredAccuracy)
-  ) {
+  // 没有同版规则基线，或基线与候选分母不同，都不能证明明确收益。
+  if (metrics.baselineAnsweredAccuracy.denominator === 0) {
+    reasons.push('baseline_not_evaluated');
+  } else if (metrics.baselineAnsweredAccuracy.denominator !== metrics.answeredAccuracy.denominator) {
+    reasons.push('baseline_denominator_mismatch');
+  } else if (ratio(metrics.answeredAccuracy) <= ratio(metrics.baselineAnsweredAccuracy)) {
     reasons.push('no_clear_gain_over_rule');
   }
   if (metrics.noAnswerFalseAnswer.numerator > 0) {
@@ -114,8 +123,15 @@ export function decideDefaultStrategy(report: ReleaseDecisionInput): ReleaseDeci
     reasons.push('p95_over_budget');
   }
 
+  const insufficientComparison = reasons.some(
+    (reason) => reason === 'baseline_not_evaluated' || reason === 'baseline_denominator_mismatch'
+  );
   return {
-    status: reasons.length === 0 ? 'switch_to_candidate' : 'keep_rule',
+    status: reasons.length === 0
+      ? 'switch_to_candidate'
+      : insufficientComparison
+        ? 'not_evaluated'
+        : 'keep_rule',
     reasons,
     report
   };

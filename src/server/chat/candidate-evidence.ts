@@ -97,6 +97,33 @@ function negatesTopic(question: string, topic: string): boolean {
 }
 
 /**
+ * 从原问里保守推断业务主题。
+ *
+ * 只识别明确的售后动作说法，用来补足「换的货」这类没有连续写成「换货」的同义表达；
+ * 推断不到就保持空集，绝不根据检索候选反推主题给无区分条件的问题背书。
+ */
+const TOPIC_PHRASES: ReadonlyArray<{ topic: string; pattern: RegExp }> = [
+  { topic: '换货', pattern: /换的货|换了货|换货|换一件|换一个/u },
+  { topic: '退货', pattern: /退货|退了货|退回|退掉/u },
+  { topic: '退款', pattern: /退款|退钱/u },
+  // 改地址优先于配送：包裹已在途的问题仍可能是在问改派，动作比运输状态更具体。
+  { topic: '改地址', pattern: /改地址|收件地址|改派/u },
+  { topic: '配送', pattern: /发货|发出|配送|物流|包裹|快递|代收|拒收|送达|路上|途中|签收/u },
+  { topic: '保修', pattern: /保修|维修|故障/u }
+];
+
+function inferTopic(question: string, corpus: readonly FaqEntry[]): string | undefined {
+  const normalized = normalizeQuestion(question);
+  const known = new Set(corpus.map((entry) => entry.topic));
+  for (const { topic, pattern } of TOPIC_PHRASES) {
+    if (known.has(topic) && pattern.test(normalized)) {
+      return topic;
+    }
+  }
+  return undefined;
+}
+
+/**
  * 从重排后的候选中选出可交给模型的条款。
  *
  * 排名靠前的候选只支持相近政策、原问否定该主题、多个主题混在一起或缺少字面支撑时，
@@ -115,22 +142,29 @@ export function selectCandidateEvidence(
     return { entries: [], allowedEntryIds: [], reason: 'no_candidate' };
   }
 
-  const topics = findQuestionTopics(question, corpus);
-  if (topics.length > 1) {
+  const explicitTopics = findQuestionTopics(question, corpus);
+  if (explicitTopics.length > 1) {
     return { entries: [], allowedEntryIds: [], reason: 'ambiguous_request' };
   }
+  const topic = explicitTopics[0] ?? inferTopic(question, corpus);
+  const hasExplicitTopic = explicitTopics.length === 1;
 
   const eligible = entries.filter((entry) => {
-    if (topics.length === 1 && entry.topic !== topics[0]) {
+    if (topic && entry.topic !== topic) {
       return false;
     }
-    if (topics.length === 0 && negatesTopic(question, entry.topic)) {
+    if (!hasExplicitTopic && negatesTopic(question, entry.topic)) {
       return false;
     }
     return hasMinimalSupport(question, entry);
   });
   if (eligible.length === 0) {
     return { entries: [], allowedEntryIds: [], reason: 'insufficient_support' };
+  }
+  // 原问既没有明确主题也推断不出业务动作时，跨主题的相近条款不能同时进白名单：
+  // 「运费谁承担」可能是换货也可能是退货，必须由顾客补充条件后再定位条款。
+  if (!topic && new Set(eligible.map((entry) => entry.topic)).size > 1) {
+    return { entries: [], allowedEntryIds: [], reason: 'ambiguous_request' };
   }
 
   return {

@@ -162,7 +162,7 @@ pnpm start
 
 政策正文与 FAQ 问法分别维护在 `content/policies/` 与 `content/faq/` 的 Markdown 中，按 `## <条款ID>` 关联；正文给出「主题」「标题」「结论」，问法给出问题和「关键词」。`content/version.json` 是语料版本，改动正文、问法或版本后服务会按新指纹构建索引，出处自动指向对应版本。FAQ 关联到不存在的条款、条款缺少问法或同一条款重复等关联问题在构建时报告，`/healthz` 会反映语料状态。容器镜像已包含 `content/`，不受数据卷清空影响。
 
-回答链路由服务端的 `POLICY_ANSWER_CHAIN` 选择，缺省 `legacy`：沿用原证据门禁，公开无 Key 演示不变。`rewrite` 只把已批准的同义说法追加到检索串，原问仍用于证据判定与模型提问；`candidate` 进一步跳过旧前置门禁，从重排后的有限候选中按原问支撑筛选证据，模型引用、引文与政策事实仍由服务端逐项校验。浏览器提交的字段不能切换链路，模型或检索依赖故障时按现有路线降级并记录实际链路。三组同口径对照可用 `pnpm eval --dataset=<题集> --chains=legacy,rewrite,candidate --strategies=rrf-rerank` 复跑，报告分别给出有答案题正确率、命中、阶段归因与 P95。
+回答链路由服务端的 `POLICY_ANSWER_CHAIN` 选择，缺省 `legacy`：沿用原证据门禁，公开无 Key 演示不变。`rewrite` 只把已批准的同义说法追加到检索串，原问仍用于证据判定与模型提问；`candidate` 进一步跳过旧前置门禁，从重排后的有限候选中按原问支撑筛选证据，模型引用、引文与政策事实仍由服务端逐项校验。浏览器提交的字段不能切换链路，`CHAT_MODE=preset` 下设置非 `legacy` 会启动失败；模型或检索依赖故障时按现有路线降级并记录实际链路。三组同口径对照可用 `pnpm eval --dataset=<题集> --chains=legacy,rewrite,candidate --strategies=rrf-rerank` 复跑，报告分别给出有答案题正确率、命中、阶段归因与 P95。
 
 是否切换默认策略由独立评测侧的聚合报告决定：`pnpm eval:release --report=<聚合报告.json> --out=reports/eval/release`。命令只接受分母、指标、版本与降级字段；夹带题集、问句或逐题作答会被拒绝。门槛为有证据题 Hit@5 ≥ 90%、有答案题端到端正确率 ≥ 85%、相对同版规则有明确收益、关键回归与新增误答为零、P95 不超预算；缺报告或真机未评估记为 `not_evaluated` 并保持 `rule`。
 

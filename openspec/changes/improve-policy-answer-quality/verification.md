@@ -73,7 +73,7 @@ env -u DEEPSEEK_API_KEY -u SILICONFLOW_API_KEY -u TRACE_MODE -u CHAT_MODE \
 
 ## 3.1 独立复评与默认策略决策
 
-评测侧聚合契约只接受报告 ID、题集/语料/代码版本、回答模式、指标分子分母、关键回归数与 P95；使用 strict schema，夹带题集、问句或逐题作答直接拒绝解析。门槛判定覆盖冻结的 Hit@5 ≥ 0.9、有答案题正确率 ≥ 0.85、同版规则收益为正、关键回归与新增误答为 0、P95 不超预算。
+评测侧聚合契约只接受报告 ID、题集/语料/代码版本、回答模式、指标分子分母、关键回归数与 P95；使用 strict schema，未知字段、带问号或冒号的自由文本、夹带题集与逐题作答均拒绝解析。同版规则基线必填，分母为 0 或与候选分母不一致记为 `not_evaluated`；`mock` 回答模式即使指标达标也只记为 `real_model_not_evaluated`。门槛判定覆盖冻结的 Hit@5 ≥ 0.9、有答案题正确率 ≥ 0.85、同版规则收益为正、关键回归与新增误答为 0、P95 不超预算。
 
 命令：`pnpm eval:release --report=<独立聚合报告.json> --out=reports/eval/release`。未提供报告时也会生成可审计的未评估记录：
 

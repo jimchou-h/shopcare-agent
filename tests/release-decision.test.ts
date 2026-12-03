@@ -42,6 +42,9 @@ describe('独立聚合报告契约', () => {
     expect(() => parseReleaseReport({ ...report, metrics: { ...metrics, p95Ms: '120' } })).toThrow();
     const { baselineAnsweredAccuracy: _baseline, ...withoutBaseline } = metrics;
     expect(() => parseReleaseReport({ ...report, metrics: withoutBaseline })).toThrow();
+    expect(() =>
+      parseReleaseReport({ ...report, reportId: '换货期限是多久？回答:由商家承担' })
+    ).toThrow();
   });
 });
 
@@ -67,6 +70,22 @@ describe('默认策略发布门槛', () => {
     });
     expect(decision.status).toBe('keep_rule');
     expect(decision.reasons).toContain('answered_accuracy_below_threshold');
+  });
+
+  it('同版规则基线缺失或分母不一致时不得切换', () => {
+    const noBaseline = decideDefaultStrategy({
+      ...report,
+      metrics: { ...metrics, baselineAnsweredAccuracy: { numerator: 0, denominator: 0 } }
+    });
+    expect(noBaseline.status).toBe('not_evaluated');
+    expect(noBaseline.reasons).toContain('baseline_not_evaluated');
+
+    const differentSamples = decideDefaultStrategy({
+      ...report,
+      metrics: { ...metrics, baselineAnsweredAccuracy: { numerator: 6, denominator: 10 } }
+    });
+    expect(differentSamples.status).toBe('not_evaluated');
+    expect(differentSamples.reasons).toContain('baseline_denominator_mismatch');
   });
 
   it('替身模式即使指标达标也不能作为发布依据', () => {

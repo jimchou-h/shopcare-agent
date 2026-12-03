@@ -101,6 +101,27 @@ function toOtelAttributes(attributes: TraceAttributes): Record<string, string | 
   return output;
 }
 
+/**
+ * 把阶段导出时间夹紧到应用根 Span 的区间内。
+ *
+ * 本地阶段的起点由 `endedAt - durationMs` 反推：结束点取 `Date.now()`，耗时取
+ * `performance.now()`，两套时钟精度不同会让反推起点落在根开始之前约 1 ms。
+ * 修正只作用于导出时间线，不改本地记录：
+ *   1. 先把结束夹到根区间；
+ *   2. 再把原始起点夹到 [根开始, 修正后结束]，保证开始不晚于结束。
+ * 原本有效的阶段（含并行重叠）保持原样，完全越界的阶段缩到最近边界。
+ */
+export function clampStageTimes(
+  rootStart: number,
+  rootEnd: number,
+  span: { endedAt: number; durationMs: number }
+): { start: number; end: number } {
+  const end = Math.min(Math.max(span.endedAt, rootStart), rootEnd);
+  const originalStart = span.endedAt - span.durationMs;
+  const start = Math.min(Math.max(originalStart, rootStart), end);
+  return { start, end };
+}
+
 /** Langfuse Cloud 默认区域；Key 属于 US 区域时必须显式改地址。 */
 const DEFAULT_BASE_URL = 'https://cloud.langfuse.com';
 
@@ -249,21 +270,24 @@ export function createLangfuseExporter(options: LangfuseExportOptions): Exported
             parentContext
           );
           const rootContext = otelTrace.setSpanContext(ROOT_CONTEXT, root.spanContext());
+          const rootEnd = record.startedAt + record.durationMs;
           for (const span of record.spans) {
+            // 只在导出边界修正时间，本地 endedAt / durationMs 与父子关联保持不变。
+            const { start, end } = clampStageTimes(record.startedAt, rootEnd, span);
             const child = tracer.startSpan(
               `${SPAN_PREFIX}${span.name}`,
               {
-                startTime: span.endedAt - span.durationMs,
+                startTime: start,
                 attributes: toOtelAttributes(span.attributes)
               },
               rootContext
             );
             child.setStatus(stageStatus(span.attributes));
-            child.end(span.endedAt);
+            child.end(end);
           }
           // 请求状态最后设置：子阶段失败不影响整轮结论，只有 5xx 才是请求失败。
           root.setStatus(requestStatus(record.attributes));
-          root.end(record.startedAt + record.durationMs);
+          root.end(rootEnd);
         } catch {
           // 构造 Span 失败（例如 SDK 版本变化）时只丢轨迹，业务结果照常返回。
         }

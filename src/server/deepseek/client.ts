@@ -13,7 +13,12 @@ const DEFAULT_TIMEOUT_MS = 15_000;
  * 供应商返回的 model 是外部数据，白名单之外的名字（含任意文案、密钥串）一律不记录，
  * 避免把不可信文本带进本地轨迹或导出。新增官方模型时在这里登记。
  */
-const ALLOWED_TELEMETRY_MODELS: ReadonlySet<string> = new Set(['deepseek-chat', 'deepseek-reasoner']);
+const ALLOWED_TELEMETRY_MODELS: ReadonlySet<string> = new Set([
+  'deepseek-chat',
+  'deepseek-reasoner',
+  // 真机响应实际回传的模型名；纳入白名单才能在 Langfuse 原生字段里看到它。
+  'deepseek-flash'
+]);
 
 /** 模型名长度上限；超过即视为异常响应，不做截取以免误导。 */
 const MAX_MODEL_NAME_LENGTH = 64;
@@ -58,9 +63,10 @@ export const deepseekGenerationSchema = z.discriminatedUnion('status', [
 ]);
 
 const completionSchema = z.object({
-  model: z.string().optional(),
-  // 用量字段保持 unknown：供应商可能返回任意类型，校验交给下面的专用函数，
-  // 不让异常计数把整条消息判成结构错误导致业务失败。
+  // 模型与用量都保持 unknown：它们是遥测元数据，供应商可能返回任意类型。
+  // 校验交给 parseTelemetry 逐字段处理，异常只省略对应遥测字段，
+  // 不能让元数据问题把整条有效业务响应判成结构错误导致降级。
+  model: z.unknown().optional(),
   usage: z.unknown().optional(),
   choices: z
     .array(

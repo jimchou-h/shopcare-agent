@@ -69,7 +69,11 @@ function stageStatus(attributes: TraceAttributes): SpanStatus {
   }
   return {
     code: SpanStatusCode.ERROR,
-    message: statusMessage(attributes.reason) ?? statusMessage(status) ?? 'stage_failed'
+    message:
+      statusMessage(attributes.reason) ??
+      statusMessage(status) ??
+      statusMessage(outcome) ??
+      'stage_failed'
   };
 }
 

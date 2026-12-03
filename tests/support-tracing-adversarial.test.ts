@@ -384,6 +384,42 @@ describe('对抗性回归：追踪边界', () => {
       SpanStatusCode.OK
     );
   });
+
+  it('确认阶段存储故障标记为 Error，消息使用 unavailable', async () => {
+    const { spans, exporter } = captureExportedSpans();
+    const langfuse = createLangfuseExporter({
+      publicKey: 'pk-lf-test',
+      secretKey: 'sk-lf-test',
+      baseUrl: 'http://127.0.0.1:9',
+      exporter: exporter as never
+    });
+    const startedAt = Date.now() - 10;
+    // 直接喂一条确认失败的记录，避免为导出映射再搭一套故障仓储。
+    langfuse.sink.record({
+      traceId: 'a'.repeat(32),
+      route: 'exchange_confirm',
+      startedAt,
+      durationMs: 10,
+      attributes: { capability: 'confirm', httpStatus: 503 },
+      spans: [
+        {
+          name: 'business.exchange_confirm',
+          endedAt: startedAt + 10,
+          durationMs: 10,
+          attributes: { outcome: 'unavailable' }
+        }
+      ]
+    });
+    await langfuse.shutdown();
+
+    const root = spans.find((item) => item.name === 'shopcare.request');
+    expect(root?.status.code).toBe(SpanStatusCode.ERROR);
+    expect(root?.status.message).toBe('http_503');
+    const confirmSpan = spans.find((item) => item.name === 'shopcare.business.exchange_confirm');
+    expect(confirmSpan?.status.code).toBe(SpanStatusCode.ERROR);
+    // 没有 reason 时用状态本身，排障时能直接看出是存储不可用。
+    expect(confirmSpan?.status.message).toBe('unavailable');
+  });
 });
 
 describe('对抗性回归：取值约束与阶段耗时', () => {

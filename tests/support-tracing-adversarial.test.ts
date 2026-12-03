@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SpanStatusCode, type SpanStatus } from '@opentelemetry/api';
 import { buildApp } from '../src/server/app';
 import type { DeepSeekGenerator } from '../src/server/deepseek/client';
 import { DeepSeekError } from '../src/server/deepseek/client';
@@ -27,6 +28,25 @@ function ask(app: ReturnType<typeof buildApp>, question: string) {
 
 function span(record: TraceRecord, name: string) {
   return record.spans.find((item) => item.name === name);
+}
+
+/** 捕获导出的 Span 名称与状态；状态是 OpenTelemetry 的独立字段，不能只看属性。 */
+function captureExportedSpans() {
+  const spans: Array<{ name: string; status: SpanStatus }> = [];
+  return {
+    spans,
+    exporter: {
+      export(
+        items: Array<{ name: string; status: SpanStatus }>,
+        done: (result: { code: number }) => void
+      ) {
+        spans.push(...items);
+        done({ code: 0 });
+      },
+      shutdown: async () => {},
+      forceFlush: async () => {}
+    }
+  };
 }
 
 const vectorFailing: EmbeddingClient = {
@@ -292,6 +312,77 @@ describe('对抗性回归：追踪边界', () => {
     const names = exported.map((item) => item.name);
     expect(names).toContain('shopcare.request');
     expect(names).toContain('shopcare.evidence.decision');
+  });
+
+  it('导出 502 请求时，请求与失败阶段都标记为 Error', async () => {
+    const { spans, exporter } = captureExportedSpans();
+    const langfuse = createLangfuseExporter({
+      publicKey: 'pk-lf-test',
+      secretKey: 'sk-lf-test',
+      baseUrl: 'http://127.0.0.1:9',
+      exporter: exporter as never
+    });
+    const tracer = createRecordingTracer({ sink: langfuse.sink });
+    const app = buildApp({
+      config: { chatMode: 'deepseek', databasePath: ':memory:', deepseekApiKey: 'sk-test' },
+      generate: {
+        async generate() {
+          throw new DeepSeekError('quota');
+        }
+      },
+      tracer
+    });
+
+    // 没有可降级的唯一依据，上游失败直接返回 502。
+    const response = await ask(app, '换货最晚什么时候能办？');
+    expect(response.statusCode).toBe(502);
+    await app.close();
+    await langfuse.shutdown();
+
+    const root = spans.find((item) => item.name === 'shopcare.request');
+    expect(root?.status.code).toBe(SpanStatusCode.ERROR);
+    expect(root?.status.message).toBe('http_502');
+    const generation = spans.find((item) => item.name === 'shopcare.generation.answer');
+    expect(generation?.status.code).toBe(SpanStatusCode.ERROR);
+    // 状态消息来自已裁剪的稳定码，不会带出异常正文。
+    expect(generation?.status.message).toBe('quota');
+  });
+
+  it('上游失败但整轮成功降级时，子 Span 报错而请求 Span 成功', async () => {
+    const { spans, exporter } = captureExportedSpans();
+    const langfuse = createLangfuseExporter({
+      publicKey: 'pk-lf-test',
+      secretKey: 'sk-lf-test',
+      baseUrl: 'http://127.0.0.1:9',
+      exporter: exporter as never
+    });
+    const tracer = createRecordingTracer({ sink: langfuse.sink });
+    const app = buildApp({
+      config: { chatMode: 'deepseek', databasePath: ':memory:', deepseekApiKey: 'sk-test' },
+      generate: {
+        async generate() {
+          throw new DeepSeekError('timeout');
+        }
+      },
+      tracer
+    });
+
+    // 唯一命中期限条款，模型超时后复用预置结论，整轮仍是 200。
+    const response = await ask(app, '换货期限是多久？');
+    expect(response.statusCode).toBe(200);
+    await app.close();
+    await langfuse.shutdown();
+
+    expect(spans.find((item) => item.name === 'shopcare.request')?.status.code).toBe(
+      SpanStatusCode.OK
+    );
+    const generation = spans.find((item) => item.name === 'shopcare.generation.answer');
+    expect(generation?.status.code).toBe(SpanStatusCode.ERROR);
+    expect(generation?.status.message).toBe('timeout');
+    // 降级产出可用答案，证据判定仍是正常结论而不是错误。
+    expect(spans.find((item) => item.name === 'shopcare.evidence.decision')?.status.code).toBe(
+      SpanStatusCode.OK
+    );
   });
 });
 

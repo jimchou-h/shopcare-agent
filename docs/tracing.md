@@ -108,6 +108,12 @@ jq '.[] | select(.traceId=="<trace-id>")' reports/eval/traces.json
 
 导出是异步批处理：队列满、网络超时或上游报错都只丢轨迹，不影响问答与换货写入；关闭进程时会尽力刷新，失败也不阻塞退出。
 
+Span 状态按实际结果设置，不是一律 `OK`：
+
+- `shopcare.request`：`httpStatus >= 500` 记为 Error，消息为 `http_502` 这类固定码；4xx（限流、跨源、参数错误）按 OpenTelemetry 对服务端 Span 的约定不标 Error。
+- 阶段 Span：生成 `status=error`（上游不可用）或 `rejected`（输出未通过校验）、确认 `outcome=unavailable` 记为 Error，消息取已裁剪的 `reason` 或状态码。
+- 降级成功时会出现「子 Span 失败、请求 Span 成功」：例如模型超时后用预置结论答完，整轮仍是 200，`shopcare.generation.answer` 为 Error 而 `shopcare.request` 为 OK。证据不足与正常澄清不算失败。
+
 ## 数据边界
 
 导出前统一按允许列表裁剪，未登记的键直接丢弃；枚举字段（`capability`、`status`、`outcome`、`decision`）只接受小写标识符，`evidenceId` 必须是 `faq-*` 语料 ID，`reason` 只接受登记过的稳定码（其它一律折叠为 `upstream_error`）。轨迹里不会出现：顾客问句与回答正文、订单号、访客标识、地址、手机号与证件号、Cookie、模型凭证、模型完整输入输出、异常堆栈。

@@ -1,4 +1,5 @@
 import { LangfuseSpanProcessor } from '@langfuse/otel';
+import type { SpanStatus } from '@opentelemetry/api';
 import { ROOT_CONTEXT, SpanStatusCode, TraceFlags, trace as otelTrace } from '@opentelemetry/api';
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import { randomBytes } from 'node:crypto';
@@ -24,6 +25,53 @@ export interface ExportedTracer {
 }
 
 const SPAN_PREFIX = 'shopcare.';
+
+/** 阶段状态消息最多保留的字符数；来源已是稳定码，这里只做兜底截断。 */
+const MAX_STATUS_MESSAGE = 64;
+
+function statusMessage(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length === 0) {
+    return undefined;
+  }
+  return value.slice(0, MAX_STATUS_MESSAGE);
+}
+
+/**
+ * 请求 Span 的状态按 HTTP 结果判定。
+ *
+ * 5xx 是服务端失败，必须记为 Error，否则在查看端按状态筛错误时整类请求会被漏掉。
+ * 4xx（限流、跨源、参数错误）属于请求本身不成立，按 OpenTelemetry 对服务端 Span
+ * 的约定不标 Error，避免把正常的拒绝刷成故障。
+ */
+function requestStatus(attributes: TraceAttributes): SpanStatus {
+  const httpStatus = attributes.httpStatus;
+  if (typeof httpStatus === 'number' && httpStatus >= 500) {
+    return { code: SpanStatusCode.ERROR, message: `http_${httpStatus}` };
+  }
+  return { code: SpanStatusCode.OK };
+}
+
+/**
+ * 阶段 Span 的状态只认明确失败标记。
+ *
+ * 生成阶段 `status=error`（上游不可用）或 `rejected`（输出未通过校验）说明该阶段
+ * 没有产出可用结果，记为 Error；`insufficient_evidence` 是正常业务结论，降级回退
+ * 也已经产出可用答案，都不算失败。这样「上游失败但整轮成功降级」会表现为
+ * 子 Span 失败、请求 Span 成功，正好符合排障时的预期。
+ */
+function stageStatus(attributes: TraceAttributes): SpanStatus {
+  const status = attributes.status;
+  const outcome = attributes.outcome;
+  const failed =
+    status === 'error' || status === 'rejected' || outcome === 'unavailable';
+  if (!failed) {
+    return { code: SpanStatusCode.OK };
+  }
+  return {
+    code: SpanStatusCode.ERROR,
+    message: statusMessage(attributes.reason) ?? statusMessage(status) ?? 'stage_failed'
+  };
+}
 
 /**
  * 把已裁剪的记录转换为 OpenTelemetry Span 交给 Langfuse。
@@ -84,10 +132,11 @@ export function createLangfuseExporter(options: LangfuseExportOptions): Exported
               },
               rootContext
             );
-            child.setStatus({ code: SpanStatusCode.OK });
+            child.setStatus(stageStatus(span.attributes));
             child.end(span.endedAt);
           }
-          root.setStatus({ code: SpanStatusCode.OK });
+          // 请求状态最后设置：子阶段失败不影响整轮结论，只有 5xx 才是请求失败。
+          root.setStatus(requestStatus(record.attributes));
           root.end(record.startedAt + record.durationMs);
         } catch {
           // 构造 Span 失败（例如 SDK 版本变化）时只丢轨迹，业务结果照常返回。

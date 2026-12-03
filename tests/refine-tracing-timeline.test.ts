@@ -118,6 +118,30 @@ describe('refine-support-tracing 1.1：导出阶段落入根区间', () => {
     expect(hrTimeToMs(b.startTime)).toBeLessThan(hrTimeToMs(a.endTime!));
   });
 
+  it('异常时钟样本不会产生 NaN 或逆序时间线', async () => {
+    const { spans, langfuse } = capture();
+    langfuse.sink.record({
+      traceId: 'e'.repeat(32),
+      route: 'chat',
+      startedAt: ROOT_START,
+      durationMs: ROOT_DURATION,
+      attributes: {},
+      spans: [
+        { name: 'retrieval.candidates', endedAt: Number.NaN, durationMs: Number.NaN, attributes: {} }
+      ]
+    });
+    await langfuse.shutdown();
+
+    const child = spans.find((item) => item.name === 'shopcare.retrieval.candidates')!;
+    const start = hrTimeToMs(child.startTime);
+    const end = hrTimeToMs(child.endTime!);
+    expect(Number.isFinite(start)).toBe(true);
+    expect(Number.isFinite(end)).toBe(true);
+    expect(start).toBeGreaterThanOrEqual(ROOT_START - 0.001);
+    expect(end).toBeLessThanOrEqual(ROOT_END + 0.001);
+    expect(end).toBeGreaterThanOrEqual(start - 0.001);
+  });
+
   it('导出修正不改写本地记录的耗时与父子口径', async () => {
     const { langfuse } = capture();
     const record: TraceRecord = {

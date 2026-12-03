@@ -116,11 +116,20 @@ export function clampStageTimes(
   rootEnd: number,
   span: { endedAt: number; durationMs: number }
 ): { start: number; end: number } {
-  const end = Math.min(Math.max(span.endedAt, rootStart), rootEnd);
-  const originalStart = span.endedAt - span.durationMs;
+  // 异常时钟样本不得画出 NaN 时间线；生产记录已被 roundMs 约束，这里是纯函数的兜底。
+  if (!Number.isFinite(rootStart) || !Number.isFinite(rootEnd) || rootStart > rootEnd) {
+    return { start: rootStart, end: rootStart };
+  }
+  const endedAt = Number.isFinite(span.endedAt) ? span.endedAt : rootStart;
+  const durationMs = Number.isFinite(span.durationMs) && span.durationMs >= 0 ? span.durationMs : 0;
+  const end = Math.min(Math.max(endedAt, rootStart), rootEnd);
+  const originalStart = endedAt - durationMs;
   const start = Math.min(Math.max(originalStart, rootStart), end);
   return { start, end };
 }
+
+/** Langfuse 官方接受的 observation type；大写写法不会被识别，会退化成普通 Span。 */
+const LANGFUSE_OBSERVATION_TYPE_GENERATION = 'generation';
 
 /**
  * 生成阶段映射到 Langfuse Generation 的原生属性。
@@ -131,7 +140,7 @@ export function clampStageTimes(
  */
 function generationOtelAttributes(attributes: TraceAttributes): Record<string, string> {
   const native: Record<string, string> = {
-    'langfuse.observation.type': 'GENERATION'
+    'langfuse.observation.type': LANGFUSE_OBSERVATION_TYPE_GENERATION
   };
   const model = attributes.model;
   if (typeof model === 'string') {

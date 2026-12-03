@@ -82,7 +82,11 @@ describe('refine-support-tracing 2.1：DeepSeek 遥测解析', () => {
     { label: '负数', usage: { prompt_tokens: -1, completion_tokens: 5 } },
     { label: '非整数', usage: { prompt_tokens: 1.5, completion_tokens: 5 } },
     { label: '缺一项', usage: { prompt_tokens: 10 } },
-    { label: '无法解析', usage: { prompt_tokens: 'ten', completion_tokens: 5 } }
+    { label: '无法解析', usage: { prompt_tokens: 'ten', completion_tokens: 5 } },
+    { label: 'NaN', usage: { prompt_tokens: Number.NaN, completion_tokens: 5 } },
+    { label: '超出安全整数', usage: { prompt_tokens: Number.MAX_SAFE_INTEGER + 1, completion_tokens: 5 } },
+    { label: '字符串数字', usage: { prompt_tokens: '128', completion_tokens: '32' } },
+    { label: 'usage 为数组', usage: [128, 32] }
   ])('用量$label时不记录虚构计数', async ({ usage }) => {
     const client = createClient(
       vi.fn(async () => providerResponse(completion(validGeneration, usage, 'deepseek-chat'))) as unknown as typeof fetch
@@ -252,16 +256,96 @@ describe('refine-support-tracing 2.1：回答生成观测与导出映射', () =>
     await langfuse.shutdown();
 
     const generation = spans.find((span) => span.name === 'shopcare.generation.answer')!;
-    expect(generation.attributes['langfuse.observation.type']).toBe('GENERATION');
+    // 官方只接受小写的 generation；大写写法会被 Langfuse 判定为未识别而退化成普通 Span。
+    expect(generation.attributes['langfuse.observation.type']).toBe('generation');
     expect(generation.attributes['langfuse.observation.model.name']).toBe('deepseek-chat');
     expect(generation.attributes['langfuse.observation.usage_details']).toBe(
       JSON.stringify({ input: 128, output: 32 })
     );
-    // 业务字段仍保留供本地对照，但导出属性里没有问句、正文或凭证。
+    // 带 shopcare. 前缀的业务字段仍共存，供本地与导出对照。
+    expect(generation.attributes['shopcare.model']).toBe('deepseek-chat');
+    expect(generation.attributes['shopcare.inputTokens']).toBe(128);
+    // 导出属性里没有问句、正文或凭证。
     // 只读 attributes 做检查：ReadableSpan 含处理器循环引用，不能整体序列化。
     const serialized = JSON.stringify(spans.map((item) => item.attributes));
     expect(serialized).not.toContain('换货期限');
     expect(serialized).not.toContain('sk-live');
     expect(serialized).not.toContain('签收后 7 天内');
+  });
+
+  it('证据拒绝回退的导出同样带上用量，且不含问句、提示词与正文', async () => {
+    const { spans, langfuse } = capture();
+    langfuse.sink.record({
+      traceId: 'g'.repeat(32),
+      route: 'chat',
+      startedAt: Date.UTC(2026, 11, 3, 10, 0, 0),
+      durationMs: 100,
+      attributes: { mode: 'fallback' },
+      spans: [
+        {
+          name: 'generation.answer',
+          endedAt: Date.UTC(2026, 11, 3, 10, 0, 0) + 90,
+          durationMs: 40,
+          attributes: {
+            status: 'rejected',
+            fallback: true,
+            model: 'deepseek-chat',
+            inputTokens: 128,
+            outputTokens: 32
+          }
+        }
+      ]
+    });
+    await langfuse.shutdown();
+
+    const generation = spans.find((span) => span.name === 'shopcare.generation.answer')!;
+    expect(generation.attributes['langfuse.observation.type']).toBe('generation');
+    expect(generation.attributes['langfuse.observation.model.name']).toBe('deepseek-chat');
+    expect(generation.attributes['langfuse.observation.usage_details']).toBe(
+      JSON.stringify({ input: 128, output: 32 })
+    );
+    // 保留生成结论与业务回退结果，但问句、提示词、模型输出正文都不进入导出。
+    expect(generation.attributes['shopcare.status']).toBe('rejected');
+    expect(generation.attributes['shopcare.fallback']).toBe(true);
+    const serialized = JSON.stringify(spans.map((item) => item.attributes));
+    expect(serialized).not.toContain('换货期限');
+    expect(serialized).not.toContain('7 天内');
+    expect(serialized).not.toContain('你是售后政策助手');
+    expect(serialized).not.toContain('sk-live');
+  });
+
+  it('上游失败路径无用量时仍映射为 generation，其它阶段保持普通 Span', async () => {
+    const { spans, langfuse } = capture();
+    langfuse.sink.record({
+      traceId: 'f'.repeat(32),
+      route: 'chat',
+      startedAt: Date.UTC(2026, 11, 3, 10, 0, 0),
+      durationMs: 100,
+      attributes: { mode: 'fallback' },
+      spans: [
+        {
+          name: 'generation.answer',
+          endedAt: Date.UTC(2026, 11, 3, 10, 0, 0) + 30,
+          durationMs: 10,
+          attributes: { status: 'error', reason: 'timeout' }
+        },
+        {
+          name: 'evidence.decision',
+          endedAt: Date.UTC(2026, 11, 3, 10, 0, 0) + 60,
+          durationMs: 5,
+          attributes: { decision: 'accepted' }
+        }
+      ]
+    });
+    await langfuse.shutdown();
+
+    const generation = spans.find((span) => span.name === 'shopcare.generation.answer')!;
+    // 即使没有 model 属性，显式的合法 type 也能让 Langfuse 识别为 Generation。
+    expect(generation.attributes['langfuse.observation.type']).toBe('generation');
+    expect(generation.attributes['langfuse.observation.model.name']).toBeUndefined();
+    expect(generation.attributes['langfuse.observation.usage_details']).toBeUndefined();
+
+    const evidence = spans.find((span) => span.name === 'shopcare.evidence.decision')!;
+    expect(evidence.attributes['langfuse.observation.type']).toBeUndefined();
   });
 });

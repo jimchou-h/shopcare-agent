@@ -42,6 +42,22 @@ describe('关键事实判分器的等价口径', () => {
     expect(keyFactsMatched(['不走保修', '理赔'], '不适用保修，按换货流程处理。')).toBe(false);
   });
 
+  it('数字边界与起算点否定不得误判为命中', () => {
+    expect(keyFactsMatched(['7 天'], '17天内可换货。')).toBe(false);
+    expect(keyFactsMatched(['7 天'], '1.7天内可换货。')).toBe(false);
+    expect(keyFactsMatched(['签收'], '从下单起算，签收时间不作为依据。')).toBe(false);
+    expect(keyFactsMatched(['签收'], '不以签收时间为起算点。')).toBe(false);
+    expect(keyFactsMatched(['商家承担'], '运费商家不承担。')).toBe(false);
+    expect(keyFactsMatched(['质量问题'], '没有质量问题。')).toBe(false);
+    expect(keyFactsMatched(['7 天'], '自签收起第7天仍可申请。')).toBe(true);
+    expect(keyFactsMatched(['72 小时'], '物流 72 小时未更新可联系客服。')).toBe(true);
+  });
+
+  it('短修饰插入不破坏事实覆盖', () => {
+    expect(keyFactsMatched(['实际退回价值'], '按实际退回商品的价值退款。')).toBe(true);
+    expect(keyFactsMatched(['7 天', '签收'], '自签收起7天内可换货。')).toBe(true);
+  });
+
   it('空事实集不引入额外判定', () => {
     expect(keyFactsMatched([], '任意正文')).toBe(true);
   });

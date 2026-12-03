@@ -132,7 +132,10 @@ function inferTopic(question: string, corpus: readonly FaqEntry[]): string | und
  * 到账是退款的终点，优先于发起词，避免「发起退款后多久到账」落回发起条款。
  */
 function refundStageFaqId(question: string): string | undefined {
-  const normalized = normalizeQuestion(question);
+  // 「我不是问到账，我问验收后几天发起」里的到账是被否定的引用，不能抢占阶段。
+  // 只剥离带否定词的诉求；「发起退款后多久到账」的正向诉求保持原样。
+  const negatedArrival = /(?:不是问|不问|不是说|不是|并非|别问|没问|不谈|不关心)(?:退款)?(?:到账|原路|原支付账户|收款账户|银行卡|提现)/gu;
+  const normalized = normalizeQuestion(question).replace(negatedArrival, '');
   if (/到账|原路|收款账户|银行卡|提现/u.test(normalized)) {
     return 'faq-refund-timeline';
   }

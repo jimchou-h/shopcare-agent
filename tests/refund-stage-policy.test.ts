@@ -25,7 +25,11 @@ function generatorPick(faqId: string) {
 
 function rejectingGenerator() {
   return {
-    generate: vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }))
+    generate: vi.fn(
+      async (_input: { candidates: readonly { faqId: string }[] }): Promise<DeepSeekGeneration> => ({
+        status: 'insufficient_evidence'
+      })
+    )
   };
 }
 
@@ -94,5 +98,44 @@ describe('退款阶段政策：发起时限与到账时间必须分开', () => {
     expect(candidateIds).toContain('faq-return-refund');
     expect(candidateIds).not.toContain('faq-refund-timeline');
     expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-return-refund' } });
+  });
+
+  it('原诊断问句强制模型拒答时回退到发起条款而不是到账条款', async () => {
+    const generate = rejectingGenerator();
+    const answer = await ask(
+      '退回的东西仓库验收没问题之后，商家要在几个工作日内把退款发起？',
+      generate
+    );
+    const candidateIds = generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId);
+    expect(candidateIds).toEqual(['faq-return-refund']);
+    expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-return-refund' } });
+    if (answer.status === 'answered') {
+      expect(answer.answer).toContain('3 个工作日');
+    }
+  });
+
+  it('否定到账的发起问法不被句中的到账抢占', async () => {
+    const question = '我不是问到账，我问验收后几天发起？';
+    const generate = generatorPick('faq-return-refund');
+    const answer = await ask(question, generate);
+    const candidateIds = generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId);
+    expect(candidateIds).toEqual(['faq-return-refund']);
+    expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-return-refund' } });
+
+    const rejecting = rejectingGenerator();
+    const fallback = await ask(question, rejecting);
+    expect(rejecting.generate.mock.calls[0]![0].candidates.map((item) => item.faqId)).toEqual([
+      'faq-return-refund'
+    ]);
+    expect(fallback).toMatchObject({ status: 'answered', source: { id: 'faq-return-refund' } });
+  });
+
+  it('到账问法强制拒答时回退到到账条款', async () => {
+    const generate = rejectingGenerator();
+    const answer = await ask('发起退款后多久能到账？', generate);
+    expect(generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId)).toEqual([
+      'faq-refund-timeline'
+    ]);
+    expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-refund-timeline' } });
   });
 });

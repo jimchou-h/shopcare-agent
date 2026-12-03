@@ -838,7 +838,7 @@ function fallbackOrClarify(
   question: string,
   matched: boolean,
   corpus: readonly FaqEntry[],
-  evidence: readonly FaqEntry[] = []
+  evidence: readonly FaqEntry[]
 ): ChatResponse {
   if (evidence.length === 1) {
     const entry = evidence[0]!;
@@ -1042,7 +1042,7 @@ export async function answerChatQuestion(
         generationMs
       );
       return conclude(
-        fallbackOrClarify(question, matched, corpus),
+        fallbackOrClarify(question, matched, corpus, evidence),
         'insufficient_support',
         timings.gateMs
       );
@@ -1065,7 +1065,7 @@ export async function answerChatQuestion(
     // 校验失败同样降级：唯一命中时复用预置结论，否则澄清。
     if (!validation.ok) {
       return conclude(
-        fallbackOrClarify(question, matched, corpus),
+        fallbackOrClarify(question, matched, corpus, evidence),
         'insufficient_support',
         timings.gateMs + validationMs
       );
@@ -1088,7 +1088,7 @@ export async function answerChatQuestion(
       // 此前唯一命中过政策时，即使上游挂了也能用预置结论作答。
       if (matched) {
         return conclude(
-          fallbackOrClarify(question, true, corpus),
+          fallbackOrClarify(question, true, corpus, evidence),
           'insufficient_support',
           timings.gateMs
         );

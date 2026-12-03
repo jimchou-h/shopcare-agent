@@ -101,7 +101,7 @@ describe('候选链路从现有聊天入口作答', () => {
     expect(legacyQuery).not.toContain('质量问题');
   });
 
-  it('候选外引用、错误事实与无依据问题都被拒绝', async () => {
+  it('候选外引用与错误事实不得展示，回退只用本轮证据；无依据问题仍澄清', async () => {
     const outsideCandidate = {
       generate: vi.fn(async (): Promise<DeepSeekGeneration> => ({
         status: 'answered',
@@ -116,7 +116,13 @@ describe('候选链路从现有聊天入口作答', () => {
       answerChain: 'candidate',
       generate: outsideCandidate
     });
-    expect(external.status).not.toBe('answered');
+    // 错误引用被校验拒绝后，只能复用本轮唯一证据的确定性结论，不能展示模型正文。
+    expect(external).toMatchObject({
+      status: 'answered',
+      mode: 'fallback',
+      source: { id: 'faq-exchange-shipping' }
+    });
+    expect(external.status === 'answered' && external.answer).not.toContain('7 天内可申请换货');
 
     const wrongFact = {
       generate: vi.fn(async ({ candidates }: { candidates: readonly { faqId: string; excerpt: string }[] }): Promise<DeepSeekGeneration> => {
@@ -138,7 +144,12 @@ describe('候选链路从现有聊天入口作答', () => {
       answerChain: 'candidate',
       generate: wrongFact
     });
-    expect(rejected.status).not.toBe('answered');
+    expect(rejected).toMatchObject({
+      status: 'answered',
+      mode: 'fallback',
+      source: { id: 'faq-exchange-shipping' }
+    });
+    expect(rejected.status === 'answered' && rejected.answer).not.toContain('30 天');
 
     const noBasis = stubGenerator();
     const clarify = await answerChatQuestion('会员积分怎么算？', {

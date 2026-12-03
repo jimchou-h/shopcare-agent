@@ -73,6 +73,8 @@ describe('评测与追踪联动', () => {
     const markdown = formatMarkdown(run);
     expect(markdown).toContain(policy.actual.traceId!);
     expect(markdown).toContain('未采集');
+    // 尾部说明不能宣称每条结果都有 Trace ID，否则与未发请求的样本矛盾。
+    expect(markdown).toContain('发出过请求的样本');
 
     const paths = writeReports(run, outputDir);
     expect(paths.traces).toBeTruthy();

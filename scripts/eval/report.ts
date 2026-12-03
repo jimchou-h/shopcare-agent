@@ -93,7 +93,7 @@ export function formatMarkdown(run: EvalRun): string {
 
   lines.push(
     '',
-    '逐题明细见同目录 `results.json`；每条结果的 `actual.traceId` / `actual.traceIds` 指向同目录 `traces.json` 的脱敏轨迹。',
+    '逐题明细见同目录 `results.json`；发出过请求的样本带 `actual.traceId` / `actual.traceIds`，指向同目录 `traces.json` 的脱敏轨迹，纯规则脱敏等未发请求的样本显示「未采集」。',
     ''
   );
   return lines.join('\n');

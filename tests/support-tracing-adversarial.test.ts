@@ -162,6 +162,10 @@ describe('对抗性回归：追踪边界', () => {
     // 办理标识格式固定，任意字符串不能冒充。
     expect(sanitizeAttributes({ flowId: 'flow_abc123' }).flowId).toBe('flow_abc123');
     expect(sanitizeAttributes({ flowId: 'phone=13812345678' }).flowId).toBeUndefined();
+    // 名次字段只接受数组，单个字符串同样不能绕过逐项校验。
+    expect(
+      sanitizeAttributes({ candidateIds: 'phone=13812345678' }).candidateIds
+    ).toBeUndefined();
   });
 
   it('模型自报的 faqId 不进入轨迹，只记录校验通过的条款', async () => {

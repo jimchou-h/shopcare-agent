@@ -199,9 +199,12 @@ export function sanitizeAttributes(input: Readonly<Record<string, unknown>>): Tr
         continue;
       }
     }
-    // 名次数组逐项校验：即使调用方误把问句片段或订单号塞进 candidateIds，
-    // 也只会留下合法的语料标识，不会整段透传。
-    if (FAQ_ID_ARRAY_KEYS.has(key) && Array.isArray(value)) {
+    // 名次类字段只接受数组：单字符串即使恰好是合法条款 ID 也不放行，
+    // 避免调用方误传时把一段自由文本当成名次保留下来。
+    if (FAQ_ID_ARRAY_KEYS.has(key)) {
+      if (!Array.isArray(value)) {
+        continue;
+      }
       const ids = value
         .filter((item): item is string => typeof item === 'string' && FAQ_ID.test(item))
         .slice(0, MAX_ARRAY_ITEMS);

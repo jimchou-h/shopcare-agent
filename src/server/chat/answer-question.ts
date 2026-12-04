@@ -841,7 +841,7 @@ function fallbackOrClarify(
   evidence: readonly FaqEntry[],
   strict: boolean
 ): ChatResponse {
-  if (evidence.length === 1 && (!strict || entryAppliesToQuestion(question, evidence[0]!))) {
+  if (evidence.length === 1 && (!strict || entryAppliesToQuestion(question, evidence[0]!, corpus))) {
     const entry = evidence[0]!;
     return {
       status: 'answered',
@@ -1061,18 +1061,25 @@ export async function answerChatQuestion(
     // 只有校验通过的条款 ID 才能作为 evidenceId 导出，模型自报的 faqId 一律不采信。
     const validationStarted = performance.now();
     const validation = validateGeneration(generation, evidence, allowedEntryIds);
+    // 引用真实、正文自洽不等于能回答用户问的事项：生成与回退共用同一适用性判据。
+    const applicable =
+      deps.answerChain !== 'candidate' ||
+      !validation.ok ||
+      entryAppliesToQuestion(question, validation.entry, corpus);
     const validationMs = Number((performance.now() - validationStarted).toFixed(3));
     deps.trace?.addSpan(
       'generation.answer',
       {
-        status: validation.ok ? 'accepted' : 'rejected',
-        ...(validation.ok ? { evidenceId: validation.source.id } : { fallback: matched }),
+        status: validation.ok && applicable ? 'accepted' : 'rejected',
+        ...(validation.ok && applicable
+          ? { evidenceId: validation.source.id }
+          : { fallback: matched }),
         ...telemetryAttributes
       },
       generationMs
     );
-    // 校验失败同样降级：唯一命中时复用预置结论，否则澄清。
-    if (!validation.ok) {
+    // 校验或适用性失败同样降级：唯一命中时复用预置结论，否则澄清。
+    if (!validation.ok || !applicable) {
       return conclude(
         fallbackOrClarify(question, matched, corpus, evidence, deps.answerChain === 'candidate'),
         'insufficient_support',

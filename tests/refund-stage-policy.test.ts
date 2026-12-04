@@ -196,13 +196,37 @@ describe('退款相邻政策：阶段词不得把候选锁到单条 FAQ', () => 
     expect((await ask('退款手续费怎么算？', noCandidate)).status).toBe('insufficient_evidence');
     expect(noCandidate.generate).not.toHaveBeenCalled();
 
-    // 「扣钱」不属于扣除或金额线索，入模的只有相近的到账条款，拒答后不能拿它作答。
-    const similarOnly = rejectingGenerator();
-    const answer = await ask('退款要扣多少钱？', similarOnly);
-    expect(similarOnly.generate).toHaveBeenCalled();
-    expect(similarOnly.generate.mock.calls[0]![0].candidates.map((item) => item.faqId)).toEqual([
-      'faq-refund-timeline'
-    ]);
+    // 费用问法没有对应条款，到账条款不能靠「跨境」等修饰词充当适用证据。
+    const crossBorderFee = generatorPick('faq-refund-timeline');
+    const answer = await ask('跨境退款手续费怎么算？', crossBorderFee);
+    expect(crossBorderFee.generate).not.toHaveBeenCalled();
+    expect(answer.status).toBe('insufficient_evidence');
+
+    // 扣钱问法同样不能把到账条款入模或作为回退依据。
+    const deduction = rejectingGenerator();
+    const deductionAnswer = await ask('退款要扣多少钱？', deduction);
+    expect(deduction.generate).not.toHaveBeenCalled();
+    expect(deductionAnswer.status).toBe('insufficient_evidence');
+  });
+
+  it('费用问法即使模型引用真实到账条款也不得展示', async () => {
+    const citing = {
+      generate: vi.fn(
+        async ({ candidates }: { candidates: readonly { faqId: string; excerpt: string }[] }): Promise<DeepSeekGeneration> => {
+          const entry = candidates.find((candidate) => candidate.faqId === 'faq-refund-timeline');
+          if (!entry) {
+            return { status: 'insufficient_evidence' };
+          }
+          return {
+            status: 'answered',
+            faqId: entry.faqId,
+            evidenceQuote: entry.excerpt,
+            answer: '退款一般 1–7 个工作日到账，跨境支付最长 15 个工作日。'
+          };
+        }
+      )
+    };
+    const answer = await ask('退款要扣多少钱？', citing);
     expect(answer.status).toBe('insufficient_evidence');
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import type { DeepSeekGeneration } from '../src/server/deepseek/client';
+import type { RetrievalObservation } from '../src/server/chat/retrieval-route';
 import type { ChatResponse } from '../src/shared/chat';
 
 const HOST = 'refund.shopcare.test';
@@ -33,7 +34,11 @@ function rejectingGenerator() {
   };
 }
 
-async function ask(question: string, generate: ReturnType<typeof generatorPick>) {
+async function ask(
+  question: string,
+  generate: ReturnType<typeof generatorPick>,
+  observeRoute?: (observation: RetrievalObservation) => void
+) {
   const app = buildApp({
     config: {
       chatMode: 'deepseek',
@@ -42,6 +47,7 @@ async function ask(question: string, generate: ReturnType<typeof generatorPick>)
       databasePath: ':memory:'
     },
     generate,
+    ...(observeRoute ? { observeRoute } : {}),
     rateLimit: { limit: 100_000, windowMs: 60_000 }
   });
   try {
@@ -137,5 +143,66 @@ describe('退款阶段政策：发起时限与到账时间必须分开', () => {
       'faq-refund-timeline'
     ]);
     expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-refund-timeline' } });
+  });
+});
+
+describe('退款相邻政策：阶段词不得把候选锁到单条 FAQ', () => {
+  it('原路退款：重排、入模和引用都指向退款去向条款', async () => {
+    const ranked: string[] = [];
+    const generate = generatorPick('faq-refund-route');
+    const answer = await ask('退款会原路退回吗？', generate, (observation) => {
+      ranked.push(...observation.candidates);
+    });
+    expect(ranked[0]).toBe('faq-refund-route');
+    expect(generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId)).toContain(
+      'faq-refund-route'
+    );
+    expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-refund-route' } });
+  });
+
+  it('原路退款强制拒答仍回退到退款去向条款', async () => {
+    const generate = rejectingGenerator();
+    const answer = await ask('退款会原路退回吗？', generate);
+    expect(generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId)).toContain(
+      'faq-refund-route'
+    );
+    expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-refund-route' } });
+  });
+
+  it('部分退款金额：重排、入模和引用都指向部分退款条款', async () => {
+    const ranked: string[] = [];
+    const generate = generatorPick('faq-refund-partial');
+    const answer = await ask('只退回一部分商品，退款金额怎么算？', generate, (observation) => {
+      ranked.push(...observation.candidates);
+    });
+    expect(ranked[0]).toBe('faq-refund-partial');
+    expect(generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId)).toContain(
+      'faq-refund-partial'
+    );
+    expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-refund-partial' } });
+  });
+
+  it('部分退款金额强制拒答仍回退到部分退款条款', async () => {
+    const generate = rejectingGenerator();
+    const answer = await ask('只退回一部分商品，退款金额怎么算？', generate);
+    expect(generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId)).toContain(
+      'faq-refund-partial'
+    );
+    expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-refund-partial' } });
+  });
+
+  it('只有相近条款时，拒答回退不得拿相近政策作答', async () => {
+    const noCandidate = rejectingGenerator();
+    expect((await ask('退款手续费怎么算？', noCandidate)).status).toBe('insufficient_evidence');
+    expect(noCandidate.generate).not.toHaveBeenCalled();
+
+    // 「扣钱」不属于扣除或金额线索，入模的只有相近的到账条款，拒答后不能拿它作答。
+    const similarOnly = rejectingGenerator();
+    const answer = await ask('退款要扣多少钱？', similarOnly);
+    expect(similarOnly.generate).toHaveBeenCalled();
+    expect(similarOnly.generate.mock.calls[0]![0].candidates.map((item) => item.faqId)).toEqual([
+      'faq-refund-timeline'
+    ]);
+    expect(answer.status).toBe('insufficient_evidence');
   });
 });

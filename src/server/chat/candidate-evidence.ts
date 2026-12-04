@@ -124,25 +124,67 @@ function inferTopic(question: string, corpus: readonly FaqEntry[]): string | und
 }
 
 /**
- * 退款链路的阶段定位。
+ * 退款诉求的可区分线索及权重。
  *
- * 「退货退款」条款属于退款链路，却挂在「退货」主题下；只按主题过滤会把
- * 「验收后发起退款」的候选剔掉，只剩「退款到账」条款，模型答非所问。
- * 这里用明确的阶段词先把候选收窄到对应条款，再走既有支撑与引用校验。
- * 到账是退款的终点，优先于发起词，避免「发起退款后多久到账」落回发起条款。
+ * 阶段词只作为排序与适用性信号：同一条问句可能同时带「发起」和「到账」，
+ * 单凭任一词锁一条 FAQ 会把原路退款、部分退款等相邻政策排除在候选之外。
+ * 这里按条款原文中的线索与用户原问的重合度评分，分数只决定哪些候选进入白名单。
  */
-function refundStageFaqId(question: string): string | undefined {
-  // 「我不是问到账，我问验收后几天发起」里的到账是被否定的引用，不能抢占阶段。
-  // 只剥离带否定词的诉求；「发起退款后多久到账」的正向诉求保持原样。
-  const negatedArrival = /(?:不是问|不问|不是说|不是|并非|别问|没问|不谈|不关心)(?:退款)?(?:到账|原路|原支付账户|收款账户|银行卡|提现)/gu;
-  const normalized = normalizeQuestion(question).replace(negatedArrival, '');
-  if (/到账|原路|收款账户|银行卡|提现/u.test(normalized)) {
-    return 'faq-refund-timeline';
+const REFUND_INTENT_CUES: ReadonlyArray<{ pattern: RegExp; weight: number }> = [
+  { pattern: /验收/u, weight: 2 },
+  { pattern: /发起/u, weight: 1 },
+  { pattern: /到账/u, weight: 2 },
+  { pattern: /跨境/u, weight: 2 },
+  { pattern: /原路/u, weight: 2 },
+  { pattern: /收款账户/u, weight: 2 },
+  { pattern: /银行卡/u, weight: 2 },
+  { pattern: /提现/u, weight: 2 },
+  { pattern: /一部分/u, weight: 2 },
+  { pattern: /部分/u, weight: 2 },
+  { pattern: /配件/u, weight: 2 },
+  { pattern: /缺失/u, weight: 1 },
+  { pattern: /扣除/u, weight: 2 },
+  { pattern: /金额/u, weight: 1 },
+  { pattern: /退回/u, weight: 1 }
+];
+
+/** 被顾客明确否定的诉求不参与定位；正向问法保持原样。 */
+function stripNegatedRefundCues(question: string): string {
+  return normalizeQuestion(question).replace(
+    /(?:不是问|不问|不是说|不是|并非|别问|没问|不谈|不关心)(?:退款)?(?:原路|原支付账户|收款账户|银行卡|提现|到账|发起|部分退款|部分退货)/gu,
+    ''
+  );
+}
+
+/** 条款标题与关键词定义它真正支持的诉求；摘录里的顺带措辞不算诉求。 */
+function entryIntentText(entry: FaqEntry): string {
+  return normalizeQuestion([entry.title, ...entry.keywords].join(' '));
+}
+
+/** 条款诉求与用户原问在退款诉求上的重合度；0 表示没有可区分的退款诉求。 */
+function refundIntentScore(question: string, entry: FaqEntry): number {
+  const asked = stripNegatedRefundCues(question);
+  const supported = entryIntentText(entry);
+  let score = 0;
+  for (const { pattern, weight } of REFUND_INTENT_CUES) {
+    if (pattern.test(asked) && pattern.test(supported)) {
+      score += weight;
+    }
   }
-  if (/验收|发起|签收后|退货后|退回/u.test(normalized)) {
-    return 'faq-return-refund';
+  return score;
+}
+
+/**
+ * 回退前单独复核条款是否真的回答原问。
+ *
+ * 退款问句若没有可区分的诉求线索，即使本轮只剩一条相近候选，
+ * 也不能把它当成确定性结论；其它主题沿用调用方已有的支撑判断。
+ */
+export function entryAppliesToQuestion(question: string, entry: FaqEntry): boolean {
+  if (/退款|退钱/u.test(normalizeQuestion(question))) {
+    return refundIntentScore(question, entry) > 0;
   }
-  return undefined;
+  return true;
 }
 
 /**
@@ -170,12 +212,15 @@ export function selectCandidateEvidence(
   }
   const topic = explicitTopics[0] ?? inferTopic(question, corpus);
   const hasExplicitTopic = explicitTopics.length === 1;
-  // 退款链路按阶段收窄，允许「退货」条款服务退款诉求；其它主题继续按主题词过滤。
-  const refundStage = refundStageFaqId(question);
+  // 退款诉求按条款内容与问法的重合度筛选；跨主题条款（如退货退款时限）同样可用。
+  // 分数只挑出更能回答该诉求的条款，单个阶段词不再排除原路退款或部分退款。
+  const intentScores = new Map(entries.map((entry) => [entry.id, refundIntentScore(question, entry)]));
+  const bestIntentScore = Math.max(...intentScores.values());
+  const hasRefundIntent = bestIntentScore > 0;
 
   const eligible = entries.filter((entry) => {
-    if (refundStage) {
-      if (entry.id !== refundStage) {
+    if (hasRefundIntent) {
+      if (intentScores.get(entry.id)! < bestIntentScore) {
         return false;
       }
     } else if (topic && entry.topic !== topic) {

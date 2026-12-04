@@ -25,7 +25,7 @@ import {
 import { entryAnswersQuestion, retrieveFaq } from '../faq/retrieve.js';
 import { validateGeneration } from './validate-generation.js';
 import { rewritePolicyQuery } from './query-rewrite.js';
-import { selectCandidateEvidence } from './candidate-evidence.js';
+import { entryAppliesToQuestion, selectCandidateEvidence } from './candidate-evidence.js';
 import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
 import type { RetrievalRoute, RouteObserver } from './retrieval-route.js';
 import type { EvidenceReasonCode, RequestTrace } from '../tracing/index.js';
@@ -743,7 +743,7 @@ async function collectGenerationCandidates(
 
   // 候选链路：重排分数只排序，是否可用由候选支撑与后续引文/事实校验决定。
   // 这里刻意不调用旧前置门禁，避免规则判歧义或分差不足否决已召回的适用条款。
-  if (chain === 'candidate') {
+  if (deps.answerChain === 'candidate') {
     const candidateStarted = performance.now();
     const selected = selectCandidateEvidence(question, ranked, corpus);
     timings.gateMs = Number((performance.now() - candidateStarted).toFixed(3));
@@ -838,9 +838,10 @@ function fallbackOrClarify(
   question: string,
   matched: boolean,
   corpus: readonly FaqEntry[],
-  evidence: readonly FaqEntry[]
+  evidence: readonly FaqEntry[],
+  strict: boolean
 ): ChatResponse {
-  if (evidence.length === 1) {
+  if (evidence.length === 1 && (!strict || entryAppliesToQuestion(question, evidence[0]!))) {
     const entry = evidence[0]!;
     return {
       status: 'answered',
@@ -853,6 +854,10 @@ function fallbackOrClarify(
       },
       mode: 'fallback'
     };
+  }
+  // 候选链路的回退只接受经同一适用性检查的本轮证据；规则检索的结论不能越权复用。
+  if (strict) {
+    return insufficientForEvidence();
   }
   const preset = answerFromFaq(question, corpus);
   // 只有模型这条线此前唯一命中过同一政策、且预置回答确实给出结论时，
@@ -998,7 +1003,11 @@ export async function answerChatQuestion(
 
   // 没有任何证据就不发模型请求，直接澄清（或由确定性检索给出结论）。
   if (evidence.length === 0) {
-    return conclude(answerFromFaq(question, corpus), reason ?? 'no_candidate', timings.gateMs);
+    return conclude(
+      deps.answerChain === 'candidate' ? insufficientForEvidence() : answerFromFaq(question, corpus),
+      reason ?? 'no_candidate',
+      timings.gateMs
+    );
   }
 
   try {
@@ -1042,7 +1051,7 @@ export async function answerChatQuestion(
         generationMs
       );
       return conclude(
-        fallbackOrClarify(question, matched, corpus, evidence),
+        fallbackOrClarify(question, matched, corpus, evidence, deps.answerChain === 'candidate'),
         'insufficient_support',
         timings.gateMs
       );
@@ -1065,7 +1074,7 @@ export async function answerChatQuestion(
     // 校验失败同样降级：唯一命中时复用预置结论，否则澄清。
     if (!validation.ok) {
       return conclude(
-        fallbackOrClarify(question, matched, corpus, evidence),
+        fallbackOrClarify(question, matched, corpus, evidence, deps.answerChain === 'candidate'),
         'insufficient_support',
         timings.gateMs + validationMs
       );
@@ -1088,7 +1097,7 @@ export async function answerChatQuestion(
       // 此前唯一命中过政策时，即使上游挂了也能用预置结论作答。
       if (matched) {
         return conclude(
-          fallbackOrClarify(question, true, corpus, evidence),
+          fallbackOrClarify(question, true, corpus, evidence, deps.answerChain === 'candidate'),
           'insufficient_support',
           timings.gateMs
         );

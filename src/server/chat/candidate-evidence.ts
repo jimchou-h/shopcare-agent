@@ -131,42 +131,58 @@ function inferTopic(question: string, corpus: readonly FaqEntry[]): string | und
  */
 interface RefundMatter {
   name: string;
+  /** 背景里出现也算该事项，例如「退款到账后」提到了到账。 */
   asked: RegExp;
+  /** 明确在问该事项时才用；有命中时优先于背景词。 */
+  focus?: RegExp;
   supported: RegExp;
   weight: number;
 }
 
+// 焦点事项排在前面：同一句里「到账」是背景、「会收服务费吗」才是问题时按收费处理。
 const REFUND_MATTERS: readonly RefundMatter[] = [
+  // 语料没有收费政策：问到它就没有任何条款适用，背景词不能改变这一结论。
   {
-    name: 'initiate',
-    asked: /验收|发起|签收后|退货后/u,
-    supported: /退货退款|退款时限|多久退款|验收/u,
-    weight: 1
+    name: 'fee',
+    asked: /手续费|服务费|收费|费用|扣费/u,
+    focus: /手续费|服务费|收费|费用|扣费|会收.{0,4}吗|要收.{0,4}吗|收多少钱/u,
+    supported: /(?!) /u,
+    weight: 0
   },
   {
-    name: 'arrival',
-    asked: /到账|多久到账/u,
-    supported: /退款到账|多久到账|退款时间|跨境/u,
+    name: 'condition',
+    asked: /保持什么状态|什么状态|需要保持|拆封|吊牌|二次销售/u,
+    focus: /保持什么状态|什么状态|需要保持|保持完好|拆封|吊牌|二次销售/u,
+    supported: /退货商品条件|退货条件/u,
     weight: 3
-  },
-  {
-    name: 'route',
-    asked: /原路|收款账户|银行卡|提现|退到哪里|退到/u,
-    supported: /退款原路|原路退回|收款账户|提现/u,
-    weight: 2
   },
   {
     name: 'deduction',
     asked: /部分|一部分|配件|缺失|扣除|扣.{0,3}钱|金额|价值/u,
+    focus: /部分退款|配件|扣除|金额怎么算|价值|扣.{0,3}钱/u,
     supported: /部分退款|部分退货|配件缺失|扣除/u,
     weight: 2
   },
-  // 语料没有手续费政策：问到它就没有任何条款适用，修饰词不能改变这一结论。
   {
-    name: 'fee',
-    asked: /手续费|收费|费用|扣费/u,
-    supported: /(?!) /u,
-    weight: 0
+    name: 'route',
+    asked: /原路|收款账户|银行卡|提现|退到哪里|退到/u,
+    focus: /原路|收款账户|银行卡|提现|退到哪里|退到/u,
+    supported: /退款原路|原路退回|收款账户|提现/u,
+    weight: 2
+  },
+  {
+    name: 'arrival',
+    asked: /到账|多久到账/u,
+    focus: /到账|多久到账|什么时候到账/u,
+    supported: /退款到账|多久到账|退款时间|跨境/u,
+    weight: 3
+  },
+  {
+    name: 'initiate',
+    asked: /验收|发起|签收后|退货后/u,
+    focus: /几天内发起|验收.{0,10}发起|把退款发起|发起退款时限/u,
+    supported: /退货退款|退款时限|多久退款|验收/u,
+    weight: 1
   }
 ];
 
@@ -183,12 +199,23 @@ function entryIntentText(entry: FaqEntry): string {
   return normalizeQuestion([entry.title, ...entry.keywords].join(' '));
 }
 
+/**
+ * 用户明确在问的事项。命中焦点后只认这些事项，避免「到账」「验收」这类背景词
+ * 把收费或商品状态问题导向时限条款。
+ */
+function focusedMatters(question: string): readonly RefundMatter[] | undefined {
+  const asked = stripNegatedRefundCues(question);
+  const found = REFUND_MATTERS.filter((matter) => matter.focus?.test(asked));
+  return found.length > 0 ? [found[0]!] : undefined;
+}
+
 /** 条款诉求与用户原问在事项上的重合度；0 表示条款回答不了本题事项。 */
 function refundMatterScore(question: string, entry: FaqEntry): number {
   const asked = stripNegatedRefundCues(question);
   const supported = entryIntentText(entry);
+  const matters = focusedMatters(question) ?? REFUND_MATTERS;
   let score = 0;
-  for (const matter of REFUND_MATTERS) {
+  for (const matter of matters) {
     if (matter.asked.test(asked) && matter.supported.test(supported)) {
       score += matter.weight;
     }
@@ -205,7 +232,8 @@ function isRefundQuestion(question: string): boolean {
 /** 问到了语料没有的事项（如手续费）时，任何条款都不能充当证据。 */
 function hasUnsupportedRefundMatter(question: string, corpus: readonly FaqEntry[]): boolean {
   const asked = stripNegatedRefundCues(question);
-  return REFUND_MATTERS.some(
+  const matters = focusedMatters(question) ?? REFUND_MATTERS;
+  return matters.some(
     (matter) =>
       matter.asked.test(asked) &&
       !corpus.some((entry) => matter.supported.test(entryIntentText(entry)))

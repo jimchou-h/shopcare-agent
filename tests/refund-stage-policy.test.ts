@@ -209,6 +209,26 @@ describe('退款相邻政策：阶段词不得把候选锁到单条 FAQ', () => 
     expect(deductionAnswer.status).toBe('insufficient_evidence');
   });
 
+  it('到账背景下的收费问法按收费事项处理，不得回退到到账条款', async () => {
+    const generate = generatorPick('faq-refund-timeline');
+    const answer = await ask('跨境退款到账会收服务费吗？', generate);
+    expect(generate.generate).not.toHaveBeenCalled();
+    expect(answer.status).toBe('insufficient_evidence');
+  });
+
+  it('验收背景下的商品状态问法按退货条件处理，不被退款发起时限顶替', async () => {
+    const ranked: string[] = [];
+    const generate = generatorPick('faq-return-condition');
+    const answer = await ask('验收退货商品时，商品和附件需要保持什么状态？', generate, (observation) => {
+      ranked.push(...observation.candidates);
+    });
+    expect(ranked).toContain('faq-return-condition');
+    expect(generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId)).toContain(
+      'faq-return-condition'
+    );
+    expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-return-condition' } });
+  });
+
   it('费用问法即使模型引用真实到账条款也不得展示', async () => {
     const citing = {
       generate: vi.fn(

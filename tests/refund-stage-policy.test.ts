@@ -227,6 +227,31 @@ describe('退款相邻政策：阶段词不得把候选锁到单条 FAQ', () => 
       'faq-return-condition'
     );
     expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-return-condition' } });
+
+    const packaging = generatorPick('faq-return-condition');
+    const packagingAnswer = await ask('验收退货商品时，对原包装有什么要求？', packaging);
+    expect(packaging.generate.mock.calls[0]![0].candidates.map((item) => item.faqId)).toContain(
+      'faq-return-condition'
+    );
+    expect(packagingAnswer).toMatchObject({
+      status: 'answered',
+      source: { id: 'faq-return-condition' }
+    });
+  });
+
+  it('原包装、附件和拆封的同类问法都按退货条件处理', async () => {
+    for (const question of [
+      '退货时赠品和原包装要齐全吗？',
+      '退货商品的附件有什么要求？',
+      '拆封过的商品还能办无理由退货吗？'
+    ]) {
+      const generate = generatorPick('faq-return-condition');
+      const answer = await ask(question, generate);
+      expect(generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId)).toContain(
+        'faq-return-condition'
+      );
+      expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-return-condition' } });
+    }
   });
 
   it('费用问法即使模型引用真实到账条款也不得展示', async () => {

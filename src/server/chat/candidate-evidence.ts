@@ -29,7 +29,7 @@ function entryText(entry: FaqEntry): string {
 /** 「怎么算 / 多久」这类问法在每条示例问法里都出现，不能算作政策支撑。 */
 const GENERIC_BIGRAMS: ReadonlySet<string> = new Set([
   '怎么', '么算', '什么', '多少', '多久', '怎样', '哪些', '可以', '是否', '要求',
-  '申请', '有效', '是多'
+  '申请', '有效', '是多', '么办', '了怎', '办无'
 ]);
 
 /** 短泛词在无关条款里也常见，不能单凭它给候选背书。 */
@@ -104,7 +104,7 @@ function negatesTopic(question: string, topic: string): boolean {
  */
 const TOPIC_PHRASES: ReadonlyArray<{ topic: string; pattern: RegExp }> = [
   { topic: '换货', pattern: /换的货|换了货|换货|换一件|换一个/u },
-  { topic: '退货', pattern: /退货|退了货|退回|退掉/u },
+  { topic: '退货', pattern: /退货|退了货|退回|退掉|还能退|能退|退吗|可以退/u },
   { topic: '退款', pattern: /退款|退钱/u },
   // 改地址优先于配送：包裹已在途的问题仍可能是在问改派，动作比运输状态更具体。
   { topic: '改地址', pattern: /改地址|收件地址|改派/u },
@@ -131,9 +131,11 @@ function inferTopic(question: string, corpus: readonly FaqEntry[]): string | und
  */
 interface RefundMatter {
   name: string;
+  /** global 对所有问题生效；refund 只在明确问退款动作时生效。 */
+  scope: 'global' | 'refund';
   /** 背景里出现也算该事项，例如「退款到账后」提到了到账。 */
   asked: RegExp;
-  /** 明确在问该事项时才用；有命中时优先于背景词。 */
+  /** 明确在问该事项时才用；按问句里的位置选择，而不是按数组顺序。 */
   focus?: RegExp;
   supported: RegExp;
   weight: number;
@@ -144,27 +146,39 @@ const REFUND_MATTERS: readonly RefundMatter[] = [
   // 语料没有收费政策：问到它就没有任何条款适用，背景词不能改变这一结论。
   {
     name: 'fee',
+    scope: 'global',
     asked: /手续费|服务费|收费|费用|扣费/u,
-    focus: /手续费|服务费|收费|费用|扣费|会收.{0,4}吗|要收.{0,4}吗|收多少钱/u,
+    focus: /手续费|服务费|收费|费用|扣费|会收.{0,4}吗|要收.{0,4}吗/u,
     supported: /(?!) /u,
     weight: 0
   },
   {
     name: 'condition',
-    asked: /保持什么状态|什么状态|需要保持|拆封|吊牌|二次销售/u,
-    focus: /保持什么状态|什么状态|需要保持|保持完好|拆封|吊牌|二次销售/u,
-    supported: /退货商品条件|退货条件/u,
+    scope: 'global',
+    asked: /保持什么状态|什么状态|需要保持|原包装|包装|赠品|配件|附件|完好|拆封|吊牌|二次销售/u,
+    focus: /保持什么状态|什么状态|需要保持|保持完好|原包装|包装.{0,6}(?:要求|保留|齐全)|赠品.{0,6}(?:要求|齐全|少)|配件.{0,6}(?:要求|齐全)|附件.{0,6}(?:要求|齐全)|完好|拆封|吊牌|二次销售/u,
+    supported: /退货商品条件|退货条件|换货商品条件|换货条件/u,
     weight: 3
   },
   {
+    name: 'shippingFee',
+    scope: 'global',
+    asked: /运费|邮费|包邮|报销/u,
+    focus: /运费|邮费|包邮|报销/u,
+    supported: /运费|邮费|包邮/u,
+    weight: 2
+  },
+  {
     name: 'deduction',
-    asked: /部分|一部分|配件|缺失|扣除|扣.{0,3}钱|金额|价值/u,
-    focus: /部分退款|配件|扣除|金额怎么算|价值|扣.{0,3}钱/u,
+    scope: 'refund',
+    asked: /部分|一部分|配件|缺失|扣除|金额|价值/u,
+    focus: /部分退款|配件|扣除|金额怎么算|价值/u,
     supported: /部分退款|部分退货|配件缺失|扣除/u,
     weight: 2
   },
   {
     name: 'route',
+    scope: 'refund',
     asked: /原路|收款账户|银行卡|提现|退到哪里|退到/u,
     focus: /原路|收款账户|银行卡|提现|退到哪里|退到/u,
     supported: /退款原路|原路退回|收款账户|提现/u,
@@ -172,6 +186,7 @@ const REFUND_MATTERS: readonly RefundMatter[] = [
   },
   {
     name: 'arrival',
+    scope: 'refund',
     asked: /到账|多久到账/u,
     focus: /到账|多久到账|什么时候到账/u,
     supported: /退款到账|多久到账|退款时间|跨境/u,
@@ -179,8 +194,9 @@ const REFUND_MATTERS: readonly RefundMatter[] = [
   },
   {
     name: 'initiate',
+    scope: 'refund',
     asked: /验收|发起|签收后|退货后/u,
-    focus: /几天内发起|验收.{0,10}发起|把退款发起|发起退款时限/u,
+    focus: /几天内发起|验收.{0,10}发起|把退款发起|发起退款时限|多久.{0,4}发起|退款.{0,6}发起/u,
     supported: /退货退款|退款时限|多久退款|验收/u,
     weight: 1
   }
@@ -199,21 +215,44 @@ function entryIntentText(entry: FaqEntry): string {
   return normalizeQuestion([entry.title, ...entry.keywords].join(' '));
 }
 
+function isRefundQuestion(question: string): boolean {
+  // 只有退款动作或明确的发起诉求才进入退款事项判断；
+  // 「到账」「原路」「验收」单独出现时只是运费、配送或签收的背景词。
+  const asked = stripNegatedRefundCues(question);
+  return /退款|退钱|退货退款|发起/u.test(asked);
+}
+
+/** 当前问句可用的事项：通用事项始终可用，退款事项只在退款问句里可用。 */
+function activeMatters(question: string): readonly RefundMatter[] {
+  const refund = isRefundQuestion(question);
+  return REFUND_MATTERS.filter((matter) => matter.scope === 'global' || refund);
+}
+
 /**
- * 用户明确在问的事项。命中焦点后只认这些事项，避免「到账」「验收」这类背景词
- * 把收费或商品状态问题导向时限条款。
+ * 用户明确在问的事项。
+ *
+ * 多个事项同时出现时取问句里最后出现的一个：那是顾客最终落到的诉求，
+ * 而「到账」「验收」等前置成分通常只是背景。
  */
 function focusedMatters(question: string): readonly RefundMatter[] | undefined {
   const asked = stripNegatedRefundCues(question);
-  const found = REFUND_MATTERS.filter((matter) => matter.focus?.test(asked));
-  return found.length > 0 ? [found[0]!] : undefined;
+  let chosen: RefundMatter | undefined;
+  let position = -1;
+  for (const matter of activeMatters(question)) {
+    const match = matter.focus?.exec(asked);
+    if (match && match.index >= position) {
+      chosen = matter;
+      position = match.index;
+    }
+  }
+  return chosen ? [chosen] : undefined;
 }
 
 /** 条款诉求与用户原问在事项上的重合度；0 表示条款回答不了本题事项。 */
 function refundMatterScore(question: string, entry: FaqEntry): number {
   const asked = stripNegatedRefundCues(question);
   const supported = entryIntentText(entry);
-  const matters = focusedMatters(question) ?? REFUND_MATTERS;
+  const matters = focusedMatters(question) ?? activeMatters(question);
   let score = 0;
   for (const matter of matters) {
     if (matter.asked.test(asked) && matter.supported.test(supported)) {
@@ -223,16 +262,10 @@ function refundMatterScore(question: string, entry: FaqEntry): number {
   return score;
 }
 
-function isRefundQuestion(question: string): boolean {
-  // 「金额」这类泛词也出现在运费题里，不能据此把非退款问题拉进退款链路。
-  const asked = stripNegatedRefundCues(question);
-  return /退款|退钱|退货退款|验收|到账|原路|收款账户|银行卡|提现/u.test(asked);
-}
-
 /** 问到了语料没有的事项（如手续费）时，任何条款都不能充当证据。 */
 function hasUnsupportedRefundMatter(question: string, corpus: readonly FaqEntry[]): boolean {
   const asked = stripNegatedRefundCues(question);
-  const matters = focusedMatters(question) ?? REFUND_MATTERS;
+  const matters = focusedMatters(question) ?? activeMatters(question);
   return matters.some(
     (matter) =>
       matter.asked.test(asked) &&
@@ -243,15 +276,16 @@ function hasUnsupportedRefundMatter(question: string, corpus: readonly FaqEntry[
 /**
  * 生成与回退共用的事项适用性判据。
  *
- * 退款问题必须命中条款真正支持的事项；仅有「跨境」等修饰词重合不算适用。
- * 其它主题沿用调用方既有的支撑判断。
+ * 通用事项（收费、商品状态）对所有问句生效；退款事项只在明确问退款时生效。
+ * 仅有修饰词或背景词重合不算适用。
  */
 export function entryAppliesToQuestion(
   question: string,
   entry: FaqEntry,
   corpus: readonly FaqEntry[] = FAQ_CORPUS
 ): boolean {
-  if (!isRefundQuestion(question)) {
+  const focus = focusedMatters(question);
+  if (!focus && !isRefundQuestion(question)) {
     return true;
   }
   if (hasUnsupportedRefundMatter(question, corpus)) {
@@ -285,22 +319,38 @@ export function selectCandidateEvidence(
   }
   const topic = explicitTopics[0] ?? inferTopic(question, corpus);
   const hasExplicitTopic = explicitTopics.length === 1;
-  // 退款诉求按事项筛选；跨主题条款（如退货退款时限）同样可用，但必须回答所问事项。
-  // 生成与回退随后复用 entryAppliesToQuestion 再核对一次，避免相近条款蒙混过关。
-  if (isRefundQuestion(question) && hasUnsupportedRefundMatter(question, corpus)) {
+  // 问句焦点优先于主题过滤：背景词（验收、签收、到账）不能把包装、收费等诉求
+  // 导向退款时限条款。生成与回退随后复用 entryAppliesToQuestion 再核对一次。
+  const focus = focusedMatters(question);
+  const refundQuestion = isRefundQuestion(question);
+  if ((focus || refundQuestion) && hasUnsupportedRefundMatter(question, corpus)) {
     return { entries: [], allowedEntryIds: [], reason: 'insufficient_support' };
   }
-  const matterScores = new Map(entries.map((entry) => [entry.id, refundMatterScore(question, entry)]));
-  const bestMatterScore = Math.max(...matterScores.values());
-  const refundQuestion = isRefundQuestion(question);
+  const byMatter = !!focus || refundQuestion;
+  const matterScores = byMatter
+    ? new Map(entries.map((entry) => [entry.id, refundMatterScore(question, entry)]))
+    : undefined;
+  const bestMatterScore = matterScores ? Math.max(...matterScores.values()) : 0;
 
   const eligible = entries.filter((entry) => {
-    if (refundQuestion) {
+    if (byMatter) {
       if (!entryAppliesToQuestion(question, entry, corpus)) {
         return false;
       }
-      if (matterScores.get(entry.id)! < bestMatterScore) {
+      if (matterScores!.get(entry.id)! < bestMatterScore) {
         return false;
+      }
+      // 明确主题仍要约束跨主题条款；退款链路的「退货退款时限」是唯一例外。
+      if (topic && entry.topic !== topic && !(refundQuestion && entry.topic === '退货')) {
+        return false;
+      }
+      // 没有明确售后主题时，只有包邮/收费金额这类通用运费问题才用配送条款回答；
+      // 「运费谁承担」仍可能属于换货或退货，继续要求补充条件。
+      if (!topic && focus?.[0]?.name === 'shippingFee') {
+        const genericFee = /包邮|多少钱|收取|收|怎么算/u.test(normalizeQuestion(question));
+        if (!genericFee || entry.topic !== '配送') {
+          return false;
+        }
       }
     } else if (topic && entry.topic !== topic) {
       return false;
@@ -308,14 +358,19 @@ export function selectCandidateEvidence(
     if (!hasExplicitTopic && negatesTopic(question, entry.topic)) {
       return false;
     }
-    return hasMinimalSupport(question, entry);
+    // 焦点已经确认条款支持该事项时，不再要求原问凑够两个字面二元组。
+    return hasMinimalSupport(question, entry) || (!!focus && matterScores!.get(entry.id)! > 0);
   });
   if (eligible.length === 0) {
     return { entries: [], allowedEntryIds: [], reason: 'insufficient_support' };
   }
-  // 原问既没有明确主题也推断不出业务动作时，跨主题的相近条款不能同时进白名单：
+  // 没有焦点也没有明确主题时，跨主题的相近条款不能同时进白名单：
   // 「运费谁承担」可能是换货也可能是退货，必须由顾客补充条件后再定位条款。
-  if (!topic && new Set(eligible.map((entry) => entry.topic)).size > 1) {
+  if (
+    !topic &&
+    focus?.[0]?.name !== 'condition' &&
+    new Set(eligible.map((entry) => entry.topic)).size > 1
+  ) {
     return { entries: [], allowedEntryIds: [], reason: 'ambiguous_request' };
   }
 

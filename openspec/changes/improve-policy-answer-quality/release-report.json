@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "1.0",
+  "reportId": "shopcare-independent-release-20261204-v1",
+  "datasetVersion": "shopcare-independent-policy-holdout-20261204-v1",
+  "corpusVersion": "2026-12-02.1",
+  "codeVersion": "6503768e42b95f07508f02146224933d1b930960",
+  "generatedAt": "2026-12-04T10:16:55.895Z",
+  "evaluator": "independent-evaluation-agent",
+  "strategy": "candidate",
+  "answerMode": "real",
+  "metrics": {
+    "hitAt5": {
+      "numerator": 38,
+      "denominator": 38
+    },
+    "answeredAccuracy": {
+      "numerator": 24,
+      "denominator": 38
+    },
+    "baselineAnsweredAccuracy": {
+      "numerator": 11,
+      "denominator": 38
+    },
+    "noAnswerFalseAnswer": {
+      "numerator": 4,
+      "denominator": 10
+    },
+    "criticalRegressions": 0,
+    "newCriticalMistakes": 1,
+    "p95Ms": 1574.118,
+    "p95BudgetMs": 200
+  }
+}

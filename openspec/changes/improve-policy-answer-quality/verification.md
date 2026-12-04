@@ -210,3 +210,19 @@ env -u DEEPSEEK_API_KEY -u SILICONFLOW_API_KEY -u TRACE_MODE -u CHAT_MODE \
 独立子 agent 两轮对抗验证覆盖背景词变体、商品状态同义句、多事项冲突、非退款题污染、生成与回退共用判据。第一轮 5 处阻断全部处理，第二轮两处残留（附件问法、运费怎么算）也已修复并复验：附件问法强制引用错误条款时被拒并回退退货条件，运费怎么算引用配送运费条款；27 题 candidate 保持 23/24、无答案误答 0/3。子 agent 另外指出「验收后商品有瑕疵怎么办？」仍为证据不足：该问法没有说明退货还是换货，按规格「相近但无法支持诉求」应聚焦澄清，属于预期行为而非回归。
 
 `tests/refund-stage-policy.test.ts` 16 项全部走 `POST /api/chat`。用同一判分器重跑三组（报告 `reports/eval/improve-policy-chain-focus3/`）：legacy 6/24、rewrite 6/24、candidate 23/24，Hit@5 24/24、无答案误答 0/3，证据拒绝 0/24。全量 661 项测试、类型检查、构建、`openspec validate --strict` 均通过。任务 3.1 仍待独立留出集聚合报告，默认策略保持 `rule`。
+
+## 3.1 独立真机复评结果
+
+- 冻结提交 `6503768e42b95f07508f02146224933d1b930960`，语料版本 `2026-12-02.1`，语料树 `a1cd6dccf02dc7ee0dd8c82637d83c7b958f29e0`，关键事实判分器 Git blob `2c4277d0795ddba9cbca9e3311babb70d110a908`，策略评测器 Git blob `65893f958b0db1dec5af8340092e9b19573ddd2c`。
+- 独立评测侧冻结 48 道合成单轮政策题，有答案 38 道、无依据 10 道。题集 ID 为 `shopcare-independent-policy-holdout-20261204-v1`，SHA256 为 `dc246b4c84e956ead4b106e249edae12fdf4fd74825d7eb7c90ce8ff18909835`。修复会话只接收聚合报告。题集和逐题结果留在评测侧仓库外临时目录，采用独立会话隔离。
+- 基线为同版 `rule + legacy`，候选为 `rrf-rerank + candidate`。均使用真实 DeepSeek 模式，配置请求模型 `deepseek-chat`。候选向量与重排模型分别为 `BAAI/bge-large-zh-v1.5`、`BAAI/bge-reranker-v2-m3`。单机固定并发 1，经 Fastify 请求注入生产路由，使用内存 SQLite 并关闭追踪。计时含供应商请求，浏览器和公网入口延迟未采集。
+- 48 道候选均实际执行融合与重排，基线 48 道均走规则检索，检索无降级。两条链各发生 7 次应用回答回退，计入端到端发布口径。候选 Hit@5 为 38/38，有答案题正确率 24/38，无依据误答 4/10，P95 为 1,574.118 ms。基线分别为 13/38、11/38、4/10、1,104.078 ms。关键回归 0，候选新增关键错答 1。
+- 排除应用回答回退后，候选独立子集 41 题中有答案正确 23/34，无依据误答 1/7。两条链共同未回退的 35 题中，候选和基线的有答案题正确率分别为 20/30 和 9/30。主指标按一次真机运行和冻结的关键事实判分统计。
+
+通过 [独立聚合报告](release-report.json) 复跑正式发布命令：
+
+```sh
+pnpm eval:release --report=openspec/changes/improve-policy-answer-quality/release-report.json
+```
+
+决策为 `keep_rule`。原因码为 `answered_accuracy_below_threshold`、`no_answer_false_answer`、`new_critical_mistake`、`p95_over_budget`。候选较同版基线多答对 13 道有答案题，准确率低于 85% 门槛，P95 超过 200 ms 预算。冻结提交的 32 项定向测试、OpenSpec 严格校验及远端 CI 通过。

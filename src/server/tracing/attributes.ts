@@ -20,6 +20,14 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'degraded',
   'reason',
   'reasonCode',
+  // 影子链路只记录枚举与条款 ID，不记录问句、引文或位置范围。
+  'shadowStatus',
+  'shadowReason',
+  'shadowBasis',
+  'shadowMatter',
+  'shadowTopic',
+  'shadowClauseId',
+  'shadowDurationMs',
   'candidateIds',
   'candidateCount',
   'retrievalMs',
@@ -96,6 +104,28 @@ const ENUM_TOKEN = /^[a-z][a-z0-9_]{0,31}$/;
 const FAQ_ID = /^faq-[a-z0-9-]{1,64}$/;
 
 /** 只对字符串做取值约束的字段；数值与布尔字段照常走类型校验。 */
+/** 影子结论的稳定原因码；与 shadow.ts 的 ShadowReasonCode 保持一致。 */
+const SHADOW_REASON_CODES: ReadonlySet<string> = new Set([
+  'out_of_scope',
+  'invalid_schema',
+  'invalid_span',
+  'no_capability',
+  'capability_missing',
+  'insufficient_support',
+  'missing_objects',
+  'missing_conditions',
+  'shadow_error'
+]);
+
+const SHADOW_MATTERS: ReadonlySet<string> = new Set([
+  'return_condition',
+  'refund_initiation',
+  'refund_arrival',
+  'refund_destination',
+  'partial_refund',
+  'refund_fee'
+]);
+
 const ENUM_KEYS: ReadonlySet<string> = new Set([
   'capability',
   'status',
@@ -136,6 +166,25 @@ function restrictedString(key: string, value: string): string | undefined | null
   }
   if (key === 'reasonCode') {
     return EVIDENCE_REASON_CODE_SET.has(value) ? value : undefined;
+  }
+  // 影子链路的枚举字段按固定集合裁剪；自由文案、问句和引文不能伪装成枚举。
+  if (key === 'shadowStatus') {
+    return new Set(['skipped', 'evaluated', 'rejected']).has(value) ? value : undefined;
+  }
+  if (key === 'shadowReason') {
+    return SHADOW_REASON_CODES.has(value) ? value : undefined;
+  }
+  if (key === 'shadowBasis') {
+    return new Set(['rule_verified', 'model_proposed']).has(value) ? value : undefined;
+  }
+  if (key === 'shadowMatter') {
+    return SHADOW_MATTERS.has(value) ? value : undefined;
+  }
+  if (key === 'shadowTopic') {
+    return value === 'return' || value === 'refund' ? value : undefined;
+  }
+  if (key === 'shadowClauseId') {
+    return FAQ_ID.test(value) ? value : undefined;
   }
   if (key === 'evidenceId' || key === 'topId') {
     return FAQ_ID.test(value) ? value : undefined;

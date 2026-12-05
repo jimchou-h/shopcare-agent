@@ -1,0 +1,380 @@
+import {
+  questionIntentSchema,
+  singlePolicyPlanSchema,
+  type Capability,
+  type Matter,
+  type PolicyObject,
+  type QuestionIntent,
+  type SinglePolicyPlan,
+  type SourceSpan,
+  type Topic
+} from './types.js';
+import { POLICY_CAPABILITIES, type FaqEntry } from '../faq/corpus.js';
+import { findQuestionTopics } from '../faq/candidates.js';
+import type { RequestTrace } from '../tracing/index.js';
+
+/**
+ * 单诉求影子链路。
+ *
+ * 这里只产出评测侧结论：原问重排保留、意图置信来源、事项适用性与回退资格。
+ * 任何结果都不改写 HTTP 答复；生成与回退在 2.2 复用同一份适用性判据。
+ */
+
+export type ShadowStatus = 'skipped' | 'evaluated' | 'rejected';
+
+export type ShadowReasonCode =
+  | 'out_of_scope'
+  | 'invalid_schema'
+  | 'invalid_span'
+  | 'no_capability'
+  | 'capability_missing'
+  | 'insufficient_support'
+  | 'missing_objects'
+  | 'missing_conditions'
+  | 'shadow_error';
+
+export interface ShadowVerdict {
+  status: ShadowStatus;
+  durationMs: number;
+  retainedCandidateIds: string[];
+  fallbackEligible: boolean;
+  plan?: SinglePolicyPlan;
+  reasonCode?: ShadowReasonCode;
+  /** 只用于聚合报告；不进入 Trace。 */
+  capabilityId?: string;
+}
+
+export interface IntentProposalInput {
+  /** 脱敏后的实际问题文本；所有位置范围只按这份文本校验。 */
+  question: string;
+  candidates: readonly { faqId: string; title: string; excerpt: string }[];
+}
+
+/** 模型提案器由受控评测入口注入；输出必须先经严格 schema 与位置校验。 */
+export interface IntentProposer {
+  propose(input: IntentProposalInput): Promise<unknown>;
+}
+
+export interface ShadowIntentOptions {
+  /** 默认关闭；普通生产路径不读取该开关。 */
+  enabled: boolean;
+  propose?: IntentProposer;
+  observe?: (verdict: ShadowVerdict) => void;
+}
+
+export interface ShadowRunInput {
+  question: string;
+  candidates: readonly string[];
+  corpus: readonly FaqEntry[];
+  options?: ShadowIntentOptions;
+  trace?: RequestTrace;
+  now?: () => number;
+}
+
+const MATTER_TOPIC: Readonly<Record<Matter, Topic>> = {
+  return_condition: 'return',
+  refund_initiation: 'refund',
+  refund_arrival: 'refund',
+  refund_destination: 'refund',
+  partial_refund: 'refund',
+  refund_fee: 'refund'
+};
+
+/** 规则版事项线索：只认明确的单诉求问法，拿不准时保留 unknown。 */
+const MATTER_CUES: ReadonlyArray<{ matter: Matter; pattern: RegExp }> = [
+  { matter: 'refund_fee', pattern: /手续费|服务费|收费|费用/u },
+  { matter: 'return_condition', pattern: /原包装|包装|配件|附件|赠品|完好|拆封|吊牌|二次销售/u },
+  { matter: 'refund_destination', pattern: /原路|退到哪里|退到哪|收款账户|银行卡|提现/u },
+  { matter: 'partial_refund', pattern: /部分退款|一部分退款|配件缺失|部分退货/u },
+  { matter: 'refund_arrival', pattern: /到账/u },
+  { matter: 'refund_initiation', pattern: /发起|验收无误|验收后/u }
+];
+
+const OBJECT_CUES: ReadonlyArray<{ object: PolicyObject; pattern: RegExp }> = [
+  { object: 'packaging', pattern: /原包装|包装/u },
+  { object: 'accessory', pattern: /配件|附件/u },
+  { object: 'gift', pattern: /赠品/u },
+  { object: 'item', pattern: /商品|货/u },
+  { object: 'payment_account', pattern: /原路|收款账户|银行卡|提现/u },
+  { object: 'refund', pattern: /退款/u },
+  { object: 'fee', pattern: /手续费|服务费|费用/u }
+];
+
+function spanOf(text: string, quote: string): SourceSpan | undefined {
+  const start = text.indexOf(quote);
+  if (start < 0) {
+    return undefined;
+  }
+  return { start, end: start + quote.length, quote };
+}
+
+function validSpan(span: SourceSpan, text: string): boolean {
+  if (!Number.isSafeInteger(span.start) || !Number.isSafeInteger(span.end)) {
+    return false;
+  }
+  if (span.start < 0 || span.start >= span.end || span.end > text.length) {
+    return false;
+  }
+  if (text.slice(span.start, span.end) !== span.quote) {
+    return false;
+  }
+  // UTF-16 半开区间不能切断代理对；否则模型可以把半个码点伪装成引文。
+  const first = text.charCodeAt(span.start);
+  const before = span.start > 0 ? text.charCodeAt(span.start - 1) : 0;
+  const last = text.charCodeAt(span.end - 1);
+  const after = span.end < text.length ? text.charCodeAt(span.end) : 0;
+  const isHigh = (code: number) => code >= 0xd800 && code <= 0xdbff;
+  const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+  return !(isHigh(before) && isLow(first)) && !(isHigh(last) && isLow(after));
+}
+
+function validateIntentSpans(intent: QuestionIntent, text: string): ShadowReasonCode | undefined {
+  const spans: SourceSpan[] = [intent.question, ...intent.background];
+  if (intent.state === 'resolved') {
+    spans.push(intent.topic.source, intent.matter.source, ...intent.objects.map((item) => item.source));
+  }
+  spans.push(...intent.conditions.map((item) => item.source));
+  spans.push(...intent.negatedMatters.map((item) => item.source));
+  if (!validSpan(intent.question, text) || intent.question.quote !== text) {
+    return 'invalid_span';
+  }
+  return spans.every((span) => validSpan(span, text)) ? undefined : 'invalid_span';
+}
+
+/** 问句明确属于退货或退款的单诉求才进入影子；其余主题直接跳过。 */
+function inScope(question: string, corpus: readonly FaqEntry[]): boolean {
+  const topics = findQuestionTopics(question, corpus);
+  return topics.length === 1 && (topics[0] === '退货' || topics[0] === '退款');
+}
+
+function ruleIntent(question: string): QuestionIntent | undefined {
+  const matter = MATTER_CUES.find((cue) => cue.pattern.test(question))?.matter;
+  if (!matter) {
+    return undefined;
+  }
+  const negatedMatters: QuestionIntent['negatedMatters'] = [];
+  for (const cue of MATTER_CUES) {
+    const negated = new RegExp(`(?:不是问|不问|不是说|不是|并非)(?:[^，。？]{0,6})?${cue.pattern.source}`, 'u');
+    const match = negated.exec(question);
+    const quote = match?.[0];
+    if (!quote) {
+      continue;
+    }
+    const source = spanOf(question, quote);
+    if (source && cue.matter !== matter) {
+      negatedMatters.push({ value: cue.matter, source });
+    }
+  }
+  const matterQuote = MATTER_CUES.find((cue) => cue.matter === matter)?.pattern.exec(question)?.[0];
+  if (!matterQuote) {
+    return undefined;
+  }
+  const matterSource = spanOf(question, matterQuote);
+  const topicValue = MATTER_TOPIC[matter];
+  const topicQuote = topicValue === 'return' ? '退货' : '退款';
+  const topicSource =
+    spanOf(question, topicQuote) ??
+    (topicQuote === '退款' && matter === 'refund_initiation'
+      ? spanOf(question, matterQuote)
+      : undefined);
+  if (!matterSource || !topicSource) {
+    // 「发起退款」里已经带退款动作时，topic 允许绑定到同一段文字。
+    if (!matterSource) {
+      return undefined;
+    }
+  }
+  const objects: Array<{ value: PolicyObject; source: SourceSpan }> = [];
+  for (const cue of OBJECT_CUES) {
+    const quote = cue.pattern.exec(question)?.[0];
+    if (!quote) {
+      continue;
+    }
+    const source = spanOf(question, quote);
+    if (!source) {
+      continue;
+    }
+    if (!objects.some((item) => item.value === cue.object)) {
+      objects.push({ value: cue.object, source });
+    }
+  }
+  const conditions: QuestionIntent['conditions'] = [];
+  const inspection = spanOf(question, '验收无误');
+  if (inspection && matter === 'refund_initiation') {
+    conditions.push({ value: { key: 'inspection', value: 'passed' }, source: inspection });
+  }
+  const partial = spanOf(question, '部分');
+  if (partial && matter === 'partial_refund') {
+    conditions.push({ value: { key: 'return_extent', value: 'partial' }, source: partial });
+  }
+  const crossBorder = spanOf(question, '跨境');
+  if (crossBorder && matter === 'refund_arrival') {
+    conditions.push({ value: { key: 'shipment_context', value: 'cross_border' }, source: crossBorder });
+  }
+  const background: SourceSpan[] = [];
+  for (const quote of ['验收', '跨境']) {
+    const source = spanOf(question, quote);
+    if (source && !conditions.some((condition) => condition.source.quote === quote) && !negatedMatters.some((item) => item.source.quote.includes(quote))) {
+      background.push(source);
+    }
+  }
+  const base = {
+    question: { start: 0, end: question.length, quote: question },
+    conditions,
+    background,
+    negatedMatters
+  };
+  if (!topicSource) {
+    return { ...base, state: 'unknown', reason: 'missing_context' };
+  }
+  return {
+    ...base,
+    state: 'resolved',
+    topic: { value: topicValue, source: topicSource },
+    matter: { value: matter, source: matterSource },
+    objects
+  };
+}
+
+/** 条款能力是否覆盖问句的全部对象与条件。 */
+function capabilityCovers(
+  capability: Capability,
+  intent: Extract<QuestionIntent, { state: 'resolved' }>
+): ShadowReasonCode | undefined {
+  if (capability.topic !== intent.topic.value || capability.matter !== intent.matter.value) {
+    return 'insufficient_support';
+  }
+  if (intent.objects.some((item) => !capability.objects.includes(item.value))) {
+    return 'missing_objects';
+  }
+  const missing = capability.requires.some(
+    (required) =>
+      !intent.conditions.some(
+        (actual) => actual.value.key === required.key && actual.value.value === required.value
+      )
+  );
+  return missing ? 'missing_conditions' : undefined;
+}
+
+function fallbackCheck(
+  intent: QuestionIntent,
+  plan: SinglePolicyPlan,
+  candidates: readonly string[],
+  corpus: readonly FaqEntry[]
+): { eligible: boolean; reason?: ShadowReasonCode; capabilityId?: string } {
+  if (intent.state !== 'resolved' || plan.verified.basis !== 'rule_verified') {
+    // 模型提案与拒答、条款数量、排序名次都不能单独授权回退。
+    return { eligible: false };
+  }
+  const declared = POLICY_CAPABILITIES.filter(
+    (capability) => capability.topic === intent.topic.value && capability.matter === intent.matter.value
+  );
+  if (declared.length === 0) {
+    return { eligible: false, reason: 'no_capability' };
+  }
+  const matches = declared.filter((capability) => !capabilityCovers(capability, intent));
+  if (matches.length !== 1 || !candidates.includes(matches[0]!.clauseId)) {
+    return { eligible: false, reason: 'insufficient_support' };
+  }
+  const entry = corpus.find((item) => item.id === matches[0]!.clauseId);
+  if (!entry?.answer || !entry.excerpt) {
+    return { eligible: false, reason: 'insufficient_support' };
+  }
+  return { eligible: true, capabilityId: entry.id };
+}
+
+function traceVerdict(trace: RequestTrace | undefined, verdict: ShadowVerdict, durationMs: number): void {
+  if (!trace?.enabled) {
+    return;
+  }
+  const resolved = verdict.plan?.verified.intent;
+  trace.addSpan(
+    'shadow.decision',
+    {
+      shadowStatus: verdict.status,
+      ...(verdict.reasonCode ? { shadowReason: verdict.reasonCode } : {}),
+      ...(verdict.plan ? { shadowBasis: verdict.plan.verified.basis } : {}),
+      ...(resolved?.state === 'resolved'
+        ? { shadowMatter: resolved.matter.value, shadowTopic: resolved.topic.value }
+        : {}),
+      ...(verdict.capabilityId ? { shadowClauseId: verdict.capabilityId } : {}),
+      shadowDurationMs: Number(durationMs.toFixed(3))
+    },
+    durationMs
+  );
+}
+
+/** 执行一次影子判断；所有异常都收敛为 rejected，不影响调用方的 HTTP 答复。 */
+export async function runShadowIntent(input: ShadowRunInput): Promise<ShadowVerdict | undefined> {
+  const options = input.options;
+  if (!options?.enabled) {
+    return undefined;
+  }
+  const started = input.now?.() ?? performance.now();
+  const duration = () => (input.now?.() ?? performance.now()) - started;
+  const retainedCandidateIds = input.candidates.slice(0, 5);
+  const finish = (verdict: Omit<ShadowVerdict, 'durationMs' | 'retainedCandidateIds'>): ShadowVerdict => {
+    const result: ShadowVerdict = {
+      ...verdict,
+      durationMs: duration(),
+      retainedCandidateIds: [...retainedCandidateIds]
+    };
+    traceVerdict(input.trace, result, result.durationMs);
+    options.observe?.(result);
+    return result;
+  };
+
+  if (!inScope(input.question, input.corpus)) {
+    return finish({ status: 'skipped', reasonCode: 'out_of_scope', fallbackEligible: false });
+  }
+
+  try {
+    const rule = ruleIntent(input.question);
+    let intent: QuestionIntent | undefined = rule;
+    let basis: 'rule_verified' | 'model_proposed' = 'rule_verified';
+    if (options.propose) {
+      const proposal = await options.propose.propose({
+        question: input.question,
+        candidates: input.candidates
+          .slice(0, 5)
+          .map((id) => input.corpus.find((entry) => entry.id === id))
+          .filter((entry): entry is FaqEntry => !!entry)
+          .map((entry) => ({ faqId: entry.id, title: entry.title, excerpt: entry.excerpt }))
+      });
+      const parsed = questionIntentSchema.safeParse(proposal);
+      if (!parsed.success) {
+        return finish({ status: 'rejected', reasonCode: 'invalid_schema', fallbackEligible: false });
+      }
+      const invalid = validateIntentSpans(parsed.data, input.question);
+      if (invalid) {
+        return finish({ status: 'rejected', reasonCode: invalid, fallbackEligible: false });
+      }
+      intent = parsed.data;
+      basis = 'model_proposed';
+    }
+    if (!intent) {
+      return finish({ status: 'evaluated', fallbackEligible: false });
+    }
+
+    // 结构合法但事项错误的提案不能淘汰原问召回的证据：回退必须再经规则核对。
+    const planParsed = singlePolicyPlanSchema.safeParse({ id: 'q1', verified: { intent, basis } });
+    if (!planParsed.success) {
+      return finish({ status: 'rejected', reasonCode: 'invalid_schema', fallbackEligible: false });
+    }
+    const plan = planParsed.data;
+    const ruleMatter = rule?.state === 'resolved' ? rule.matter.value : undefined;
+    const proposedMatter = intent.state === 'resolved' ? intent.matter.value : undefined;
+    if (ruleMatter && proposedMatter && ruleMatter !== proposedMatter) {
+      return finish({ status: 'evaluated', plan, fallbackEligible: false });
+    }
+    const check = fallbackCheck(intent, plan, retainedCandidateIds, input.corpus);
+    return finish({
+      status: 'evaluated',
+      plan,
+      fallbackEligible: check.eligible,
+      ...(check.reason ? { reasonCode: check.reason } : {}),
+      ...(check.capabilityId ? { capabilityId: check.capabilityId } : {})
+    });
+  } catch {
+    return finish({ status: 'rejected', reasonCode: 'shadow_error', fallbackEligible: false });
+  }
+}

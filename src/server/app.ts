@@ -27,6 +27,7 @@ import {
   type RerankClient
 } from './faq/hybrid.js';
 import type { RouteObserver } from './chat/retrieval-route.js';
+import type { ShadowIntentOptions } from './policy-intent/shadow.js';
 import { findCorpusProblems } from './faq/validate.js';
 import { buildContentSecurityPolicy, createCspNonce } from './http/csp.js';
 import { DEFAULT_RATE_LIMIT, createRateLimiter } from './http/rate-limit.js';
@@ -43,6 +44,8 @@ export interface BuildAppOptions {
   rerankClient?: RerankClient;
   /** 实际检索路线观测器；评测注入，生产不设置。 */
   observeRoute?: RouteObserver;
+  /** 受控评测开关；默认关闭，普通请求不创建意图提案或影子 Span。 */
+  shadowIntent?: ShadowIntentOptions;
   /** 测试可注入持久化替身；未提供时按配置打开 SQLite。 */
   repository?: DemoRepository;
   /** 测试可注入改地址存储；未提供时按配置打开同一 SQLite 文件。 */
@@ -197,6 +200,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     rerankEnabled: config.rerankEnabled,
     rerankClient,
     observeRoute: options.observeRoute,
+    shadowIntent: options.shadowIntent,
     tracer: tracing.tracer,
     generate,
     repository,

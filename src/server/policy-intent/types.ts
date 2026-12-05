@@ -48,37 +48,39 @@ export const sourceSpanSchema = z
 const grounded = <T extends z.ZodTypeAny>(value: T) =>
   z.object({ value, source: sourceSpanSchema }).strict();
 
-export const questionIntentSchema = z
-  .object({
-    question: sourceSpanSchema,
-    conditions: z.array(grounded(conditionSchema)),
-    background: z.array(sourceSpanSchema),
-    negatedMatters: z.array(grounded(matterSchema))
-  })
-  .and(
-    z.discriminatedUnion('state', [
-      z
-        .object({
-          state: z.literal('resolved'),
-          topic: grounded(topicSchema),
-          matter: grounded(matterSchema),
-          objects: z.array(grounded(policyObjectSchema))
-        })
-        .strict(),
-      z
-        .object({
-          state: z.literal('unknown'),
-          reason: z.enum(['no_supported_matter', 'missing_context'])
-        })
-        .strict(),
-      z
-        .object({
-          state: z.literal('ambiguous'),
-          reason: z.literal('conflicting_matter')
-        })
-        .strict()
-    ])
-  );
+const intentBase = {
+  question: sourceSpanSchema,
+  conditions: z.array(grounded(conditionSchema)),
+  background: z.array(sourceSpanSchema),
+  negatedMatters: z.array(grounded(matterSchema))
+} as const;
+
+// 共享字段必须并入每个分支：交集会让 strict 分支互相把对方字段当成未知字段。
+export const questionIntentSchema = z.discriminatedUnion('state', [
+  z
+    .object({
+      ...intentBase,
+      state: z.literal('resolved'),
+      topic: grounded(topicSchema),
+      matter: grounded(matterSchema),
+      objects: z.array(grounded(policyObjectSchema))
+    })
+    .strict(),
+  z
+    .object({
+      ...intentBase,
+      state: z.literal('unknown'),
+      reason: z.enum(['no_supported_matter', 'missing_context'])
+    })
+    .strict(),
+  z
+    .object({
+      ...intentBase,
+      state: z.literal('ambiguous'),
+      reason: z.literal('conflicting_matter')
+    })
+    .strict()
+]);
 
 export const verifiedIntentSchema = z
   .object({

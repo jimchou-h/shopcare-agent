@@ -29,6 +29,7 @@ import { entryAppliesToQuestion, selectCandidateEvidence } from './candidate-evi
 import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
 import type { RetrievalRoute, RouteObserver } from './retrieval-route.js';
 import type { EvidenceReasonCode, RequestTrace } from '../tracing/index.js';
+import { runShadowIntent, type ShadowIntentOptions } from '../policy-intent/shadow.js';
 
 /** 上游不可用且无法降级时，由路由转换为受控的错误响应。 */
 export class ChatUpstreamError extends Error {
@@ -54,6 +55,8 @@ export interface AnswerChatDeps {
   observeRoute?: RouteObserver;
   /** 请求级追踪；缺省不记录。 */
   trace?: RequestTrace;
+  /** 受控评测开关；影子结论只给观测器，不改写本轮答复。 */
+  shadowIntent?: ShadowIntentOptions;
 }
 
 /** 把检索分支里发生的降级累积下来，最后统一上报一条可核对的路线。 */
@@ -923,6 +926,15 @@ export async function answerChatQuestion(
           ? await answerFromHybrid(question, corpus, deps, routeState, strategy === 'rrf-rerank')
           : answerFromFaq(question, corpus);
     reportRoute(deps, strategy, routeState);
+    // 影子链路只在受控评测启用时运行；脱敏文本是位置范围的唯一坐标。
+    // 结论交给观测器与 Trace，不参与本轮任何答复分支。
+    await runShadowIntent({
+      question: redactAddressInfo(redactPii(question)),
+      candidates: routeState.candidates,
+      corpus,
+      options: deps.shadowIntent,
+      trace: deps.trace
+    });
     // 证据判定单独成段：拒答原因与最终引用都在这里，排障不必再猜是哪条分支。
     deps.trace?.addSpan(
       'evidence.decision',
@@ -971,6 +983,15 @@ export async function answerChatQuestion(
     const { durationMs, ...rerankAttributes } = collected.rerank;
     deps.trace?.addSpan('retrieval.rerank', rerankAttributes, durationMs);
   }
+
+  // 生成模式同样只在受控评测跑影子；原问重排名单如实交给观测器，不因提案删改。
+  await runShadowIntent({
+    question: redactAddressInfo(redactPii(question)),
+    candidates: collected.route.candidates,
+    corpus,
+    options: deps.shadowIntent,
+    trace: deps.trace
+  });
 
   /**
    * 结算证据判定：以最终响应为准，而不是分支入口的预期。

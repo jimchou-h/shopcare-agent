@@ -26,6 +26,7 @@ export type SpanName =
   | 'chat.route'
   | 'retrieval.candidates'
   | 'retrieval.rerank'
+  | 'shadow.decision'
   | 'evidence.decision'
   | 'generation.answer'
   | 'business.order_query'

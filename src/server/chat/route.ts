@@ -21,6 +21,7 @@ import { classifyInputGuardrail } from './input-guardrail.js';
 import type { EmbeddingClient } from '../faq/vector.js';
 import type { RerankClient } from '../faq/hybrid.js';
 import type { RouteObserver } from './retrieval-route.js';
+import type { ShadowIntentOptions } from '../policy-intent/shadow.js';
 import {
   NOOP_REQUEST_TRACE,
   TRACE_HEADER,
@@ -40,6 +41,8 @@ export interface ChatRouteDeps {
   rerankEnabled?: boolean;
   rerankClient?: RerankClient;
   observeRoute?: RouteObserver;
+  /** 受控评测开关；默认关闭，普通请求不调用影子模型。 */
+  shadowIntent?: ShadowIntentOptions;
   /** 请求级追踪；缺省关闭，不影响响应契约。 */
   tracer?: SupportTracer;
   generate?: DeepSeekGenerator;

@@ -46,6 +46,8 @@ export interface BuildAppOptions {
   observeRoute?: RouteObserver;
   /** 受控评测开关；默认关闭，普通请求不创建意图提案或影子 Span。 */
   shadowIntent?: ShadowIntentOptions;
+  /** 受控评测的候选筛选版本；frozen 只用于复现旧影子对照。 */
+  candidateSelectionProfile?: 'current' | 'frozen';
   /** 测试可注入持久化替身；未提供时按配置打开 SQLite。 */
   repository?: DemoRepository;
   /** 测试可注入改地址存储；未提供时按配置打开同一 SQLite 文件。 */
@@ -201,6 +203,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     rerankClient,
     observeRoute: options.observeRoute,
     shadowIntent: options.shadowIntent,
+    candidateSelectionProfile: options.candidateSelectionProfile,
     tracer: tracing.tracer,
     generate,
     repository,

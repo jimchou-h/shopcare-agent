@@ -47,6 +47,7 @@ function createApp(
     observeRoute: (observation) => {
       state().observation = observation;
     },
+    ...(route === 'B' ? { candidateSelectionProfile: 'frozen' as const } : {}),
     ...(route === 'A'
       ? {}
       : {
@@ -138,34 +139,40 @@ async function main(): Promise<void> {
         } catch {
           baselineResponse = { status: 'error', message: 'HTTP 请求失败。' };
         }
+        const baselineHttpLatencyMs = performance.now() - started;
 
         let finalResponse = baselineResponse;
-        let modelInputCandidateIds = state.baselineCalls[0] ?? [];
-        let protectedCandidateIds = state.observation?.protectedCandidateIds ?? modelInputCandidateIds.slice(0, 5);
-        let upstreamError = baselineResponse.status === 'error';
-        let verdict = state.verdict;
+        let strategyLatencyMs = baselineHttpLatencyMs;
+        const baselineModelInputCandidateIds = state.baselineCalls[0] ?? [];
+        let modelInputCandidateIds =
+          route === 'A' ? baselineModelInputCandidateIds : [];
+        const protectedCandidateIds =
+          route === 'B'
+            ? (state.observation?.candidates.slice(0, 5) ?? [])
+            : (state.observation?.protectedCandidateIds ?? baselineModelInputCandidateIds.slice(0, 5));
+        let upstreamError = route === 'A' && baselineResponse.status === 'error';
+        const verdict = state.verdict;
 
         if (route !== 'A') {
+          const shadowStarted = performance.now();
           try {
             const shadowSide = await runShadowSideAnswer({
               question: sample.question,
               verdict,
               profile: route === 'B' ? 'frozen' : 'simplified',
-              protectedCandidateIds: modelInputCandidateIds,
+              ...(route === 'C' ? { protectedCandidateIds: baselineModelInputCandidateIds } : {}),
               baselineResponse,
               generate: createEvaluationGenerator((ids) => state.shadowCalls.push([...ids]))
             });
             finalResponse = shadowSide.response;
-            if (shadowSide.modelInputCandidateIds.length > 0) {
-              modelInputCandidateIds = shadowSide.modelInputCandidateIds;
-            }
-            if (finalResponse.status === 'error') {
-              upstreamError = true;
-            }
+            // 影子侧的真实入模名单优先；没调用生成器时保持空数组，不能沿用 HTTP 候选。
+            modelInputCandidateIds = shadowSide.modelInputCandidateIds;
+            upstreamError = finalResponse.status === 'error';
           } catch {
             finalResponse = { status: 'error', message: '影子侧生成失败。' };
             upstreamError = true;
           }
+          strategyLatencyMs = performance.now() - shadowStarted;
         }
 
         const observation: RetrievalObservation = state.observation ?? {
@@ -179,12 +186,20 @@ async function main(): Promise<void> {
         return {
           response: finalResponse,
           observation,
-          latencyMs: performance.now() - started,
+          latencyMs: strategyLatencyMs,
+          baselineHttpLatencyMs,
           modelInputCandidateIds,
           ...(protectedCandidateIds.length > 0 ? { protectedCandidateIds } : {}),
-          generationStatus: generationStatus(finalResponse),
+          generationStatus: generationStatus(
+            finalResponse,
+            route !== 'A' && state.shadowCalls.length === 0 ? 'not_called' : 'refused'
+          ),
           upstreamError,
-          ...(state.observation?.reason ? { reasonCode: state.observation.reason } : {}),
+          ...(verdict?.reasonCode
+            ? { reasonCode: verdict.reasonCode }
+            : state.observation?.reason
+              ? { reasonCode: state.observation.reason }
+              : {}),
           ...(verdict ? { verdict } : {})
         };
       }

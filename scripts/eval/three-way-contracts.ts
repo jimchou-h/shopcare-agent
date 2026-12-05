@@ -55,7 +55,10 @@ export interface ThreeWayAnswer {
   /** 最终要判分的答复；上游故障另有独立字段记录。 */
   response: ShadowResponse;
   observation: RetrievalObservation;
+  /** 被评估策略自己的端到端耗时；B/C 不含 HTTP 对照生成。 */
   latencyMs: number;
+  /** HTTP 对照请求耗时，只作诊断，不进入策略 P95。 */
+  baselineHttpLatencyMs?: number;
   modelInputCandidateIds: string[];
   protectedCandidateIds?: string[];
   generationStatus: ThreeWayGenerationStatus;
@@ -110,6 +113,8 @@ export interface ThreeWayComparison {
     budgetMs: number;
     executed: number;
     warmupRequests: number;
+    /** HTTP 对照请求的 P95；与 A/B/C 策略 P95 分列。 */
+    httpBaselineP95Ms: number | null;
     config: ThreeWayRunConfig;
   };
   metrics: Record<ThreeWayRoute, RouteMetrics>;

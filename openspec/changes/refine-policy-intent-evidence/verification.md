@@ -55,6 +55,13 @@
 3. **#44 三路对照。** `pnpm eval:three-way --out=reports/eval/three-way` 用同一题集、语料、检索参数、候选预算和无 Key 替身分别跑 A（现有 candidate）、B（冻结旧影子）、C（简化影子）。报告按路线记录最终答复、入模证据、保护名单、Hit@5、无答案误答、范围外题、意图诊断、端到端 P95、降级和上游失败；聚合输出不含问句、答复正文、引文或位置。
 4. **#45 发布决策入口。** `pnpm eval:three-way-release --report=<聚合报告>` 只消费冻结的独立真机聚合报告，严格 schema 拒绝题集、逐题答复和引文。公开开发集、替身模式、配置差异或缺报告均记 `not_evaluated`；逐项判定 C>A、C≥B、Hit@5≥90%、有答案题正确率≥85%、关键回归全过、无答案误答与新增关键错误为 0、P95≤200 ms。本入口不切换默认策略。
 
+## 阻塞项修复
+
+- HTTP 答复路径不再读取 `shadowIntent` 或影子判定；开启简化影子与关闭影子在同一替身、同一问法下返回相同答复和相同生成调用次数。影子只写观测器与 Trace。
+- 三路评测按策略分别取真实入模名单：B 使用冻结旧筛选与冻结影子结果，未调用生成器时入模名单为空；C 使用简化影子的单次生成结果。HTTP 对照请求耗时单列为 `httpBaselineP95Ms`，不再计入 B/C 策略 P95。
+- 冻结 B 的候选筛选恢复 `5827e44` 行为；A/C 使用当前候选保护与硬过滤，旧对照不再共用新筛选。
+- 影子侧生成器输入与输出复用正式链路脱敏：手机号、地址等先脱敏再入模，生成正文也脱敏后才校验和展示。
+
 ## 本轮公开集替身结果
 
 `reports/eval/three-way/three-way-comparison.json`（无 Key 替身、public_dev，仅用于回归，不用于发布判断）：
@@ -64,14 +71,16 @@
 | 有答案题通过率 | 100.0%（5/5） | 60.0%（3/5） | 80.0%（4/5） |
 | 无答案误答率 | 0/1 | 0/1 | 0/1 |
 | Hit@5 | 100.0%（5/5） | 100.0%（5/5） | 100.0%（5/5） |
-| 实际入模证据保留 | 100.0%（5/5） | 100.0%（5/5） | 100.0%（5/5） |
+| 实际入模证据保留 | 100.0%（5/5） | 80.0%（4/5） | 100.0%（5/5） |
+| 保留失分（未调用 / 被挤掉） | 0 / 0 | 1 / 0 | 0 / 0 |
 | 范围外题通过率 | 100.0%（1/1） | 100.0%（1/1） | 100.0%（1/1） |
 | 意图正确率（辅助） | 0/6 | 100.0%（6/6） | 100.0%（6/6） |
-| 端到端 P95 | 4.19 ms | 2.92 ms | 4.00 ms |
+| 策略端到端 P95 | 6.30 ms | 0.51 ms | 0.35 ms |
+| HTTP 对照请求 P95 | — | — | 5.90 ms（单列） |
 
-三路均未配置向量适配器，路线同为 `rrf-rerank-fallback-bm25`，降级原因一致，配置差异为空。替身模式与公开开发集只能做回归；独立真机聚合报告仍缺，发布决策记 `not_evaluated`，默认策略保持 `rule`。
+三路均未配置向量适配器，路线同为 `rrf-rerank-fallback-bm25`，降级原因一致，配置差异为空。B 的保留失分来自冻结旧影子未调用生成器，不再沿用 HTTP 候选；C 的 P95 只计影子侧生成与校验。替身模式与公开开发集只能做回归；独立真机聚合报告仍缺，发布决策记 `not_evaluated`，默认策略保持 `rule`。
 
 ## 验证
 
-- 全量 733 项测试通过；`pnpm typecheck`、`pnpm build` 通过。
-- 定向覆盖：`tests/candidate-protection.test.ts`、`tests/fallback-coverage.test.ts`、`tests/three-way-evaluation.test.ts`、`tests/three-way-release.test.ts` 以及既有影子/退款阶段/对抗测试。
+- 全量 738 项测试通过；`pnpm typecheck`、`pnpm build`、`openspec validate refine-policy-intent-evidence --strict` 通过。
+- 定向覆盖：`tests/candidate-protection.test.ts`、`tests/fallback-coverage.test.ts`、`tests/three-way-evaluation.test.ts`、`tests/three-way-release.test.ts`、`tests/shadow-isolation.test.ts` 以及既有影子/退款阶段/对抗测试。

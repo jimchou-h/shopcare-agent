@@ -43,6 +43,8 @@ export interface ChatRouteDeps {
   observeRoute?: RouteObserver;
   /** 受控评测开关；默认关闭，普通请求不调用影子模型。 */
   shadowIntent?: ShadowIntentOptions;
+  /** 受控评测的候选筛选版本；只影响入模名单，不影响影子与 HTTP 隔离。 */
+  candidateSelectionProfile?: 'current' | 'frozen';
   /** 请求级追踪；缺省关闭，不影响响应契约。 */
   tracer?: SupportTracer;
   generate?: DeepSeekGenerator;

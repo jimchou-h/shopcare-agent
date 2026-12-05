@@ -26,9 +26,9 @@ import { entryAnswersQuestion, retrieveFaq } from '../faq/retrieve.js';
 import { validateGeneration } from './validate-generation.js';
 import { rewritePolicyQuery } from './query-rewrite.js';
 import {
-  confirmedConditionsAllow,
   entryAppliesToQuestion,
   selectCandidateEvidence,
+  selectCandidateEvidenceFrozen,
   type CandidateEvidenceContext
 } from './candidate-evidence.js';
 import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
@@ -66,8 +66,10 @@ export interface AnswerChatDeps {
   observeRoute?: RouteObserver;
   /** 请求级追踪；缺省不记录。 */
   trace?: RequestTrace;
-  /** 受控评测开关；影子结论只给观测器，不改写本轮答复。 */
+  /** 受控评测开关；只写观测器与 Trace，绝不改写本轮 HTTP 答复。 */
   shadowIntent?: ShadowIntentOptions;
+  /** 受控评测注入的候选筛选版本；frozen 复现 5827e44 的旧 candidate 行为。 */
+  candidateSelectionProfile?: 'current' | 'frozen';
   /** 受控评测注入的硬过滤上下文；普通请求使用当前版本与当前日期。 */
   candidateEvidenceContext?: Partial<CandidateEvidenceContext>;
 }
@@ -766,6 +768,17 @@ async function collectGenerationCandidates(
   // 这里刻意不调用旧前置门禁，避免规则判歧义或分差不足否决已召回的适用条款。
   if (deps.answerChain === 'candidate') {
     const candidateStarted = performance.now();
+    if (deps.candidateSelectionProfile === 'frozen') {
+      const frozen = selectCandidateEvidenceFrozen(question, ranked, corpus);
+      timings.gateMs = Number((performance.now() - candidateStarted).toFixed(3));
+      return withMeta({
+        entries: frozen.entries,
+        matched: retrieveFaq(question, corpus).status === 'matched',
+        allowedEntryIds: frozen.allowedEntryIds,
+        modelInputCandidateIds: frozen.allowedEntryIds,
+        ...(frozen.reason ? { reason: frozen.reason } : {})
+      });
+    }
     const selected = selectCandidateEvidence(question, ranked, corpus, {
       corpusVersion: FAQ_CORPUS_VERSION,
       now: new Date(),
@@ -1050,10 +1063,10 @@ export async function answerChatQuestion(
     );
   }
 
-  // 简化影子按保护名单判断；冻结旧影子仍按原问重排名单判断。
+  // 影子只看脱敏后的判定输入；即便开启也绝不参与本轮 HTTP 答复的校验或回退。
   const shadowCandidates =
     deps.shadowIntent?.profile === 'simplified' ? modelInputCandidateIds : collected.route.candidates;
-  const shadowVerdict = await runShadowIntent({
+  await runShadowIntent({
     question: redactAddressInfo(redactPii(question)),
     candidates: shadowCandidates,
     corpus,
@@ -1089,15 +1102,6 @@ export async function answerChatQuestion(
     }
     return answer;
   };
-
-  const fallbackContext = (): FallbackContext =>
-    deps.shadowIntent?.profile === 'simplified'
-      ? {
-          allowed: !!shadowVerdict?.fallbackEligible && !!shadowVerdict?.capabilityId,
-          verified: shadowVerdict?.plan?.verified,
-          capabilityId: shadowVerdict?.capabilityId
-        }
-      : {};
 
   // 没有任何证据就不发模型请求，直接澄清（或由确定性检索给出结论）。
   if (evidence.length === 0) {
@@ -1154,8 +1158,7 @@ export async function answerChatQuestion(
           matched,
           corpus,
           evidence,
-          deps.answerChain === 'candidate',
-          fallbackContext()
+          deps.answerChain === 'candidate'
         ),
         'insufficient_support',
         timings.gateMs
@@ -1166,14 +1169,11 @@ export async function answerChatQuestion(
     // 只有校验通过的条款 ID 才能作为 evidenceId 导出，模型自报的 faqId 一律不采信。
     const validationStarted = performance.now();
     const validation = validateGeneration(generation, evidence, allowedEntryIds);
-    // 简化影子只让规则确认的条件否决引用；关键词、标签和自由措辞不能单独否决。
-    const confirmed = confirmedConditionsAllow(validation.ok ? validation.entry : evidence[0]!, shadowVerdict?.plan?.verified);
+    // HTTP 答复路径与影子完全解耦：这里只做线上既有校验，不读影子判定。
     const applicable =
       deps.answerChain !== 'candidate' ||
       !validation.ok ||
-      (deps.shadowIntent?.profile === 'simplified'
-        ? confirmed
-        : confirmed && entryAppliesToQuestion(question, validation.entry, corpus));
+      entryAppliesToQuestion(question, validation.entry, corpus);
     const validationMs = Number((performance.now() - validationStarted).toFixed(3));
     deps.trace?.addSpan(
       'generation.answer',
@@ -1194,8 +1194,7 @@ export async function answerChatQuestion(
           matched,
           corpus,
           evidence,
-          deps.answerChain === 'candidate',
-          fallbackContext()
+          deps.answerChain === 'candidate'
         ),
         'insufficient_support',
         timings.gateMs + validationMs
@@ -1224,8 +1223,7 @@ export async function answerChatQuestion(
             true,
             corpus,
             evidence,
-            deps.answerChain === 'candidate',
-            fallbackContext()
+            deps.answerChain === 'candidate'
           ),
           'insufficient_support',
           timings.gateMs

@@ -100,6 +100,7 @@ export async function runThreeWayComparison(
   const latencies = Object.fromEntries(
     THREE_WAY_ROUTES.map((route) => [route, [] as number[]])
   ) as Record<ThreeWayRoute, number[]>;
+  const httpBaselineLatencies: number[] = [];
 
   for (const sample of samples) {
     const inScope = sample.category !== 'scope' && sample.category !== 'out_of_scope';
@@ -107,6 +108,9 @@ export async function runThreeWayComparison(
       const answer = await options.answer(sample, route);
       const metrics = accumulators[route];
       latencies[route].push(answer.latencyMs);
+      if (answer.baselineHttpLatencyMs !== undefined) {
+        httpBaselineLatencies.push(answer.baselineHttpLatencyMs);
+      }
       increment(metrics.routeCounts, answer.observation.route);
       if (answer.observation.degraded) {
         metrics.degradedRequests += 1;
@@ -205,6 +209,7 @@ export async function runThreeWayComparison(
       budgetMs: options.budgetMs ?? 200,
       executed: samples.length,
       warmupRequests: options.warmupRequests ?? 0,
+      httpBaselineP95Ms: percentile(httpBaselineLatencies),
       config: { ...options.config }
     },
     metrics: accumulators,
@@ -234,6 +239,7 @@ export function formatThreeWayMarkdown(run: ThreeWayComparison): string {
     `- 模型：${run.run.config.model}（${run.run.config.generationMode}）`,
     `- 评测方：${run.run.config.evaluator}`,
     `- 子集：${run.run.subset}；预算：${run.run.budgetMs} ms；预热：${run.run.warmupRequests}`,
+    `- HTTP 对照请求 P95：${run.run.httpBaselineP95Ms ?? 'N/A'} ms（单列，不进入策略 P95）`,
     `- 可比性：${run.comparable ? '可比' : '不可直接用于发布判断'}`,
     '',
     `| 指标 | ${columns} |`,

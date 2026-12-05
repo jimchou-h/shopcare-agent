@@ -446,6 +446,90 @@ export function selectCandidateEvidence(
 }
 
 /**
+ * 冻结提交 `5827e44` 的候选筛选行为，仅供 A/B/C 对照里的旧影子路线使用。
+ *
+ * 这里保留当时的主题、事项、分差和字面支撑门禁；新链路不得调用它。
+ */
+export function selectCandidateEvidenceFrozen(
+  question: string,
+  ranked: readonly { id: string }[],
+  corpus: readonly FaqEntry[]
+): CandidateEvidenceSelection {
+  const entries = ranked
+    .slice(0, CANDIDATE_BUDGET)
+    .map((candidate) => corpus.find((entry) => entry.id === candidate.id))
+    .filter((entry): entry is FaqEntry => !!entry);
+  const frozenResult = (
+    reason: EvidenceReasonCode | undefined,
+    selected: FaqEntry[] = []
+  ): CandidateEvidenceSelection => ({
+    entries: selected,
+    allowedEntryIds: selected.map((entry) => entry.id),
+    protectedEntryIds: selected.map((entry) => entry.id),
+    supplementalEntryIds: [],
+    filterReasons: {},
+    ...(reason ? { reason } : {})
+  });
+  if (entries.length === 0) {
+    return frozenResult('no_candidate');
+  }
+
+  const explicitTopics = findQuestionTopics(question, corpus);
+  if (explicitTopics.length > 1) {
+    return frozenResult('ambiguous_request');
+  }
+  const topic = explicitTopics[0] ?? inferTopic(question, corpus);
+  const hasExplicitTopic = explicitTopics.length === 1;
+  const focus = focusedMatters(question);
+  const refundQuestion = isRefundQuestion(question);
+  if ((focus || refundQuestion) && hasUnsupportedRefundMatter(question, corpus)) {
+    return frozenResult('insufficient_support');
+  }
+  const byMatter = !!focus || refundQuestion;
+  const matterScores = byMatter
+    ? new Map(entries.map((entry) => [entry.id, refundMatterScore(question, entry)]))
+    : undefined;
+  const bestMatterScore = matterScores ? Math.max(...matterScores.values()) : 0;
+
+  const eligible = entries.filter((entry) => {
+    if (byMatter) {
+      if (!entryAppliesToQuestion(question, entry, corpus)) {
+        return false;
+      }
+      if (matterScores!.get(entry.id)! < bestMatterScore) {
+        return false;
+      }
+      if (topic && entry.topic !== topic && !(refundQuestion && entry.topic === '退货')) {
+        return false;
+      }
+      if (!topic && focus?.[0]?.name === 'shippingFee') {
+        const genericFee = /包邮|多少钱|收取|收|怎么算/u.test(normalizeQuestion(question));
+        if (!genericFee || entry.topic !== '配送') {
+          return false;
+        }
+      }
+    } else if (topic && entry.topic !== topic) {
+      return false;
+    }
+    if (!hasExplicitTopic && negatesTopic(question, entry.topic)) {
+      return false;
+    }
+    return hasMinimalSupport(question, entry) || (!!focus && matterScores!.get(entry.id)! > 0);
+  });
+  if (eligible.length === 0) {
+    return frozenResult('insufficient_support');
+  }
+  if (
+    !topic &&
+    focus?.[0]?.name !== 'condition' &&
+    new Set(eligible.map((entry) => entry.topic)).size > 1
+  ) {
+    return frozenResult('ambiguous_request');
+  }
+  return frozenResult(undefined, eligible);
+}
+
+/**
  * 只有规则确认的适用条件可以否决引用；缺能力声明或自由措辞不能单独否决。
  */
 export function confirmedConditionsAllow(

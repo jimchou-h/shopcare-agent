@@ -1,7 +1,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { DeepSeekGenerator } from '../../src/server/deepseek/client.js';
+import type {
+  DeepSeekGeneration,
+  DeepSeekGenerator
+} from '../../src/server/deepseek/client.js';
 import { validateGeneration } from '../../src/server/chat/validate-generation.js';
 import { buildApp } from '../../src/server/app.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, POLICY_CAPABILITIES } from '../../src/server/faq/corpus.js';
@@ -13,6 +16,7 @@ import {
   buildVerifiedFallbackAnswer,
   type ShadowVerdict
 } from '../../src/server/policy-intent/shadow.js';
+import { redactAddressInfo, redactPii } from '../../src/server/guardrails/redact.js';
 import { chatErrorResponseSchema, type ChatResponse } from '../../src/shared/chat.js';
 import type { QuestionIntent } from '../../src/server/policy-intent/types.js';
 import {
@@ -139,6 +143,18 @@ export function createEvaluationGenerator(onCall: (candidateIds: readonly string
   };
 }
 
+/** 影子生成也走正式链路的出入站脱敏，真实模型接入前先收敛文本。 */
+function redactGeneration(generation: DeepSeekGeneration): DeepSeekGeneration {
+  if (generation.status !== 'answered') {
+    return generation;
+  }
+  return {
+    ...generation,
+    answer: redactPii(generation.answer),
+    evidenceQuote: redactPii(generation.evidenceQuote)
+  };
+}
+
 /**
  * 影子侧用本轮保留候选真实调用生成器，再走与线上同一份校验与适用性判据。
  * 这里产出的是实测答复，不根据回退资格或原因码推算。
@@ -182,7 +198,7 @@ export async function runShadowSideAnswer(input: {
   let generation;
   try {
     generation = await input.generate.generate({
-      question: input.question,
+      question: redactAddressInfo(redactPii(input.question)),
       candidates: candidates.map((entry) => ({
         faqId: entry.id,
         title: entry.title,
@@ -207,12 +223,12 @@ export async function runShadowSideAnswer(input: {
           entryAppliesToQuestion(input.question, entry, FAQ_CORPUS)
     )
     .map((entry) => entry.id);
-  const validation = validateGeneration(generation, candidates, allowedEntryIds);
+  const validation = validateGeneration(redactGeneration(generation), candidates, allowedEntryIds);
   if (validation.ok) {
     return {
       response: {
         status: 'answered',
-        answer: validation.answer,
+        answer: redactPii(validation.answer),
         source: validation.source,
         mode: 'generated'
       },
@@ -255,7 +271,7 @@ export async function runShadowSideAnswer(input: {
   return {
     response: {
       status: 'answered',
-      answer: built.answer,
+      answer: redactPii(built.answer),
       source: built.source,
       mode: 'fallback'
     },

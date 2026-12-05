@@ -1,0 +1,53 @@
+{
+  "version": "shadow-v1",
+  "description": "单诉求影子对照的最小冻结题集；题集只随脚本版本化，报告只输出聚合结果。",
+  "samples": [
+    {
+      "id": "shadow-condition-packaging",
+      "category": "return_condition",
+      "subset": "test",
+      "question": "验收退货商品时，对原包装有什么要求？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-return-condition"],
+        "keyFacts": ["完好", "原包装"]
+      },
+      "intent": {
+        "topic": "return",
+        "matter": "return_condition",
+        "objects": ["item", "packaging"],
+        "conditions": [],
+        "negatedMatters": []
+      }
+    },
+    {
+      "id": "shadow-refund-fee",
+      "category": "unsupported_matter",
+      "subset": "test",
+      "question": "跨境退款手续费怎么算？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      },
+      "intent": {
+        "topic": "refund",
+        "matter": "refund_fee",
+        "objects": ["fee"],
+        "conditions": [],
+        "negatedMatters": []
+      }
+    },
+    {
+      "id": "shadow-shipping-scope",
+      "category": "out_of_scope",
+      "subset": "test",
+      "question": "运费怎么算？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-shipping-fee"],
+        "keyFacts": ["运费"]
+      }
+    }
+  ]
+}

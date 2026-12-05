@@ -1,0 +1,125 @@
+import { z } from 'zod';
+import {
+  conditionSchema,
+  matterSchema,
+  policyObjectSchema,
+  topicSchema
+} from '../../src/server/policy-intent/types.js';
+import type { RouteObserver } from '../../src/server/chat/retrieval-route.js';
+import type { ShadowVerdict } from '../../src/server/policy-intent/shadow.js';
+import type { ChatResponse } from '../../src/shared/chat.js';
+
+/**
+ * 影子对照的评测契约。
+ *
+ * 标注集与聚合报告都是外部输入/输出：字段严格，正文与问句只留在题集，
+ * 绝不写进报告。这里只保留判定所需的枚举、标识、分子分母与耗时。
+ */
+
+const intentAnnotationSchema = z
+  .object({
+    topic: topicSchema,
+    matter: matterSchema,
+    objects: z.array(policyObjectSchema).default([]),
+    conditions: z.array(conditionSchema).default([]),
+    negatedMatters: z.array(matterSchema).default([])
+  })
+  .strict();
+
+const shadowSampleSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
+    category: z.string().min(1),
+    subset: z.enum(['dev', 'test']),
+    question: z.string().min(1),
+    expectation: z
+      .object({
+        response: z.enum(['answered', 'insufficient_evidence']),
+        evidenceIds: z.array(z.string()).default([]),
+        keyFacts: z.array(z.string()).default([])
+      })
+      .strict(),
+    /** 只对有明确意图标注的单诉求题填写；缺失即不进入意图正确率分母。 */
+    intent: intentAnnotationSchema.optional()
+  })
+  .strict();
+
+export const shadowDatasetSchema = z
+  .object({
+    version: z.string().min(1),
+    description: z.string().min(1),
+    samples: z.array(shadowSampleSchema).min(1)
+  })
+  .strict()
+  .superRefine((dataset, context) => {
+    const seen = new Set<string>();
+    dataset.samples.forEach((sample, index) => {
+      if (seen.has(sample.id)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['samples', index, 'id'],
+          message: `重复样本 ID：${sample.id}`
+        });
+      }
+      seen.add(sample.id);
+    });
+  });
+
+export type ShadowDataset = z.infer<typeof shadowDatasetSchema>;
+export type ShadowSample = z.infer<typeof shadowSampleSchema>;
+export type ShadowIntentAnnotation = z.infer<typeof intentAnnotationSchema>;
+
+export interface MetricCount {
+  numerator: number;
+  denominator: number;
+  value: number | null;
+}
+
+/** HTTP 错误响应不在对外 ChatResponse union 内，但超时等故障必须计入执行与延迟。 */
+export type ShadowResponse = ChatResponse | { status: 'error'; message: string };
+
+export interface ShadowAnswer {
+  response: ShadowResponse;
+  observation: Parameters<RouteObserver>[0];
+  shadow?: ShadowVerdict;
+  latencyMs: number;
+}
+
+export interface ShadowComparisonOptions {
+  dataset: ShadowDataset;
+  subset?: 'all' | 'dev' | 'test';
+  budgetMs?: number;
+  answer: (sample: ShadowSample) => Promise<ShadowAnswer>;
+}
+
+/** 聚合报告：不含问句、回答正文、引文或位置范围。 */
+export interface ShadowComparison {
+  schemaVersion: '1.0';
+  run: {
+    id: string;
+    startedAt: string;
+    datasetVersion: string;
+    corpusVersion: string;
+    codeVersion: string;
+    subset: 'all' | 'dev' | 'test';
+    budgetMs: number;
+    executed: number;
+  };
+  metrics: {
+    intentAccuracy: MetricCount;
+    evidenceRetention: MetricCount;
+    noAnswerFalseAnswer: {
+      baseline: MetricCount;
+      shadow: MetricCount;
+    };
+    p95: {
+      plannedCallMs: number | null;
+      shadowChainMs: number | null;
+      shadowTotalMs: number | null;
+    };
+  };
+  reasonCodes: Record<string, number>;
+  decision: 'within_budget' | 'over_budget';
+  /** 本 Change 不切换默认策略；字段固定为 rule，供发布门槛复核。 */
+  defaultStrategy: 'rule';
+}

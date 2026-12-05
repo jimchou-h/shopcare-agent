@@ -190,7 +190,11 @@ function ruleIntent(question: string): QuestionIntent | undefined {
     }
   }
   const objects: Array<{ value: PolicyObject; source: SourceSpan }> = [];
-  for (const cue of OBJECT_CUES) {
+  // 手续费问句问的是费用本身，不是退款时限；「退款」在这里只是事项背景。
+  const objectCues = matter === 'refund_fee'
+    ? OBJECT_CUES.filter((cue) => cue.object === 'fee')
+    : OBJECT_CUES;
+  for (const cue of objectCues) {
     const quote = cue.pattern.exec(question)?.[0];
     if (!quote) {
       continue;

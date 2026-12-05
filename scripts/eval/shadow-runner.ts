@@ -37,7 +37,7 @@ function sameConditionSet(
   return left.length === right.length && left.every((item, index) => item === right[index]);
 }
 
-function intentMatches(intent: QuestionIntent | undefined, expected: ShadowIntentAnnotation): boolean {
+export function intentMatches(intent: QuestionIntent | undefined, expected: ShadowIntentAnnotation): boolean {
   if (!intent || intent.state !== 'resolved') {
     return false;
   }

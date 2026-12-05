@@ -1,0 +1,183 @@
+import { z } from 'zod';
+import type { RetrievalObservation } from '../../src/server/chat/retrieval-route.js';
+import type { ShadowVerdict } from '../../src/server/policy-intent/shadow.js';
+import {
+  shadowSampleSchema,
+  type MetricCount,
+  type ShadowResponse
+} from './shadow-contracts.js';
+
+export type { MetricCount } from './shadow-contracts.js';
+
+/**
+ * A/B/C 三路对照契约。
+ *
+ * 题集只保留标注与问句；报告只保留枚举、分子分母、原因码和耗时，
+ * 不写问句、答复正文、引文或 SourceSpan。
+ */
+
+export const THREE_WAY_ROUTES = ['A', 'B', 'C'] as const;
+export type ThreeWayRoute = (typeof THREE_WAY_ROUTES)[number];
+
+export const threeWayDatasetSchema = z
+  .object({
+    version: z.string().min(1),
+    description: z.string().min(1),
+    evaluationSet: z.enum(['public_dev', 'independent_holdout']),
+    samples: z.array(shadowSampleSchema).min(1)
+  })
+  .strict()
+  .superRefine((dataset, context) => {
+    const seen = new Set<string>();
+    dataset.samples.forEach((sample, index) => {
+      if (seen.has(sample.id)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['samples', index, 'id'],
+          message: `重复样本 ID：${sample.id}`
+        });
+      }
+      seen.add(sample.id);
+    });
+  });
+
+export type ThreeWayDataset = z.infer<typeof threeWayDatasetSchema>;
+export type ThreeWaySample = z.infer<typeof shadowSampleSchema>;
+
+export type ThreeWayGenerationStatus =
+  | 'generated'
+  | 'fallback'
+  | 'refused'
+  | 'error'
+  | 'not_called';
+
+export interface ThreeWayAnswer {
+  /** 最终要判分的答复；上游故障另有独立字段记录。 */
+  response: ShadowResponse;
+  observation: RetrievalObservation;
+  latencyMs: number;
+  modelInputCandidateIds: string[];
+  protectedCandidateIds?: string[];
+  generationStatus: ThreeWayGenerationStatus;
+  /** 生成或回退过程中出现上游故障；即使最终答复成功也保留。 */
+  upstreamError?: boolean;
+  reasonCode?: string;
+  verdict?: ShadowVerdict;
+}
+
+export interface ThreeWayRunConfig {
+  datasetVersion: string;
+  corpusVersion: string;
+  codeVersion: string;
+  retrievalStrategy: string;
+  answerChain: string;
+  candidateBudget: number;
+  model: string;
+  generationMode: 'stub' | 'real';
+  evaluator: string;
+  evaluationSet: 'public_dev' | 'independent_holdout';
+  indexFingerprint?: string;
+}
+
+export interface RouteMetrics {
+  answeredAccuracy: MetricCount;
+  answeredFailures: Record<string, number>;
+  noAnswerFalseAnswer: MetricCount;
+  noAnswerGenerated: MetricCount;
+  noAnswerFallback: MetricCount;
+  hitAt5: MetricCount;
+  evidenceRetention: MetricCount;
+  retentionLoss: { notCalled: number; evidenceLost: number };
+  scopeAnsweredAccuracy: MetricCount;
+  intentAccuracy: MetricCount;
+  p95EndToEndMs: number | null;
+  generationErrors: number;
+  generationModes: Record<ThreeWayGenerationStatus, number>;
+  degradedRequests: number;
+  routeCounts: Record<string, number>;
+  reasonCodes: Record<string, number>;
+}
+
+export interface ThreeWayComparison {
+  schemaVersion: '2.0';
+  run: {
+    id: string;
+    startedAt: string;
+    datasetVersion: string;
+    corpusVersion: string;
+    codeVersion: string;
+    subset: 'all' | 'dev' | 'test';
+    budgetMs: number;
+    executed: number;
+    warmupRequests: number;
+    config: ThreeWayRunConfig;
+  };
+  metrics: Record<ThreeWayRoute, RouteMetrics>;
+  /** 配置或执行条件不一致时列出稳定原因；非空即不可用于发布判断。 */
+  configDifferences: string[];
+  comparable: boolean;
+  defaultStrategy: 'rule';
+}
+
+export interface ThreeWayComparisonOptions {
+  dataset: ThreeWayDataset;
+  subset?: 'all' | 'dev' | 'test';
+  budgetMs?: number;
+  warmupRequests?: number;
+  config: ThreeWayRunConfig;
+  configDifferences?: readonly string[];
+  answer: (
+    sample: ThreeWaySample,
+    route: ThreeWayRoute
+  ) => Promise<ThreeWayAnswer>;
+}
+
+export interface ThreeWayCliOptions {
+  datasetPath: string;
+  outputDir: string;
+  subset: 'all' | 'dev' | 'test';
+  budgetMs: number;
+  evaluationSet: 'public_dev' | 'independent_holdout';
+  evaluator: string;
+}
+
+export function parseThreeWayArgs(argv: readonly string[]): ThreeWayCliOptions {
+  const options: ThreeWayCliOptions = {
+    datasetPath: 'scripts/eval/dataset/shadow-v1.json',
+    outputDir: 'reports/eval/three-way',
+    subset: 'all',
+    budgetMs: 200,
+    evaluationSet: 'public_dev',
+    evaluator: 'local'
+  };
+  for (const arg of argv) {
+    if (arg.startsWith('--dataset=')) {
+      options.datasetPath = arg.slice('--dataset='.length);
+    } else if (arg.startsWith('--out=')) {
+      options.outputDir = arg.slice('--out='.length);
+    } else if (arg.startsWith('--subset=')) {
+      const value = arg.slice('--subset='.length);
+      if (value !== 'all' && value !== 'dev' && value !== 'test') {
+        throw new Error('--subset 只支持 all、dev 或 test。');
+      }
+      options.subset = value;
+    } else if (arg.startsWith('--budget-ms=')) {
+      const value = Number(arg.slice('--budget-ms='.length));
+      if (value !== 200) {
+        throw new Error('--budget-ms 冻结为 200，评测脚本不能修改预算。');
+      }
+      options.budgetMs = value;
+    } else if (arg.startsWith('--set=')) {
+      const value = arg.slice('--set='.length);
+      if (value !== 'public_dev' && value !== 'independent_holdout') {
+        throw new Error('--set 只支持 public_dev 或 independent_holdout。');
+      }
+      options.evaluationSet = value;
+    } else if (arg.startsWith('--evaluator=')) {
+      options.evaluator = arg.slice('--evaluator='.length);
+    } else {
+      throw new Error(`未知评测参数：${arg}`);
+    }
+  }
+  return options;
+}

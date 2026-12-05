@@ -26,7 +26,7 @@ const intentAnnotationSchema = z
   })
   .strict();
 
-const shadowSampleSchema = z
+export const shadowSampleSchema = z
   .object({
     id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
     category: z.string().min(1),
@@ -48,6 +48,8 @@ export const shadowDatasetSchema = z
   .object({
     version: z.string().min(1),
     description: z.string().min(1),
+    /** 公开开发集与独立留出集分开报告；旧题集可不带此字段。 */
+    evaluationSet: z.enum(['public_dev', 'independent_holdout']).optional(),
     samples: z.array(shadowSampleSchema).min(1)
   })
   .strict()

@@ -25,11 +25,22 @@ import {
 import { entryAnswersQuestion, retrieveFaq } from '../faq/retrieve.js';
 import { validateGeneration } from './validate-generation.js';
 import { rewritePolicyQuery } from './query-rewrite.js';
-import { entryAppliesToQuestion, selectCandidateEvidence } from './candidate-evidence.js';
+import {
+  confirmedConditionsAllow,
+  entryAppliesToQuestion,
+  selectCandidateEvidence,
+  type CandidateEvidenceContext
+} from './candidate-evidence.js';
 import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
 import type { RetrievalRoute, RouteObserver } from './retrieval-route.js';
 import type { EvidenceReasonCode, RequestTrace } from '../tracing/index.js';
-import { runShadowIntent, type ShadowIntentOptions } from '../policy-intent/shadow.js';
+import {
+  buildVerifiedFallbackAnswer,
+  inferRuleIntent,
+  runShadowIntent,
+  type ShadowIntentOptions
+} from '../policy-intent/shadow.js';
+import type { VerifiedIntent } from '../policy-intent/types.js';
 
 /** 上游不可用且无法降级时，由路由转换为受控的错误响应。 */
 export class ChatUpstreamError extends Error {
@@ -57,6 +68,8 @@ export interface AnswerChatDeps {
   trace?: RequestTrace;
   /** 受控评测开关；影子结论只给观测器，不改写本轮答复。 */
   shadowIntent?: ShadowIntentOptions;
+  /** 受控评测注入的硬过滤上下文；普通请求使用当前版本与当前日期。 */
+  candidateEvidenceContext?: Partial<CandidateEvidenceContext>;
 }
 
 /** 把检索分支里发生的降级累积下来，最后统一上报一条可核对的路线。 */
@@ -565,6 +578,11 @@ async function collectGenerationCandidates(
   entries: FaqEntry[];
   matched: boolean;
   allowedEntryIds: string[];
+  /** 回答生成器实际收到的条款 ID；候选链路按保护名单填写。 */
+  modelInputCandidateIds?: string[];
+  protectedCandidateIds?: string[];
+  supplementalCandidateIds?: string[];
+  hardFilterReasons?: Record<string, string[]>;
   /** 没有候选时的稳定原因；有候选时不填。 */
   reason?: EvidenceReasonCode;
   /** 实际执行的召回路线；生成模式同样要能解释候选从哪来、有没有降级。 */
@@ -748,13 +766,21 @@ async function collectGenerationCandidates(
   // 这里刻意不调用旧前置门禁，避免规则判歧义或分差不足否决已召回的适用条款。
   if (deps.answerChain === 'candidate') {
     const candidateStarted = performance.now();
-    const selected = selectCandidateEvidence(question, ranked, corpus);
+    const selected = selectCandidateEvidence(question, ranked, corpus, {
+      corpusVersion: FAQ_CORPUS_VERSION,
+      now: new Date(),
+      ...deps.candidateEvidenceContext
+    });
     timings.gateMs = Number((performance.now() - candidateStarted).toFixed(3));
     return withMeta({
       entries: selected.entries,
       // 降级是否复用预置结论仍以原问的唯一命中为准，不能用改写结果放宽。
       matched: retrieveFaq(question, corpus).status === 'matched',
       allowedEntryIds: selected.allowedEntryIds,
+      modelInputCandidateIds: selected.allowedEntryIds,
+      protectedCandidateIds: selected.protectedEntryIds,
+      supplementalCandidateIds: selected.supplementalEntryIds,
+      hardFilterReasons: selected.filterReasons,
       ...(selected.reason ? { reason: selected.reason } : {})
     });
   }
@@ -830,35 +856,49 @@ function toEvidenceCandidate(entry: FaqEntry): EvidenceCandidate {
   };
 }
 
+interface FallbackContext {
+  /** 简化影子须由已核验意图授予回退；未授予时不能生成确定性答复。 */
+  allowed?: boolean;
+  verified?: VerifiedIntent;
+  capabilityId?: string;
+}
+
 /**
  * 模型拒答或校验失败时的确定性回退。
  *
- * 不能直接重跑规则检索取结论：同一问法可能被规则判到相近但不适用的条款
- * （如把「验收后发起退款」判成「退款到账」）。回退优先复用本轮证据里唯一
- * 命中的条款；没有唯一证据时才走规则检索，且不把规则结论当成本轮采纳的依据。
+ * 只在本轮证据里找唯一适用条款，并检查真正要发送的文案是否覆盖所问对象。
+ * 结论遗漏时改用包含全部对象的已核验原文；没有完整摘录就澄清，不臆造政策。
  */
 function fallbackOrClarify(
   question: string,
   matched: boolean,
   corpus: readonly FaqEntry[],
   evidence: readonly FaqEntry[],
-  strict: boolean
+  strict: boolean,
+  context: FallbackContext = {}
 ): ChatResponse {
-  if (evidence.length === 1 && (!strict || entryAppliesToQuestion(question, evidence[0]!, corpus))) {
-    const entry = evidence[0]!;
-    return {
-      status: 'answered',
-      answer: entry.answer,
-      source: {
-        id: entry.id,
-        title: entry.title,
-        excerpt: entry.excerpt,
-        version: FAQ_CORPUS_VERSION
-      },
-      mode: 'fallback'
-    };
+  const ruleIntent = inferRuleIntent(question);
+  const verified: VerifiedIntent | undefined =
+    context.verified ??
+    (ruleIntent ? { intent: ruleIntent, basis: 'rule_verified' } : undefined);
+
+  if (context.allowed !== false) {
+    const applicable = evidence.filter((entry) =>
+      entryAppliesToQuestion(question, entry, corpus)
+    );
+    const scoped =
+      context.verified?.basis === 'rule_verified' && context.capabilityId
+        ? applicable.filter((entry) => entry.id === context.capabilityId)
+        : applicable;
+    if (scoped.length === 1) {
+      const built = buildVerifiedFallbackAnswer(scoped[0]!, verified);
+      if (built) {
+        return { status: 'answered', ...built, mode: 'fallback' };
+      }
+    }
   }
-  // 候选链路的回退只接受经同一适用性检查的本轮证据；规则检索的结论不能越权复用。
+
+  // 候选链路只接受本轮可核验证据；规则检索的结论不能越权复用。
   if (strict) {
     return insufficientForEvidence();
   }
@@ -969,6 +1009,17 @@ export async function answerChatQuestion(
     ...(collected.route.reason ? { reason: collected.route.reason } : {}),
     ...(deps.answerChain ? { answerChain: deps.answerChain } : {}),
     candidates: [...collected.route.candidates],
+    modelInputCandidateIds: [...(collected.modelInputCandidateIds ?? collected.allowedEntryIds)],
+    ...(collected.entries.length === 0 && collected.reason
+      ? { modelInputReason: collected.reason }
+      : {}),
+    ...(collected.protectedCandidateIds
+      ? { protectedCandidateIds: [...collected.protectedCandidateIds] }
+      : {}),
+    ...(collected.supplementalCandidateIds
+      ? { supplementalCandidateIds: [...collected.supplementalCandidateIds] }
+      : {}),
+    ...(collected.hardFilterReasons ? { hardFilterReasons: collected.hardFilterReasons } : {}),
     retrievalMs: timings.retrievalMs
   });
 
@@ -983,11 +1034,28 @@ export async function answerChatQuestion(
     const { durationMs, ...rerankAttributes } = collected.rerank;
     deps.trace?.addSpan('retrieval.rerank', rerankAttributes, durationMs);
   }
+  // 回答调用实际收到的名单单独成段，评测不再用重排名冒充入模证据。
+  const modelInputCandidateIds = collected.modelInputCandidateIds ?? collected.allowedEntryIds;
+  if (modelInputCandidateIds.length > 0 || collected.reason) {
+    deps.trace?.addSpan(
+      'evidence.selection',
+      {
+        candidateIds: modelInputCandidateIds,
+        candidateCount: modelInputCandidateIds.length,
+        ...(collected.entries.length === 0 && collected.reason
+          ? { reasonCode: collected.reason }
+          : {})
+      },
+      timings.gateMs
+    );
+  }
 
-  // 生成模式同样只在受控评测跑影子；原问重排名单如实交给观测器，不因提案删改。
-  await runShadowIntent({
+  // 简化影子按保护名单判断；冻结旧影子仍按原问重排名单判断。
+  const shadowCandidates =
+    deps.shadowIntent?.profile === 'simplified' ? modelInputCandidateIds : collected.route.candidates;
+  const shadowVerdict = await runShadowIntent({
     question: redactAddressInfo(redactPii(question)),
-    candidates: collected.route.candidates,
+    candidates: shadowCandidates,
     corpus,
     options: deps.shadowIntent,
     trace: deps.trace
@@ -1021,6 +1089,15 @@ export async function answerChatQuestion(
     }
     return answer;
   };
+
+  const fallbackContext = (): FallbackContext =>
+    deps.shadowIntent?.profile === 'simplified'
+      ? {
+          allowed: !!shadowVerdict?.fallbackEligible && !!shadowVerdict?.capabilityId,
+          verified: shadowVerdict?.plan?.verified,
+          capabilityId: shadowVerdict?.capabilityId
+        }
+      : {};
 
   // 没有任何证据就不发模型请求，直接澄清（或由确定性检索给出结论）。
   if (evidence.length === 0) {
@@ -1072,21 +1149,31 @@ export async function answerChatQuestion(
         generationMs
       );
       return conclude(
-        fallbackOrClarify(question, matched, corpus, evidence, deps.answerChain === 'candidate'),
+        fallbackOrClarify(
+          question,
+          matched,
+          corpus,
+          evidence,
+          deps.answerChain === 'candidate',
+          fallbackContext()
+        ),
         'insufficient_support',
         timings.gateMs
       );
     }
 
-    // validateGeneration 核对候选身份、适用主题、引文、正文长度与政策事实，未通过不得展示。
+    // validateGeneration 核对候选身份、结构、引文、原文事实与出站范围，未通过不得展示。
     // 只有校验通过的条款 ID 才能作为 evidenceId 导出，模型自报的 faqId 一律不采信。
     const validationStarted = performance.now();
     const validation = validateGeneration(generation, evidence, allowedEntryIds);
-    // 引用真实、正文自洽不等于能回答用户问的事项：生成与回退共用同一适用性判据。
+    // 简化影子只让规则确认的条件否决引用；关键词、标签和自由措辞不能单独否决。
+    const confirmed = confirmedConditionsAllow(validation.ok ? validation.entry : evidence[0]!, shadowVerdict?.plan?.verified);
     const applicable =
       deps.answerChain !== 'candidate' ||
       !validation.ok ||
-      entryAppliesToQuestion(question, validation.entry, corpus);
+      (deps.shadowIntent?.profile === 'simplified'
+        ? confirmed
+        : confirmed && entryAppliesToQuestion(question, validation.entry, corpus));
     const validationMs = Number((performance.now() - validationStarted).toFixed(3));
     deps.trace?.addSpan(
       'generation.answer',
@@ -1102,7 +1189,14 @@ export async function answerChatQuestion(
     // 校验或适用性失败同样降级：唯一命中时复用预置结论，否则澄清。
     if (!validation.ok || !applicable) {
       return conclude(
-        fallbackOrClarify(question, matched, corpus, evidence, deps.answerChain === 'candidate'),
+        fallbackOrClarify(
+          question,
+          matched,
+          corpus,
+          evidence,
+          deps.answerChain === 'candidate',
+          fallbackContext()
+        ),
         'insufficient_support',
         timings.gateMs + validationMs
       );
@@ -1122,10 +1216,17 @@ export async function answerChatQuestion(
   } catch (error) {
     // 只有上游 DeepSeek 故障才走降级；其它异常原样抛出交框架处理。
     if (error instanceof DeepSeekError) {
-      // 此前唯一命中过政策时，即使上游挂了也能用预置结论作答。
-      if (matched) {
+      // 此前唯一命中过政策、或候选链路已有本轮可核验证据时，上游故障仍能安全回退。
+      if (matched || deps.answerChain === 'candidate') {
         return conclude(
-          fallbackOrClarify(question, true, corpus, evidence, deps.answerChain === 'candidate'),
+          fallbackOrClarify(
+            question,
+            true,
+            corpus,
+            evidence,
+            deps.answerChain === 'candidate',
+            fallbackContext()
+          ),
           'insufficient_support',
           timings.gateMs
         );

@@ -16,6 +16,11 @@ export interface FaqEntry {
   answer: string;
   excerpt: string;
   keywords: string[];
+  /** 受控条目：没有显式授权时不进入保护名单；普通语料默认为公开。 */
+  access?: 'public' | 'restricted';
+  /** 已知适用日期，ISO `YYYY-MM-DD`；没有日期限制的条目不填。 */
+  effectiveFrom?: string;
+  effectiveTo?: string;
 }
 
 /** 一个语料来源：政策正文 Markdown 或 FAQ 问法 Markdown。 */

@@ -27,6 +27,7 @@ export type SpanName =
   | 'retrieval.candidates'
   | 'retrieval.rerank'
   | 'shadow.decision'
+  | 'evidence.selection'
   | 'evidence.decision'
   | 'generation.answer'
   | 'business.order_query'

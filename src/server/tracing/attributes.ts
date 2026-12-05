@@ -60,14 +60,24 @@ export type EvidenceReasonCode =
   | 'topic_mismatch'
   | 'intent_mismatch'
   | 'insufficient_support'
-  | 'no_candidate';
+  | 'no_candidate'
+  | 'version_mismatch'
+  | 'index_mismatch'
+  | 'access_denied'
+  | 'date_inapplicable'
+  | 'unknown_clause';
 
 export const EVIDENCE_REASON_CODES: readonly EvidenceReasonCode[] = [
   'ambiguous_request',
   'topic_mismatch',
   'intent_mismatch',
   'insufficient_support',
-  'no_candidate'
+  'no_candidate',
+  'version_mismatch',
+  'index_mismatch',
+  'access_denied',
+  'date_inapplicable',
+  'unknown_clause'
 ];
 
 /**

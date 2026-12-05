@@ -28,6 +28,16 @@ export interface RetrievalObservation {
   answerChain?: PolicyAnswerChain;
   /** 实际候选条款 ID 的顺序（名次即位置），供评测按真实排名计算 Hit@5 与 MRR@5。 */
   candidates: string[];
+  /** 回答生成器实际收到的条款 ID；证据保留率只认这份名单。 */
+  modelInputCandidateIds?: string[];
+  /** 未调用生成器时的稳定原因；正常调用时不填。 */
+  modelInputReason?: string;
+  /** 原问前五中通过硬过滤、不受软信号删除的保护名单。 */
+  protectedCandidateIds?: string[];
+  /** 保护名单有空位时补入的条款 ID。 */
+  supplementalCandidateIds?: string[];
+  /** 硬过滤掉的条款 ID 与原因；只在评测观测器中出现。 */
+  hardFilterReasons?: Record<string, string[]>;
   /** 从召回开始到候选排序完成的耗时，不含 HTTP 路由与生成开销。 */
   retrievalMs: number;
 }

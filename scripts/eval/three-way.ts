@@ -1,0 +1,211 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { FastifyInstance } from 'fastify';
+import { buildApp } from '../../src/server/app.js';
+import type { RetrievalObservation } from '../../src/server/chat/retrieval-route.js';
+import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
+import type { ShadowVerdict } from '../../src/server/policy-intent/shadow.js';
+import {
+  createEvaluationGenerator,
+  runShadowSideAnswer,
+  shadowResponseFromHttp,
+  SHADOW_EVAL_CONFIG
+} from './shadow.js';
+import {
+  parseThreeWayArgs,
+  threeWayDatasetSchema,
+  type ThreeWayAnswer,
+  type ThreeWayGenerationStatus,
+  type ThreeWayRoute
+} from './three-way-contracts.js';
+import { formatThreeWayMarkdown, runThreeWayComparison } from './three-way-runner.js';
+
+const HOST = 'three-way.shopcare.test';
+const ORIGIN = `http://${HOST}`;
+const ROUTES: readonly ThreeWayRoute[] = ['A', 'B', 'C'];
+
+interface RouteState {
+  observation?: RetrievalObservation;
+  verdict?: ShadowVerdict;
+  baselineCalls: string[][];
+  shadowCalls: string[][];
+}
+
+function freshState(): RouteState {
+  return { baselineCalls: [], shadowCalls: [] };
+}
+
+function createApp(
+  route: ThreeWayRoute,
+  state: () => RouteState
+): FastifyInstance {
+  return buildApp({
+    config: SHADOW_EVAL_CONFIG,
+    generate: createEvaluationGenerator((ids) => state().baselineCalls.push([...ids])),
+    observeRoute: (observation) => {
+      state().observation = observation;
+    },
+    ...(route === 'A'
+      ? {}
+      : {
+          shadowIntent: {
+            enabled: true,
+            profile: route === 'B' ? ('frozen' as const) : ('simplified' as const),
+            observe: (verdict) => {
+              state().verdict = verdict;
+            }
+          }
+        }),
+    rateLimit: { limit: 100_000, windowMs: 60_000 }
+  });
+}
+
+function generationStatus(
+  response: ThreeWayAnswer['response'],
+  fallbackStatus: ThreeWayGenerationStatus = 'refused'
+): ThreeWayGenerationStatus {
+  if (response.status === 'error') {
+    return 'error';
+  }
+  if (response.status === 'answered') {
+    return response.mode === 'fallback' ? 'fallback' : 'generated';
+  }
+  return fallbackStatus;
+}
+
+async function main(): Promise<void> {
+  const options = parseThreeWayArgs(process.argv.slice(2));
+  const raw: unknown = JSON.parse(await readFile(options.datasetPath, 'utf8'));
+  const parsed = threeWayDatasetSchema.safeParse(raw);
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`三路题集未通过契约校验：${issues}`);
+  }
+  const dataset = parsed.data;
+  const states = Object.fromEntries(ROUTES.map((route) => [route, freshState()])) as Record<
+    ThreeWayRoute,
+    RouteState
+  >;
+  const apps = Object.fromEntries(
+    ROUTES.map((route) => [route, createApp(route, () => states[route]!)])
+  ) as Record<ThreeWayRoute, FastifyInstance>;
+
+  try {
+    // 每条路线都用同一道题预热，预热不计入 P95。
+    for (const route of ROUTES) {
+      await apps[route].inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { host: HOST, origin: ORIGIN },
+        payload: { question: dataset.samples[0]!.question }
+      });
+    }
+
+    const comparison = await runThreeWayComparison({
+      dataset,
+      subset: options.subset,
+      budgetMs: options.budgetMs,
+      warmupRequests: 1,
+      config: {
+        datasetVersion: dataset.version,
+        corpusVersion: FAQ_CORPUS_VERSION,
+        codeVersion: process.env.GIT_SHA?.trim() || 'local',
+        retrievalStrategy: SHADOW_EVAL_CONFIG.retrievalStrategy,
+        answerChain: SHADOW_EVAL_CONFIG.policyAnswerChain,
+        candidateBudget: 5,
+        model: 'evaluation-stub',
+        generationMode: 'stub',
+        evaluator: options.evaluator,
+        evaluationSet: options.evaluationSet
+      },
+      answer: async (sample, route): Promise<ThreeWayAnswer> => {
+        const state = freshState();
+        states[route] = state;
+        const started = performance.now();
+        let baselineResponse: ThreeWayAnswer['response'];
+        try {
+          const response = await apps[route].inject({
+            method: 'POST',
+            url: '/api/chat',
+            headers: { host: HOST, origin: ORIGIN },
+            payload: { question: sample.question }
+          });
+          baselineResponse = shadowResponseFromHttp(response.statusCode, response.json());
+        } catch {
+          baselineResponse = { status: 'error', message: 'HTTP 请求失败。' };
+        }
+
+        let finalResponse = baselineResponse;
+        let modelInputCandidateIds = state.baselineCalls[0] ?? [];
+        let protectedCandidateIds = state.observation?.protectedCandidateIds ?? modelInputCandidateIds.slice(0, 5);
+        let upstreamError = baselineResponse.status === 'error';
+        let verdict = state.verdict;
+
+        if (route !== 'A') {
+          try {
+            const shadowSide = await runShadowSideAnswer({
+              question: sample.question,
+              verdict,
+              profile: route === 'B' ? 'frozen' : 'simplified',
+              protectedCandidateIds: modelInputCandidateIds,
+              baselineResponse,
+              generate: createEvaluationGenerator((ids) => state.shadowCalls.push([...ids]))
+            });
+            finalResponse = shadowSide.response;
+            if (shadowSide.modelInputCandidateIds.length > 0) {
+              modelInputCandidateIds = shadowSide.modelInputCandidateIds;
+            }
+            if (finalResponse.status === 'error') {
+              upstreamError = true;
+            }
+          } catch {
+            finalResponse = { status: 'error', message: '影子侧生成失败。' };
+            upstreamError = true;
+          }
+        }
+
+        const observation: RetrievalObservation = state.observation ?? {
+          requested: SHADOW_EVAL_CONFIG.retrievalStrategy,
+          route: 'rule',
+          degraded: true,
+          reason: 'observation_missing',
+          candidates: [],
+          retrievalMs: 0
+        };
+        return {
+          response: finalResponse,
+          observation,
+          latencyMs: performance.now() - started,
+          modelInputCandidateIds,
+          ...(protectedCandidateIds.length > 0 ? { protectedCandidateIds } : {}),
+          generationStatus: generationStatus(finalResponse),
+          upstreamError,
+          ...(state.observation?.reason ? { reasonCode: state.observation.reason } : {}),
+          ...(verdict ? { verdict } : {})
+        };
+      }
+    });
+
+    mkdirSync(resolve(options.outputDir), { recursive: true });
+    const jsonPath = resolve(options.outputDir, 'three-way-comparison.json');
+    const markdownPath = resolve(options.outputDir, 'three-way-comparison.md');
+    writeFileSync(jsonPath, `${JSON.stringify(comparison, null, 2)}\n`);
+    writeFileSync(markdownPath, `${formatThreeWayMarkdown(comparison)}\n`);
+    process.stdout.write(`${formatThreeWayMarkdown(comparison)}\n`);
+    process.stdout.write(`聚合报告：${jsonPath}\n`);
+  } finally {
+    await Promise.all(ROUTES.map((route) => apps[route].close()));
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`三路评测失败：${message}\n`);
+    process.exitCode = 1;
+  });
+}

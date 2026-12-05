@@ -18,7 +18,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "vitest run",
     "eval": "tsx scripts/eval/index.ts",
-    "eval:release": "tsx scripts/eval/release.ts"
+    "eval:release": "tsx scripts/eval/release.ts",
+    "eval:three-way": "tsx scripts/eval/three-way.ts",
+    "eval:three-way-release": "tsx scripts/eval/three-way-release.ts"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

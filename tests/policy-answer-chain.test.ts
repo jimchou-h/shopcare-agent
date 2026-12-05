@@ -116,13 +116,8 @@ describe('候选链路从现有聊天入口作答', () => {
       answerChain: 'candidate',
       generate: outsideCandidate
     });
-    // 错误引用被校验拒绝后，只能复用本轮唯一证据的确定性结论，不能展示模型正文。
-    expect(external).toMatchObject({
-      status: 'answered',
-      mode: 'fallback',
-      source: { id: 'faq-exchange-shipping' }
-    });
-    expect(external.status === 'answered' && external.answer).not.toContain('7 天内可申请换货');
+    // 候选保护后错误引用可能来自保护名单，但校验不通过时不能展示模型正文。
+    expect(external.status).toBe('insufficient_evidence');
 
     const wrongFact = {
       generate: vi.fn(async ({ candidates }: { candidates: readonly { faqId: string; excerpt: string }[] }): Promise<DeepSeekGeneration> => {
@@ -144,12 +139,8 @@ describe('候选链路从现有聊天入口作答', () => {
       answerChain: 'candidate',
       generate: wrongFact
     });
-    expect(rejected).toMatchObject({
-      status: 'answered',
-      mode: 'fallback',
-      source: { id: 'faq-exchange-shipping' }
-    });
-    expect(rejected.status === 'answered' && rejected.answer).not.toContain('30 天');
+    expect(rejected.status).toBe('insufficient_evidence');
+    expect(JSON.stringify(rejected)).not.toContain('30 天');
 
     const noBasis = stubGenerator();
     const clarify = await answerChatQuestion('会员积分怎么算？', {
@@ -158,31 +149,36 @@ describe('候选链路从现有聊天入口作答', () => {
       answerChain: 'candidate',
       generate: noBasis
     });
+    // 完全没有政策主题的跑题输入不进模型；候选保护不扩大政策范围。
     expect(noBasis.generate).not.toHaveBeenCalled();
     expect(clarify.status).toBe('insufficient_evidence');
   });
 
-  it('相近政策缺区分条件时不把互斥条款同时交给模型', async () => {
-    const generate = stubGenerator();
+  it('相近政策缺区分条件时仍保护候选，模型拒答则澄清', async () => {
+    const generate = {
+      generate: vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }))
+    };
     const answer = await answerChatQuestion('运费谁承担？', {
       mode: 'deepseek',
       strategy: 'rrf',
       answerChain: 'candidate',
       generate
     });
-    expect(generate.generate).not.toHaveBeenCalled();
+    expect(generate.generate).toHaveBeenCalledTimes(1);
     expect(answer.status).toBe('insufficient_evidence');
   });
 
-  it('多个政策诉求混在一轮时仍按原问澄清', async () => {
-    const generate = stubGenerator();
+  it('多个政策诉求混在一轮仍保护候选，模型拒答则澄清', async () => {
+    const generate = {
+      generate: vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }))
+    };
     const answer = await answerChatQuestion('换货期限和退货期限分别是多久？', {
       mode: 'deepseek',
       strategy: 'rrf',
       answerChain: 'candidate',
       generate
     });
-    expect(generate.generate).not.toHaveBeenCalled();
+    expect(generate.generate).toHaveBeenCalledTimes(1);
     expect(answer.status).toBe('insufficient_evidence');
   });
 });

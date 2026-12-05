@@ -5,8 +5,14 @@ import type { DeepSeekGenerator } from '../../src/server/deepseek/client.js';
 import { validateGeneration } from '../../src/server/chat/validate-generation.js';
 import { buildApp } from '../../src/server/app.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, POLICY_CAPABILITIES } from '../../src/server/faq/corpus.js';
-import { entryAppliesToQuestion } from '../../src/server/chat/candidate-evidence.js';
-import type { ShadowVerdict } from '../../src/server/policy-intent/shadow.js';
+import {
+  confirmedConditionsAllow,
+  entryAppliesToQuestion
+} from '../../src/server/chat/candidate-evidence.js';
+import {
+  buildVerifiedFallbackAnswer,
+  type ShadowVerdict
+} from '../../src/server/policy-intent/shadow.js';
 import { chatErrorResponseSchema, type ChatResponse } from '../../src/shared/chat.js';
 import type { QuestionIntent } from '../../src/server/policy-intent/types.js';
 import {
@@ -69,7 +75,7 @@ export function parseArgs(argv: readonly string[]): ShadowCliOptions {
   return options;
 }
 
-async function loadDataset(path: string): Promise<ShadowDataset> {
+export async function loadShadowDataset(path: string): Promise<ShadowDataset> {
   const raw: unknown = JSON.parse(await readFile(path, 'utf8'));
   const parsed = shadowDatasetSchema.safeParse(raw);
   if (!parsed.success) {
@@ -140,12 +146,17 @@ export function createEvaluationGenerator(onCall: (candidateIds: readonly string
 export async function runShadowSideAnswer(input: {
   question: string;
   verdict?: ShadowVerdict;
+  /** frozen 保持旧影子；simplified 只按硬过滤候选和已确认条件核对引用。 */
+  profile?: 'frozen' | 'simplified';
+  /** 简化影子用回答调用实际收到的保护名单，旧影子沿用 verdict 名单。 */
+  protectedCandidateIds?: readonly string[];
   /** 影子不适用时沿用现有链路的实际答复，不再额外调用生成器。 */
   baselineResponse: ShadowResponse;
   generate: DeepSeekGenerator;
   onCall?: (candidateIds: readonly string[]) => void;
 }): Promise<{ response: ShadowResponse; modelInputCandidateIds: string[] }> {
   const verdict = input.verdict;
+  const simplified = input.profile === 'simplified';
   const insufficient: ShadowResponse = { status: 'insufficient_evidence', message: '证据不足。' };
 
   // 现有链路已经因上游故障返回错误时，影子侧不能再用替身造出答案掩盖失败。
@@ -157,11 +168,13 @@ export async function runShadowSideAnswer(input: {
   if (!verdict || verdict.status === 'skipped' || verdict.reasonCode === 'out_of_scope') {
     return { response: input.baselineResponse, modelInputCandidateIds: [] };
   }
-  if (verdict.status === 'rejected' || verdict.reasonCode) {
+  if (verdict.status === 'rejected' || (!simplified && verdict.reasonCode)) {
     return { response: insufficient, modelInputCandidateIds: [] };
   }
 
-  const modelInputCandidateIds = [...verdict.retainedCandidateIds];
+  const modelInputCandidateIds = [
+    ...(simplified ? (input.protectedCandidateIds ?? verdict.retainedCandidateIds) : verdict.retainedCandidateIds)
+  ];
   input.onCall?.(modelInputCandidateIds);
   const candidates = modelInputCandidateIds
     .map((id) => FAQ_CORPUS.find((entry) => entry.id === id))
@@ -184,12 +197,14 @@ export async function runShadowSideAnswer(input: {
       modelInputCandidateIds
     };
   }
-  // 采纳引用前必须核对条款能力覆盖本轮事项与对象；相近主题条款不能靠对象词蒙混过关。
+  // 冻结旧影子按能力事项与对象核对；简化影子只用规则确认的适用条件，
+  // 关键词、标签或无法通判的自由措辞不能单独否决真实引用。
   const allowedEntryIds = candidates
-    .filter(
-      (entry) =>
-        capabilityAllows(verdict.plan?.verified.intent, entry.id) &&
-        entryAppliesToQuestion(input.question, entry, FAQ_CORPUS)
+    .filter((entry) =>
+      simplified
+        ? confirmedConditionsAllow(entry, verdict.plan?.verified)
+        : capabilityAllows(verdict.plan?.verified.intent, entry.id) &&
+          entryAppliesToQuestion(input.question, entry, FAQ_CORPUS)
     )
     .map((entry) => entry.id);
   const validation = validateGeneration(generation, candidates, allowedEntryIds);
@@ -222,16 +237,26 @@ export async function runShadowSideAnswer(input: {
   if (!fallbackEntry?.answer) {
     return { response: insufficient, modelInputCandidateIds };
   }
+  // 旧影子冻结原行为；简化影子发送前再核对文案是否覆盖所问对象。
+  const built = simplified
+    ? buildVerifiedFallbackAnswer(fallbackEntry, verdict.plan?.verified)
+    : {
+        answer: fallbackEntry.answer,
+        source: {
+          id: fallbackEntry.id,
+          title: fallbackEntry.title,
+          excerpt: fallbackEntry.excerpt,
+          version: FAQ_CORPUS_VERSION
+        }
+      };
+  if (!built) {
+    return { response: insufficient, modelInputCandidateIds };
+  }
   return {
     response: {
       status: 'answered',
-      answer: fallbackEntry.answer,
-      source: {
-        id: fallbackEntry.id,
-        title: fallbackEntry.title,
-        excerpt: fallbackEntry.excerpt,
-        version: FAQ_CORPUS_VERSION
-      },
+      answer: built.answer,
+      source: built.source,
       mode: 'fallback'
     },
     modelInputCandidateIds
@@ -240,7 +265,7 @@ export async function runShadowSideAnswer(input: {
 
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
-  const dataset = await loadDataset(options.datasetPath);
+  const dataset = await loadShadowDataset(options.datasetPath);
   let routes: Array<{
     route: Parameters<import('../../src/server/chat/retrieval-route.js').RouteObserver>[0]['route'];
     degraded: boolean;

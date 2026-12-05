@@ -69,8 +69,8 @@ describe('退款阶段政策：发起时限与到账时间必须分开', () => {
     const answer = await ask('验收后几天内发起退款？', generate);
     expect(generate.generate).toHaveBeenCalled();
     const candidateIds = generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId);
-    expect(candidateIds).toContain('faq-return-refund');
-    expect(candidateIds).not.toContain('faq-refund-timeline');
+    expect(candidateIds[0]).toBe('faq-return-refund');
+    expect(candidateIds).toContain('faq-refund-timeline');
     expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-return-refund' } });
     if (answer.status === 'answered') {
       expect(answer.answer).toContain('3 个工作日');
@@ -81,8 +81,8 @@ describe('退款阶段政策：发起时限与到账时间必须分开', () => {
     const generate = generatorPick('faq-refund-timeline');
     const answer = await ask('发起退款后多久能到账？', generate);
     const candidateIds = generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId);
-    expect(candidateIds).toContain('faq-refund-timeline');
-    expect(candidateIds).not.toContain('faq-return-refund');
+    expect(candidateIds[0]).toBe('faq-refund-timeline');
+    expect(candidateIds).toContain('faq-return-refund');
     expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-refund-timeline' } });
   });
 
@@ -101,8 +101,8 @@ describe('退款阶段政策：发起时限与到账时间必须分开', () => {
     const generate = generatorPick('faq-return-refund');
     const answer = await ask('退回的东西仓库验收没问题之后，商家要在几个工作日内把退款发起？', generate);
     const candidateIds = generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId);
-    expect(candidateIds).toContain('faq-return-refund');
-    expect(candidateIds).not.toContain('faq-refund-timeline');
+    expect(candidateIds[0]).toBe('faq-return-refund');
+    expect(candidateIds).toContain('faq-refund-timeline');
     expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-return-refund' } });
   });
 
@@ -113,7 +113,8 @@ describe('退款阶段政策：发起时限与到账时间必须分开', () => {
       generate
     );
     const candidateIds = generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId);
-    expect(candidateIds).toEqual(['faq-return-refund']);
+    expect(candidateIds[0]).toBe('faq-return-refund');
+    expect(candidateIds).toContain('faq-refund-timeline');
     expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-return-refund' } });
     if (answer.status === 'answered') {
       expect(answer.answer).toContain('3 个工作日');
@@ -125,23 +126,21 @@ describe('退款阶段政策：发起时限与到账时间必须分开', () => {
     const generate = generatorPick('faq-return-refund');
     const answer = await ask(question, generate);
     const candidateIds = generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId);
-    expect(candidateIds).toEqual(['faq-return-refund']);
+    expect(candidateIds[0]).toBe('faq-return-refund');
     expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-return-refund' } });
 
     const rejecting = rejectingGenerator();
     const fallback = await ask(question, rejecting);
-    expect(rejecting.generate.mock.calls[0]![0].candidates.map((item) => item.faqId)).toEqual([
-      'faq-return-refund'
-    ]);
+    const fallbackIds = rejecting.generate.mock.calls[0]![0].candidates.map((item) => item.faqId);
+    expect(fallbackIds[0]).toBe('faq-return-refund');
     expect(fallback).toMatchObject({ status: 'answered', source: { id: 'faq-return-refund' } });
   });
 
   it('到账问法强制拒答时回退到到账条款', async () => {
     const generate = rejectingGenerator();
     const answer = await ask('发起退款后多久能到账？', generate);
-    expect(generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId)).toEqual([
-      'faq-refund-timeline'
-    ]);
+    const candidateIds = generate.generate.mock.calls[0]![0].candidates.map((item) => item.faqId);
+    expect(candidateIds[0]).toBe('faq-refund-timeline');
     expect(answer).toMatchObject({ status: 'answered', source: { id: 'faq-refund-timeline' } });
   });
 });
@@ -194,25 +193,25 @@ describe('退款相邻政策：阶段词不得把候选锁到单条 FAQ', () => 
   it('只有相近条款时，拒答回退不得拿相近政策作答', async () => {
     const noCandidate = rejectingGenerator();
     expect((await ask('退款手续费怎么算？', noCandidate)).status).toBe('insufficient_evidence');
-    expect(noCandidate.generate).not.toHaveBeenCalled();
+    expect(noCandidate.generate).toHaveBeenCalled();
 
-    // 费用问法没有对应条款，到账条款不能靠「跨境」等修饰词充当适用证据。
+    // 费用问法没有对应条款：候选仍被保护并交给模型，但不能靠到账条款作答。
     const crossBorderFee = generatorPick('faq-refund-timeline');
     const answer = await ask('跨境退款手续费怎么算？', crossBorderFee);
-    expect(crossBorderFee.generate).not.toHaveBeenCalled();
+    expect(crossBorderFee.generate).toHaveBeenCalled();
     expect(answer.status).toBe('insufficient_evidence');
 
-    // 扣钱问法同样不能把到账条款入模或作为回退依据。
+    // 扣钱问法同样不能把到账条款作为回退依据。
     const deduction = rejectingGenerator();
     const deductionAnswer = await ask('退款要扣多少钱？', deduction);
-    expect(deduction.generate).not.toHaveBeenCalled();
+    expect(deduction.generate).toHaveBeenCalled();
     expect(deductionAnswer.status).toBe('insufficient_evidence');
   });
 
   it('到账背景下的收费问法按收费事项处理，不得回退到到账条款', async () => {
     const generate = generatorPick('faq-refund-timeline');
     const answer = await ask('跨境退款到账会收服务费吗？', generate);
-    expect(generate.generate).not.toHaveBeenCalled();
+    expect(generate.generate).toHaveBeenCalled();
     expect(answer.status).toBe('insufficient_evidence');
   });
 

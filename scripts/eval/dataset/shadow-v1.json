@@ -1,6 +1,7 @@
 {
   "version": "shadow-v1",
   "description": "单诉求影子对照的最小冻结题集；题集只随脚本版本化，报告只输出聚合结果。",
+  "evaluationSet": "public_dev",
   "samples": [
     {
       "id": "shadow-condition-packaging",

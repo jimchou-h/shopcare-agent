@@ -7,9 +7,10 @@ import {
   type QuestionIntent,
   type SinglePolicyPlan,
   type SourceSpan,
-  type Topic
+  type Topic,
+  type VerifiedIntent
 } from './types.js';
-import { POLICY_CAPABILITIES, type FaqEntry } from '../faq/corpus.js';
+import { FAQ_CORPUS_VERSION, POLICY_CAPABILITIES, type FaqEntry } from '../faq/corpus.js';
 import { findQuestionTopics } from '../faq/candidates.js';
 import type { RequestTrace } from '../tracing/index.js';
 
@@ -40,6 +41,8 @@ export interface ShadowVerdict {
   fallbackEligible: boolean;
   plan?: SinglePolicyPlan;
   reasonCode?: ShadowReasonCode;
+  /** 简化影子丢弃无效提案时保留原因；不影响本次是否继续生成。 */
+  proposalReason?: ShadowReasonCode;
   /** 只用于聚合报告；不进入 Trace。 */
   capabilityId?: string;
 }
@@ -58,6 +61,8 @@ export interface IntentProposer {
 export interface ShadowIntentOptions {
   /** 默认关闭；普通生产路径不读取该开关。 */
   enabled: boolean;
+  /** frozen 保持 5827e44 的旧影子；simplified 丢弃无效提案并继续按原问作答。 */
+  profile?: 'frozen' | 'simplified';
   propose?: IntentProposer;
   observe?: (verdict: ShadowVerdict) => void;
 }
@@ -214,7 +219,8 @@ function ruleIntent(question: string): QuestionIntent | undefined {
     }
   }
   const conditions: QuestionIntent['conditions'] = [];
-  const inspection = spanOf(question, '验收无误');
+  const inspectionQuote = /(?:验收无误|验收没问题|验收通过|验收合格)/u.exec(question)?.[0];
+  const inspection = inspectionQuote ? spanOf(question, inspectionQuote) : undefined;
   if (inspection && matter === 'refund_initiation') {
     conditions.push({ value: { key: 'inspection', value: 'passed' }, source: inspection });
   }
@@ -249,6 +255,11 @@ function ruleIntent(question: string): QuestionIntent | undefined {
     matter: { value: matter, source: matterSource },
     objects
   };
+}
+
+/** 供确定性回退复用的规则意图；外部结果仍须经服务端核验。 */
+export function inferRuleIntent(question: string): QuestionIntent | undefined {
+  return ruleIntent(question);
 }
 
 /** 条款能力是否覆盖问句的全部对象与条件。 */
@@ -326,7 +337,7 @@ function fallbackCheck(
   // 跨逗号、顿号或句号拼接词句不算同一条要求；「登记照片，商品应保持完好」不能拼成包装要求。
   const objectFact: Readonly<Record<PolicyObject, RegExp>> = {
     item:
-      /(?:商品|货物|货品)[^，。；;、\n]{0,12}(?:完好|齐全|保持|状态|要求|价值|扣除|缺失|部分|退货)|(?:完好|齐全|保持|价值|扣除)[^，。；;、\n]{0,12}(?:商品|货物|货品)/u,
+      /(?:商品|货物|货品|东西)[^，。；;、\n]{0,12}(?:完好|齐全|保持|状态|要求|价值|扣除|缺失|部分|退货)|(?:完好|齐全|保持|价值|扣除)[^，。；;、\n]{0,12}(?:商品|货物|货品|东西)|(?:退货|换货)[^，。；;、\n]{0,24}(?:发起|退款|运费|条件|期限|完好|齐全)/u,
     packaging:
       /(?:原包装|包装)[^，。；;、\n]{0,10}(?:齐全|完好|保留|提供|寄回|退回|随同|随商品)|(?:齐全|保留|提供|寄回|退回|随同|配齐)[^，。；;、\n]{0,6}(?:原包装|包装)/u,
     accessory:
@@ -340,7 +351,7 @@ function fallbackCheck(
     fee: /(?:手续费|服务费)[^，。；;、\n]{0,10}(?:收取|扣除|金额|规则)|(?:收取|扣除)[^，。；;、\n]{0,10}(?:手续费|服务费)/u
   };
   const objectCue: Readonly<Record<PolicyObject, RegExp>> = {
-    item: /商品|货物|货品/u,
+    item: /商品|货物|货品|东西/u,
     packaging: /原包装|包装/u,
     accessory: /配件|附件/u,
     gift: /赠品/u,
@@ -364,6 +375,76 @@ function fallbackCheck(
     return { eligible: false, reason: 'insufficient_support' };
   }
   return { eligible: true, capabilityId: entry.id };
+}
+
+/**
+ * 确定性回退只发送已核验的原文或结论。
+ *
+ * 结论覆盖所问对象优先；遗漏时改用包含全部对象的原文摘录。没有完整摘录时
+ * 返回 undefined，由调用方给出有据的条件说明、固定追问或证据不足。
+ */
+export function buildVerifiedFallbackAnswer(
+  entry: FaqEntry,
+  verified: VerifiedIntent | undefined
+): { answer: string; source: { id: string; title: string; excerpt: string; version: string } } | undefined {
+  const intent = verified?.basis === 'rule_verified' && verified.intent.state === 'resolved'
+    ? verified.intent
+    : undefined;
+  const objectFact: Readonly<Record<PolicyObject, RegExp>> = {
+    item:
+      /(?:商品|货物|货品|东西)[^，。；;、\n]{0,12}(?:完好|齐全|保持|状态|要求|价值|扣除|缺失|部分|退货)|(?:完好|齐全|保持|价值|扣除)[^，。；;、\n]{0,12}(?:商品|货物|货品|东西)|(?:退货|换货)[^，。；;、\n]{0,24}(?:发起|退款|运费|条件|期限|完好|齐全)/u,
+    packaging:
+      /(?:原包装|包装)[^，。；;、\n]{0,10}(?:齐全|完好|保留|提供|寄回|退回|随同|随商品)|(?:齐全|保留|提供|寄回|退回|随同|配齐)[^，。；;、\n]{0,6}(?:原包装|包装)/u,
+    accessory:
+      /(?:配件|附件)[^，。；;、\n]{0,10}(?:齐全|完好|保留|提供|寄回|退回|随同|缺失|配齐)|(?:齐全|保留|提供|寄回|退回|随同|配齐)[^，。；;、\n]{0,6}(?:配件|附件)/u,
+    gift:
+      /赠品[^，。；;、\n]{0,10}(?:齐全|完好|保留|提供|寄回|退回|随同|缺失)|(?:齐全|保留|提供|寄回|退回|随同|配齐)[^，。；;、\n]{0,6}赠品/u,
+    refund:
+      /(?:退款|退回)[^，。；;、\n]{0,12}(?:发起|到账|原路|扣除|金额|价值|时限|账户)|(?:发起|到账|原路|扣除|时限)[^，。；;、\n]{0,12}(?:退款|退回)/u,
+    payment_account:
+      /(?:原路|原支付账户|收款账户|银行卡|提现)[^，。；;、\n]{0,10}(?:退回|退款|账户|支付)|(?:退回|退款)[^，。；;、\n]{0,10}(?:原路|原支付账户|收款账户|银行卡|提现)/u,
+    fee: /(?:手续费|服务费)[^，。；;、\n]{0,10}(?:收取|扣除|金额|规则)|(?:收取|扣除)[^，。；;、\n]{0,10}(?:手续费|服务费)/u
+  };
+  const objectCue: Readonly<Record<PolicyObject, RegExp>> = {
+    item: /商品|货物|货品|东西/u,
+    packaging: /原包装|包装/u,
+    accessory: /配件|附件/u,
+    gift: /赠品/u,
+    refund: /退款|退回/u,
+    payment_account: /原路|原支付账户|收款账户|银行卡|提现/u,
+    fee: /手续费|服务费/u
+  };
+  const requirementNegated = /(?:无需|不需|不需要|不必|不用|不要求|不是要求|非必须|不强制|仅作登记|只作登记|仅登记)/u;
+  const covers = (text: string): boolean => {
+    if (!text.trim()) {
+      return false;
+    }
+    if (!intent) {
+      return true;
+    }
+    return intent.objects.every((object) => {
+      const value = object.value;
+      if (!objectFact[value].test(text)) {
+        return false;
+      }
+      return !text
+        .split(/[。；;]/u)
+        .some((clause) => objectCue[value].test(clause) && requirementNegated.test(clause));
+    });
+  };
+  const answer = covers(entry.answer) ? entry.answer : covers(entry.excerpt) ? entry.excerpt : undefined;
+  if (!answer) {
+    return undefined;
+  }
+  return {
+    answer,
+    source: {
+      id: entry.id,
+      title: entry.title,
+      excerpt: entry.excerpt,
+      version: FAQ_CORPUS_VERSION
+    }
+  };
 }
 
 function traceVerdict(trace: RequestTrace | undefined, verdict: ShadowVerdict, durationMs: number): void {
@@ -421,9 +502,11 @@ export async function runShadowIntent(input: ShadowRunInput): Promise<ShadowVerd
   }
 
   try {
+    const simplified = options.profile === 'simplified';
     const rule = ruleIntent(input.question);
     let intent: QuestionIntent | undefined = rule;
     let basis: 'rule_verified' | 'model_proposed' = 'rule_verified';
+    let proposalReason: ShadowReasonCode | undefined;
     if (options.propose) {
       const proposal = await options.propose.propose({
         question: input.question,
@@ -434,30 +517,46 @@ export async function runShadowIntent(input: ShadowRunInput): Promise<ShadowVerd
           .map((entry) => ({ faqId: entry.id, title: entry.title, excerpt: entry.excerpt }))
       });
       const parsed = questionIntentSchema.safeParse(proposal);
-      if (!parsed.success) {
-        return finish({ status: 'rejected', reasonCode: 'invalid_schema', fallbackEligible: false });
-      }
-      const invalid = validateIntentSpans(parsed.data, input.question);
+      const invalid = parsed.success ? validateIntentSpans(parsed.data, input.question) : 'invalid_schema';
       if (invalid) {
-        return finish({ status: 'rejected', reasonCode: invalid, fallbackEligible: false });
+        // 旧影子冻结原行为；简化影子把无效提案当提示丢弃，继续用原问和保留候选。
+        if (!simplified) {
+          return finish({ status: 'rejected', reasonCode: invalid, fallbackEligible: false });
+        }
+        proposalReason = invalid;
+      } else if (parsed.success) {
+        intent = parsed.data;
+        basis = 'model_proposed';
       }
-      intent = parsed.data;
-      basis = 'model_proposed';
     }
     if (!intent) {
-      return finish({ status: 'evaluated', fallbackEligible: false });
+      return finish({
+        status: 'evaluated',
+        fallbackEligible: false,
+        ...(proposalReason ? { proposalReason } : {})
+      });
     }
 
     // 结构合法但事项错误的提案不能淘汰原问召回的证据：回退必须再经规则核对。
     const planParsed = singlePolicyPlanSchema.safeParse({ id: 'q1', verified: { intent, basis } });
     if (!planParsed.success) {
-      return finish({ status: 'rejected', reasonCode: 'invalid_schema', fallbackEligible: false });
+      return finish({
+        status: simplified ? 'evaluated' : 'rejected',
+        reasonCode: simplified ? undefined : 'invalid_schema',
+        fallbackEligible: false,
+        ...(simplified ? { proposalReason: 'invalid_schema' as const } : {})
+      });
     }
     const plan = planParsed.data;
     const ruleMatter = rule?.state === 'resolved' ? rule.matter.value : undefined;
     const proposedMatter = intent.state === 'resolved' ? intent.matter.value : undefined;
     if (ruleMatter && proposedMatter && ruleMatter !== proposedMatter) {
-      return finish({ status: 'evaluated', plan, fallbackEligible: false });
+      return finish({
+        status: 'evaluated',
+        plan,
+        fallbackEligible: false,
+        ...(proposalReason ? { proposalReason } : {})
+      });
     }
     const check = fallbackCheck(intent, plan, retainedCandidateIds, input.corpus);
     return finish({
@@ -465,7 +564,8 @@ export async function runShadowIntent(input: ShadowRunInput): Promise<ShadowVerd
       plan,
       fallbackEligible: check.eligible,
       ...(check.reason ? { reasonCode: check.reason } : {}),
-      ...(check.capabilityId ? { capabilityId: check.capabilityId } : {})
+      ...(check.capabilityId ? { capabilityId: check.capabilityId } : {}),
+      ...(proposalReason ? { proposalReason } : {})
     });
   } catch {
     return finish({ status: 'rejected', reasonCode: 'shadow_error', fallbackEligible: false });

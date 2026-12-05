@@ -1,6 +1,7 @@
-import { FAQ_CORPUS, type FaqEntry } from '../faq/corpus.js';
+import { FAQ_CORPUS, POLICY_CAPABILITIES, type FaqEntry } from '../faq/corpus.js';
 import { findQuestionTopics } from '../faq/candidates.js';
 import { normalizeQuestion, splitQuestionClauses } from '../faq/retrieve.js';
+import type { VerifiedIntent } from '../policy-intent/types.js';
 import type { EvidenceReasonCode } from '../tracing/index.js';
 
 /**
@@ -14,10 +15,34 @@ import type { EvidenceReasonCode } from '../tracing/index.js';
 /** 交给模型的条款预算；与生成阶段既有的五条上限一致。 */
 const CANDIDATE_BUDGET = 5;
 
+/** 只能根据服务端可独立核验的字段淘汰条款。 */
+export type CandidateFilterReason =
+  | 'version_mismatch'
+  | 'index_mismatch'
+  | 'access_denied'
+  | 'date_inapplicable'
+  | 'unknown_clause';
+
+export interface CandidateEvidenceContext {
+  /** 本轮使用的索引语料版本；候选必须与之相同。 */
+  corpusVersion: string;
+  /** 历史问题可带已确认日期；没有日期时按当前日期判断已知适用期。 */
+  now?: Date;
+  questionDate?: string;
+  /** 受控条款的显式授权集合；缺省不授权任何受限条款。 */
+  accessGrantedIds?: ReadonlySet<string>;
+}
+
 export interface CandidateEvidenceSelection {
   entries: FaqEntry[];
   /** 可作为引用白名单的条款 ID；只包含真正交给模型的条款。 */
   allowedEntryIds: string[];
+  /** 原问重排前五中通过硬过滤的条款，不能被正则、标签或提案删除。 */
+  protectedEntryIds: string[];
+  /** 保护名单有空位时，从后续名次按同等硬过滤补入的条款。 */
+  supplementalEntryIds: string[];
+  /** 每个硬过滤原因对应的条款 ID，供评测和排障核对。 */
+  filterReasons: Partial<Record<CandidateFilterReason, string[]>>;
   /** 无可用证据时的稳定原因；有候选时不填。 */
   reason?: EvidenceReasonCode;
 }
@@ -295,87 +320,160 @@ export function entryAppliesToQuestion(
 }
 
 /**
- * 从重排后的候选中选出可交给模型的条款。
+ * 软排序信号只调整名单内顺序，不负责淘汰候选。
  *
- * 排名靠前的候选只支持相近政策、原问否定该主题、多个主题混在一起或缺少字面支撑时，
- * 返回稳定原因让调用方澄清；不再因为规则检索判歧义或分差不足而拒绝全部候选。
+ * 事项、关键词和主题命中可以让更相关的条款先交给模型；判错时仍保留原问候选，
+ * 由引文、事实校验和最终答复判分决定是否采纳。
+ */
+function softOrderScore(question: string, entry: FaqEntry, corpus: readonly FaqEntry[]): number {
+  const topics = findQuestionTopics(question, corpus);
+  let score = refundMatterScore(question, entry) * 10;
+  if (topics.includes(entry.topic)) {
+    score += 4;
+  }
+  if (hasMinimalSupport(question, entry)) {
+    score += 2;
+  }
+  if (negatesTopic(question, entry.topic)) {
+    score -= 8;
+  }
+  return score;
+}
+
+/**
+ * 从原问重排结果中按可核验字段硬过滤，并保护前五名候选。
+ *
+ * 关键词、分差、同义词、事项标签和意图提案只能调整名单内顺序，不能单独删除
+ * 已召回且通过硬过滤的候选；是否真正能回答原问由一次回答调用和最终判分决定。
  */
 export function selectCandidateEvidence(
-  question: string,
-  ranked: readonly { id: string }[],
-  corpus: readonly FaqEntry[]
+  _question: string,
+  ranked: readonly {
+    id: string;
+    version?: string;
+    topic?: string;
+    excerpt?: string;
+  }[],
+  corpus: readonly FaqEntry[],
+  context: CandidateEvidenceContext
 ): CandidateEvidenceSelection {
-  const entries = ranked
-    .slice(0, CANDIDATE_BUDGET)
-    .map((candidate) => corpus.find((entry) => entry.id === candidate.id))
-    .filter((entry): entry is FaqEntry => !!entry);
-  if (entries.length === 0) {
-    return { entries: [], allowedEntryIds: [], reason: 'no_candidate' };
-  }
-
-  const explicitTopics = findQuestionTopics(question, corpus);
-  if (explicitTopics.length > 1) {
-    return { entries: [], allowedEntryIds: [], reason: 'ambiguous_request' };
-  }
-  const topic = explicitTopics[0] ?? inferTopic(question, corpus);
-  const hasExplicitTopic = explicitTopics.length === 1;
-  // 问句焦点优先于主题过滤：背景词（验收、签收、到账）不能把包装、收费等诉求
-  // 导向退款时限条款。生成与回退随后复用 entryAppliesToQuestion 再核对一次。
-  const focus = focusedMatters(question);
-  const refundQuestion = isRefundQuestion(question);
-  if ((focus || refundQuestion) && hasUnsupportedRefundMatter(question, corpus)) {
-    return { entries: [], allowedEntryIds: [], reason: 'insufficient_support' };
-  }
-  const byMatter = !!focus || refundQuestion;
-  const matterScores = byMatter
-    ? new Map(entries.map((entry) => [entry.id, refundMatterScore(question, entry)]))
-    : undefined;
-  const bestMatterScore = matterScores ? Math.max(...matterScores.values()) : 0;
-
-  const eligible = entries.filter((entry) => {
-    if (byMatter) {
-      if (!entryAppliesToQuestion(question, entry, corpus)) {
-        return false;
-      }
-      if (matterScores!.get(entry.id)! < bestMatterScore) {
-        return false;
-      }
-      // 明确主题仍要约束跨主题条款；退款链路的「退货退款时限」是唯一例外。
-      if (topic && entry.topic !== topic && !(refundQuestion && entry.topic === '退货')) {
-        return false;
-      }
-      // 没有明确售后主题时，只有包邮/收费金额这类通用运费问题才用配送条款回答；
-      // 「运费谁承担」仍可能属于换货或退货，继续要求补充条件。
-      if (!topic && focus?.[0]?.name === 'shippingFee') {
-        const genericFee = /包邮|多少钱|收取|收|怎么算/u.test(normalizeQuestion(question));
-        if (!genericFee || entry.topic !== '配送') {
-          return false;
-        }
-      }
-    } else if (topic && entry.topic !== topic) {
-      return false;
-    }
-    if (!hasExplicitTopic && negatesTopic(question, entry.topic)) {
-      return false;
-    }
-    // 焦点已经确认条款支持该事项时，不再要求原问凑够两个字面二元组。
-    return hasMinimalSupport(question, entry) || (!!focus && matterScores!.get(entry.id)! > 0);
-  });
-  if (eligible.length === 0) {
-    return { entries: [], allowedEntryIds: [], reason: 'insufficient_support' };
-  }
-  // 没有焦点也没有明确主题时，跨主题的相近条款不能同时进白名单：
-  // 「运费谁承担」可能是换货也可能是退货，必须由顾客补充条件后再定位条款。
-  if (
-    !topic &&
-    focus?.[0]?.name !== 'condition' &&
-    new Set(eligible.map((entry) => entry.topic)).size > 1
-  ) {
-    return { entries: [], allowedEntryIds: [], reason: 'ambiguous_request' };
-  }
-
-  return {
-    entries: eligible,
-    allowedEntryIds: eligible.map((entry) => entry.id)
+  const filterReasons: Partial<Record<CandidateFilterReason, string[]>> = {};
+  const addFilterReason = (reason: CandidateFilterReason, id: string): void => {
+    filterReasons[reason] = [...(filterReasons[reason] ?? []), id];
   };
+  const knownDate =
+    context.questionDate ?? (context.now ? context.now.toISOString().slice(0, 10) : undefined);
+
+  // 范围判断：没有政策主题时，仍要求至少有一条候选带非泛词支撑。
+  // 这只拦截「会员积分」这类完全跑题的词面命中，不用标签删原问保护候选。
+  if (findQuestionTopics(_question, corpus).length === 0) {
+    const hasPolicySupport = ranked.some((candidate) => {
+      const entry = corpus.find((item) => item.id === candidate.id);
+      return !!entry && hasMinimalSupport(_question, entry);
+    });
+    if (!hasPolicySupport) {
+      return {
+        entries: [],
+        allowedEntryIds: [],
+        protectedEntryIds: [],
+        supplementalEntryIds: [],
+        filterReasons,
+        reason: 'insufficient_support'
+      };
+    }
+  }
+
+  const kept: Array<{ entry: FaqEntry; rank: number }> = [];
+  ranked.forEach((candidate, rank) => {
+    const entry = corpus.find((item) => item.id === candidate.id);
+    if (!entry) {
+      addFilterReason('unknown_clause', candidate.id);
+      return;
+    }
+    if (candidate.version !== undefined && candidate.version !== context.corpusVersion) {
+      addFilterReason('version_mismatch', candidate.id);
+      return;
+    }
+    if (candidate.topic !== undefined && candidate.topic !== entry.topic) {
+      addFilterReason('index_mismatch', candidate.id);
+      return;
+    }
+    if (
+      candidate.excerpt !== undefined &&
+      normalizeQuestion(candidate.excerpt) !== normalizeQuestion(entry.excerpt)
+    ) {
+      addFilterReason('index_mismatch', candidate.id);
+      return;
+    }
+    if (entry.access === 'restricted' && !context.accessGrantedIds?.has(entry.id)) {
+      addFilterReason('access_denied', candidate.id);
+      return;
+    }
+    if (
+      knownDate &&
+      ((entry.effectiveFrom && knownDate < entry.effectiveFrom) ||
+        (entry.effectiveTo && knownDate > entry.effectiveTo))
+    ) {
+      addFilterReason('date_inapplicable', candidate.id);
+      return;
+    }
+    kept.push({ entry, rank });
+  });
+
+  // 原问重排前五中通过硬过滤的条目是保护名单；后续名次只用于补足空位。
+  const protectedEntries = kept.filter((item) => item.rank < CANDIDATE_BUDGET);
+  const supplementalEntries = kept
+    .filter((item) => item.rank >= CANDIDATE_BUDGET)
+    .slice(0, Math.max(0, CANDIDATE_BUDGET - protectedEntries.length));
+  // 软信号只在两个名单内调整顺序，不能改变谁受到保护。
+  const order = (items: typeof kept) =>
+    [...items].sort((left, right) => {
+      const difference =
+        softOrderScore(_question, right.entry, corpus) - softOrderScore(_question, left.entry, corpus);
+      return difference !== 0 ? difference : left.rank - right.rank;
+    });
+  const protectedOrdered = order(protectedEntries);
+  const supplementalOrdered = order(supplementalEntries);
+  const entries = [...protectedOrdered, ...supplementalOrdered].map((item) => item.entry);
+  return {
+    entries,
+    allowedEntryIds: entries.map((entry) => entry.id),
+    protectedEntryIds: protectedOrdered.map((item) => item.entry.id),
+    supplementalEntryIds: supplementalOrdered.map((item) => item.entry.id),
+    filterReasons,
+    ...(entries.length === 0 ? { reason: 'no_candidate' as const } : {})
+  };
+}
+
+/**
+ * 只有规则确认的适用条件可以否决引用；缺能力声明或自由措辞不能单独否决。
+ */
+export function confirmedConditionsAllow(
+  entry: FaqEntry,
+  verified: VerifiedIntent | undefined
+): boolean {
+  if (!verified || verified.basis !== 'rule_verified' || verified.intent.state !== 'resolved') {
+    return true;
+  }
+  const intent = verified.intent;
+  // 事项在语料里完全无能力声明（如手续费）是可核对的结构事实；
+  // 某个条款漏声明不能否决引用，但整个事项无条款支持时不能硬套相近政策。
+  const declared = POLICY_CAPABILITIES.filter(
+    (capability) =>
+      capability.topic === intent.topic.value && capability.matter === intent.matter.value
+  );
+  if (declared.length === 0) {
+    return false;
+  }
+  const capabilities = declared.filter((capability) => capability.clauseId === entry.id);
+  if (capabilities.length === 0) {
+    return true;
+  }
+  return capabilities.some((capability) =>
+    capability.requires.every((required) =>
+      intent.conditions.some(
+        (actual) => actual.value.key === required.key && actual.value.value === required.value
+      )
+    )
+  );
 }

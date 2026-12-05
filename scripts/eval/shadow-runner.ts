@@ -215,7 +215,7 @@ export function formatShadowMarkdown(run: ShadowComparison): string {
     `| 意图正确率 | ${formatRatio(run.metrics.intentAccuracy)} |`,
     `| 证据保留率 | ${formatRatio(run.metrics.evidenceRetention)} |`,
     `| 无答案误答率（现有链路） | ${formatRatio(run.metrics.noAnswerFalseAnswer.baseline)} |`,
-    `| 无答案误答率（影子） | ${formatRatio(run.metrics.noAnswerFalseAnswer.shadow)} |`,
+    `| 无答案误答率（影子判定，反事实） | ${formatRatio(run.metrics.noAnswerFalseAnswer.shadow)} |`,
     `| 计划调用 P95(ms) | ${run.metrics.p95.plannedCallMs ?? 'N/A'} |`,
     `| 影子链路 P95(ms) | ${run.metrics.p95.shadowChainMs ?? 'N/A'} |`,
     `| 计划+影子 P95(ms) | ${run.metrics.p95.shadowTotalMs ?? 'N/A'} |`,

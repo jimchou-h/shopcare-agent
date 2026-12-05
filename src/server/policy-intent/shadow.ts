@@ -154,24 +154,30 @@ function inScope(question: string, corpus: readonly FaqEntry[]): boolean {
 }
 
 function ruleIntent(question: string): QuestionIntent | undefined {
-  const matter = MATTER_CUES.find((cue) => cue.pattern.test(question))?.matter;
+  // 先把被否定的事项从原问里剥离，再定位真正所问的事项。
+  // 「不是问退款到账，问的是验收无误后多久发起退款」不能被「到账」抢占。
+  const negatedMatters: QuestionIntent['negatedMatters'] = [];
+  let positive = question;
+  for (const cue of MATTER_CUES) {
+    const negated = new RegExp(
+      `(?:不是问|不问|不是说|不是|并非)(?:[^，。？]{0,6})?(?:${cue.pattern.source})`,
+      'u'
+    );
+    const match = negated.exec(positive);
+    if (!match) {
+      continue;
+    }
+    const source = spanOf(question, match[0]);
+    if (source) {
+      negatedMatters.push({ value: cue.matter, source });
+    }
+    positive = positive.replace(match[0], '');
+  }
+  const matter = MATTER_CUES.find((cue) => cue.pattern.test(positive))?.matter;
   if (!matter) {
     return undefined;
   }
-  const negatedMatters: QuestionIntent['negatedMatters'] = [];
-  for (const cue of MATTER_CUES) {
-    const negated = new RegExp(`(?:不是问|不问|不是说|不是|并非)(?:[^，。？]{0,6})?${cue.pattern.source}`, 'u');
-    const match = negated.exec(question);
-    const quote = match?.[0];
-    if (!quote) {
-      continue;
-    }
-    const source = spanOf(question, quote);
-    if (source && cue.matter !== matter) {
-      negatedMatters.push({ value: cue.matter, source });
-    }
-  }
-  const matterQuote = MATTER_CUES.find((cue) => cue.matter === matter)?.pattern.exec(question)?.[0];
+  const matterQuote = MATTER_CUES.find((cue) => cue.matter === matter)?.pattern.exec(positive)?.[0];
   if (!matterQuote) {
     return undefined;
   }
@@ -303,6 +309,22 @@ function fallbackCheck(
   if (!entry?.answer || !entry.excerpt) {
     return { eligible: false, reason: 'insufficient_support' };
   }
+  // 「原文足以支持关键事实」不能只看正文非空：无关内容也必须被拒绝。
+  // 至少要覆盖所问事项或用户明确点名的对象，避免条款挂名却文不对题。
+  // 只看政策原文与结论：标题和关键词是检索元数据，不能证明正文支持该事实。
+  const supportingText = `${entry.answer} ${entry.excerpt}`;
+  const matterTerm: Readonly<Record<Matter, RegExp>> = {
+    return_condition: /退货商品条件|退货条件|完好/u,
+    refund_initiation: /发起退款|退款时限|验收无误/u,
+    refund_arrival: /退款到账|多久到账|支付渠道/u,
+    refund_destination: /原路|收款账户|提现/u,
+    partial_refund: /部分退款|配件缺失|扣除/u,
+    refund_fee: /手续费|服务费/u
+  };
+  const factSupported = matterTerm[intent.matter.value].test(supportingText);
+  if (!factSupported) {
+    return { eligible: false, reason: 'insufficient_support' };
+  }
   return { eligible: true, capabilityId: entry.id };
 }
 
@@ -342,8 +364,17 @@ export async function runShadowIntent(input: ShadowRunInput): Promise<ShadowVerd
       durationMs: duration(),
       retainedCandidateIds: [...retainedCandidateIds]
     };
-    traceVerdict(input.trace, result, result.durationMs);
-    options.observe?.(result);
+    // 观测器与追踪出口属于诊断侧，任何异常都不能改变业务答复或让影子判断失败。
+    try {
+      traceVerdict(input.trace, result, result.durationMs);
+    } catch {
+      // 轨迹出口故障只丢诊断，不向上抛。
+    }
+    try {
+      options.observe?.(result);
+    } catch {
+      // 评测观测器故障同理；HTTP 答复仍按现有链路返回。
+    }
     return result;
   };
 

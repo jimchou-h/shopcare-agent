@@ -1,0 +1,89 @@
+import { describe, expect, it, vi } from 'vitest';
+import { buildApp } from '../src/server/app';
+import { runShadowIntent } from '../src/server/policy-intent/shadow';
+import { FAQ_CORPUS } from '../src/server/faq/corpus';
+
+const HOST = 'shadow-adversarial.shopcare.test';
+
+describe('影子链路对抗反例', () => {
+  it('否定到账并正向问发起时限时，事项与否定绑定正确且回退只认发起', async () => {
+    const question = '不是问退款到账，问的是验收无误后多久发起退款';
+    const verdict = await runShadowIntent({
+      question,
+      candidates: ['faq-return-refund', 'faq-refund-timeline', 'faq-refund-route'],
+      corpus: FAQ_CORPUS,
+      options: { enabled: true }
+    });
+    const intent = verdict?.plan?.verified.intent;
+    expect(intent?.state).toBe('resolved');
+    if (intent?.state !== 'resolved') {
+      return;
+    }
+    expect(intent.matter.value).toBe('refund_initiation');
+    expect(intent.negatedMatters.map((item) => item.value)).toContain('refund_arrival');
+    expect(verdict?.fallbackEligible).toBe(true);
+    expect(verdict?.capabilityId).toBe('faq-return-refund');
+  });
+
+  it('观察器或轨迹回调抛错不影响 HTTP 答复', async () => {
+    const app = buildApp({
+      config: { chatMode: 'preset', databasePath: ':memory:' },
+      shadowIntent: {
+        enabled: true,
+        observe: () => {
+          throw new Error('observer boom');
+        }
+      },
+      rateLimit: { limit: 100_000, windowMs: 60_000 }
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { host: HOST, origin: `http://${HOST}` },
+        payload: { question: '退货需要什么条件？' }
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json<{ status: string }>().status).toBe('answered');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('原文不支持关键事实时不给确定回退资格', async () => {
+    const irrelevant = {
+      id: 'faq-return-condition',
+      title: '无关',
+      topic: '退货',
+      questions: ['原包装'],
+      answer: '无关内容，不回答包装要求',
+      excerpt: '无关内容，不回答包装要求',
+      keywords: ['原包装']
+    };
+    const verdict = await runShadowIntent({
+      question: '退货原包装有什么要求？',
+      candidates: ['faq-return-condition'],
+      corpus: [irrelevant],
+      options: { enabled: true }
+    });
+    expect(verdict?.fallbackEligible).toBe(false);
+  });
+
+  it('提案器异常不会穿透到调用方', async () => {
+    const verdict = await runShadowIntent({
+      question: '退款多久到账？',
+      candidates: ['faq-refund-timeline'],
+      corpus: FAQ_CORPUS,
+      options: {
+        enabled: true,
+        propose: {
+          propose: vi.fn(async () => {
+            throw new Error('proposal boom');
+          })
+        }
+      }
+    });
+    expect(verdict?.status).toBe('rejected');
+    expect(verdict?.reasonCode).toBe('shadow_error');
+  });
+});

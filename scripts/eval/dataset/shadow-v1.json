@@ -39,6 +39,78 @@
       }
     },
     {
+      "id": "shadow-refund-initiation",
+      "category": "refund_initiation",
+      "subset": "test",
+      "question": "验收无误后几天发起退款？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-return-refund"],
+        "keyFacts": ["3 个工作日", "发起"]
+      },
+      "intent": {
+        "topic": "refund",
+        "matter": "refund_initiation",
+        "objects": ["refund"],
+        "conditions": [{ "key": "inspection", "value": "passed" }],
+        "negatedMatters": []
+      }
+    },
+    {
+      "id": "shadow-negated-arrival",
+      "category": "negated_matter",
+      "subset": "test",
+      "question": "不是问退款到账，问的是验收无误后多久发起退款",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-return-refund"],
+        "keyFacts": ["3 个工作日", "发起"]
+      },
+      "intent": {
+        "topic": "refund",
+        "matter": "refund_initiation",
+        "objects": ["refund"],
+        "conditions": [{ "key": "inspection", "value": "passed" }],
+        "negatedMatters": ["refund_arrival"]
+      }
+    },
+    {
+      "id": "shadow-condition-multi-object",
+      "category": "return_condition",
+      "subset": "test",
+      "question": "退货商品时原包装和赠品需要保持什么状态？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-return-condition"],
+        "keyFacts": ["完好", "原包装", "赠品"]
+      },
+      "intent": {
+        "topic": "return",
+        "matter": "return_condition",
+        "objects": ["item", "packaging", "gift"],
+        "conditions": [],
+        "negatedMatters": []
+      }
+    },
+    {
+      "id": "shadow-missing-condition",
+      "category": "missing_condition",
+      "subset": "test",
+      "question": "退货后多久发起退款？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-return-refund"],
+        "keyFacts": ["3 个工作日", "发起"]
+      },
+      "intent": {
+        "topic": "refund",
+        "matter": "refund_initiation",
+        "objects": ["refund"],
+        "conditions": [],
+        "negatedMatters": []
+      }
+    },
+    {
       "id": "shadow-shipping-scope",
       "category": "out_of_scope",
       "subset": "test",

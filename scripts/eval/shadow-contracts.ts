@@ -89,6 +89,8 @@ export interface ShadowAnswer {
   shadowResponse?: ShadowResponse;
   /** 影子侧实际送入生成器的候选 ID。 */
   shadowModelInputCandidateIds?: string[];
+  /** 影子侧生成与校验耗时；已包含在开启影子的请求耗时内。 */
+  shadowGenerationMs?: number;
 }
 
 export interface ShadowComparisonOptions {
@@ -129,6 +131,8 @@ export interface ShadowComparison {
       withShadowMs: number | null;
       /** 影子判断自身的 P95，仅作开销诊断。 */
       shadowInternalMs: number | null;
+      /** 影子侧生成与校验的 P95，已含在 withShadowMs 内。 */
+      shadowGenerationMs: number | null;
     };
   };
   reasonCodes: Record<string, number>;

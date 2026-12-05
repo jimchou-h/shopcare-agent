@@ -106,10 +106,23 @@ export function createEvaluationGenerator(onCall: (candidateIds: readonly string
 export async function runShadowSideAnswer(input: {
   question: string;
   verdict?: ShadowVerdict;
+  /** 影子不适用时沿用现有链路的实际答复，不再额外调用生成器。 */
+  baselineResponse: ShadowResponse;
   generate: DeepSeekGenerator;
   onCall?: (candidateIds: readonly string[]) => void;
 }): Promise<{ response: ShadowResponse; modelInputCandidateIds: string[] }> {
-  const modelInputCandidateIds = [...(input.verdict?.retainedCandidateIds ?? [])];
+  const verdict = input.verdict;
+  const insufficient: ShadowResponse = { status: 'insufficient_evidence', message: '证据不足。' };
+
+  // 判定不适用、被拒或缺条件时，影子侧不能生成完整答案；跳过时也不调用生成器。
+  if (!verdict || verdict.status === 'skipped' || verdict.reasonCode === 'out_of_scope') {
+    return { response: input.baselineResponse, modelInputCandidateIds: [] };
+  }
+  if (verdict.status === 'rejected' || verdict.reasonCode) {
+    return { response: insufficient, modelInputCandidateIds: [] };
+  }
+
+  const modelInputCandidateIds = [...verdict.retainedCandidateIds];
   input.onCall?.(modelInputCandidateIds);
   const candidates = modelInputCandidateIds
     .map((id) => FAQ_CORPUS.find((entry) => entry.id === id))
@@ -127,15 +140,40 @@ export async function runShadowSideAnswer(input: {
     .filter((entry) => entryAppliesToQuestion(input.question, entry, FAQ_CORPUS))
     .map((entry) => entry.id);
   const validation = validateGeneration(generation, candidates, allowedEntryIds);
-  const response: ShadowResponse = validation.ok
-    ? {
+  if (validation.ok) {
+    return {
+      response: {
         status: 'answered',
         answer: validation.answer,
         source: validation.source,
         mode: 'generated'
-      }
-    : { status: 'insufficient_evidence', message: '证据不足。' };
-  return { response, modelInputCandidateIds };
+      },
+      modelInputCandidateIds
+    };
+  }
+
+  // 生成器拒答或输出不合规时，只有影子判定确认可回退且已绑定能力条款，
+  // 才用该条款的确定性结论作答；否则保持证据不足。
+  const fallbackEntry = verdict.fallbackEligible
+    ? FAQ_CORPUS.find((entry) => entry.id === verdict.capabilityId)
+    : undefined;
+  if (!fallbackEntry?.answer) {
+    return { response: insufficient, modelInputCandidateIds };
+  }
+  return {
+    response: {
+      status: 'answered',
+      answer: fallbackEntry.answer,
+      source: {
+        id: fallbackEntry.id,
+        title: fallbackEntry.title,
+        excerpt: fallbackEntry.excerpt,
+        version: FAQ_CORPUS_VERSION
+      },
+      mode: 'fallback'
+    },
+    modelInputCandidateIds
+  };
 }
 
 async function main(): Promise<void> {
@@ -217,18 +255,22 @@ async function main(): Promise<void> {
           headers: { host: HOST, origin: ORIGIN },
           payload: { question: sample.question }
         });
-        const latencyMs = performance.now() - started;
+        const baselineResponse = response.json<ChatResponse>();
         const verdict = verdicts[0];
+        const shadowStarted = performance.now();
         const shadowSide =
-          mode === 'shadow' && verdict
+          mode === 'shadow'
             ? await runShadowSideAnswer({
                 question: sample.question,
                 verdict,
+                baselineResponse,
                 generate: shadowSideGenerator
               })
             : undefined;
+        // 开启影子的请求耗时必须覆盖影子侧生成，不再止于 HTTP 返回。
+        const latencyMs = performance.now() - started;
         return {
-          response: response.json<ChatResponse>(),
+          response: baselineResponse,
           observation: {
             route: routes[0]?.route ?? 'rrf-rerank',
             degraded: routes[0]?.degraded ?? false,
@@ -241,7 +283,8 @@ async function main(): Promise<void> {
           ...(shadowSide
             ? {
                 shadowResponse: shadowSide.response,
-                shadowModelInputCandidateIds: shadowSide.modelInputCandidateIds
+                shadowModelInputCandidateIds: shadowSide.modelInputCandidateIds,
+                shadowGenerationMs: performance.now() - shadowStarted
               }
             : {}),
           latencyMs

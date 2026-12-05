@@ -90,6 +90,26 @@ describe('影子链路对抗反例', () => {
     expect(verdict?.reasonCode).toBe('insufficient_support');
   });
 
+  it('正文只提登记原包装照片时，不能支撑原包装退货要求', async () => {
+    const tampered = {
+      id: 'faq-return-condition',
+      title: '退货商品条件',
+      topic: '退货',
+      questions: ['退货商品需要保持什么状态？'],
+      answer: '商品应保持完好，客服可登记原包装照片。',
+      excerpt: '商品应保持完好，客服可登记原包装照片。',
+      keywords: ['退货', '原包装', '完好']
+    };
+    const verdict = await runShadowIntent({
+      question: '退货原包装有什么要求？',
+      candidates: ['faq-return-condition'],
+      corpus: [tampered],
+      options: { enabled: true }
+    });
+    expect(verdict?.fallbackEligible).toBe(false);
+    expect(verdict?.reasonCode).toBe('insufficient_support');
+  });
+
   it('提案器异常不会穿透到调用方', async () => {
     const verdict = await runShadowIntent({
       question: '退款多久到账？',

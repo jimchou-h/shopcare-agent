@@ -211,7 +211,7 @@ describe('影子对照评测', () => {
     expect(run.metrics.p95.shadowInternalMs).toBe(5);
   });
 
-  it('重排名单有正确条款但实际没入模时不计入保留率', async () => {
+  it('重排预算内有正确条款才进分母，实际没入模则不通过', async () => {
     const run = await comparison({
       answer: async (sample, mode) => ({
         ...makeAnswer(sample, mode),
@@ -226,7 +226,7 @@ describe('影子对照评测', () => {
         shadowModelInputCandidateIds: []
       })
     });
-    expect(run.metrics.evidenceRetention).toMatchObject({ numerator: 0, denominator: 0 });
+    expect(run.metrics.evidenceRetention).toMatchObject({ numerator: 0, denominator: 2 });
   });
 
   it('影子误答取实测答复，不用回退资格或原因码反推', async () => {
@@ -387,10 +387,64 @@ describe('影子对照评测', () => {
     }
   });
 
+  it('影子判定跳过时不调用生成器，影子侧沿用基线答复', async () => {
+    const calls: string[][] = [];
+    const baseline = answered('运费规则。', 'faq-shipping-fee');
+    const result = await runShadowSideAnswer({
+      question: '运费怎么算？',
+      verdict: verdict({
+        status: 'skipped',
+        reasonCode: 'out_of_scope',
+        retainedCandidateIds: ['faq-shipping-fee']
+      }),
+      baselineResponse: baseline,
+      generate: createEvaluationGenerator((ids) => calls.push([...ids]))
+    });
+    expect(calls).toEqual([]);
+    expect(result.modelInputCandidateIds).toEqual([]);
+    expect(result.response).toEqual(baseline);
+  });
+
+  it('条件缺失时影子侧不生成完整答复', async () => {
+    const calls: string[][] = [];
+    const result = await runShadowSideAnswer({
+      question: '退款验收还没通过，商家要在几天内发起退款？',
+      verdict: verdict({
+        fallbackEligible: false,
+        reasonCode: 'missing_conditions',
+        retainedCandidateIds: ['faq-return-refund']
+      }),
+      baselineResponse: answered('3 个工作日内发起退款。', 'faq-return-refund'),
+      generate: createEvaluationGenerator((ids) => calls.push([...ids]))
+    });
+    expect(calls).toEqual([]);
+    expect(result.response.status).toBe('insufficient_evidence');
+  });
+
+  it('影子判定允许回退但生成器拒答时用已核验条款确定性作答', async () => {
+    const result = await runShadowSideAnswer({
+      question: '验收退货商品时，对原包装有什么要求？',
+      verdict: verdict({
+        fallbackEligible: true,
+        capabilityId: 'faq-return-condition',
+        retainedCandidateIds: ['faq-return-condition']
+      }),
+      baselineResponse: { status: 'insufficient_evidence', message: '请补充信息' },
+      generate: { generate: async () => ({ status: 'insufficient_evidence' as const }) }
+    });
+    expect(result.response.status).toBe('answered');
+    if (result.response.status !== 'answered') {
+      return;
+    }
+    expect(result.response.source.id).toBe('faq-return-condition');
+    expect(result.response.mode).toBe('fallback');
+  });
+
   it('影子侧答复来自实际生成与校验，无依据问题不展示答案', async () => {
     const fee = await runShadowSideAnswer({
       question: '跨境退款手续费怎么算？',
       verdict: verdict({ retainedCandidateIds: ['faq-refund-timeline'] }),
+      baselineResponse: { status: 'insufficient_evidence', message: '请补充信息' },
       generate: createEvaluationGenerator(() => undefined)
     });
     expect(fee.modelInputCandidateIds).toEqual(['faq-refund-timeline']);
@@ -399,6 +453,7 @@ describe('影子对照评测', () => {
     const condition = await runShadowSideAnswer({
       question: '退货原包装有什么要求？',
       verdict: verdict({ retainedCandidateIds: ['faq-return-condition'] }),
+      baselineResponse: { status: 'insufficient_evidence', message: '请补充信息' },
       generate: createEvaluationGenerator(() => undefined)
     });
     expect(condition.modelInputCandidateIds).toEqual(['faq-return-condition']);

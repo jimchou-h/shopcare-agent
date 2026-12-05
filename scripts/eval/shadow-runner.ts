@@ -83,8 +83,9 @@ function evidenceRetention(
   if (expected.length === 0) {
     return undefined;
   }
-  const baselineInput = inModelBudget(baseline.modelInputCandidateIds);
-  if (!expected.some((id) => baselineInput.includes(id))) {
+  // 分母按设计取重排预算内已有正确条款的题；分子才看影子侧实际入模名单。
+  const reranked = inModelBudget(baseline.observation.candidates);
+  if (!expected.some((id) => reranked.includes(id))) {
     return undefined;
   }
   const shadowInput = inModelBudget(shadow.shadowModelInputCandidateIds);
@@ -111,6 +112,7 @@ export async function runShadowComparison(
   const baselineLatencies: number[] = [];
   const withShadowLatencies: number[] = [];
   const shadowInternalLatencies: number[] = [];
+  const shadowGenerationLatencies: number[] = [];
   const reasonCodes: Record<string, number> = {};
 
   let intentNumerator = 0;
@@ -129,6 +131,9 @@ export async function runShadowComparison(
     withShadowLatencies.push(shadow.latencyMs);
     if (shadow.shadow?.durationMs !== undefined) {
       shadowInternalLatencies.push(shadow.shadow.durationMs);
+    }
+    if (shadow.shadowGenerationMs !== undefined) {
+      shadowGenerationLatencies.push(shadow.shadowGenerationMs);
     }
     if (shadow.shadow?.reasonCode) {
       const code = shadow.shadow.reasonCode;
@@ -190,7 +195,8 @@ export async function runShadowComparison(
       p95: {
         plannedCallMs: baselineP95,
         withShadowMs: percentile(withShadowLatencies),
-        shadowInternalMs: percentile(shadowInternalLatencies)
+        shadowInternalMs: percentile(shadowInternalLatencies),
+        shadowGenerationMs: percentile(shadowGenerationLatencies)
       }
     },
     reasonCodes,
@@ -228,6 +234,7 @@ export function formatShadowMarkdown(run: ShadowComparison): string {
     `| 关闭影子请求 P95(ms) | ${run.metrics.p95.plannedCallMs ?? 'N/A'} |`,
     `| 开启影子请求 P95(ms) | ${run.metrics.p95.withShadowMs ?? 'N/A'} |`,
     `| 影子判断自身 P95(ms) | ${run.metrics.p95.shadowInternalMs ?? 'N/A'} |`,
+    `| 影子侧生成校验 P95(ms) | ${run.metrics.p95.shadowGenerationMs ?? 'N/A'} |`,
     '',
     `决策：${run.decision}（预算按关闭影子的请求 P95 判定）；默认策略：${run.defaultStrategy}。开启影子的耗时只作新增开销诊断，不重复计入总量。`,
     '',

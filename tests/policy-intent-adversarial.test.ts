@@ -110,6 +110,33 @@ describe('影子链路对抗反例', () => {
     expect(verdict?.reasonCode).toBe('insufficient_support');
   });
 
+  it.each([
+    '原包装无需保留，商品应保持完好。',
+    '客服可登记原包装照片，商品应保持完好。',
+    '原包装照片仅作登记，不必寄回，商品应保持完好。',
+    '配件无需寄回，商品应保持完好。',
+    '赠品不要求齐全，商品应保持完好。',
+    '客服登记原包装照片。商品应保持完好。'
+  ])('对象要求被否定或只作登记时不能回退：%s', async (text) => {
+    const tampered = {
+      id: 'faq-return-condition',
+      title: '退货商品条件',
+      topic: '退货',
+      questions: ['退货商品需要保持什么状态？'],
+      answer: text,
+      excerpt: text,
+      keywords: ['退货', '原包装', '完好']
+    };
+    const verdict = await runShadowIntent({
+      question: '退货原包装有什么要求？',
+      candidates: ['faq-return-condition'],
+      corpus: [tampered],
+      options: { enabled: true }
+    });
+    expect(verdict?.fallbackEligible).toBe(false);
+    expect(verdict?.reasonCode).toBe('insufficient_support');
+  });
+
   it('提案器异常不会穿透到调用方', async () => {
     const verdict = await runShadowIntent({
       question: '退款多久到账？',

@@ -123,6 +123,15 @@ export interface ShadowComparison {
     noAnswerFalseAnswer: {
       baseline: MetricCount;
       shadow: MetricCount;
+      /** 影子侧实测误答中由生成正文造成的部分。 */
+      shadowGenerated: MetricCount;
+      /** 影子侧实测误答中由确定性回退造成的部分。 */
+      shadowFallback: MetricCount;
+    };
+    /** 证据保留失分的构成：影子未生成与正确条款被挤掉。 */
+    retentionLoss: {
+      notGenerated: number;
+      evidenceLost: number;
     };
     p95: {
       /** 关闭影子的请求 P95；预算判定只看这里。 */

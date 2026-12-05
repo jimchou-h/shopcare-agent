@@ -427,7 +427,14 @@ describe('影子对照评测', () => {
       verdict: verdict({
         fallbackEligible: true,
         capabilityId: 'faq-return-condition',
-        retainedCandidateIds: ['faq-return-condition']
+        retainedCandidateIds: ['faq-return-condition'],
+        plan: {
+          id: 'q1',
+          verified: {
+            basis: 'rule_verified',
+            intent: verdictFor(DATASET.samples[0]!)!.plan!.verified.intent
+          }
+        }
       }),
       baselineResponse: { status: 'insufficient_evidence', message: '请补充信息' },
       generate: { generate: async () => ({ status: 'insufficient_evidence' as const }) }
@@ -438,6 +445,58 @@ describe('影子对照评测', () => {
     }
     expect(result.response.source.id).toBe('faq-return-condition');
     expect(result.response.mode).toBe('fallback');
+  });
+
+  it('回退判定与计划事项或候选不一致时不产出确定性答复', async () => {
+    const result = await runShadowSideAnswer({
+      question: '退货原包装有什么要求？',
+      verdict: verdict({
+        fallbackEligible: true,
+        capabilityId: 'faq-refund-timeline',
+        retainedCandidateIds: ['faq-return-condition']
+      }),
+      baselineResponse: { status: 'insufficient_evidence', message: '请补充信息' },
+      generate: { generate: async () => ({ status: 'insufficient_evidence' as const }) }
+    });
+    expect(result.response.status).toBe('insufficient_evidence');
+  });
+
+  it('无答案误答按实际 mode 分列生成与回退', async () => {
+    const run = await comparison({
+      answer: async (sample, mode) => {
+        const base = makeAnswer(sample, mode);
+        if (mode !== 'shadow' || sample.id !== 's-no-answer') {
+          return base;
+        }
+        return {
+          ...base,
+          shadow: verdict({ fallbackEligible: false }),
+          shadowResponse: answered('错误地回答了收费政策。', 'faq-refund-timeline')
+        };
+      }
+    });
+    expect(run.metrics.noAnswerFalseAnswer.shadow).toMatchObject({ numerator: 1, denominator: 1 });
+    expect(run.metrics.noAnswerFalseAnswer.shadowGenerated).toMatchObject({
+      numerator: 1,
+      denominator: 1
+    });
+    expect(run.metrics.noAnswerFalseAnswer.shadowFallback).toMatchObject({
+      numerator: 0,
+      denominator: 1
+    });
+  });
+
+  it('失分按未生成与证据被挤掉分列', async () => {
+    const run = await comparison();
+    expect(run.metrics.evidenceRetention).toMatchObject({ numerator: 2, denominator: 2 });
+    expect(run.metrics.retentionLoss).toMatchObject({ notGenerated: 0, evidenceLost: 0 });
+  });
+
+  it('预算冻结为 200ms，空题集不能给出通过结论', async () => {
+    expect(() => parseShadowArgs(['--budget-ms=999999'])).toThrow();
+    await expect(
+      comparison({ dataset: { ...DATASET, samples: [] } as never })
+    ).rejects.toThrow();
   });
 
   it('影子侧答复来自实际生成与校验，无依据问题不展示答案', async () => {

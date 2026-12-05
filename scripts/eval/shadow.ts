@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import type { DeepSeekGenerator } from '../../src/server/deepseek/client.js';
 import { validateGeneration } from '../../src/server/chat/validate-generation.js';
 import { buildApp } from '../../src/server/app.js';
-import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
+import { FAQ_CORPUS, FAQ_CORPUS_VERSION, POLICY_CAPABILITIES } from '../../src/server/faq/corpus.js';
 import { entryAppliesToQuestion } from '../../src/server/chat/candidate-evidence.js';
 import type { ShadowVerdict } from '../../src/server/policy-intent/shadow.js';
 import type { ChatResponse } from '../../src/shared/chat.js';
@@ -56,8 +56,9 @@ export function parseArgs(argv: readonly string[]): ShadowCliOptions {
       options.subset = value;
     } else if (arg.startsWith('--budget-ms=')) {
       const value = Number(arg.slice('--budget-ms='.length));
-      if (!Number.isFinite(value) || value <= 0) {
-        throw new Error('--budget-ms 只支持正数。');
+      // 发布预算在规格中冻结为 200 ms，评测入口不能自行放宽。
+      if (value !== 200) {
+        throw new Error('--budget-ms 冻结为 200，评测脚本不能修改预算。');
       }
       options.budgetMs = value;
     } else {
@@ -154,7 +155,16 @@ export async function runShadowSideAnswer(input: {
 
   // 生成器拒答或输出不合规时，只有影子判定确认可回退且已绑定能力条款，
   // 才用该条款的确定性结论作答；否则保持证据不足。
-  const fallbackEntry = verdict.fallbackEligible
+  const planIntent = verdict.plan?.verified.intent;
+  const capability = POLICY_CAPABILITIES.find((item) => item.clauseId === verdict.capabilityId);
+  const fallbackConsistent =
+    !!capability &&
+    planIntent?.state === 'resolved' &&
+    capability.topic === planIntent.topic.value &&
+    capability.matter === planIntent.matter.value &&
+    !!verdict.capabilityId &&
+    verdict.retainedCandidateIds.includes(verdict.capabilityId);
+  const fallbackEntry = verdict.fallbackEligible && fallbackConsistent
     ? FAQ_CORPUS.find((entry) => entry.id === verdict.capabilityId)
     : undefined;
   if (!fallbackEntry?.answer) {

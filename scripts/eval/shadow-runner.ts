@@ -92,15 +92,16 @@ function evidenceRetention(
   return expected.some((id) => shadowInput.includes(id));
 }
 
-/** 影子误答按影子侧实际生成并校验后的答复判分，不用回退资格或原因码反推。 */
+/** 影子误答按影子侧实际答复的 mode 归因，不用回退资格或原因码反推。 */
 function shadowFalseAnswer(sample: ShadowSample, shadow: ShadowAnswer): 'generated' | 'fallback' | null {
   if (sample.expectation.response !== 'insufficient_evidence' || !shadow.shadowResponse) {
     return null;
   }
-  if (!answeredFalsely(shadow.shadowResponse)) {
+  const response = shadow.shadowResponse;
+  if (!answeredFalsely(response)) {
     return null;
   }
-  return shadow.shadow?.fallbackEligible ? 'fallback' : 'generated';
+  return 'mode' in response && response.mode === 'fallback' ? 'fallback' : 'generated';
 }
 
 export async function runShadowComparison(
@@ -109,6 +110,9 @@ export async function runShadowComparison(
   const samples = options.dataset.samples.filter(
     (sample) => options.subset === undefined || options.subset === 'all' || sample.subset === options.subset
   );
+  if (samples.length === 0) {
+    throw new Error('影子评测没有可执行样本，不能给出通过结论。');
+  }
   const baselineLatencies: number[] = [];
   const withShadowLatencies: number[] = [];
   const shadowInternalLatencies: number[] = [];
@@ -119,6 +123,8 @@ export async function runShadowComparison(
   let intentDenominator = 0;
   let retentionNumerator = 0;
   let retentionDenominator = 0;
+  let retentionNotGenerated = 0;
+  let retentionEvidenceLost = 0;
   let baselineFalseNumerator = 0;
   let shadowGeneratedNumerator = 0;
   let shadowFallbackNumerator = 0;
@@ -152,6 +158,10 @@ export async function runShadowComparison(
       retentionDenominator += 1;
       if (retained) {
         retentionNumerator += 1;
+      } else if ((shadow.shadowModelInputCandidateIds ?? []).length === 0) {
+        retentionNotGenerated += 1;
+      } else {
+        retentionEvidenceLost += 1;
       }
     }
 
@@ -190,7 +200,13 @@ export async function runShadowComparison(
       evidenceRetention: metric(retentionNumerator, retentionDenominator),
       noAnswerFalseAnswer: {
         baseline: metric(baselineFalseNumerator, noAnswerDenominator),
-        shadow: metric(shadowGeneratedNumerator + shadowFallbackNumerator, noAnswerDenominator)
+        shadow: metric(shadowGeneratedNumerator + shadowFallbackNumerator, noAnswerDenominator),
+        shadowGenerated: metric(shadowGeneratedNumerator, noAnswerDenominator),
+        shadowFallback: metric(shadowFallbackNumerator, noAnswerDenominator)
+      },
+      retentionLoss: {
+        notGenerated: retentionNotGenerated,
+        evidenceLost: retentionEvidenceLost
       },
       p95: {
         plannedCallMs: baselineP95,
@@ -229,8 +245,10 @@ export function formatShadowMarkdown(run: ShadowComparison): string {
     '| --- | ---: |',
     `| 意图正确率 | ${formatRatio(run.metrics.intentAccuracy)} |`,
     `| 证据保留率（实际入模） | ${formatRatio(run.metrics.evidenceRetention)} |`,
+    `| 保留失分：影子未生成 / 证据被挤掉 | ${run.metrics.retentionLoss.notGenerated} / ${run.metrics.retentionLoss.evidenceLost} |`,
     `| 无答案误答率（现有链路实测） | ${formatRatio(run.metrics.noAnswerFalseAnswer.baseline)} |`,
     `| 无答案误答率（影子侧实测） | ${formatRatio(run.metrics.noAnswerFalseAnswer.shadow)} |`,
+    `| 其中：生成 / 回退 | ${formatRatio(run.metrics.noAnswerFalseAnswer.shadowGenerated)} / ${formatRatio(run.metrics.noAnswerFalseAnswer.shadowFallback)} |`,
     `| 关闭影子请求 P95(ms) | ${run.metrics.p95.plannedCallMs ?? 'N/A'} |`,
     `| 开启影子请求 P95(ms) | ${run.metrics.p95.withShadowMs ?? 'N/A'} |`,
     `| 影子判断自身 P95(ms) | ${run.metrics.p95.shadowInternalMs ?? 'N/A'} |`,

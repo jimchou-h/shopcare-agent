@@ -69,6 +69,27 @@ describe('影子链路对抗反例', () => {
     expect(verdict?.fallbackEligible).toBe(false);
   });
 
+  it('条款只写商品完好时，不能支撑原包装要求的关键事实', async () => {
+    // 能力声明保留包装对象，但正文和结论只谈「完好」，没有包装本身的要求。
+    const tampered = {
+      id: 'faq-return-condition',
+      title: '退货商品条件',
+      topic: '退货',
+      questions: ['退货商品需要保持什么状态？'],
+      answer: '商品应保持完好。',
+      excerpt: '商品应保持完好。',
+      keywords: ['退货', '完好']
+    };
+    const verdict = await runShadowIntent({
+      question: '退货原包装有什么要求？',
+      candidates: ['faq-return-condition'],
+      corpus: [tampered],
+      options: { enabled: true }
+    });
+    expect(verdict?.fallbackEligible).toBe(false);
+    expect(verdict?.reasonCode).toBe('insufficient_support');
+  });
+
   it('提案器异常不会穿透到调用方', async () => {
     const verdict = await runShadowIntent({
       question: '退款多久到账？',

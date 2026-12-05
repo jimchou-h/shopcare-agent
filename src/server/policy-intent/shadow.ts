@@ -321,7 +321,21 @@ function fallbackCheck(
     partial_refund: /部分退款|配件缺失|扣除/u,
     refund_fee: /手续费|服务费/u
   };
-  const factSupported = matterTerm[intent.matter.value].test(supportingText);
+  // 事项词只是入口，用户点名的对象必须逐个在政策正文或结论里有事实。
+  // 「商品应保持完好」命中「完好」，但不能回答「原包装有什么要求」。
+  const objectFact: Readonly<Record<PolicyObject, RegExp>> = {
+    item: /商品|货物|货品/u,
+    packaging: /原包装|包装/u,
+    accessory: /配件|附件/u,
+    gift: /赠品/u,
+    refund: /退款|退回/u,
+    payment_account: /原路|收款账户|提现|银行卡|原支付账户/u,
+    fee: /手续费|服务费/u
+  };
+  const factSupported =
+    matterTerm[intent.matter.value].test(supportingText) &&
+    intent.objects.every((object) => objectFact[object.value].test(supportingText)) &&
+    (intent.matter.value !== 'return_condition' || /(?:完好|齐全|保持)/u.test(supportingText));
   if (!factSupported) {
     return { eligible: false, reason: 'insufficient_support' };
   }

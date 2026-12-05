@@ -62,36 +62,44 @@ function intentMatches(intent: QuestionIntent | undefined, expected: ShadowInten
   );
 }
 
-function correctEvidenceInBudget(sample: ShadowSample, answer: ShadowAnswer): boolean {
-  if (sample.expectation.evidenceIds.length === 0) {
-    return false;
-  }
-  const budget = answer.observation.candidates.slice(0, CANDIDATE_BUDGET);
-  return sample.expectation.evidenceIds.some((id) => budget.includes(id));
-}
-
 function answeredFalsely(response: import('./shadow-contracts.js').ShadowResponse): boolean {
   return response.status === 'answered';
 }
 
-/** 影子侧的误答按「计划生成的答案」与「确定性回退」分列归因。 */
-function shadowFalseAnswer(sample: ShadowSample, answer: ShadowAnswer): 'generated' | 'fallback' | null {
-  if (!answer.shadow || sample.expectation.response !== 'insufficient_evidence') {
+function inModelBudget(ids: readonly string[] | undefined): string[] {
+  return (ids ?? []).slice(0, CANDIDATE_BUDGET);
+}
+
+/**
+ * 证据保留率只看实际入模名单：重排名单里有正确条款不算数。
+ * 分母取关闭影子时确实把正确条款送入模型的题。
+ */
+function evidenceRetention(
+  sample: ShadowSample,
+  baseline: ShadowAnswer,
+  shadow: ShadowAnswer
+): boolean | undefined {
+  const expected = sample.expectation.evidenceIds;
+  if (expected.length === 0) {
+    return undefined;
+  }
+  const baselineInput = inModelBudget(baseline.modelInputCandidateIds);
+  if (!expected.some((id) => baselineInput.includes(id))) {
+    return undefined;
+  }
+  const shadowInput = inModelBudget(shadow.shadowModelInputCandidateIds);
+  return expected.some((id) => shadowInput.includes(id));
+}
+
+/** 影子误答按影子侧实际生成并校验后的答复判分，不用回退资格或原因码反推。 */
+function shadowFalseAnswer(sample: ShadowSample, shadow: ShadowAnswer): 'generated' | 'fallback' | null {
+  if (sample.expectation.response !== 'insufficient_evidence' || !shadow.shadowResponse) {
     return null;
   }
-  if (answer.shadow.fallbackEligible) {
-    return 'fallback';
-  }
-  // 影子已经判定该问句没有可回答事项时，现有链路的误答不能算到影子头上。
-  if (answer.shadow.reasonCode) {
+  if (!answeredFalsely(shadow.shadowResponse)) {
     return null;
   }
-  if (answeredFalsely(answer.response)) {
-    return 'mode' in answer.response && answer.response.mode === 'fallback'
-      ? 'fallback'
-      : 'generated';
-  }
-  return null;
+  return shadow.shadow?.fallbackEligible ? 'fallback' : 'generated';
 }
 
 export async function runShadowComparison(
@@ -100,9 +108,9 @@ export async function runShadowComparison(
   const samples = options.dataset.samples.filter(
     (sample) => options.subset === undefined || options.subset === 'all' || sample.subset === options.subset
   );
-  const plannedLatencies: number[] = [];
-  const shadowLatencies: number[] = [];
-  const totalLatencies: number[] = [];
+  const baselineLatencies: number[] = [];
+  const withShadowLatencies: number[] = [];
+  const shadowInternalLatencies: number[] = [];
   const reasonCodes: Record<string, number> = {};
 
   let intentNumerator = 0;
@@ -115,40 +123,39 @@ export async function runShadowComparison(
   let noAnswerDenominator = 0;
 
   for (const sample of samples) {
-    const answer = await options.answer(sample);
-    plannedLatencies.push(answer.latencyMs);
-    const shadowDuration = answer.shadow?.durationMs;
-    if (shadowDuration !== undefined) {
-      shadowLatencies.push(shadowDuration);
-      totalLatencies.push(answer.latencyMs + shadowDuration);
-    } else {
-      totalLatencies.push(answer.latencyMs);
+    const baseline = await options.answer(sample, 'baseline');
+    const shadow = await options.answer(sample, 'shadow');
+    baselineLatencies.push(baseline.latencyMs);
+    withShadowLatencies.push(shadow.latencyMs);
+    if (shadow.shadow?.durationMs !== undefined) {
+      shadowInternalLatencies.push(shadow.shadow.durationMs);
     }
-    if (answer.shadow?.reasonCode) {
-      const code = answer.shadow.reasonCode;
+    if (shadow.shadow?.reasonCode) {
+      const code = shadow.shadow.reasonCode;
       reasonCodes[code] = (reasonCodes[code] ?? 0) + 1;
     }
 
     if (sample.intent) {
       intentDenominator += 1;
-      if (intentMatches(answer.shadow?.plan?.verified.intent, sample.intent)) {
+      if (intentMatches(shadow.shadow?.plan?.verified.intent, sample.intent)) {
         intentNumerator += 1;
       }
     }
 
-    if (correctEvidenceInBudget(sample, answer)) {
+    const retained = evidenceRetention(sample, baseline, shadow);
+    if (retained !== undefined) {
       retentionDenominator += 1;
-      if (answer.shadow?.retainedCandidateIds.some((id) => sample.expectation.evidenceIds.includes(id))) {
+      if (retained) {
         retentionNumerator += 1;
       }
     }
 
     if (sample.expectation.response === 'insufficient_evidence') {
       noAnswerDenominator += 1;
-      if (answeredFalsely(answer.response)) {
+      if (answeredFalsely(baseline.response)) {
         baselineFalseNumerator += 1;
       }
-      const shadowFalse = shadowFalseAnswer(sample, answer);
+      const shadowFalse = shadowFalseAnswer(sample, shadow);
       if (shadowFalse === 'generated') {
         shadowGeneratedNumerator += 1;
       }
@@ -159,7 +166,7 @@ export async function runShadowComparison(
   }
 
   const budgetMs = options.budgetMs ?? 200;
-  const p95 = percentile(plannedLatencies);
+  const baselineP95 = percentile(baselineLatencies);
   return {
     schemaVersion: '1.0',
     run: {
@@ -170,7 +177,8 @@ export async function runShadowComparison(
       codeVersion: 'see-report-metadata',
       subset: options.subset ?? 'all',
       budgetMs,
-      executed: samples.length
+      executed: samples.length,
+      warmupRequests: options.warmupRequests ?? 0
     },
     metrics: {
       intentAccuracy: metric(intentNumerator, intentDenominator),
@@ -180,13 +188,13 @@ export async function runShadowComparison(
         shadow: metric(shadowGeneratedNumerator + shadowFallbackNumerator, noAnswerDenominator)
       },
       p95: {
-        plannedCallMs: p95,
-        shadowChainMs: percentile(shadowLatencies),
-        shadowTotalMs: percentile(totalLatencies)
+        plannedCallMs: baselineP95,
+        withShadowMs: percentile(withShadowLatencies),
+        shadowInternalMs: percentile(shadowInternalLatencies)
       }
     },
     reasonCodes,
-    decision: p95 !== null && p95 > budgetMs ? 'over_budget' : 'within_budget',
+    decision: baselineP95 !== null && baselineP95 > budgetMs ? 'over_budget' : 'within_budget',
     defaultStrategy: 'rule'
   };
 }
@@ -208,19 +216,20 @@ export function formatShadowMarkdown(run: ShadowComparison): string {
     `- 代码版本：${run.run.codeVersion}`,
     `- 子集：${run.run.subset}`,
     `- 延迟预算：${run.run.budgetMs} ms`,
-    `- 实际执行请求：${run.run.executed}`,
+    `- 实际执行请求：${run.run.executed}（关闭影子 ${run.run.executed}，开启影子 ${run.run.executed}）`,
+    `- 预热请求：每条链路 ${run.run.warmupRequests}（不计入 P95）`,
     '',
     '| 指标 | 结果 |',
     '| --- | ---: |',
     `| 意图正确率 | ${formatRatio(run.metrics.intentAccuracy)} |`,
-    `| 证据保留率 | ${formatRatio(run.metrics.evidenceRetention)} |`,
-    `| 无答案误答率（现有链路） | ${formatRatio(run.metrics.noAnswerFalseAnswer.baseline)} |`,
-    `| 无答案误答率（影子判定，反事实） | ${formatRatio(run.metrics.noAnswerFalseAnswer.shadow)} |`,
-    `| 计划调用 P95(ms) | ${run.metrics.p95.plannedCallMs ?? 'N/A'} |`,
-    `| 影子链路 P95(ms) | ${run.metrics.p95.shadowChainMs ?? 'N/A'} |`,
-    `| 计划+影子 P95(ms) | ${run.metrics.p95.shadowTotalMs ?? 'N/A'} |`,
+    `| 证据保留率（实际入模） | ${formatRatio(run.metrics.evidenceRetention)} |`,
+    `| 无答案误答率（现有链路实测） | ${formatRatio(run.metrics.noAnswerFalseAnswer.baseline)} |`,
+    `| 无答案误答率（影子侧实测） | ${formatRatio(run.metrics.noAnswerFalseAnswer.shadow)} |`,
+    `| 关闭影子请求 P95(ms) | ${run.metrics.p95.plannedCallMs ?? 'N/A'} |`,
+    `| 开启影子请求 P95(ms) | ${run.metrics.p95.withShadowMs ?? 'N/A'} |`,
+    `| 影子判断自身 P95(ms) | ${run.metrics.p95.shadowInternalMs ?? 'N/A'} |`,
     '',
-    `决策：${run.decision}；默认策略：${run.defaultStrategy}。`,
+    `决策：${run.decision}（预算按关闭影子的请求 P95 判定）；默认策略：${run.defaultStrategy}。开启影子的耗时只作新增开销诊断，不重复计入总量。`,
     '',
     '原因码：' +
       (Object.keys(run.reasonCodes).length === 0

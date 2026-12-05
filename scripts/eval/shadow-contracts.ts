@@ -83,13 +83,21 @@ export interface ShadowAnswer {
   observation: Parameters<RouteObserver>[0];
   shadow?: ShadowVerdict;
   latencyMs: number;
+  /** 实际送入回答生成器的候选 ID；证据保留率只认这份名单。 */
+  modelInputCandidateIds?: string[];
+  /** 影子侧用保留候选实际生成并校验后的答复；误答率只认这份实测结果。 */
+  shadowResponse?: ShadowResponse;
+  /** 影子侧实际送入生成器的候选 ID。 */
+  shadowModelInputCandidateIds?: string[];
 }
 
 export interface ShadowComparisonOptions {
   dataset: ShadowDataset;
   subset?: 'all' | 'dev' | 'test';
   budgetMs?: number;
-  answer: (sample: ShadowSample) => Promise<ShadowAnswer>;
+  warmupRequests?: number;
+  /** 同一题分别跑关闭影子与开启影子的请求，两边都必须实测。 */
+  answer: (sample: ShadowSample, mode: 'baseline' | 'shadow') => Promise<ShadowAnswer>;
 }
 
 /** 聚合报告：不含问句、回答正文、引文或位置范围。 */
@@ -104,6 +112,8 @@ export interface ShadowComparison {
     subset: 'all' | 'dev' | 'test';
     budgetMs: number;
     executed: number;
+    /** 每条链路预热请求数；预热不计入 P95。 */
+    warmupRequests: number;
   };
   metrics: {
     intentAccuracy: MetricCount;
@@ -113,9 +123,12 @@ export interface ShadowComparison {
       shadow: MetricCount;
     };
     p95: {
+      /** 关闭影子的请求 P95；预算判定只看这里。 */
       plannedCallMs: number | null;
-      shadowChainMs: number | null;
-      shadowTotalMs: number | null;
+      /** 开启影子的请求 P95，直接测量，不把内部影子耗时再加一遍。 */
+      withShadowMs: number | null;
+      /** 影子判断自身的 P95，仅作开销诊断。 */
+      shadowInternalMs: number | null;
     };
   };
   reasonCodes: Record<string, number>;

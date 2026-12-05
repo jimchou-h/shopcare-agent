@@ -1,14 +1,18 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { FastifyInstance } from 'fastify';
+import type { DeepSeekGenerator } from '../../src/server/deepseek/client.js';
+import { validateGeneration } from '../../src/server/chat/validate-generation.js';
 import { buildApp } from '../../src/server/app.js';
-import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
-import type { ChatResponse } from '../../src/shared/chat.js';
+import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
+import { entryAppliesToQuestion } from '../../src/server/chat/candidate-evidence.js';
 import type { ShadowVerdict } from '../../src/server/policy-intent/shadow.js';
+import type { ChatResponse } from '../../src/shared/chat.js';
 import {
   shadowDatasetSchema,
+  type ShadowAnswer,
   type ShadowDataset,
+  type ShadowResponse,
   type ShadowSample
 } from './shadow-contracts.js';
 import { formatShadowMarkdown, runShadowComparison } from './shadow-runner.js';
@@ -16,6 +20,14 @@ import { readFile } from 'node:fs/promises';
 
 const HOST = 'shadow-eval.shopcare.test';
 const ORIGIN = `http://${HOST}`;
+
+/** 两边共用同一检索、候选链路与无 Key 替身；唯一差别是影子开关。 */
+export const SHADOW_EVAL_CONFIG = {
+  chatMode: 'deepseek' as const,
+  retrievalStrategy: 'rrf-rerank' as const,
+  policyAnswerChain: 'candidate' as const,
+  databasePath: ':memory:'
+};
 
 export interface ShadowCliOptions {
   datasetPath: string;
@@ -67,13 +79,12 @@ async function loadDataset(path: string): Promise<ShadowDataset> {
   return parsed.data;
 }
 
-/**
- * 评测替身只从本轮候选中逐字引用；计划调用与影子链路接收同一份候选。
- * 真实模型的复评由独立评测侧在受控实例进行，脚本默认不读取任何 Key。
- */
-function createGenerator() {
+/** 替身只从本轮候选中逐字引用，并把实际入模候选交回评测器核对。 */
+export function createEvaluationGenerator(onCall: (candidateIds: readonly string[]) => void): DeepSeekGenerator {
   return {
-    generate: async ({ candidates }: { candidates: readonly { faqId: string; excerpt: string }[] }) => {
+    generate: async ({ candidates }) => {
+      const ids = candidates.map((candidate) => candidate.faqId);
+      onCall(ids);
       const first = candidates[0];
       if (!first) {
         return { status: 'insufficient_evidence' as const };
@@ -88,6 +99,45 @@ function createGenerator() {
   };
 }
 
+/**
+ * 影子侧用本轮保留候选真实调用生成器，再走与线上同一份校验与适用性判据。
+ * 这里产出的是实测答复，不根据回退资格或原因码推算。
+ */
+export async function runShadowSideAnswer(input: {
+  question: string;
+  verdict?: ShadowVerdict;
+  generate: DeepSeekGenerator;
+  onCall?: (candidateIds: readonly string[]) => void;
+}): Promise<{ response: ShadowResponse; modelInputCandidateIds: string[] }> {
+  const modelInputCandidateIds = [...(input.verdict?.retainedCandidateIds ?? [])];
+  input.onCall?.(modelInputCandidateIds);
+  const candidates = modelInputCandidateIds
+    .map((id) => FAQ_CORPUS.find((entry) => entry.id === id))
+    .filter((entry) => !!entry);
+  const generation = await input.generate.generate({
+    question: input.question,
+    candidates: candidates.map((entry) => ({
+      faqId: entry.id,
+      title: entry.title,
+      questionExamples: [...entry.questions],
+      excerpt: entry.excerpt
+    }))
+  });
+  const allowedEntryIds = candidates
+    .filter((entry) => entryAppliesToQuestion(input.question, entry, FAQ_CORPUS))
+    .map((entry) => entry.id);
+  const validation = validateGeneration(generation, candidates, allowedEntryIds);
+  const response: ShadowResponse = validation.ok
+    ? {
+        status: 'answered',
+        answer: validation.answer,
+        source: validation.source,
+        mode: 'generated'
+      }
+    : { status: 'insufficient_evidence', message: '证据不足。' };
+  return { response, modelInputCandidateIds };
+}
+
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
   const dataset = await loadDataset(options.datasetPath);
@@ -99,13 +149,26 @@ async function main(): Promise<void> {
     retrievalMs: number;
   }> = [];
   let verdicts: ShadowVerdict[] = [];
-  const app = buildApp({
-    config: {
-      chatMode: 'deepseek',
-      retrievalStrategy: 'rrf-rerank',
-      databasePath: ':memory:'
+  let baselineInputs: string[][] = [];
+  let shadowHttpInputs: string[][] = [];
+
+  const baselineApp = buildApp({
+    config: SHADOW_EVAL_CONFIG,
+    generate: createEvaluationGenerator((ids) => baselineInputs.push([...ids])),
+    observeRoute: (observation) => {
+      routes.push({
+        route: observation.route,
+        degraded: observation.degraded,
+        requested: observation.requested,
+        candidates: [...observation.candidates],
+        retrievalMs: observation.retrievalMs
+      });
     },
-    generate: createGenerator(),
+    rateLimit: { limit: 100_000, windowMs: 60_000 }
+  });
+  const shadowApp = buildApp({
+    config: SHADOW_EVAL_CONFIG,
+    generate: createEvaluationGenerator((ids) => shadowHttpInputs.push([...ids])),
     observeRoute: (observation) => {
       routes.push({
         route: observation.route,
@@ -122,21 +185,48 @@ async function main(): Promise<void> {
     rateLimit: { limit: 100_000, windowMs: 60_000 }
   });
 
+  const shadowSideGenerator = createEvaluationGenerator(() => undefined);
   try {
+    // 首请求包含路由初始化与延迟加载，预热后再计时，两边同样处理。
+    for (const app of [baselineApp, shadowApp]) {
+      await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { host: HOST, origin: ORIGIN },
+        payload: { question: dataset.samples[0]!.question }
+      });
+    }
+    routes = [];
+    verdicts = [];
+    baselineInputs = [];
+    shadowHttpInputs = [];
     const comparison = await runShadowComparison({
       dataset,
       subset: options.subset,
       budgetMs: options.budgetMs,
-      answer: async (sample: ShadowSample): Promise<import('./shadow-contracts.js').ShadowAnswer> => {
+      warmupRequests: 1,
+      answer: async (sample: ShadowSample, mode): Promise<ShadowAnswer> => {
         routes = [];
         verdicts = [];
+        baselineInputs = [];
+        shadowHttpInputs = [];
         const started = performance.now();
-        const response = await app.inject({
+        const response = await (mode === 'baseline' ? baselineApp : shadowApp).inject({
           method: 'POST',
           url: '/api/chat',
           headers: { host: HOST, origin: ORIGIN },
           payload: { question: sample.question }
         });
+        const latencyMs = performance.now() - started;
+        const verdict = verdicts[0];
+        const shadowSide =
+          mode === 'shadow' && verdict
+            ? await runShadowSideAnswer({
+                question: sample.question,
+                verdict,
+                generate: shadowSideGenerator
+              })
+            : undefined;
         return {
           response: response.json<ChatResponse>(),
           observation: {
@@ -146,8 +236,15 @@ async function main(): Promise<void> {
             candidates: routes[0]?.candidates ?? [],
             retrievalMs: routes[0]?.retrievalMs ?? 0
           },
-          shadow: verdicts[0],
-          latencyMs: performance.now() - started
+          ...(mode === 'shadow' ? { shadow: verdict } : {}),
+          modelInputCandidateIds: mode === 'baseline' ? baselineInputs[0] ?? [] : shadowHttpInputs[0] ?? [],
+          ...(shadowSide
+            ? {
+                shadowResponse: shadowSide.response,
+                shadowModelInputCandidateIds: shadowSide.modelInputCandidateIds
+              }
+            : {}),
+          latencyMs
         };
       }
     });
@@ -162,7 +259,7 @@ async function main(): Promise<void> {
     process.stdout.write(`${formatShadowMarkdown(comparison)}\n`);
     process.stdout.write(`聚合报告：${jsonPath}\n`);
   } finally {
-    await app.close();
+    await Promise.all([baselineApp.close(), shadowApp.close()]);
   }
 }
 

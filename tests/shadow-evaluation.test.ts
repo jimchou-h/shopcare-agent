@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   shadowDatasetSchema,
+  type ShadowAnswer,
   type ShadowComparison,
-  type ShadowDataset
+  type ShadowDataset,
+  type ShadowSample
 } from '../scripts/eval/shadow-contracts';
 import { formatShadowMarkdown, runShadowComparison } from '../scripts/eval/shadow-runner';
-import { parseArgs as parseShadowArgs } from '../scripts/eval/shadow';
+import {
+  createEvaluationGenerator,
+  parseArgs as parseShadowArgs,
+  runShadowSideAnswer,
+  SHADOW_EVAL_CONFIG
+} from '../scripts/eval/shadow';
+import { buildApp } from '../src/server/app';
 import type { ShadowVerdict } from '../src/server/policy-intent/shadow';
 
 const QUESTION_MARKER = '影子复评专用问法XYZ';
@@ -84,68 +92,90 @@ function answered(answer: string, evidenceId: string) {
   };
 }
 
+function verdictFor(sample: ShadowSample): ShadowVerdict | undefined {
+  if (sample.id === 's-intent') {
+    return verdict({
+      plan: {
+        id: 'q1',
+        verified: {
+          basis: 'rule_verified',
+          intent: {
+            question: { start: 0, end: 1, quote: '问' },
+            conditions: [],
+            background: [],
+            negatedMatters: [],
+            state: 'resolved',
+            topic: { value: 'return', source: { start: 0, end: 1, quote: '问' } },
+            matter: {
+              value: 'return_condition',
+              source: { start: 0, end: 1, quote: '问' }
+            },
+            objects: [
+              { value: 'item', source: { start: 0, end: 1, quote: '问' } },
+              { value: 'packaging', source: { start: 0, end: 1, quote: '问' } }
+            ]
+          }
+        }
+      }
+    });
+  }
+  if (sample.id === 's-no-answer') {
+    return verdict({ fallbackEligible: false, reasonCode: 'no_capability' });
+  }
+  return verdict({
+    status: 'skipped',
+    reasonCode: 'out_of_scope',
+    retainedCandidateIds: ['faq-shipping-fee']
+  });
+}
+
+function chatFor(sample: ShadowSample) {
+  if (sample.id === 's-intent') {
+    return answered('商品应保持完好，原包装齐全。', 'faq-return-condition');
+  }
+  if (sample.id === 's-out-of-scope') {
+    return answered('运费规则。', 'faq-shipping-fee');
+  }
+  return { status: 'insufficient_evidence' as const, message: '请补充信息。' };
+}
+
+function makeAnswer(sample: ShadowSample, mode: 'baseline' | 'shadow'): ShadowAnswer {
+  const shadow = mode === 'shadow' ? verdictFor(sample) : undefined;
+  const modelInputCandidateIds =
+    sample.id === 's-out-of-scope' ? ['faq-shipping-fee'] : ['faq-return-condition'];
+  return {
+    response: chatFor(sample),
+    observation: {
+      route: 'rrf-rerank',
+      degraded: false,
+      requested: 'rrf-rerank' as const,
+      candidates: modelInputCandidateIds,
+      retrievalMs: 1
+    },
+    ...(shadow ? { shadow } : {}),
+    modelInputCandidateIds,
+    ...(shadow
+      ? {
+          shadowResponse:
+            sample.id === 's-no-answer'
+              ? ({ status: 'insufficient_evidence' as const, message: '证据不足' })
+              : chatFor(sample),
+          shadowModelInputCandidateIds: shadow.retainedCandidateIds
+        }
+      : {}),
+    latencyMs: mode === 'baseline' ? (sample.id === 's-intent' ? 10 : 30) : sample.id === 's-intent' ? 14 : 40
+  };
+}
+
 async function comparison(overrides: Partial<Parameters<typeof runShadowComparison>[0]> = {}) {
   return runShadowComparison({
     dataset: DATASET,
     subset: 'all',
     budgetMs: 200,
     ...overrides,
-    answer: overrides.answer ?? (async (sample) => {
-      const shadow: ShadowVerdict | undefined =
-        sample.id === 's-intent'
-          ? verdict({
-              plan: {
-                id: 'q1',
-                verified: {
-                  basis: 'rule_verified',
-                  intent: {
-                    question: { start: 0, end: 1, quote: '问' },
-                    conditions: [],
-                    background: [],
-                    negatedMatters: [],
-                    state: 'resolved',
-                    topic: { value: 'return', source: { start: 0, end: 1, quote: '问' } },
-                    matter: {
-                      value: 'return_condition',
-                      source: { start: 0, end: 1, quote: '问' }
-                    },
-                    objects: [
-                      { value: 'item', source: { start: 0, end: 1, quote: '问' } },
-                      { value: 'packaging', source: { start: 0, end: 1, quote: '问' } }
-                    ]
-                  }
-                }
-              }
-            })
-          : sample.id === 's-no-answer'
-            ? verdict({ fallbackEligible: false, reasonCode: 'no_capability' })
-            : verdict({
-                status: 'skipped',
-                reasonCode: 'out_of_scope',
-                retainedCandidateIds: ['faq-shipping-fee']
-              });
-      const chat =
-        sample.id === 's-intent'
-          ? answered('商品应保持完好，原包装齐全。', 'faq-return-condition')
-          : sample.id === 's-out-of-scope'
-            ? answered('运费规则。', 'faq-shipping-fee')
-            : ({ status: 'insufficient_evidence', message: '请补充信息。' } as const);
-      return {
-        response: chat,
-        observation: {
-          route: 'rrf-rerank',
-          degraded: false,
-          requested: 'rrf-rerank' as const,
-          candidates:
-            sample.id === 's-out-of-scope'
-              ? ['faq-shipping-fee']
-              : ['faq-return-condition'],
-          retrievalMs: 1
-        },
-        shadow,
-        latencyMs: sample.id === 's-intent' ? 10 : 30
-      };
-    })
+    answer:
+      overrides.answer ??
+      (async (sample, mode) => makeAnswer(sample, mode))
   });
 }
 
@@ -164,7 +194,7 @@ describe('影子对照评测', () => {
     expect(shadowDatasetSchema.safeParse(extra).success).toBe(false);
   });
 
-  it('指标分母只取有标注或有正确候选的题，P95 含全部请求', async () => {
+  it('指标分母只取有标注或实际入模正确条款的题，延迟分别实测', async () => {
     const run = await comparison();
     expect(run.metrics.intentAccuracy).toMatchObject({ numerator: 1, denominator: 2 });
     expect(run.metrics.evidenceRetention).toMatchObject({ numerator: 2, denominator: 2 });
@@ -177,17 +207,83 @@ describe('影子对照评测', () => {
       denominator: 1
     });
     expect(run.metrics.p95.plannedCallMs).toBe(30);
-    expect(run.metrics.p95.shadowChainMs).toBe(5);
-    expect(run.metrics.p95.shadowTotalMs).toBe(35);
+    expect(run.metrics.p95.withShadowMs).toBe(40);
+    expect(run.metrics.p95.shadowInternalMs).toBe(5);
+  });
+
+  it('重排名单有正确条款但实际没入模时不计入保留率', async () => {
+    const run = await comparison({
+      answer: async (sample, mode) => ({
+        ...makeAnswer(sample, mode),
+        observation: {
+          route: 'rrf-rerank',
+          degraded: false,
+          requested: 'rrf-rerank' as const,
+          candidates: ['faq-return-condition', 'faq-shipping-fee'],
+          retrievalMs: 1
+        },
+        modelInputCandidateIds: [],
+        shadowModelInputCandidateIds: []
+      })
+    });
+    expect(run.metrics.evidenceRetention).toMatchObject({ numerator: 0, denominator: 0 });
+  });
+
+  it('影子误答取实测答复，不用回退资格或原因码反推', async () => {
+    const run = await comparison({
+      answer: async (sample, mode) => {
+        const base = makeAnswer(sample, mode);
+        if (mode !== 'shadow' || sample.id !== 's-no-answer') {
+          return base;
+        }
+        return {
+          ...base,
+          shadow: verdict({ fallbackEligible: false, reasonCode: 'no_capability' }),
+          shadowResponse: answered('错误地回答了收费政策。', 'faq-refund-timeline')
+        };
+      }
+    });
+    expect(run.metrics.noAnswerFalseAnswer.shadow).toMatchObject({ numerator: 1, denominator: 1 });
+  });
+
+  it('影子判定允许回退但实测答复为澄清时不记误答', async () => {
+    const run = await comparison({
+      answer: async (sample, mode) => {
+        const base = makeAnswer(sample, mode);
+        if (mode !== 'shadow' || sample.id !== 's-no-answer') {
+          return base;
+        }
+        return {
+          ...base,
+          shadow: verdict({ fallbackEligible: true }),
+          shadowResponse: { status: 'insufficient_evidence' as const, message: '证据不足' }
+        };
+      }
+    });
+    expect(run.metrics.noAnswerFalseAnswer.shadow).toMatchObject({ numerator: 0, denominator: 1 });
+  });
+
+  it('影子耗时不再重复加到端到端；预算按关闭影子的请求判定', async () => {
+    const run = await comparison({
+      budgetMs: 200,
+      answer: async (sample, mode) => ({
+        ...makeAnswer(sample, mode),
+        ...(mode === 'baseline'
+          ? { latencyMs: 190 }
+          : { latencyMs: 260, shadow: verdict({ durationMs: 70 }) })
+      })
+    });
+    expect(run.metrics.p95.plannedCallMs).toBe(190);
+    expect(run.metrics.p95.withShadowMs).toBe(260);
+    expect(run.metrics.p95.shadowInternalMs).toBe(70);
+    expect(run.decision).toBe('within_budget');
+    expect(JSON.stringify(run)).not.toContain('shadowTotalMs');
   });
 
   it('超时请求也计入实际执行与 P95，影子异常按稳定原因码聚合', async () => {
     const run = await comparison({
-      answer: async (sample) => ({
-        response: {
-          status: 'error' as const,
-          message: '超时'
-        },
+      answer: async (sample, mode) => ({
+        response: { status: 'error' as const, message: '超时' },
         observation: {
           route: 'rrf-rerank',
           degraded: false,
@@ -195,17 +291,19 @@ describe('影子对照评测', () => {
           candidates: [],
           retrievalMs: 0
         },
-        shadow: verdict({ status: 'rejected', reasonCode: 'shadow_error' }),
+        ...(mode === 'shadow' ? { shadow: verdict({ status: 'rejected', reasonCode: 'shadow_error' }) } : {}),
+        modelInputCandidateIds: [],
         latencyMs: 600
       })
     });
     expect(run.run.executed).toBe(3);
     expect(run.metrics.p95.plannedCallMs).toBe(600);
+    expect(run.metrics.p95.withShadowMs).toBe(600);
     expect(run.reasonCodes.shadow_error).toBe(3);
   });
 
   it('聚合报告不含问句、回答正文或引文', async () => {
-    const run = await comparison();
+    const run: ShadowComparison = await comparison();
     const markdown = formatShadowMarkdown(run);
     const json = JSON.stringify(run);
     for (const text of [markdown, json]) {
@@ -227,5 +325,83 @@ describe('影子对照评测', () => {
       budgetMs: 200
     });
     expect(() => parseShadowArgs(['--switch-default=candidate'])).toThrow();
+  });
+
+  it('评测配置启用候选链路，包装题确实调用了生成器并收到正确条款', async () => {
+    expect(SHADOW_EVAL_CONFIG.policyAnswerChain).toBe('candidate');
+    const calls: string[][] = [];
+    const app = buildApp({
+      config: SHADOW_EVAL_CONFIG,
+      generate: createEvaluationGenerator((ids) => calls.push([...ids])),
+      rateLimit: { limit: 100_000, windowMs: 60_000 }
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { host: 'shadow-eval.shopcare.test', origin: 'http://shadow-eval.shopcare.test' },
+        payload: { question: '验收退货商品时，对原包装有什么要求？' }
+      });
+      expect(response.statusCode).toBe(200);
+      expect(calls.length).toBe(1);
+      expect(calls[0]).toContain('faq-return-condition');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('错误事项提案不挤掉实际入模的退款去向条款', async () => {
+    const question = '退款原路退到哪里？';
+    const full = { start: 0, end: question.length, quote: question };
+    const proposal = {
+      state: 'resolved',
+      question: full,
+      conditions: [],
+      background: [],
+      negatedMatters: [],
+      topic: { value: 'refund', source: full },
+      matter: { value: 'refund_arrival', source: full },
+      objects: [{ value: 'refund', source: full }]
+    };
+    const calls: string[][] = [];
+    const app = buildApp({
+      config: SHADOW_EVAL_CONFIG,
+      generate: createEvaluationGenerator((ids) => calls.push([...ids])),
+      shadowIntent: {
+        enabled: true,
+        propose: { propose: async () => proposal }
+      },
+      rateLimit: { limit: 100_000, windowMs: 60_000 }
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { host: 'shadow-eval.shopcare.test', origin: 'http://shadow-eval.shopcare.test' },
+        payload: { question }
+      });
+      expect(response.statusCode).toBe(200);
+      expect(calls[0]).toContain('faq-refund-route');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('影子侧答复来自实际生成与校验，无依据问题不展示答案', async () => {
+    const fee = await runShadowSideAnswer({
+      question: '跨境退款手续费怎么算？',
+      verdict: verdict({ retainedCandidateIds: ['faq-refund-timeline'] }),
+      generate: createEvaluationGenerator(() => undefined)
+    });
+    expect(fee.modelInputCandidateIds).toEqual(['faq-refund-timeline']);
+    expect(fee.response.status).toBe('insufficient_evidence');
+
+    const condition = await runShadowSideAnswer({
+      question: '退货原包装有什么要求？',
+      verdict: verdict({ retainedCandidateIds: ['faq-return-condition'] }),
+      generate: createEvaluationGenerator(() => undefined)
+    });
+    expect(condition.modelInputCandidateIds).toEqual(['faq-return-condition']);
+    expect(condition.response.status).toBe('answered');
   });
 });

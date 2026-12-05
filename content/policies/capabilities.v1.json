@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "corpusVersion": "2026-12-02.1",
+  "entries": [
+    {
+      "clauseId": "faq-return-condition",
+      "corpusVersion": "2026-12-02.1",
+      "topic": "return",
+      "matter": "return_condition",
+      "objects": ["item", "packaging", "accessory", "gift"],
+      "requires": []
+    },
+    {
+      "clauseId": "faq-return-refund",
+      "corpusVersion": "2026-12-02.1",
+      "topic": "refund",
+      "matter": "refund_initiation",
+      "objects": ["refund"],
+      "requires": [{ "key": "inspection", "value": "passed" }]
+    },
+    {
+      "clauseId": "faq-refund-timeline",
+      "corpusVersion": "2026-12-02.1",
+      "topic": "refund",
+      "matter": "refund_arrival",
+      "objects": ["refund"],
+      "requires": []
+    },
+    {
+      "clauseId": "faq-refund-route",
+      "corpusVersion": "2026-12-02.1",
+      "topic": "refund",
+      "matter": "refund_destination",
+      "objects": ["refund", "payment_account"],
+      "requires": []
+    },
+    {
+      "clauseId": "faq-refund-partial",
+      "corpusVersion": "2026-12-02.1",
+      "topic": "refund",
+      "matter": "partial_refund",
+      "objects": ["item", "refund"],
+      "requires": [{ "key": "return_extent", "value": "partial" }]
+    }
+  ]
+}

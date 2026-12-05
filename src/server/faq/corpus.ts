@@ -12,6 +12,7 @@ import {
   type FaqEntry as BuiltFaqEntry,
   type PolicyIndex
 } from './corpus/build.js';
+import type { Capability } from '../policy-intent/types.js';
 
 export type FaqEntry = BuiltFaqEntry;
 
@@ -23,8 +24,11 @@ export const FAQ_CORPUS_VERSION = INDEX.version;
 /** 按条款 ID 去重后的政策条目，供规则检索与语义候选复用。 */
 export const FAQ_CORPUS: readonly FaqEntry[] = INDEX.entries;
 
-/** 构建期产生的关联问题；为空表示 Markdown 之间的条款引用一致。 */
+/** 构建期产生的关联问题；为空表示 Markdown 与能力声明之间的引用一致。 */
 export const FAQ_CORPUS_PROBLEMS: readonly string[] = INDEX.problems;
+
+/** 与语料同版的能力声明；缺声明的条款不在此列。 */
+export const POLICY_CAPABILITIES: readonly Capability[] = INDEX.capabilities;
 
 /** 条款到语料文件的映射，便于诊断和出处追溯。 */
 export const FAQ_CORPUS_SOURCES = INDEX.sources;

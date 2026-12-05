@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { parseCapabilities } from '../capabilities.js';
+import type { Capability } from '../../policy-intent/types.js';
 
 /**
  * 可追溯的政策条目。字段与旧 `FaqEntry` 完全兼容，
@@ -27,6 +29,8 @@ export interface CorpusSources {
   version: string;
   policies: readonly CorpusDocument[];
   faqs: readonly CorpusDocument[];
+  /** 能力声明 JSON 原文；缺省表示没有能力声明，不阻塞旧链路。 */
+  capabilities?: string;
 }
 
 /** 条款到语料文件的映射，用于出处定位和版本核对。 */
@@ -38,6 +42,8 @@ export interface PolicyIndex {
   version: string;
   fingerprint: string;
   entries: readonly FaqEntry[];
+  /** 稳定顺序的能力声明；缺声明的条款不在其中。 */
+  capabilities: readonly Capability[];
   sources: CorpusSourceMap;
   problems: string[];
 }
@@ -140,8 +146,12 @@ function parseFaqBlocks(documents: readonly CorpusDocument[], problems: string[]
   return parsed;
 }
 
-function fingerprintOf(version: string, entries: readonly FaqEntry[]): string {
-  // 指纹只覆盖影响检索与出处的字段，避免 Markdown 排版调整造成无意义漂移。
+function fingerprintOf(
+  version: string,
+  entries: readonly FaqEntry[],
+  capabilities: readonly Capability[]
+): string {
+  // 指纹只覆盖影响检索、出处与适用性的字段，避免 Markdown 排版调整造成无意义漂移。
   const normalized = entries.map((entry) => ({
     id: entry.id,
     title: entry.title,
@@ -151,8 +161,21 @@ function fingerprintOf(version: string, entries: readonly FaqEntry[]): string {
     excerpt: entry.excerpt,
     keywords: [...entry.keywords]
   }));
+  // 能力声明按稳定键排序，声明顺序变化不应造成指纹漂移。
+  const normalizedCapabilities = [...capabilities]
+    .sort((a, b) =>
+      `${a.clauseId}|${a.topic}|${a.matter}`.localeCompare(`${b.clauseId}|${b.topic}|${b.matter}`)
+    )
+    .map((entry) => ({
+      clauseId: entry.clauseId,
+      corpusVersion: entry.corpusVersion,
+      topic: entry.topic,
+      matter: entry.matter,
+      objects: [...entry.objects],
+      requires: entry.requires.map((condition) => ({ ...condition }))
+    }));
   return createHash('sha256')
-    .update(JSON.stringify({ version, entries: normalized }))
+    .update(JSON.stringify({ version, entries: normalized, capabilities: normalizedCapabilities }))
     .digest('hex')
     .slice(0, 16);
 }
@@ -199,10 +222,14 @@ export function buildPolicyIndex(sources: CorpusSources): PolicyIndex {
     }
   }
 
+  const capabilities = parseCapabilities(sources.capabilities, sources.version, new Set(policies.keys()));
+  problems.push(...capabilities.problems);
+
   return {
     version: sources.version,
-    fingerprint: fingerprintOf(sources.version, entries),
+    fingerprint: fingerprintOf(sources.version, entries, capabilities.entries),
     entries,
+    capabilities: capabilities.entries,
     sources: sourcesMap,
     problems
   };
@@ -214,7 +241,11 @@ export function verifyCorpusIndex(index: PolicyIndex, sources: CorpusSources): s
   if (index.version !== sources.version) {
     problems.push(`语料版本不匹配：索引 ${index.version}，当前 ${sources.version}`);
   }
-  const current = fingerprintOf(sources.version, buildPolicyIndex(sources).entries);
+  const current = fingerprintOf(
+    sources.version,
+    buildPolicyIndex(sources).entries,
+    buildPolicyIndex(sources).capabilities
+  );
   if (current !== index.fingerprint) {
     problems.push(`语料指纹不匹配：索引 ${index.fingerprint}，当前 ${current}`);
   }
@@ -236,10 +267,14 @@ function readDocuments(directory: string): CorpusDocument[] {
 /** 读取仓库 `content/` 下按主题维护的政策与 FAQ Markdown。 */
 export function loadCorpusSources(root: string = DEFAULT_CONTENT_ROOT): CorpusSources {
   const version = JSON.parse(readFileSync(resolve(root, 'version.json'), 'utf8')).version as string;
+  const capabilityPath = resolve(root, 'policies', 'capabilities.v1.json');
   return {
     version,
     policies: readDocuments(resolve(root, 'policies')),
-    faqs: readDocuments(resolve(root, 'faq'))
+    faqs: readDocuments(resolve(root, 'faq')),
+    ...(existsSync(capabilityPath)
+      ? { capabilities: readFileSync(capabilityPath, 'utf8') }
+      : {})
   };
 }
 

@@ -94,7 +94,8 @@ const OBJECT_CUES: ReadonlyArray<{ object: PolicyObject; pattern: RegExp }> = [
   { object: 'packaging', pattern: /原包装|包装/u },
   { object: 'accessory', pattern: /配件|附件/u },
   { object: 'gift', pattern: /赠品/u },
-  { object: 'item', pattern: /商品|货/u },
+  // 「退货」里的单字「货」不是对象诉求，只有明确的商品/货物说法才算。
+  { object: 'item', pattern: /商品|货物|东西/u },
   { object: 'payment_account', pattern: /原路|收款账户|银行卡|提现/u },
   { object: 'refund', pattern: /退款/u },
   { object: 'fee', pattern: /手续费|服务费|费用/u }
@@ -141,10 +142,15 @@ function validateIntentSpans(intent: QuestionIntent, text: string): ShadowReason
   return spans.every((span) => validSpan(span, text)) ? undefined : 'invalid_span';
 }
 
-/** 问句明确属于退货或退款的单诉求才进入影子；其余主题直接跳过。 */
+/**
+ * 问句明确属于退货或退款才进入影子；其余主题直接跳过。
+ *
+ * 「退货后多久发起退款」同时含退货与退款背景词，两者都属于同一售后链路，
+ * 不能因为出现两个词就当成跨主题；换货、配送等主题与它们混在一起时才跳过。
+ */
 function inScope(question: string, corpus: readonly FaqEntry[]): boolean {
   const topics = findQuestionTopics(question, corpus);
-  return topics.length === 1 && (topics[0] === '退货' || topics[0] === '退款');
+  return topics.length > 0 && topics.every((topic) => topic === '退货' || topic === '退款');
 }
 
 function ruleIntent(question: string): QuestionIntent | undefined {
@@ -269,11 +275,25 @@ function fallbackCheck(
     (capability) => capability.topic === intent.topic.value && capability.matter === intent.matter.value
   );
   if (declared.length === 0) {
+    // 事项在语料里没有任何能力声明（如手续费）与条款存在但漏声明是两种情况。
     return { eligible: false, reason: 'no_capability' };
   }
+  const candidateIds = new Set(candidates);
+  const coveredCandidates = declared.filter((capability) => candidateIds.has(capability.clauseId));
+  if (coveredCandidates.length === 0) {
+    return { eligible: false, reason: 'capability_missing' };
+  }
+  // 先核对每条声明为什么不可用，再决定原因码：条件缺失与对象不全不能被
+  // 笼统的「证据不足」吞掉，否则影子报告无法区分该补条件还是补语料。
+  const blockers = declared
+    .map((capability) => capabilityCovers(capability, intent))
+    .filter((reason): reason is ShadowReasonCode => reason !== undefined);
   const matches = declared.filter((capability) => !capabilityCovers(capability, intent));
   if (matches.length !== 1 || !candidates.includes(matches[0]!.clauseId)) {
-    return { eligible: false, reason: 'insufficient_support' };
+    return {
+      eligible: false,
+      reason: blockers.length === declared.length ? blockers[0] : 'insufficient_support'
+    };
   }
   const entry = corpus.find((item) => item.id === matches[0]!.clauseId);
   if (!entry?.answer || !entry.excerpt) {

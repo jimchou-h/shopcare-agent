@@ -16,7 +16,7 @@
 5. **分母与事实校验**：证据保留率分母按设计取重排预算内已有正确条款的题，分子取影子侧实际入模名单；对象词出现不等于有政策要求，正文只写「商品应保持完好，客服可登记原包装照片」不再支撑原包装退货条件。
 6. **对抗验收修复**：对象要求被否定、只作登记或跨逗号拼接时不得回退；回退答复须与计划事项、能力声明和本轮候选一致；无答案误答按实测 `mode` 分为生成/回退；保留失分分为「影子未生成」与「证据被挤掉」；预算冻结为 200 ms，空子集不给出通过结论。
 7. **最终答复与超时**：新增有答案题最终答复通过率，逐题核对答复状态、引用 ID 与关键事实，并列出影子侧失分原因；生成替身抛出的超时/上游异常收敛为 `status=error`，计入失败数与 P95，不再向外传播。
-8. **引用能力与 HTTP 错误**：采纳引用前按本轮意图核对条款能力的事项、对象与条件，相近主题条款不能靠对象词蒙混过关；HTTP 502 `upstream_error` 统一映射为评测侧失败，从 HTTP 入口验证计数。
+8. **引用能力与 HTTP 错误**：采纳引用前按本轮意图核对条款能力的事项、对象与条件，相近主题条款不能靠对象词蒙混过关；HTTP 502 `upstream_error` 统一映射为评测侧失败，且范围内请求的错误也会传到影子侧，不会被替身答复掩盖，计数从 HTTP 入口验证。
 
 ## 最新复跑结果
 
@@ -41,7 +41,7 @@
 
 ## 验证
 
-- 全量 715 项测试通过；`pnpm typecheck`、`pnpm build`、`openspec validate refine-policy-intent-evidence --strict` 通过。
+- 全量 716 项测试通过；`pnpm typecheck`、`pnpm build`、`openspec validate refine-policy-intent-evidence --strict` 通过。
 - 定向覆盖：`tests/policy-intent-adversarial.test.ts`（事实校验）、`tests/shadow-evaluation.test.ts`（实际入模、影子实测答复、双链路延迟、错误提案入模）、`tests/policy-intent-shadow.test.ts`、`tests/policy-intent-fallback.test.ts`。
 
 ## 仍待确认

@@ -148,6 +148,11 @@ export async function runShadowSideAnswer(input: {
   const verdict = input.verdict;
   const insufficient: ShadowResponse = { status: 'insufficient_evidence', message: '证据不足。' };
 
+  // 现有链路已经因上游故障返回错误时，影子侧不能再用替身造出答案掩盖失败。
+  if (input.baselineResponse.status === 'error') {
+    return { response: input.baselineResponse, modelInputCandidateIds: [] };
+  }
+
   // 判定不适用、被拒或缺条件时，影子侧不能生成完整答案；跳过时也不调用生成器。
   if (!verdict || verdict.status === 'skipped' || verdict.reasonCode === 'out_of_scope') {
     return { response: input.baselineResponse, modelInputCandidateIds: [] };

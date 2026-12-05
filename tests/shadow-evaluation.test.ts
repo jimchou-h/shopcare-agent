@@ -609,6 +609,59 @@ describe('影子对照评测', () => {
     }
   });
 
+  it('范围内请求的 HTTP 502 也进入影子侧失败计数', async () => {
+    const verdicts: ShadowVerdict[] = [];
+    const question = '验收退货商品时，对原包装有什么要求？';
+    const app = buildApp({
+      config: SHADOW_EVAL_CONFIG,
+      generate: {
+        generate: async () => {
+          throw new ChatUpstreamError('timeout');
+        }
+      },
+      shadowIntent: { enabled: true, observe: (verdict) => verdicts.push(verdict) },
+      rateLimit: { limit: 100_000, windowMs: 60_000 }
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { host: 'shadow-eval.shopcare.test', origin: 'http://shadow-eval.shopcare.test' },
+        payload: { question }
+      });
+      expect(response.statusCode).toBe(502);
+      expect(verdicts[0]?.status).toBe('evaluated');
+      const mapped = shadowResponseFromHttp(response.statusCode, response.json());
+      const shadowSide = await runShadowSideAnswer({
+        question,
+        verdict: verdicts[0],
+        baselineResponse: mapped,
+        generate: createEvaluationGenerator(() => undefined)
+      });
+      expect(shadowSide.response.status).toBe('error');
+
+      const run = await comparison({
+        dataset: { ...DATASET, samples: [DATASET.samples[0]!] },
+        answer: async (sample, mode) => ({
+          ...makeAnswer(sample, mode),
+          response: mapped,
+          ...(mode === 'shadow'
+            ? {
+                shadow: verdicts[0],
+                shadowResponse: shadowSide.response,
+                shadowModelInputCandidateIds: shadowSide.modelInputCandidateIds
+              }
+            : {}),
+          latencyMs: 620
+        })
+      });
+      expect(run.metrics.generationErrors.baseline).toBe(1);
+      expect(run.metrics.generationErrors.shadow).toBe(1);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('回退判定与计划事项或候选不一致时不产出确定性答复', async () => {
     const result = await runShadowSideAnswer({
       question: '退货原包装有什么要求？',

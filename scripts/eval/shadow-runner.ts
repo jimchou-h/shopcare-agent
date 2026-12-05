@@ -104,6 +104,26 @@ function shadowFalseAnswer(sample: ShadowSample, shadow: ShadowAnswer): 'generat
   return 'mode' in response && response.mode === 'fallback' ? 'fallback' : 'generated';
 }
 
+/** 有答案题的判分：状态、引用和关键事实缺一不可；错误响应单列原因。 */
+function judgeAnswered(
+  sample: ShadowSample,
+  response: import('./shadow-contracts.js').ShadowResponse
+): string | null {
+  if (response.status === 'error') {
+    return 'generation_error';
+  }
+  if (response.status !== 'answered') {
+    return 'wrong_status';
+  }
+  if (!sample.expectation.evidenceIds.includes(response.source.id)) {
+    return 'wrong_citation';
+  }
+  if (!keyFactsMatched(sample.expectation.keyFacts, response.answer)) {
+    return 'key_fact_missing';
+  }
+  return null;
+}
+
 export async function runShadowComparison(
   options: ShadowComparisonOptions
 ): Promise<ShadowComparison> {
@@ -129,10 +149,24 @@ export async function runShadowComparison(
   let shadowGeneratedNumerator = 0;
   let shadowFallbackNumerator = 0;
   let noAnswerDenominator = 0;
+  let answeredDenominator = 0;
+  let answeredBaselinePassed = 0;
+  let answeredShadowPassed = 0;
+  const shadowAnswerFailures: Record<string, number> = {};
+  let baselineGenerationErrors = 0;
+  let shadowGenerationErrors = 0;
 
   for (const sample of samples) {
     const baseline = await options.answer(sample, 'baseline');
     const shadow = await options.answer(sample, 'shadow');
+    // 超时/上游异常无论出现在有答案题还是无答案题，都计入可统计失败数。
+    if (baseline.response.status === 'error') {
+      baselineGenerationErrors += 1;
+    }
+    const shadowResponse = shadow.shadowResponse ?? shadow.response;
+    if (shadowResponse.status === 'error') {
+      shadowGenerationErrors += 1;
+    }
     baselineLatencies.push(baseline.latencyMs);
     withShadowLatencies.push(shadow.latencyMs);
     if (shadow.shadow?.durationMs !== undefined) {
@@ -177,6 +211,18 @@ export async function runShadowComparison(
       if (shadowFalse === 'fallback') {
         shadowFallbackNumerator += 1;
       }
+    } else {
+      answeredDenominator += 1;
+      const baselineReason = judgeAnswered(sample, baseline.response);
+      if (baselineReason === null) {
+        answeredBaselinePassed += 1;
+      }
+      const shadowReason = judgeAnswered(sample, shadowResponse);
+      if (shadowReason === null) {
+        answeredShadowPassed += 1;
+      } else {
+        shadowAnswerFailures[shadowReason] = (shadowAnswerFailures[shadowReason] ?? 0) + 1;
+      }
     }
   }
 
@@ -198,6 +244,15 @@ export async function runShadowComparison(
     metrics: {
       intentAccuracy: metric(intentNumerator, intentDenominator),
       evidenceRetention: metric(retentionNumerator, retentionDenominator),
+      answeredAccuracy: {
+        baseline: metric(answeredBaselinePassed, answeredDenominator),
+        shadow: metric(answeredShadowPassed, answeredDenominator),
+        shadowFailures: shadowAnswerFailures
+      },
+      generationErrors: {
+        baseline: baselineGenerationErrors,
+        shadow: shadowGenerationErrors
+      },
       noAnswerFalseAnswer: {
         baseline: metric(baselineFalseNumerator, noAnswerDenominator),
         shadow: metric(shadowGeneratedNumerator + shadowFallbackNumerator, noAnswerDenominator),
@@ -246,6 +301,10 @@ export function formatShadowMarkdown(run: ShadowComparison): string {
     `| 意图正确率 | ${formatRatio(run.metrics.intentAccuracy)} |`,
     `| 证据保留率（实际入模） | ${formatRatio(run.metrics.evidenceRetention)} |`,
     `| 保留失分：影子未生成 / 证据被挤掉 | ${run.metrics.retentionLoss.notGenerated} / ${run.metrics.retentionLoss.evidenceLost} |`,
+    `| 有答案题最终答复通过率（现有链路） | ${formatRatio(run.metrics.answeredAccuracy.baseline)} |`,
+    `| 有答案题最终答复通过率（影子侧） | ${formatRatio(run.metrics.answeredAccuracy.shadow)} |`,
+    `| 影子答复失分原因 | ${Object.entries(run.metrics.answeredAccuracy.shadowFailures).map(([code, count]) => `${code}=${count}`).join(', ') || '无'} |`,
+    `| 生成超时/失败数（现有 / 影子） | ${run.metrics.generationErrors.baseline} / ${run.metrics.generationErrors.shadow} |`,
     `| 无答案误答率（现有链路实测） | ${formatRatio(run.metrics.noAnswerFalseAnswer.baseline)} |`,
     `| 无答案误答率（影子侧实测） | ${formatRatio(run.metrics.noAnswerFalseAnswer.shadow)} |`,
     `| 其中：生成 / 回退 | ${formatRatio(run.metrics.noAnswerFalseAnswer.shadowGenerated)} / ${formatRatio(run.metrics.noAnswerFalseAnswer.shadowFallback)} |`,

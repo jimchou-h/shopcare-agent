@@ -120,6 +120,17 @@ export interface ShadowComparison {
   metrics: {
     intentAccuracy: MetricCount;
     evidenceRetention: MetricCount;
+    /** 有答案题最终答复通过率：状态、引用与关键事实全部正确。 */
+    answeredAccuracy: {
+      baseline: MetricCount;
+      shadow: MetricCount;
+      shadowFailures: Record<string, number>;
+    };
+    /** 生成替身抛错后收敛成的可统计失败数。 */
+    generationErrors: {
+      baseline: number;
+      shadow: number;
+    };
     noAnswerFalseAnswer: {
       baseline: MetricCount;
       shadow: MetricCount;

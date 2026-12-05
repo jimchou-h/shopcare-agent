@@ -30,7 +30,7 @@ const DATASET: ShadowDataset = {
       expectation: {
         response: 'answered',
         evidenceIds: ['faq-return-condition'],
-        keyFacts: ['完好']
+        keyFacts: ['完好', '原包装']
       },
       intent: {
         topic: 'return',
@@ -278,6 +278,90 @@ describe('影子对照评测', () => {
     expect(run.metrics.p95.shadowInternalMs).toBe(70);
     expect(run.decision).toBe('within_budget');
     expect(JSON.stringify(run)).not.toContain('shadowTotalMs');
+  });
+
+  it('有答案题按状态、引用和关键事实判分，影子答复变化会改变报告', async () => {
+    const correct = await comparison();
+    expect(correct.metrics.answeredAccuracy.baseline).toMatchObject({ numerator: 2, denominator: 2 });
+    expect(correct.metrics.answeredAccuracy.shadow).toMatchObject({ numerator: 2, denominator: 2 });
+
+    const insufficient = await comparison({
+      answer: async (sample, mode) => {
+        const base = makeAnswer(sample, mode);
+        if (mode !== 'shadow' || sample.id !== 's-intent') {
+          return base;
+        }
+        return {
+          ...base,
+          shadowResponse: { status: 'insufficient_evidence', message: '证据不足' }
+        };
+      }
+    });
+    expect(insufficient.metrics.answeredAccuracy.shadow).toMatchObject({
+      numerator: 1,
+      denominator: 2
+    });
+    expect(insufficient.metrics.answeredAccuracy.baseline).toMatchObject({
+      numerator: 2,
+      denominator: 2
+    });
+    expect(insufficient.metrics.answeredAccuracy.shadowFailures.wrong_status).toBe(1);
+
+    const wrongCitation = await comparison({
+      answer: async (sample, mode) => {
+        const base = makeAnswer(sample, mode);
+        if (mode !== 'shadow' || sample.id !== 's-intent') {
+          return base;
+        }
+        return { ...base, shadowResponse: answered('商品应保持完好，原包装齐全。', 'faq-refund-timeline') };
+      }
+    });
+    expect(wrongCitation.metrics.answeredAccuracy.shadowFailures.wrong_citation).toBe(1);
+
+    const missingFact = await comparison({
+      answer: async (sample, mode) => {
+        const base = makeAnswer(sample, mode);
+        if (mode !== 'shadow' || sample.id !== 's-intent') {
+          return base;
+        }
+        return { ...base, shadowResponse: answered('商品应保持完好。', 'faq-return-condition') };
+      }
+    });
+    expect(missingFact.metrics.answeredAccuracy.shadowFailures.key_fact_missing).toBe(1);
+  });
+
+  it('生成替身超时被转成可统计失败并计入执行与 P95', async () => {
+    const result = await runShadowSideAnswer({
+      question: '退货原包装有什么要求？',
+      verdict: verdict({ retainedCandidateIds: ['faq-return-condition'] }),
+      baselineResponse: { status: 'insufficient_evidence', message: '请补充信息' },
+      generate: {
+        generate: async () => {
+          throw new Error('timeout');
+        }
+      }
+    });
+    expect(result.response.status).toBe('error');
+    expect(result.modelInputCandidateIds).toEqual(['faq-return-condition']);
+
+    const run = await comparison({
+      answer: async (sample, mode) => ({
+        ...makeAnswer(sample, mode),
+        response: { status: 'error' as const, message: 'timeout' },
+        ...(mode === 'shadow'
+          ? {
+              shadowResponse: { status: 'error' as const, message: 'timeout' },
+              shadowModelInputCandidateIds: []
+            }
+          : {}),
+        latencyMs: 640
+      })
+    });
+    expect(run.run.executed).toBe(3);
+    expect(run.metrics.p95.plannedCallMs).toBe(640);
+    expect(run.metrics.p95.withShadowMs).toBe(640);
+    expect(run.metrics.generationErrors.baseline).toBe(3);
+    expect(run.metrics.generationErrors.shadow).toBe(3);
   });
 
   it('超时请求也计入实际执行与 P95，影子异常按稳定原因码聚合', async () => {

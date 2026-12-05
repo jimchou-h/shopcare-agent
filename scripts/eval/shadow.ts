@@ -128,15 +128,24 @@ export async function runShadowSideAnswer(input: {
   const candidates = modelInputCandidateIds
     .map((id) => FAQ_CORPUS.find((entry) => entry.id === id))
     .filter((entry) => !!entry);
-  const generation = await input.generate.generate({
-    question: input.question,
-    candidates: candidates.map((entry) => ({
-      faqId: entry.id,
-      title: entry.title,
-      questionExamples: [...entry.questions],
-      excerpt: entry.excerpt
-    }))
-  });
+  let generation;
+  try {
+    generation = await input.generate.generate({
+      question: input.question,
+      candidates: candidates.map((entry) => ({
+        faqId: entry.id,
+        title: entry.title,
+        questionExamples: [...entry.questions],
+        excerpt: entry.excerpt
+      }))
+    });
+  } catch {
+    // 生成超时或上游异常必须收敛成可统计的失败，不能中断评测。
+    return {
+      response: { status: 'error', message: '生成超时或失败。' },
+      modelInputCandidateIds
+    };
+  }
   const allowedEntryIds = candidates
     .filter((entry) => entryAppliesToQuestion(input.question, entry, FAQ_CORPUS))
     .map((entry) => entry.id);
@@ -259,24 +268,37 @@ async function main(): Promise<void> {
         baselineInputs = [];
         shadowHttpInputs = [];
         const started = performance.now();
-        const response = await (mode === 'baseline' ? baselineApp : shadowApp).inject({
-          method: 'POST',
-          url: '/api/chat',
-          headers: { host: HOST, origin: ORIGIN },
-          payload: { question: sample.question }
-        });
-        const baselineResponse = response.json<ChatResponse>();
+        let baselineResponse: ShadowResponse;
+        try {
+          const response = await (mode === 'baseline' ? baselineApp : shadowApp).inject({
+            method: 'POST',
+            url: '/api/chat',
+            headers: { host: HOST, origin: ORIGIN },
+            payload: { question: sample.question }
+          });
+          baselineResponse = response.json<ChatResponse>();
+        } catch {
+          baselineResponse = { status: 'error', message: 'HTTP 请求失败。' };
+        }
         const verdict = verdicts[0];
         const shadowStarted = performance.now();
-        const shadowSide =
-          mode === 'shadow'
-            ? await runShadowSideAnswer({
-                question: sample.question,
-                verdict,
-                baselineResponse,
-                generate: shadowSideGenerator
-              })
-            : undefined;
+        let shadowSide: Awaited<ReturnType<typeof runShadowSideAnswer>> | undefined;
+        try {
+          shadowSide =
+            mode === 'shadow'
+              ? await runShadowSideAnswer({
+                  question: sample.question,
+                  verdict,
+                  baselineResponse,
+                  generate: shadowSideGenerator
+                })
+              : undefined;
+        } catch {
+          shadowSide = {
+            response: { status: 'error', message: '影子侧生成失败。' },
+            modelInputCandidateIds: []
+          };
+        }
         // 开启影子的请求耗时必须覆盖影子侧生成，不再止于 HTTP 返回。
         const latencyMs = performance.now() - started;
         return {

@@ -11,9 +11,12 @@ import {
   createEvaluationGenerator,
   parseArgs as parseShadowArgs,
   runShadowSideAnswer,
+  shadowResponseFromHttp,
   SHADOW_EVAL_CONFIG
 } from '../scripts/eval/shadow';
 import { buildApp } from '../src/server/app';
+import { ChatUpstreamError } from '../src/server/chat/answer-question';
+import { FAQ_CORPUS } from '../src/server/faq/corpus';
 import type { ShadowVerdict } from '../src/server/policy-intent/shadow';
 
 const QUESTION_MARKER = '影子复评专用问法XYZ';
@@ -531,6 +534,81 @@ describe('影子对照评测', () => {
     expect(result.response.mode).toBe('fallback');
   });
 
+  it('影子答复引用不支持本轮退货事项的条款时不通过', async () => {
+    const question = '退货时，原包装和赠品需要保持什么状态？';
+    const full = { start: 0, end: question.length, quote: question };
+    const exchange = FAQ_CORPUS.find((entry) => entry.id === 'faq-exchange-condition')!;
+    const result = await runShadowSideAnswer({
+      question,
+      verdict: verdict({
+        retainedCandidateIds: ['faq-return-condition', 'faq-exchange-condition'],
+        plan: {
+          id: 'q1',
+          verified: {
+            basis: 'rule_verified',
+            intent: {
+              question: full,
+              conditions: [],
+              background: [],
+              negatedMatters: [],
+              state: 'resolved',
+              topic: { value: 'return', source: full },
+              matter: { value: 'return_condition', source: full },
+              objects: [
+                { value: 'packaging', source: full },
+                { value: 'gift', source: full }
+              ]
+            }
+          }
+        }
+      }),
+      baselineResponse: { status: 'insufficient_evidence', message: '请补充信息' },
+      generate: {
+        generate: async () => ({
+          status: 'answered' as const,
+          faqId: 'faq-exchange-condition',
+          evidenceQuote: exchange.excerpt,
+          answer: exchange.excerpt
+        })
+      }
+    });
+    expect(result.response.status).toBe('insufficient_evidence');
+  });
+
+  it('HTTP 上游 502 映射为可统计失败并从 HTTP 入口计数', async () => {
+    const app = buildApp({
+      config: SHADOW_EVAL_CONFIG,
+      generate: {
+        generate: async () => {
+          throw new ChatUpstreamError('timeout');
+        }
+      },
+      rateLimit: { limit: 100_000, windowMs: 60_000 }
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { host: 'shadow-eval.shopcare.test', origin: 'http://shadow-eval.shopcare.test' },
+        payload: { question: '验收退货商品时，对原包装有什么要求？' }
+      });
+      expect(response.statusCode).toBe(502);
+      const mapped = shadowResponseFromHttp(response.statusCode, response.json());
+      expect(mapped.status).toBe('error');
+      const run = await comparison({
+        answer: async (sample, mode) => ({
+          ...makeAnswer(sample, mode),
+          response: mapped,
+          latencyMs: 610
+        })
+      });
+      expect(run.metrics.generationErrors.baseline).toBe(3);
+      expect(run.metrics.p95.plannedCallMs).toBe(610);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('回退判定与计划事项或候选不一致时不产出确定性答复', async () => {
     const result = await runShadowSideAnswer({
       question: '退货原包装有什么要求？',
@@ -595,7 +673,16 @@ describe('影子对照评测', () => {
 
     const condition = await runShadowSideAnswer({
       question: '退货原包装有什么要求？',
-      verdict: verdict({ retainedCandidateIds: ['faq-return-condition'] }),
+      verdict: verdict({
+        retainedCandidateIds: ['faq-return-condition'],
+        plan: {
+          id: 'q1',
+          verified: {
+            basis: 'rule_verified',
+            intent: verdictFor(DATASET.samples[0]!)!.plan!.verified.intent
+          }
+        }
+      }),
       baselineResponse: { status: 'insufficient_evidence', message: '请补充信息' },
       generate: createEvaluationGenerator(() => undefined)
     });

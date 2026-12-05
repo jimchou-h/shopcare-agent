@@ -7,7 +7,8 @@ import { buildApp } from '../../src/server/app.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, POLICY_CAPABILITIES } from '../../src/server/faq/corpus.js';
 import { entryAppliesToQuestion } from '../../src/server/chat/candidate-evidence.js';
 import type { ShadowVerdict } from '../../src/server/policy-intent/shadow.js';
-import type { ChatResponse } from '../../src/shared/chat.js';
+import { chatErrorResponseSchema, type ChatResponse } from '../../src/shared/chat.js';
+import type { QuestionIntent } from '../../src/server/policy-intent/types.js';
 import {
   shadowDatasetSchema,
   type ShadowAnswer,
@@ -80,6 +81,38 @@ async function loadDataset(path: string): Promise<ShadowDataset> {
   return parsed.data;
 }
 
+/** HTTP 错误（含 502 upstream_error）统一映射成评测侧可统计的失败。 */
+export function shadowResponseFromHttp(statusCode: number, body: unknown): ShadowResponse {
+  const parsed = chatErrorResponseSchema.safeParse(body);
+  if (parsed.success || statusCode >= 400) {
+    return {
+      status: 'error',
+      message: parsed.success ? `${parsed.data.status}: ${parsed.data.message}` : `HTTP ${statusCode}`
+    };
+  }
+  return body as ChatResponse;
+}
+
+/** 条款能力是否覆盖本轮意图的事项、对象与条件。 */
+function capabilityAllows(intent: QuestionIntent | undefined, entryId: string): boolean {
+  if (!intent || intent.state !== 'resolved') {
+    return false;
+  }
+  return POLICY_CAPABILITIES.some(
+    (capability) =>
+      capability.clauseId === entryId &&
+      capability.topic === intent.topic.value &&
+      capability.matter === intent.matter.value &&
+      intent.objects.every((object) => capability.objects.includes(object.value)) &&
+      capability.requires.every((required) =>
+        intent.conditions.some(
+          (condition) =>
+            condition.value.key === required.key && condition.value.value === required.value
+        )
+      )
+  );
+}
+
 /** 替身只从本轮候选中逐字引用，并把实际入模候选交回评测器核对。 */
 export function createEvaluationGenerator(onCall: (candidateIds: readonly string[]) => void): DeepSeekGenerator {
   return {
@@ -146,8 +179,13 @@ export async function runShadowSideAnswer(input: {
       modelInputCandidateIds
     };
   }
+  // 采纳引用前必须核对条款能力覆盖本轮事项与对象；相近主题条款不能靠对象词蒙混过关。
   const allowedEntryIds = candidates
-    .filter((entry) => entryAppliesToQuestion(input.question, entry, FAQ_CORPUS))
+    .filter(
+      (entry) =>
+        capabilityAllows(verdict.plan?.verified.intent, entry.id) &&
+        entryAppliesToQuestion(input.question, entry, FAQ_CORPUS)
+    )
     .map((entry) => entry.id);
   const validation = validateGeneration(generation, candidates, allowedEntryIds);
   if (validation.ok) {
@@ -276,7 +314,7 @@ async function main(): Promise<void> {
             headers: { host: HOST, origin: ORIGIN },
             payload: { question: sample.question }
           });
-          baselineResponse = response.json<ChatResponse>();
+          baselineResponse = shadowResponseFromHttp(response.statusCode, response.json());
         } catch {
           baselineResponse = { status: 'error', message: 'HTTP 请求失败。' };
         }

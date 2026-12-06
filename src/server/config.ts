@@ -40,7 +40,7 @@ export type RetrievalStrategy = 'rule' | 'bm25' | 'vector' | 'rrf' | 'rrf-rerank
  * `rewrite` 只扩展检索词，`candidate` 进一步用候选条款做证据选择。
  * 浏览器提交的字段不能改变这里的取值。
  */
-export type PolicyAnswerChain = 'legacy' | 'rewrite' | 'candidate';
+export type PolicyAnswerChain = 'legacy' | 'rewrite' | 'candidate' | 'simplified';
 
 export interface ServerConfig {
   chatMode: DeploymentMode;
@@ -158,7 +158,13 @@ export function parseTraceMode(
 
 const RETRIEVAL_STRATEGIES: readonly RetrievalStrategy[] = ['rule', 'bm25', 'vector', 'rrf', 'rrf-rerank'];
 
-const POLICY_ANSWER_CHAINS: readonly PolicyAnswerChain[] = ['legacy', 'rewrite', 'candidate'];
+const POLICY_ANSWER_CHAINS: readonly PolicyAnswerChain[] = [
+  'legacy',
+  'rewrite',
+  'candidate',
+  // simplified 是验收过的简化版 C，正式发布只跑这一条，不并行 A/B。
+  'simplified'
+];
 
 /** 解析回答链路；拼错的值直接报错，避免以为启用了候选链路却仍走旧门禁。 */
 export function parsePolicyAnswerChain(
@@ -172,7 +178,7 @@ export function parsePolicyAnswerChain(
     return undefined;
   }
   if (!POLICY_ANSWER_CHAINS.includes(normalized as PolicyAnswerChain)) {
-    throw new ConfigError('policyAnswerChain 只支持 legacy、rewrite 或 candidate。');
+    throw new ConfigError('policyAnswerChain 只支持 legacy、rewrite、candidate 或 simplified。');
   }
   return normalized as PolicyAnswerChain;
 }

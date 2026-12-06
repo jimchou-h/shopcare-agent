@@ -28,6 +28,10 @@ import {
 } from '../faq/hybrid.js';
 import { entryAnswersQuestion, retrieveFaq } from '../faq/retrieve.js';
 import { validateGeneration } from './validate-generation.js';
+import {
+  answerWithSimplifiedChain,
+  SimplifiedUpstreamError
+} from './simplified-answer.js';
 import { rewritePolicyQuery } from './query-rewrite.js';
 import {
   entryAppliesToQuestion,
@@ -772,7 +776,7 @@ async function collectGenerationCandidates(
 
   // 候选链路：重排分数只排序，是否可用由候选支撑与后续引文/事实校验决定。
   // 这里刻意不调用旧前置门禁，避免规则判歧义或分差不足否决已召回的适用条款。
-  if (deps.answerChain === 'candidate') {
+  if (deps.answerChain === 'candidate' || deps.answerChain === 'simplified') {
     const candidateStarted = performance.now();
     if (deps.candidateSelectionProfile === 'frozen') {
       const frozen = selectCandidateEvidenceFrozen(question, ranked, corpus);
@@ -1075,13 +1079,17 @@ export async function answerChatQuestion(
   }
 
   // 影子只看脱敏后的判定输入；即便开启也绝不参与本轮 HTTP 答复的校验或回退。
+  const simplified = deps.answerChain === 'simplified';
   const shadowCandidates =
-    deps.shadowIntent?.profile === 'simplified' ? modelInputCandidateIds : collected.route.candidates;
-  await runShadowIntent({
+    deps.shadowIntent?.profile === 'simplified' || simplified
+      ? modelInputCandidateIds
+      : collected.route.candidates;
+  const verdict = await runShadowIntent({
     question: redactAddressInfo(redactPii(question)),
     candidates: shadowCandidates,
     corpus,
-    options: deps.shadowIntent,
+    // 正式链路 C 自己需要判定结果核对条件；评测开关仍互不干扰。
+    options: simplified ? { enabled: true, profile: 'simplified' } : deps.shadowIntent,
     trace: deps.trace
   });
 
@@ -1113,6 +1121,54 @@ export async function answerChatQuestion(
     }
     return answer;
   };
+
+  // 简化版 C 正式链路：用硬过滤候选和判定结果走共享入口，一次生成、不跑 A/B 对照。
+  if (simplified) {
+    const protectedIds =
+      collected.hardFilteredCandidateIds ?? collected.protectedCandidateIds ?? modelInputCandidateIds;
+    const simplifiedStarted = performance.now();
+    try {
+      const answer = await answerWithSimplifiedChain({
+        question,
+        protectedCandidateIds: protectedIds,
+        verdict,
+        generate: deps.generate,
+        corpus
+      });
+      deps.trace?.addSpan(
+        'generation.answer',
+        {
+          status: answer.status === 'answered' ? 'accepted' : 'clarify',
+          ...(answer.status === 'answered' ? { mode: answer.mode, evidenceId: answer.source.id } : {})
+        },
+        performance.now() - simplifiedStarted
+      );
+      if (answer.status === 'answered' && answer.mode) {
+        deps.trace?.setAttribute('mode', answer.mode);
+      }
+      return conclude(
+        answer,
+        answer.status === 'answered' ? undefined : 'insufficient_support',
+        timings.gateMs
+      );
+    } catch (error) {
+      if (error instanceof SimplifiedUpstreamError) {
+        // 上游失败与既有链路一致：有本轮候选时可安全回退，否则转成可重试错误。
+        if (matched || protectedIds.length > 0) {
+          deps.trace?.addSpan('generation.answer', { status: 'error', fallback: true }, performance.now() - simplifiedStarted);
+          // 上游故障时可用本轮任一可核验候选的确定性结论，不受意图判定的回退授权限制；
+          // 意图判定此刻也可能因上游不可用而缺席，不能让它挡住安全回退。
+          return conclude(
+            fallbackOrClarify(question, true, corpus, evidence, false),
+            'insufficient_support',
+            timings.gateMs
+          );
+        }
+        throw new ChatUpstreamError('timeout');
+      }
+      throw error;
+    }
+  }
 
   // 没有任何证据就不发模型请求，直接澄清（或由确定性检索给出结论）。
   if (evidence.length === 0) {

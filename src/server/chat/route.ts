@@ -112,7 +112,8 @@ export async function handleChatRequest(
   request: FastifyRequest,
   reply: FastifyReply,
   deps: ChatRouteDeps,
-  trace: RequestTrace
+  trace: RequestTrace,
+  onResult?: (status: number, body: unknown) => void
 ): Promise<unknown> {
   // 时间源：测试注入固定时钟可复现会话过期和资格边界，生产用真实时间。
   const now = deps.now ?? Date.now;
@@ -139,6 +140,7 @@ export async function handleChatRequest(
       status: 'rate_limited',
       message: '请求过于频繁，请稍后重试。'
     };
+    onResult?.(429, limited);
     return reply.code(429).send(limited);
   }
 
@@ -149,6 +151,7 @@ export async function handleChatRequest(
       status: 'forbidden',
       message: '请求来源不受信任。'
     };
+    onResult?.(403, forbidden);
     return reply.code(403).send(forbidden);
   }
 
@@ -161,6 +164,7 @@ export async function handleChatRequest(
       status: 'invalid_request',
       message: parsed.error.issues[0]?.message ?? '请求格式不正确，请提供 question 字段。'
     };
+    onResult?.(400, error);
     return reply.code(400).send(error);
   }
 
@@ -184,7 +188,8 @@ export async function handleChatRequest(
         message: GUARDRAIL_BLOCKED_MESSAGE
       };
       // 拦截结果：算一次已处理的对话，HTTP 200 让页面按助手消息展示固定提示。
-      return reply.code(200).send(blocked);
+      onResult?.(200, blocked);
+    return reply.code(200).send(blocked);
     }
   }
 
@@ -207,6 +212,7 @@ export async function handleChatRequest(
     );
     if (crossFlowBlock) {
       routed('address', { outcome: 'cross_flow_block' });
+      onResult?.(reply.statusCode, crossFlowBlock);
       return crossFlowBlock;
     }
   }
@@ -232,6 +238,7 @@ export async function handleChatRequest(
       ...('step' in exchangeResult ? { step: exchangeResult.step } : {}),
       ...(flowId ? { flowId } : {})
     });
+    onResult?.(reply.statusCode, exchangeResult);
     return exchangeResult;
   }
 
@@ -263,6 +270,7 @@ export async function handleChatRequest(
       status: 'invalid_request',
       message: '请求格式不正确，请提供 question 字段。'
     };
+    onResult?.(400, error);
     return reply.code(400).send(error);
   }
 
@@ -288,6 +296,7 @@ export async function handleChatRequest(
     // 让「查单 → 换货 → 确认」可以用一个 ID 串起来。
     const flowId = trace.enabled ? readFlowId(deps, tokenHash, currentTime) : undefined;
     routed('order_query', { outcome, ...(flowId ? { flowId } : {}) });
+    onResult?.(reply.statusCode, orderResult);
     return orderResult;
   }
 
@@ -301,7 +310,9 @@ export async function handleChatRequest(
   try {
     // 问答：answerChatQuestion 编排政策回答——预置检索 / 模型生成 / 证据校验 / 降级澄清，
     // 并在构造模型请求与展示正文时做个人信息脱敏。
-    return await answerChatQuestion(parsed.data.question, { ...deps, trace });
+    const answer = await answerChatQuestion(parsed.data.question, { ...deps, trace });
+    onResult?.(reply.statusCode, answer);
+    return answer;
   } catch (error) {
     // 错误转换：只有上游故障转成受控错误文案；其它异常继续抛出，交给框架记录和处理。
     if (error instanceof ChatUpstreamError) {
@@ -309,7 +320,8 @@ export async function handleChatRequest(
         status: 'upstream_error',
         message: '生成服务暂时不可用，请稍后重试。'
       };
-      return reply.code(502).send(body);
+      onResult?.(502, body);
+    return reply.code(502).send(body);
     }
     throw error;
   }

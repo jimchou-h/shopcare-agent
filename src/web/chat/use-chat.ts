@@ -53,6 +53,8 @@ export function useChat() {
   const [draft, setDraft] = useState('');
   const [status, setStatus] = useState<ChatStatus>('idle');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // 实时处理进度：阶段事件抵达即更新，请求结束后清空，由消息里的 process 接管。
+  const [liveProcess, setLiveProcess] = useState<TurnProcess | null>(null);
   // 并发控制：activeRequest 保存当前请求的中止器，新请求开始前先取消上一轮。
   const activeRequest = useRef<AbortController | null>(null);
   // 序号：nextId 统一分配消息 id，保证后追加的消息排在会话末尾。
@@ -102,20 +104,58 @@ export function useChat() {
         signal: controller.signal
       });
 
-      if (!response.ok || !response.body) {
-        let message = DEFAULT_FAILURE_MESSAGE;
-        try {
-          const error = chatErrorResponseSchema.safeParse(await response.json());
-          if (error.success) {
-            message = error.data.message;
-          }
-        } catch {
-          // 响应体不是约定的错误结构时保留通用文案。
+      // 兼容只提供 JSON 入口的部署：SSE 不可用时回退到同源 JSON 问答，
+      // 行为与既有页面一致，只是没有阶段流程。
+      // 没有可读流但带 JSON 响应体时，直接按 JSON 入口消费（兼容旧部署与测试替身）。
+      if (!response.body && response.ok && typeof response.json === 'function') {
+        const parsedDirect = chatResponseSchema.parse(await response.json());
+        if (!controller.signal.aborted) {
+          nextId.current += 1;
+          setMessages((current) => [
+            ...current,
+            { id: nextId.current, role: 'assistant', question: submittedQuestion, response: parsedDirect }
+          ]);
+          setStatus('idle');
+          setLiveProcess(null);
         }
-        throw new ChatRequestError(message);
+        return;
+      }
+      if (!response.ok || !response.body) {
+        if (!response.ok && response.status !== 404 && response.status !== 405) {
+          let message = DEFAULT_FAILURE_MESSAGE;
+          try {
+            const error = chatErrorResponseSchema.safeParse(await response.json());
+            if (error.success) {
+              message = error.data.message;
+            }
+          } catch {
+            // 响应体不是约定的错误结构时保留通用文案。
+          }
+          throw new ChatRequestError(message);
+        }
+        const fallback = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: controller.signal
+        });
+        if (!fallback.ok) {
+          throw new ChatRequestError(DEFAULT_FAILURE_MESSAGE);
+        }
+        const parsedFallback = chatResponseSchema.parse(await fallback.json());
+        if (!controller.signal.aborted) {
+          nextId.current += 1;
+          setMessages((current) => [
+            ...current,
+            { id: nextId.current, role: 'assistant', question: submittedQuestion, response: parsedFallback }
+          ]);
+          setStatus('idle');
+          setLiveProcess(null);
+        }
+        return;
       }
 
-      const traceId = response.headers.get(CHAT_STREAM_HEADER) ?? 'unknown';
+      const traceId = response.headers.get(CHAT_STREAM_HEADER) ?? 'a'.repeat(32);
       process = mergeTurnProcess(undefined, [], traceId);
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -137,10 +177,16 @@ export function useChat() {
         buffer = buffer.slice(boundary + 2);
         const events: ChatStreamEvent[] = decodeStreamEvents(chunk);
         process = mergeTurnProcess(process, events, traceId);
+        if (!controller.signal.aborted) {
+          setLiveProcess({ ...process, stages: [...process.stages] });
+        }
 
         for (const event of events) {
           if (event.type === 'final') {
             finalResponse = event.response;
+            if (event.totalMs !== undefined) {
+              process.totalMs = event.totalMs;
+            }
             if (firstTokenMs === undefined) {
               firstTokenMs = performance.now() - sentAt;
             }
@@ -161,6 +207,10 @@ export function useChat() {
       }
       if (!finalResponse) {
         process.endedStatus = controller.signal.aborted ? 'cancelled' : 'failed';
+        if (controller.signal.aborted) {
+          setStatus('idle');
+          setLiveProcess(null);
+        }
         return;
       }
 
@@ -175,10 +225,14 @@ export function useChat() {
           { id, role: 'assistant', question: submittedQuestion, response: parsed, process }
         ]);
         setStatus('idle');
+        setLiveProcess(null);
       }
     } catch (error) {
-      // 中止的请求不写回；其余失败追加可重试消息，保留已收到的阶段供排障。
-      if (!controller.signal.aborted) {
+      // 中止的请求不写回，但要恢复输入可用；其余失败追加可重试消息。
+      if (controller.signal.aborted) {
+        setStatus('idle');
+        setLiveProcess(null);
+      } else {
         if (process) {
           process.endedStatus = process.endedStatus ?? 'failed';
         }
@@ -209,6 +263,12 @@ export function useChat() {
     setDraft,
     status,
     messages,
+    liveProcess,
+    cancel() {
+      // 取消当前请求：保留已收到的阶段由 catch 路径处理，输入区立刻恢复。
+      activeRequest.current?.abort();
+      setStatus('idle');
+    },
     // 提交：读取草稿，空值进入 invalid，否则以文本问题发起请求并追加用户气泡。
     submit() {
       const question = draft.trim();

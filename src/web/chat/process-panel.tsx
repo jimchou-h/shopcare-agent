@@ -15,7 +15,8 @@ const STATUS_TEXT: Record<string, string> = {
 export function ProcessPanel({ process }: { process: TurnProcess }) {
   const [open, setOpen] = useState(false);
   const total = process.stages.reduce((sum, entry) => sum + (entry.durationMs ?? 0), 0);
-  const summaryDuration = process.firstTokenMs ?? total;
+  // 摘要优先展示服务端整轮耗时；没有时退回阶段实测之和，绝不显示 0 ms。
+  const summaryDuration = process.totalMs ?? (total > 0 ? total : undefined);
   const status = process.endedStatus ?? 'running';
 
   return (

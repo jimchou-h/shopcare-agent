@@ -1156,10 +1156,29 @@ export async function answerChatQuestion(
         // 上游失败与既有链路一致：有本轮候选时可安全回退，否则转成可重试错误。
         if (matched || protectedIds.length > 0) {
           deps.trace?.addSpan('generation.answer', { status: 'error', fallback: true }, performance.now() - simplifiedStarted);
-          // 上游故障时可用本轮任一可核验候选的确定性结论，不受意图判定的回退授权限制；
-          // 意图判定此刻也可能因上游不可用而缺席，不能让它挡住安全回退。
+          // 上游故障回退同样受能力边界约束：用规则意图核对对象覆盖，并做出站脱敏。
+          // 没有可核验意图时宁可澄清，不把相近政策原文硬套到问题上。
+          // 上游故障回退仍需能力边界：只从本轮证据里挑规则意图明确覆盖的条款，
+          // 并检查文案是否覆盖所问对象；不满足时宁可澄清，不硬套相近政策。
+          const ruleIntent = inferRuleIntent(question);
+          const verified = verdict?.plan?.verified ??
+            (ruleIntent ? { intent: ruleIntent, basis: 'rule_verified' as const } : undefined);
+          // 用本轮硬过滤候选的顶部证据，而不是全语料的规则命中集合。
+          const scoped = protectedIds
+            .map((id) => corpus.find((entry) => entry.id === id))
+            .filter((entry): entry is FaqEntry => !!entry)
+            .filter((entry) => !verdict?.capabilityId || entry.id === verdict.capabilityId)
+            .slice(0, 1);
+          const built = scoped.length === 1
+            ? buildVerifiedFallbackAnswer(scoped[0]!, verified)
+            : undefined;
+          const fallback: ChatResponse = built
+            ? { status: 'answered', ...built, mode: 'fallback' }
+            : insufficientForEvidence();
           return conclude(
-            fallbackOrClarify(question, true, corpus, evidence, false),
+            fallback.status === 'answered'
+              ? { ...fallback, answer: redactPii(fallback.answer) }
+              : fallback,
             'insufficient_support',
             timings.gateMs
           );

@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
   CHAT_STREAM_ACCEPT,
   chatErrorEventSchema,
@@ -8,128 +8,170 @@ import {
 } from '../../shared/chat-stream.js';
 import { chatErrorResponseSchema } from '../../shared/chat.js';
 import { handleChatRequest, type ChatRouteDeps } from './route.js';
-import { NOOP_REQUEST_TRACE, TRACE_HEADER, type SpanName } from '../tracing/index.js';
+import { createTraceId, NOOP_REQUEST_TRACE, TRACE_HEADER, type SpanName } from '../tracing/index.js';
 
 /**
  * 注册同源 SSE 入口。
  *
- * 业务处理与 JSON 入口完全共用，阶段事件由真实 tracing 边界产生；
- * 这里只负责把同一轮的结果包装成事件流，不另造业务分支。
+ * 业务处理与 JSON 入口完全共用。这里劫持响应，阶段在 tracing 边界产生时
+ * 立刻写到连接上；终态再写业务响应或错误。事件边产生边发送，不做缓冲。
  */
 export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDeps): void {
-  app.addHook('onSend', async (request, reply, payload) => {
-    if (request.url.split('?')[0] !== '/api/chat/stream') {
-      return payload;
-    }
-    const events = (request as typeof request & { stageEvents?: ChatStreamEvent[] }).stageEvents ?? [];
-    const traceId =
-      typeof reply.getHeader(TRACE_HEADER) === 'string'
-        ? String(reply.getHeader(TRACE_HEADER))
-        : 'unknown';
-    const body = typeof payload === 'string' || Buffer.isBuffer(payload) ? String(payload) : '';
-
-    let finalEvent: ChatStreamEvent | undefined;
-    const parsedError = chatErrorResponseSchema.safeParse(safeJson(body));
-    if (reply.statusCode >= 400 || parsedError.success) {
-      const error = chatErrorEventSchema.safeParse({
-        type: 'error',
-        traceId,
-        error: parsedError.success
-          ? parsedError.data
-          : { status: 'upstream_error', message: '请求暂时无法完成，请重试。' }
-      });
-      if (error.success) {
-        finalEvent = error.data;
-      }
-    } else {
-      const parsedFinal = chatFinalEventSchema.safeParse({
-        type: 'final',
-        traceId,
-        response: safeJson(body)
-      });
-      if (parsedFinal.success) {
-        finalEvent = parsedFinal.data;
-      }
-    }
-
-    const all = [...events, ...(finalEvent ? [finalEvent] : [])];
-    reply.code(200);
-    reply.header('content-type', `${CHAT_STREAM_ACCEPT}; charset=utf-8`);
-    reply.header('cache-control', 'no-cache, no-transform');
-    reply.header('connection', 'keep-alive');
-    return all.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
-  });
-
   app.post('/api/chat/stream', async (request, reply) => {
-    const stageEvents: ChatStreamEvent[] = [];
-    let sequence = 0;
-    (request as typeof request & { stageEvents?: ChatStreamEvent[] }).stageEvents = stageEvents;
+    const startedAt = performance.now();
+    // 劫持响应：由本处理器直接写 SSE 帧，Fastify 不再接管序列化。
+    reply.hijack();
+    reply.raw.statusCode = 200;
+    reply.raw.setHeader('content-type', `${CHAT_STREAM_ACCEPT}; charset=utf-8`);
+    reply.raw.setHeader('cache-control', 'no-cache, no-transform');
+    reply.raw.setHeader('connection', 'keep-alive');
+    reply.raw.setHeader('x-accel-buffering', 'no');
 
+    let sequence = 0;
+    // 即使追踪关闭，也给每轮生成可复制的 ID；只回给本轮页面，不写任何日志。
+    let traceId = createTraceId();
+    /** 写一帧并立即 flush；写失败只断开连接，不影响业务用例继续完成。 */
+    const write = (event: ChatStreamEvent): void => {
+      try {
+        reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+      } catch {
+        // 客户端断开后写入失败，忽略即可。
+      }
+    };
+
+    // 阶段监听拿到的是 sanitizeAttributes 之后的脱敏副本；这里再按键名白名单过滤。
     const trace = deps.tracer?.start({
       route: 'chat',
       onSpan: (name: SpanName, attributes, durationMs) => {
-        const event = chatStageEventSchema.safeParse({
+        const parsed = chatStageEventSchema.safeParse({
           type: 'stage',
           sequence: sequence++,
           stage: name,
           status: 'completed',
-          traceId: 'pending',
+          traceId,
           durationMs,
           attributes: publicStageAttributes(attributes)
         });
-        if (event.success) {
-          stageEvents.push(event.data);
+        if (parsed.success) {
+          write(parsed.data);
         }
       }
     }) ?? NOOP_REQUEST_TRACE;
 
     if (trace.enabled) {
-      reply.header(TRACE_HEADER, trace.traceId);
-      for (const event of stageEvents) {
-        if (event.type === 'stage') {
-          event.traceId = trace.traceId;
-        }
-      }
+      traceId = trace.traceId;
+    }
+    if (trace.enabled) {
+      reply.raw.setHeader(TRACE_HEADER, trace.traceId);
+    } else {
+      reply.raw.setHeader(TRACE_HEADER, traceId);
     }
 
     let failed = false;
+    let captured: { status: number; body: unknown } | undefined;
     try {
-      return await handleChatRequest(request, reply, deps, trace);
+      // 业务处理共用 JSON 入口；结果通过 onResult 捕获，阶段事件已边产生边写出。
+      await handleChatRequest(request, reply, deps, trace, (status, body) => {
+        captured = { status, body };
+      });
+
+      const status = captured?.status ?? reply.statusCode;
+      const payload = captured?.body;
+      const parsedError = chatErrorResponseSchema.safeParse(payload);
+      if (status >= 400 || parsedError.success) {
+        const error = chatErrorEventSchema.safeParse({
+          type: 'error',
+          traceId,
+          error: parsedError.success
+            ? parsedError.data
+            : { status: 'upstream_error', message: '请求暂时无法完成，请重试。' }
+        });
+        if (error.success) {
+          write(error.data);
+        }
+      } else {
+        const totalMs = Number((performance.now() - startedAt).toFixed(3));
+        const final = chatFinalEventSchema.safeParse({
+          type: 'final',
+          traceId,
+          totalMs,
+          response: payload
+        });
+        if (final.success) {
+          write(final.data);
+        }
+      }
     } catch (error) {
       failed = true;
       trace.setAttribute('httpStatus', 500);
-      throw error;
+      const message = error instanceof Error ? error.message : '请求暂时无法完成，请重试。';
+      const event = chatErrorEventSchema.safeParse({
+        type: 'error',
+        traceId,
+        error: { status: 'upstream_error', message }
+      });
+      if (event.success) {
+        write(event.data);
+      }
     } finally {
       if (!failed) {
         trace.setAttribute('httpStatus', reply.statusCode);
       }
       trace.end();
-      // 监听在业务结束后才回填 ID，此时统一补齐。
-      if (trace.enabled) {
-        for (const event of stageEvents) {
-          if (event.type === 'stage') {
-            event.traceId = trace.traceId;
-          }
-        }
-      }
+      reply.raw.end();
     }
   });
 }
 
-function safeJson(body: string): unknown {
-  try {
-    return JSON.parse(body);
-  } catch {
-    return undefined;
-  }
-}
+/** 阶段属性白名单：只放行已登记的稳定标识字段。 */
+const ALLOWED_KEYS = new Set([
+  'decision',
+  'guardrailReason',
+  'capability',
+  'outcome',
+  'step',
+  'flowId',
+  'requested',
+  'answerChain',
+  'actualRoute',
+  'degraded',
+  'reason',
+  'candidateIds',
+  'candidateCount',
+  'modelInputCandidateIds',
+  'protectedCandidateIds',
+  'supplementalCandidateIds',
+  'hardFilteredCandidateIds',
+  'evidenceId',
+  'shadowStatus',
+  'shadowReason',
+  'shadowBasis',
+  'shadowMatter',
+  'shadowTopic',
+  'shadowClauseId',
+  'shadowDurationMs',
+  'status',
+  'mode',
+  'model',
+  'inputTokens',
+  'outputTokens',
+  'fallback',
+  'firstWrite',
+  'reasonCode',
+  'beforeIds',
+  'afterIds',
+  'applied',
+  'requestId'
+]);
 
-/** 阶段属性白名单：只放行原始类型与字符串数组，正文和访客输入不进流。 */
 function publicStageAttributes(
   attributes: Record<string, unknown>
 ): Record<string, string | number | boolean | string[]> {
   const allowed: Record<string, string | number | boolean | string[]> = {};
   for (const [key, value] of Object.entries(attributes)) {
+    if (!ALLOWED_KEYS.has(key)) {
+      continue;
+    }
     if (
       typeof value === 'string' ||
       typeof value === 'number' ||

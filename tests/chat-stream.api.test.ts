@@ -108,3 +108,60 @@ describe('POST /api/chat SSE 流', () => {
     expect(generate.generate).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('SSE 实时性', () => {
+  it('阶段事件在业务完成前即可读到，不等到终态', async () => {
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek' as const,
+        deepseekApiKey: 'sk-server-test',
+        retrievalStrategy: 'rrf-rerank' as const,
+        policyAnswerChain: 'simplified' as const,
+        traceMode: 'local' as const
+      },
+      generate: {
+        generate: async () => {
+          // 生成器阶段前已有其它阶段；这里延迟，检验阶段是否先于终态抵达。
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          return {
+            status: 'answered' as const,
+            faqId: windowEntry.id,
+            evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请',
+            answer: '签收后 7 天内可申请换货。'
+          };
+        }
+      }
+    });
+    try {
+      const address = await app.listen({ port: 0, host: '127.0.0.1' });
+      const started = Date.now();
+      const response = await fetch(`${address}/api/chat/stream`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+        body: JSON.stringify({ question: '换货期限是多久？' })
+      });
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let firstStageAt: number | undefined;
+      let sawFinal = false;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        if (buffer.includes('"type":"stage"') && firstStageAt === undefined) {
+          firstStageAt = Date.now() - started;
+        }
+        if (buffer.includes('"type":"final"')) sawFinal = true;
+      }
+
+      expect(firstStageAt).toBeDefined();
+      expect(sawFinal).toBe(true);
+      // 阶段必须在生成器延迟结束前抵达，证明不是响应结束后的补发。
+      expect(firstStageAt!).toBeLessThan(200);
+    } finally {
+      await app.close();
+    }
+  });
+});

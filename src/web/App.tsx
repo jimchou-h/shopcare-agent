@@ -374,7 +374,7 @@ function FailureMessage({
 
 export function App() {
   // 会话：useChat 管理草稿、消息列表、请求状态以及提交/重试等入口。
-  const { draft, setDraft, status, messages, submit, retry, send, sendAction } = useChat();
+  const { draft, setDraft, status, messages, submit, retry, send, sendAction, liveProcess, cancel } = useChat();
   // 演示会话：useDemoSession 负责领取示例订单并暴露领取入口与当前状态。
   const demoSession = useDemoSession();
   // CSP：readCspNonce 读取页面注入的 nonce，供 antd 运行时样式使用。
@@ -593,7 +593,10 @@ export function App() {
                       )}
                       {/* 失败：FailureMessage 展示未完成问题与只重试这一轮的入口。 */}
                       {message.role === 'failure' && (
-                        <FailureMessage message={message} onRetry={retry} />
+                        <>
+                          <FailureMessage message={message} onRetry={retry} />
+                          {message.process && <ProcessPanel process={message.process} />}
+                        </>
                       )}
                     </div>
                   </div>
@@ -606,7 +609,14 @@ export function App() {
                       <i />
                       <i />
                     </span>
-                    <span>正在核对政策依据…</span>
+                    <span>
+                      {liveProcess?.stages.length
+                        ? `${liveProcess.stages.at(-1)?.label}…`
+                        : '正在核对政策依据…'}
+                    </span>
+                    <Button className="thinking__cancel" size="small" type="text" onClick={cancel}>
+                      取消
+                    </Button>
                   </div>
                 )}
               </div>

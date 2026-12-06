@@ -51,6 +51,8 @@ export const chatStageEventSchema = z.object({
 export const chatFinalEventSchema = z.object({
   type: z.literal('final'),
   traceId: z.string().min(1),
+  /** 服务端从收到请求到结果就绪的整轮实测耗时。 */
+  totalMs: z.number().nonnegative().optional(),
   response: chatResponseSchema
 });
 

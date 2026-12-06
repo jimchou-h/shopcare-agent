@@ -6,11 +6,9 @@ import {
   Card,
   ConfigProvider,
   Descriptions,
-  Empty,
   Flex,
   Input,
   Space,
-  Spin,
   Tag,
   Typography
 } from 'antd';
@@ -101,17 +99,17 @@ function ExchangeFlowMessage({
       }
 
       return (
-        <Card size="small" data-testid="exchange-step">
+        <Card size="small" className="flow-card" data-testid="exchange-step">
           <Typography.Text type="secondary">换货办理 · 本地引导</Typography.Text>
           <Typography.Paragraph type="secondary" style={{ margin: '4px 0 8px' }}>
-            示例订单 · {step.orderId}
+            示例订单 · <span className="mono">{step.orderId}</span>
           </Typography.Paragraph>
           <Typography.Paragraph strong data-testid="exchange-step-message" style={{ marginBottom: 8 }}>
             {step.message}
           </Typography.Paragraph>
           <Space wrap>
             {step.options.map((option) => (
-              <Button key={option} size="small" onClick={() => selectOption(option)}>
+              <Button key={option} size="small" className="flow-option" onClick={() => selectOption(option)}>
                 {option}
               </Button>
             ))}
@@ -135,6 +133,7 @@ function ExchangeFlowMessage({
       return (
         <Flex vertical gap={8} data-testid="exchange-ineligible">
           <Alert
+            className="notice-card"
             type="warning"
             showIcon
             title="暂不能申请换货"
@@ -156,6 +155,7 @@ function ExchangeFlowMessage({
     case 'notice':
       return (
         <Alert
+          className="notice-card"
           type="warning"
           showIcon
           data-testid="exchange-notice"
@@ -166,6 +166,7 @@ function ExchangeFlowMessage({
     case 'session_required':
       return (
         <Alert
+          className="notice-card"
           type="warning"
           showIcon
           data-testid="exchange-notice"
@@ -198,23 +199,25 @@ function AssistantMessage({
   // 已回答：展示答案与政策出处，并用模式标签让用户知道本轮回答来源。
   if (response.status === 'answered') {
     return (
-      <Card size="small" data-testid="assistant-answer">
-        <Space size={6} wrap style={{ marginBottom: 8 }}>
-          <Tag color="green" data-testid="answer-mode">
+      <Card size="small" className="answer-card" data-testid="assistant-answer">
+        <div className="answer-card__top">
+          <Tag className="mode-tag" data-testid="answer-mode">
             {modeLabel(response.mode)}
           </Tag>
-          <Typography.Text type="secondary" data-testid="answer-question">
+          <span className="answer-card__question" data-testid="answer-question">
             你问：{question}
-          </Typography.Text>
-        </Space>
-        <Typography.Paragraph strong data-testid="answer-text" style={{ fontSize: 16 }}>
+          </span>
+        </div>
+        <p className="answer-card__text" data-testid="answer-text">
           {response.answer}
-        </Typography.Paragraph>
-        <div data-testid="answer-source">
-          <Typography.Text strong>政策依据</Typography.Text>
-          <div style={{ marginTop: 8 }}>
-            <SourceList sources={[response.source]} />
+        </p>
+        {/* 依据存根：撕线以下是本轮结论的原文证据，视觉上和结论分层。 */}
+        <div className="answer-card__source" data-testid="answer-source">
+          <div className="evidence-heading">
+            <span>政策依据</span>
+            <span className="evidence-stamp">● 已核验</span>
           </div>
+          <SourceList sources={[response.source]} />
         </div>
       </Card>
     );
@@ -224,6 +227,7 @@ function AssistantMessage({
   if (response.status === 'insufficient_evidence') {
     return (
       <Alert
+        className="notice-card"
         type="warning"
         showIcon
         data-testid="insufficient"
@@ -231,7 +235,7 @@ function AssistantMessage({
           <Space size={6} wrap>
             {/* 有模式时：补一条来源标签，让用户区分模型生成与降级答复。 */}
             {response.mode && (
-              <Tag data-testid="answer-mode">{modeLabel(response.mode)}</Tag>
+              <Tag className="mode-tag" data-testid="answer-mode">{modeLabel(response.mode)}</Tag>
             )}
             <span>需要补充信息</span>
           </Space>
@@ -245,6 +249,7 @@ function AssistantMessage({
   if (response.status === 'blocked') {
     return (
       <Alert
+        className="notice-card notice-card--danger"
         type="warning"
         showIcon
         data-testid="guardrail-blocked"
@@ -260,12 +265,12 @@ function AssistantMessage({
     // 命中：展示订单详情，已有换货申请时附带回执。
     if (response.outcome === 'found') {
       return (
-        <Card size="small" data-testid="order-card">
+        <Card size="small" className="order-card" data-testid="order-card">
           <Space size={8} wrap style={{ marginBottom: 12 }}>
             <Typography.Text strong style={{ fontSize: 18 }} data-testid="order-id">
               {response.order.orderId}
             </Typography.Text>
-            <Tag color="green" data-testid="order-status">
+            <Tag className="status-tag" data-testid="order-status">
               {response.order.status}
             </Tag>
           </Space>
@@ -297,6 +302,7 @@ function AssistantMessage({
     // 未命中：展示查单引导，需领取会话时给出领取按钮。
     return (
       <Alert
+        className="notice-card"
         type="warning"
         showIcon
         data-testid="order-guidance"
@@ -343,6 +349,7 @@ function FailureMessage({
 }) {
   return (
     <Alert
+      className="notice-card notice-card--error"
       type="error"
       showIcon
       data-testid="request-failed"
@@ -376,6 +383,19 @@ export function App() {
   // 领取中：pending 状态让领取按钮显示加载并禁止重复点击。
   const claimPending = demoSession.state.kind === 'pending';
 
+  // 右侧上下文：取最近一条带出处的答复，避免重复渲染测试选择器。
+  let lastAnswer: Extract<ChatResponse, { status: 'answered' }> | undefined;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role === 'assistant' && message.response.status === 'answered') {
+      lastAnswer = message.response;
+      break;
+    }
+  }
+  const answeredCount = messages.filter(
+    (message) => message.role === 'assistant' && message.response.status === 'answered'
+  ).length;
+
   useEffect(() => {
     try {
       // 旧版凭证只按名称移除，迁移过程无需读取它的值。
@@ -404,158 +424,290 @@ export function App() {
     <ConfigProvider
       button={{ autoInsertSpace: false }}
       csp={cspNonce ? { nonce: cspNonce } : undefined}
-      theme={{ token: { colorPrimary: '#0f6f5c', borderRadius: 10 } }}
+      theme={{
+        // 主题 token 与 ui-design.md 的六色系统一致，页面 CSS 只负责结构和细节。
+        token: {
+          colorPrimary: '#0E4D45',
+          colorText: '#152635',
+          colorTextSecondary: '#5F7284',
+          colorBgLayout: '#EDF1F4',
+          colorBgContainer: '#FFFFFF',
+          colorBorder: '#D9E2E8',
+          colorBorderSecondary: '#E4EAEF',
+          borderRadius: 8,
+          borderRadiusLG: 14,
+          controlHeight: 40,
+          fontSize: 14,
+          lineHeight: 1.7,
+          fontFamily:
+            "'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif"
+        },
+        components: {
+          Button: { defaultShadow: 'none', primaryShadow: 'none', fontWeight: 600 },
+          Card: { headerBg: '#FFFFFF' }
+        }
+      }}
     >
       <div className="chat-page" data-testid="chat-page">
-        <header className="chat-header">
-          <Flex align="center" justify="space-between" gap={12} wrap>
-            <div>
-              <Typography.Title level={4} style={{ margin: 0 }}>
-                ShopCare 售后助手
-              </Typography.Title>
-              <Typography.Text type="secondary">
-                输入售后问题，查看结论和它依据的政策原文。演示使用合成示例数据。
-              </Typography.Text>
-            </div>
-            <Space wrap>
-              {/* 已领取：展示查询示例订单快捷按钮，一键把订单号填入草稿。 */}
-              {claimedOrder && (
-                <Button onClick={() => setDraft(`查订单 ${claimedOrder.orderId}`)}>
-                  查询示例订单
-                </Button>
-              )}
-              <Button type="primary" onClick={demoSession.claim} loading={claimPending}>
-                {claimLabel}
-              </Button>
-            </Space>
-          </Flex>
-          {/* 领取成功：展示已领取的订单编号与商品名。 */}
-          {demoSession.state.kind === 'claimed' && (
-            <Typography.Text type="secondary" style={{ display: 'block', marginTop: 8 }}>
-              已领取 {demoSession.state.order.orderId} · {demoSession.state.order.productName}
-            </Typography.Text>
-          )}
-          {/* 领取失败：展示服务端错误文案，用户可点击上方按钮重试领取。 */}
-          {demoSession.state.kind === 'failed' && (
-            <Alert type="error" showIcon title={demoSession.state.message} style={{ marginTop: 8 }} />
-          )}
-        </header>
+        {/* 左侧工作栏：身份、能力范围与演示订单，操作都指向真实入口。 */}
+        <aside className="workbench-rail" aria-label="服务台导航">
+          <div className="rail-brand">
+            <span className="brand__mark" aria-hidden="true" />
+            <span className="rail-brand__text">
+              <strong>ShopCare</strong>
+              <small>售后工作台</small>
+            </span>
+          </div>
 
-        <div className="chat-body">
-          <div
-            className="chat-messages"
-            data-testid="conversation"
-            role="log"
-            aria-live="polite"
-          >
-            {/* 空会话：没有消息且空闲时展示空状态引导。 */}
-            {messages.length === 0 && status === 'idle' && (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="提交问题后，这里会显示回答与对应出处。"
-              />
-            )}
-            {/* 消息列表：按角色分别渲染用户气泡、助手回答和失败重试卡片。 */}
-            {messages.map((message) => (
-              <div
-                className={`msg-row${message.role === 'user' ? ' msg-row--user' : ''}`}
-                key={message.id}
-              >
-                {/* 助手：非用户消息显示 AI 头像。 */}
-                {message.role !== 'user' && (
-                  <Avatar className="msg-avatar" size={32}>
-                    AI
-                  </Avatar>
-                )}
-                <div className="msg-content">
-                  {/* 用户：渲染用户问题气泡。 */}
-                  {message.role === 'user' && (
-                    <div className="msg-bubble" data-testid="user-message">
-                      {message.text}
-                    </div>
-                  )}
-                  {/* 助手：AssistantMessage 按响应状态渲染答案、出处或换货引导。 */}
-                  {message.role === 'assistant' && (
-                    <AssistantMessage
-                      question={message.question}
-                      response={message.response}
-                      onSend={send}
-                      onAction={sendAction}
-                      onClaim={demoSession.claim}
-                      claimPending={claimPending}
-                    />
-                  )}
-                  {/* 失败：FailureMessage 展示未完成问题与只重试这一轮的入口。 */}
-                  {message.role === 'failure' && (
-                    <FailureMessage
-                      message={message}
-                      onRetry={retry}
-                    />
-                  )}
-                </div>
+          <div className="rail-section">
+            <span className="rail-section__label">可用服务</span>
+            <ul className="capability-list">
+              <li>
+                <span className="capability-list__mark" aria-hidden="true" />
+                <span>政策问答</span>
+                <small>结论附原文依据</small>
+              </li>
+              <li>
+                <span className="capability-list__mark" aria-hidden="true" />
+                <span>订单查询</span>
+                <small>仅当前访客订单</small>
+              </li>
+              <li>
+                <span className="capability-list__mark" aria-hidden="true" />
+                <span>换货办理</span>
+                <small>确认后提交</small>
+              </li>
+              <li>
+                <span className="capability-list__mark" aria-hidden="true" />
+                <span>改地址</span>
+                <small>掩码展示联系方式</small>
+              </li>
+            </ul>
+          </div>
+
+          <div className="rail-section rail-section--session">
+            <span className="rail-section__label">演示订单</span>
+            {claimedOrder ? (
+              <div className="rail-order">
+                <strong className="mono">{claimedOrder.orderId}</strong>
+                <span>{claimedOrder.productName}</span>
+                <span className="rail-order__status">{claimedOrder.status}</span>
               </div>
-            ))}
-            {/* 加载中：请求未完成时显示进度提示，避免用户误以为没有响应。 */}
-            {status === 'pending' && (
-              <Flex align="center" gap={8}>
-                <Spin size="small" />
-                <Typography.Text type="secondary">
-                  正在查找可支持回答的政策依据…
-                </Typography.Text>
-              </Flex>
+            ) : (
+              <p className="rail-hint">领取后可在同一对话查询订单并办理售后。</p>
+            )}
+            <Button type="primary" block onClick={demoSession.claim} loading={claimPending}>
+              {claimLabel}
+            </Button>
+            {claimedOrder && (
+              <Button block onClick={() => setDraft(`查订单 ${claimedOrder.orderId}`)}>
+                查询示例订单
+              </Button>
+            )}
+            {demoSession.state.kind === 'failed' && (
+              <Alert className="rail-error" type="error" showIcon title={demoSession.state.message} />
             )}
           </div>
 
-          <div className="chat-composer" data-testid="composer">
-            <form onSubmit={handleSubmit} aria-label="售后问题表单">
-              <Flex gap={8}>
-                {/* 校验：status 为 invalid 时输入框标红并关联下方错误提示。 */}
-                <Input
-                  id="question"
-                  name="question"
-                  aria-label="你的问题"
-                  value={draft}
-                  onChange={(event) => setDraft(event.target.value)}
-                  placeholder="例如：换货期限是多久？"
-                  autoComplete="off"
-                  status={status === 'invalid' ? 'error' : undefined}
-                  aria-describedby={status === 'invalid' ? 'question-error' : undefined}
-                />
-                <Button
-                  type="primary"
-                  htmlType="submit"
-                  loading={status === 'pending'}
-                  disabled={status === 'pending'}
-                >
-                  查询
-                </Button>
-              </Flex>
-              {/* 校验提示：status 为 invalid 时提示用户输入售后问题。 */}
-              {status === 'invalid' && (
-                <Alert
-                  type="error"
-                  showIcon
-                  id="question-error"
-                  title="请输入售后问题。"
-                  style={{ marginTop: 8 }}
-                />
-              )}
-              <Space wrap size={4} style={{ marginTop: 8 }}>
-                <Typography.Text type="secondary">试试：</Typography.Text>
-                {/* 快捷示例：点击把示例问题填入草稿，用户可修改后再提交。 */}
-                {EXAMPLE_QUESTIONS.map((example) => (
-                  <Button
-                    key={example}
-                    size="small"
-                    onClick={() => setDraft(example)}
-                  >
-                    {example}
-                  </Button>
-                ))}
-              </Space>
-            </form>
+          <div className="rail-footnote">
+            合成演示数据 · 无需模型 Key
           </div>
-        </div>
+        </aside>
+
+        {/* 中间会话区：消息列表与输入区同属会话纸，输入区始终是最后一个子元素。 */}
+        <main className="workbench-main">
+          <header className="chat-header">
+            <div className="chat-header__inner">
+              <div className="conversation-title">
+                <span className="conversation-title__eyebrow">当前会话</span>
+                <h1>售后咨询与办理</h1>
+                <p>同一对话内问答、查单与办理，答复可追溯到政策原文。</p>
+              </div>
+              <div className="chat-header__meta">
+                <span className="live-badge">
+                  <span className="status-dot" aria-hidden="true" />
+                  合成演示数据
+                </span>
+                {lastAnswer?.mode && <Tag className="mode-tag">{modeLabel(lastAnswer.mode)}</Tag>}
+              </div>
+            </div>
+          </header>
+
+          <div className="chat-body">
+            <div className="chat-sheet">
+              <div className="chat-sheet__status">
+                <span className="chat-sheet__status-index">01</span>
+                <span>对话记录</span>
+                <span className="chat-sheet__status-right">
+                  {answeredCount > 0 ? `${answeredCount} 条带依据答复` : '等待提问'}
+                </span>
+              </div>
+              <div
+                className="chat-messages"
+                data-testid="conversation"
+                role="log"
+                aria-live="polite"
+              >
+                {/* 空会话：用可行动的引导替代默认空图标，示例问题只在输入区出现一次。 */}
+                {messages.length === 0 && status === 'idle' && (
+                  <div className="welcome">
+                    <span className="welcome__eyebrow">售后柜台 · 在线</span>
+                    <h2>有售后问题？直接问。</h2>
+                    <p>回答会附上政策依据；查单和换货先领取示例订单。</p>
+                    <span className="welcome__rule" aria-hidden="true" />
+                  </div>
+                )}
+                {/* 消息列表：按角色分别渲染用户气泡、助手回答和失败重试卡片。 */}
+                {messages.map((message) => (
+                  <div
+                    className={`msg-row${message.role === 'user' ? ' msg-row--user' : ''}`}
+                    key={message.id}
+                  >
+                    {/* 助手：非用户消息显示助手标记。 */}
+                    {message.role !== 'user' && (
+                      <Avatar className="msg-avatar" size={32} aria-label="助手">
+                        S
+                      </Avatar>
+                    )}
+                    <div className="msg-content">
+                      {/* 用户：渲染用户问题气泡。 */}
+                      {message.role === 'user' && (
+                        <div className="msg-bubble" data-testid="user-message">
+                          {message.text}
+                        </div>
+                      )}
+                      {/* 助手：AssistantMessage 按响应状态渲染答案、出处或换货引导。 */}
+                      {message.role === 'assistant' && (
+                        <AssistantMessage
+                          question={message.question}
+                          response={message.response}
+                          onSend={send}
+                          onAction={sendAction}
+                          onClaim={demoSession.claim}
+                          claimPending={claimPending}
+                        />
+                      )}
+                      {/* 失败：FailureMessage 展示未完成问题与只重试这一轮的入口。 */}
+                      {message.role === 'failure' && (
+                        <FailureMessage message={message} onRetry={retry} />
+                      )}
+                    </div>
+                  </div>
+                ))}
+                {/* 加载中：等待阶段只说明当前在做什么，不提前展示结论。 */}
+                {status === 'pending' && (
+                  <div className="thinking" role="status">
+                    <span className="thinking__dots" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                    <span>正在核对政策依据…</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="chat-composer" data-testid="composer">
+                <form onSubmit={handleSubmit} aria-label="售后问题表单">
+                  <div className="composer-row">
+                    {/* 校验：status 为 invalid 时输入框标红并关联下方错误提示。 */}
+                    <Input
+                      id="question"
+                      name="question"
+                      aria-label="你的问题"
+                      value={draft}
+                      onChange={(event) => setDraft(event.target.value)}
+                      placeholder="输入你的售后问题，例如：换货期限是多久？"
+                      autoComplete="off"
+                      className="composer-input"
+                      status={status === 'invalid' ? 'error' : undefined}
+                      aria-describedby={status === 'invalid' ? 'question-error' : undefined}
+                    />
+                    <Button
+                      type="primary"
+                      htmlType="submit"
+                      className="composer-submit"
+                      loading={status === 'pending'}
+                      disabled={status === 'pending'}
+                    >
+                      查询
+                    </Button>
+                  </div>
+                  {/* 校验提示：status 为 invalid 时提示用户输入售后问题。 */}
+                  {status === 'invalid' && (
+                    <Alert
+                      className="composer-error"
+                      type="error"
+                      showIcon
+                      id="question-error"
+                      title="请输入售后问题。"
+                    />
+                  )}
+                  <div className="composer-hints">
+                    <span className="composer-hints__label">试试</span>
+                    {/* 快捷示例：点击把示例问题填入草稿，用户可修改后再提交。 */}
+                    {EXAMPLE_QUESTIONS.map((example) => (
+                      <Button
+                        key={example}
+                        size="small"
+                        className="prompt-chip"
+                        onClick={() => setDraft(example)}
+                      >
+                        {example}
+                      </Button>
+                    ))}
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </main>
+
+        {/* 右侧上下文：展示当前会话的可核对信息，流程区留给后续 SSE 票填充。 */}
+        <aside className="workbench-context" aria-label="会话上下文">
+          <div className="context-block">
+            <span className="context-block__label">会话概览</span>
+            <dl className="context-stats">
+              <div>
+                <dt>消息轮次</dt>
+                <dd className="mono">{messages.length}</dd>
+              </div>
+              <div>
+                <dt>带依据答复</dt>
+                <dd className="mono">{answeredCount}</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div className="context-block">
+            <span className="context-block__label">最近依据</span>
+            {lastAnswer ? (
+              <div className="context-source">
+                <strong>{lastAnswer.source.title}</strong>
+                <p>{lastAnswer.source.excerpt}</p>
+                <span className="mono">FAQ {lastAnswer.source.id} · v{lastAnswer.source.version}</span>
+              </div>
+            ) : (
+              <p className="rail-hint">提出政策问题后，这里会显示本轮引用的政策原文。</p>
+            )}
+          </div>
+
+          <div className="context-block context-block--process" data-testid="process-panel">
+            <span className="context-block__label">本轮处理流程</span>
+            <p className="rail-hint">
+              每条答复生成后，会在回复下方展开该轮实际执行的阶段与耗时。此处展示处理进度与 Trace ID。
+            </p>
+          </div>
+
+          <div className="context-block">
+            <span className="context-block__label">办理提示</span>
+            <ul className="context-notes">
+              <li>回复「继续换货」恢复当前步骤。</li>
+              <li>回复「取消换货」结束办理。</li>
+              <li>查单与办理仅覆盖当前访客领取的订单。</li>
+            </ul>
+          </div>
+        </aside>
       </div>
     </ConfigProvider>
   );

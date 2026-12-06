@@ -123,3 +123,55 @@ describe('SSE 换货路径', () => {
     }
   });
 });
+
+describe('SSE 其它业务出口', () => {
+  it('改地址路径在事件流里有终态，不会以断连结束', async () => {
+    const app = buildApp({ config: { chatMode: 'preset', traceMode: 'local' } });
+    try {
+      const claim = await app.inject({ method: 'POST', url: '/api/demo/session', payload: {} });
+      const cookie = String(claim.headers['set-cookie'] ?? '').split(';')[0];
+
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/chat/stream',
+        headers: { cookie },
+        payload: { question: '改地址' }
+      });
+      expect(response.statusCode).toBe(200);
+      const events = parseEvents(response.body);
+      const last = events.at(-1);
+      expect(last?.type).toBe('final');
+      if (last?.type === 'final') {
+        expect(last.response).toHaveProperty('status');
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('限流失败时 SSE 仍返回错误事件而非空阶段流', async () => {
+    const app = buildApp({
+      config: { chatMode: 'preset', traceMode: 'local' },
+      rateLimit: { limit: 1, windowMs: 60_000 }
+    });
+    try {
+      const first = await app.inject({
+        method: 'POST',
+        url: '/api/chat/stream',
+        payload: { question: '你好' }
+      });
+      expect(first.statusCode).toBe(200);
+
+      const second = await app.inject({
+        method: 'POST',
+        url: '/api/chat/stream',
+        payload: { question: '你好' }
+      });
+      const events = parseEvents(second.body);
+      expect(events.some((event) => event.type === 'error')).toBe(true);
+      expect(events.at(-1)?.type).toBe('error');
+    } finally {
+      await app.close();
+    }
+  });
+});

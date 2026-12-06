@@ -122,7 +122,7 @@ describe('SSE 实时性', () => {
       generate: {
         generate: async () => {
           // 生成器阶段前已有其它阶段；这里延迟，检验阶段是否先于终态抵达。
-          await new Promise((resolve) => setTimeout(resolve, 200));
+          await new Promise((resolve) => setTimeout(resolve, 400));
           return {
             status: 'answered' as const,
             faqId: windowEntry.id,

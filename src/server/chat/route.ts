@@ -259,6 +259,7 @@ export async function handleChatRequest(
       routed('address', {
         outcome: 'outcome' in addressResult ? addressResult.outcome : 'unknown'
       });
+      onResult?.(reply.statusCode, addressResult);
       return addressResult;
     }
   }

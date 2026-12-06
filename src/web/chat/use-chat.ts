@@ -7,7 +7,7 @@ import {
 } from '../../shared/chat';
 import {
   CHAT_STREAM_ACCEPT,
-  CHAT_STREAM_HEADER,
+  TRACE_HEADER,
   type ChatStreamEvent
 } from '../../shared/chat-stream';
 import {
@@ -155,7 +155,7 @@ export function useChat() {
         return;
       }
 
-      const traceId = response.headers.get(CHAT_STREAM_HEADER) ?? 'a'.repeat(32);
+      const traceId = response.headers.get(TRACE_HEADER) ?? 'a'.repeat(32);
       process = mergeTurnProcess(undefined, [], traceId);
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -230,8 +230,11 @@ export function useChat() {
     } catch (error) {
       // 中止的请求不写回，但要恢复输入可用；其余失败追加可重试消息。
       if (controller.signal.aborted) {
-        setStatus('idle');
-        setLiveProcess(null);
+        // 被新请求取代时不恢复状态，避免旧请求的迟到 catch 把新请求的 pending 覆盖。
+        if (activeRequest.current === controller) {
+          setStatus('idle');
+          setLiveProcess(null);
+        }
       } else {
         if (process) {
           process.endedStatus = process.endedStatus ?? 'failed';

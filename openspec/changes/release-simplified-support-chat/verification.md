@@ -50,6 +50,16 @@
 | 默认追踪关闭时 Trace ID 为 unknown | SSE 请求始终生成本轮 ID 并写入响应头，追踪关闭时不写日志 |
 | Web 测试 mock 与新 SSE 契约不匹配 | `use-chat.ts` 兼容无流 JSON 响应直连，并为 SSE 不可用提供 JSON 回退；旧 mock 行为保持可用 |
 
+### 复验发现的遗留问题（已修复）
+
+第三轮独立复验又发现三项，均已修复并补测试：
+
+- 改地址是路由里唯一漏掉结果捕获的出口，SSE 下只有阶段没有终态；已补结果捕获回调，并新增改地址 SSE 终态测试。
+- 前端读取的 Trace 响应头与服务端写入的不一致，导致 Trace ID 恒为占位值；已统一为服务端写出的追踪响应头。
+- 并发提交时旧请求的迟到 catch 会把新请求的 pending 覆盖为 idle；已加请求身份守卫。
+
+另补 SSE 限流错误路径测试，确认 4xx 以 error 事件呈现而非空阶段流；实时性测试的生成器延迟从 200ms 拉到 400ms 以降低抖动。
+
 ## 已知限制
 
 - **Web DOM 测试环境**：Vitest 下 React 的 ESM import 与 react-dom 内部 CJS require 得到两份 internals，最小 `useState` 渲染即失败；原始页面文件同样失败，属既有环境问题。尝试过依赖内联、`ssr.noExternal`、alias、CJS 解析条件与 React 19.2.0 降版本，均无效。依赖与配置已恢复。本轮以 HTTP 层测试 + 浏览器实测 + 类型检查/构建替代，未把 Web DOM 测试计为通过。

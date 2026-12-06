@@ -74,8 +74,10 @@ export interface ServerConfig {
   deploymentEnvironment?: string;
   /** 订单工具服务的 MCP 端点；Compose 内网用服务名覆盖。 */
   orderMcpUrl?: string;
-  /** 服务间身份与委托 HMAC 密钥；只存在于服务端配置。 */
+  /** 服务间身份；只存在于服务端配置，不进入工具参数或轨迹。 */
   mcpInternalToken?: string;
+  /** 委托签名密钥；与 mcpInternalToken 独立，避免单点泄露绕过两道控制。 */
+  delegationSecret?: string;
   /** 单次工具调用超时，毫秒；超时后按可重试故障处理。 */
   orderToolTimeoutMs?: number;
 }
@@ -194,7 +196,7 @@ export const DEFAULT_DATABASE_PATH = 'data/shopcare.sqlite';
 
 type OrderToolConfig = Pick<
   ServerConfig,
-  'orderMcpUrl' | 'mcpInternalToken' | 'orderToolTimeoutMs'
+  'orderMcpUrl' | 'mcpInternalToken' | 'delegationSecret' | 'orderToolTimeoutMs'
 >;
 
 /** 订单工具端点与超时属于部署配置，不接受浏览器输入；错误只提变量名。 */
@@ -202,6 +204,7 @@ function parseOrderToolConfig(env: NodeJS.ProcessEnv): OrderToolConfig {
   // 只有显式配置端点才启用真实 MCP 客户端；未配置时本地开发使用替身。
   const orderMcpUrl = env.ORDER_MCP_URL?.trim() || undefined;
   const mcpInternalToken = env.MCP_INTERNAL_TOKEN?.trim() || undefined;
+  const delegationSecret = env.MCP_DELEGATION_SECRET?.trim() || undefined;
   const rawTimeout = env.ORDER_TOOL_TIMEOUT_MS?.trim();
   const timeout = rawTimeout ? Number(rawTimeout) : undefined;
   if (
@@ -213,6 +216,7 @@ function parseOrderToolConfig(env: NodeJS.ProcessEnv): OrderToolConfig {
   return {
     orderMcpUrl,
     ...(mcpInternalToken ? { mcpInternalToken } : {}),
+    ...(delegationSecret ? { delegationSecret } : {}),
     ...(timeout !== undefined ? { orderToolTimeoutMs: timeout } : {})
   };
 }

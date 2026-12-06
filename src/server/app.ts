@@ -70,11 +70,8 @@ export interface BuildAppOptions {
  */
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 未注入配置时回退到预置模式，公开演示无需任何外部凭证即可启动。
+  // 生产部署的端点与密钥校验在 src/server/index.ts 入口完成；这里允许测试注入替身。
   const config = options.config ?? { chatMode: 'preset' };
-  // 生产入口必须显式指向工具服务，避免部署漏配时静默退化成本地直读。
-  if (process.env.NODE_ENV === 'production' && !config.orderMcpUrl && !options.orderToolClient) {
-    throw new ConfigError('生产环境必须配置 ORDER_MCP_URL 才能启用订单查询工具。');
-  }
   // 注入配置的策略也走同一校验；浏览器传来的字段无法绕过这里的取值约束。
   config.retrievalStrategy = parseRetrievalStrategy(config.retrievalStrategy);
   config.policyAnswerChain = parsePolicyAnswerChain(config.policyAnswerChain);
@@ -163,6 +160,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       ? createOrderToolClient({
           endpoint: config.orderMcpUrl,
           internalToken: config.mcpInternalToken ?? '',
+          delegationSecret: config.delegationSecret ?? config.mcpInternalToken ?? '',
           ...(config.orderToolTimeoutMs ? { timeoutMs: config.orderToolTimeoutMs } : {})
         })
       : createLocalOrderToolClient(repository));

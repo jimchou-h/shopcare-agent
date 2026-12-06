@@ -34,7 +34,7 @@ describe('订单工具经真实 MCP 查单', () => {
   beforeEach(async () => {
     directory = mkdtempSync(join(tmpdir(), 'shopcare-mcp-'));
     databasePath = join(directory, 'shopcare.sqlite');
-    mcpApp = buildOrdersMcpApp({ databasePath, internalToken: TOKEN });
+    mcpApp = buildOrdersMcpApp({ databasePath, internalToken: TOKEN, delegationSecret: TOKEN });
     await mcpApp.listen({ host: '127.0.0.1', port: 0 });
     const address = mcpApp.server.address();
     const port = typeof address === 'object' && address ? address.port : 0;
@@ -42,6 +42,7 @@ describe('订单工具经真实 MCP 查单', () => {
     toolClient = createOrderToolClient({
       endpoint: `http://127.0.0.1:${port}/mcp`,
       internalToken: TOKEN,
+      delegationSecret: TOKEN,
       fetchImpl: async (input, init) => {
         protocolCalls += 1;
         return fetch(input, init);
@@ -154,13 +155,14 @@ describe('订单工具经真实 MCP 查单', () => {
     await toolClient.close();
     await mcpApp.close();
 
-    mcpApp = buildOrdersMcpApp({ databasePath, internalToken: TOKEN });
+    mcpApp = buildOrdersMcpApp({ databasePath, internalToken: TOKEN, delegationSecret: TOKEN });
     await mcpApp.listen({ host: '127.0.0.1', port: 0 });
     const address = mcpApp.server.address();
     const port = typeof address === 'object' && address ? address.port : 0;
     toolClient = createOrderToolClient({
       endpoint: `http://127.0.0.1:${port}/mcp`,
       internalToken: TOKEN,
+      delegationSecret: TOKEN,
       fetchImpl: async (input, init) => {
         protocolCalls += 1;
         return fetch(input, init);

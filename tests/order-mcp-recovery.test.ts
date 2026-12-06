@@ -44,6 +44,7 @@ describe('MCP 订单工具的故障恢复与跨进程 Trace', () => {
     mcpApp = buildOrdersMcpApp({
       databasePath,
       internalToken: TOKEN,
+      delegationSecret: TOKEN,
       tracer: createRecordingTracer({ sink: collectSink(toolTraces) })
     });
     await mcpApp.listen({ host: '127.0.0.1', port: 0 });
@@ -51,7 +52,7 @@ describe('MCP 订单工具的故障恢复与跨进程 Trace', () => {
     const port = typeof address === 'object' && address ? address.port : 0;
     endpoint = `http://127.0.0.1:${port}/mcp`;
 
-    const healthy = createOrderToolClient({ endpoint, internalToken: TOKEN });
+    const healthy = createOrderToolClient({ endpoint, internalToken: TOKEN, delegationSecret: TOKEN });
     activeClient = healthy;
     const switching: OrderToolClient = {
       getStatus: (input) => activeClient.getStatus(input),
@@ -96,6 +97,7 @@ describe('MCP 订单工具的故障恢复与跨进程 Trace', () => {
     activeClient = createOrderToolClient({
       endpoint: 'http://127.0.0.1:1/mcp',
       internalToken: TOKEN,
+      delegationSecret: TOKEN,
       timeoutMs: 300
     });
 
@@ -110,7 +112,7 @@ describe('MCP 订单工具的故障恢复与跨进程 Trace', () => {
     });
 
     // 恢复后直接补单号仍走待补分支，不需要重新输入查单问法。
-    activeClient = createOrderToolClient({ endpoint, internalToken: TOKEN });
+    activeClient = createOrderToolClient({ endpoint, internalToken: TOKEN, delegationSecret: TOKEN });
     const recovered = await ask(session.cookie, session.orderId);
     expect(recovered.json()).toMatchObject({
       outcome: 'found',
@@ -123,6 +125,7 @@ describe('MCP 订单工具的故障恢复与跨进程 Trace', () => {
     activeClient = createOrderToolClient({
       endpoint,
       internalToken: TOKEN,
+      delegationSecret: TOKEN,
       timeoutMs: 100,
       fetchImpl: async (input, init) => {
         await new Promise((resolve) => setTimeout(resolve, 400));
@@ -133,7 +136,7 @@ describe('MCP 订单工具的故障恢复与跨进程 Trace', () => {
     const timeout = await ask(session.cookie, `查订单 ${session.orderId}`);
     expect(timeout.json()).toMatchObject({ outcome: 'tool_unavailable' });
 
-    activeClient = createOrderToolClient({ endpoint, internalToken: TOKEN });
+    activeClient = createOrderToolClient({ endpoint, internalToken: TOKEN, delegationSecret: TOKEN });
     const retried = await ask(session.cookie, `查订单 ${session.orderId}`);
     expect(retried.json()).toMatchObject({ outcome: 'found' });
   });

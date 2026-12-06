@@ -14,6 +14,8 @@ import { removeTempDir } from './support/temp';
 
 const TOKEN = 'isolation-test-token';
 const HOST = 'shopcare.test';
+const VALID_VISITOR = `visitor_${'a'.repeat(24)}`;
+const ATTACKER_VISITOR = `visitor_${'b'.repeat(24)}`;
 
 function readCookie(response: { headers: Record<string, unknown> }): string {
   const raw = response.headers['set-cookie'];
@@ -68,7 +70,7 @@ describe('MCP 订单工具的会话隔离与委托边界', () => {
   beforeEach(async () => {
     directory = mkdtempSync(join(tmpdir(), 'shopcare-mcp-iso-'));
     databasePath = join(directory, 'shopcare.sqlite');
-    mcpApp = buildOrdersMcpApp({ databasePath, internalToken: TOKEN });
+    mcpApp = buildOrdersMcpApp({ databasePath, internalToken: TOKEN, delegationSecret: TOKEN });
     await mcpApp.listen({ host: '127.0.0.1', port: 0 });
     const address = mcpApp.server.address();
     port = typeof address === 'object' && address ? address.port : 0;
@@ -78,7 +80,8 @@ describe('MCP 订单工具的会话隔离与委托边界', () => {
       generate,
       orderToolClient: createOrderToolClient({
         endpoint: `http://127.0.0.1:${port}/mcp`,
-        internalToken: TOKEN
+        internalToken: TOKEN,
+        delegationSecret: TOKEN
       })
     });
   });
@@ -129,23 +132,24 @@ describe('MCP 订单工具的会话隔离与委托边界', () => {
     const session = await claim();
     const now = Date.now();
     const valid = signDelegation({
-      visitorId: 'visitor_test',
+      visitorId: VALID_VISITOR,
       orderId: session.orderId,
       secret: TOKEN,
       now
     });
     const auth = { 'x-shopcare-mcp-token': TOKEN };
 
-    const noToken = await rawToolCall({ port, orderId: session.orderId, delegation: valid });
-    expect(noToken.resultCode).toBe('forbidden');
-    expect(noToken.order).toBeUndefined();
+    // 传输层就拒绝：连工具清单和 schema 都不能被无凭证的调用方枚举。
+    await expect(
+      rawToolCall({ port, orderId: session.orderId, delegation: valid })
+    ).rejects.toThrow();
 
     const noDelegation = await rawToolCall({ port, orderId: session.orderId, headers: auth });
     expect(noDelegation.resultCode).toBe('invalid_delegation');
     expect(noDelegation.order).toBeUndefined();
 
     const expired = signDelegation({
-      visitorId: 'visitor_test',
+      visitorId: VALID_VISITOR,
       orderId: session.orderId,
       secret: TOKEN,
       now: now - 120_000
@@ -162,7 +166,7 @@ describe('MCP 订单工具的会话隔离与委托边界', () => {
       port,
       orderId: session.orderId,
       headers: auth,
-      delegation: { ...valid, visitorId: 'visitor_attacker' }
+      delegation: { ...valid, visitorId: ATTACKER_VISITOR }
     });
     expect(tampered.resultCode).toBe('invalid_delegation');
     expect(tampered.order).toBeUndefined();
@@ -172,7 +176,7 @@ describe('MCP 订单工具的会话隔离与委托边界', () => {
     const first = await claim();
     const second = await claim();
     const delegation = signDelegation({
-      visitorId: 'visitor_test',
+      visitorId: VALID_VISITOR,
       orderId: first.orderId,
       secret: TOKEN,
       now: Date.now()

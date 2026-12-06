@@ -21,6 +21,12 @@ let config: ServerConfig;
 try {
   // 从环境变量解析部署模式和密钥：预置模式直接放行，真实模式缺 Key 会抛错。
   config = loadConfig();
+  // 生产入口必须显式指向工具服务并提供两把独立密钥，禁止静默退化成本地直读。
+  if (!config.orderMcpUrl || !config.mcpInternalToken || !config.delegationSecret) {
+    throw new ConfigError(
+      '缺少 ORDER_MCP_URL、MCP_INTERNAL_TOKEN 或 MCP_DELEGATION_SECRET，订单查询无法启用。'
+    );
+  }
 } catch (error) {
   // 启动期只报告缺失的变量名，不打印 Key 或完整环境变量。
   console.error(error instanceof ConfigError ? error.message : '服务配置错误。');

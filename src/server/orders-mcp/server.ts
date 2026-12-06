@@ -28,8 +28,10 @@ function readHeader(headers: unknown, name: string): string | undefined {
 
 export interface OrdersMcpServerOptions {
   databasePath: string;
-  /** 服务间共享的 HMAC 密钥；缺失时所有工具调用都拒绝。 */
+  /** 服务间身份；缺失时所有 MCP 请求都在传输层拒绝。 */
   internalToken: string;
+  /** 委托 HMAC 密钥；与服务间身份独立，缺失时所有工具调用拒绝。 */
+  delegationSecret: string;
   /** 工具进程独立记录轨迹；Trace ID 由聊天服务经请求头传播。 */
   tracer?: SupportTracer;
   now?: () => number;
@@ -51,6 +53,18 @@ export function buildOrdersMcpApp(options: OrdersMcpServerOptions): FastifyInsta
   });
 
   app.get('/healthz', async () => ({ status: 'ok' }));
+
+  // 传输层先校验服务间身份：没有凭证连工具清单和 schema 都不能枚举。
+  app.addHook('onRequest', async (request, reply) => {
+    const path = request.url.split('?')[0];
+    if (
+      path === '/mcp' &&
+      !verifyServiceToken(readHeader(request.headers, MCP_TOKEN_HEADER), options.internalToken)
+    ) {
+      return reply.code(401).send({ status: 'unauthorized' });
+    }
+    return undefined;
+  });
 
   app.route({
     method: ['GET', 'POST', 'DELETE'],
@@ -105,7 +119,7 @@ export function buildOrdersMcpApp(options: OrdersMcpServerOptions): FastifyInsta
 
           const delegation = verifyDelegation(
             (extra._meta as Record<string, unknown> | undefined)?.[ORDER_DELEGATION_META_KEY],
-            { secret: options.internalToken, orderId: parsed.data.orderId, now: now() }
+            { secret: options.delegationSecret, orderId: parsed.data.orderId, now: now() }
           );
           if (!delegation.ok) {
             return finish('invalid_delegation');

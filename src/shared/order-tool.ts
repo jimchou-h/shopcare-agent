@@ -37,7 +37,8 @@ export const orderToolResultSchema = z.object({
 
 /** 委托内容由 HMAC 签名保护；签名字段本身也纳入 schema，避免半结构值混入。 */
 export const orderDelegationSchema = z.object({
-  visitorId: z.string().min(1),
+  // 访客标识由服务端生成，固定格式同时保证 HMAC 规范化输入不含换行。
+  visitorId: z.string().regex(/^visitor_[a-f0-9]{24}$/),
   orderId: z.string().regex(/^SC-[A-Z0-9]{12}$/),
   purpose: z.literal(ORDER_TOOL_PURPOSE),
   expiresAt: z.number().int().positive(),

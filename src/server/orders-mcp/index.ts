@@ -18,8 +18,11 @@ async function main(): Promise<void> {
   loadLocalEnv(resolve(process.cwd(), '.env'));
   const config = loadConfig(process.env);
   const internalToken = process.env.MCP_INTERNAL_TOKEN?.trim();
-  if (!internalToken) {
-    throw new ConfigError('订单工具服务缺少必填环境变量 MCP_INTERNAL_TOKEN。');
+  const delegationSecret = process.env.MCP_DELEGATION_SECRET?.trim();
+  if (!internalToken || !delegationSecret) {
+    throw new ConfigError(
+      '订单工具服务缺少必填环境变量 MCP_INTERNAL_TOKEN 或 MCP_DELEGATION_SECRET。'
+    );
   }
 
   const tracing = createTracing({
@@ -42,6 +45,7 @@ async function main(): Promise<void> {
   const app = buildOrdersMcpApp({
     databasePath: config.databasePath ?? process.env.DATABASE_PATH ?? DEFAULT_DATABASE_PATH,
     internalToken,
+    delegationSecret,
     tracer: tracing.tracer
   });
   const host = process.env.HOST?.trim() || '127.0.0.1';

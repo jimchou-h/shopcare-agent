@@ -18,6 +18,7 @@ import type { AddressStore } from '../address/store.js';
 import { handleExchangeFlow } from '../exchange/flow.js';
 import { handleOrderQuestion } from '../orders/query.js';
 import { ChatUpstreamError, answerChatQuestion } from './answer-question.js';
+import { registerChatStreamRoute } from './stream-route.js';
 import { classifyInputGuardrail } from './input-guardrail.js';
 import type { EmbeddingClient } from '../faq/vector.js';
 import type { RerankClient } from '../faq/hybrid.js';
@@ -82,6 +83,9 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
       trace.end();
     }
   });
+
+  // SSE 入口复用同一业务处理与 deps，默认 JSON 入口不受影响。
+  registerChatStreamRoute(app, deps);
 }
 
 /**
@@ -104,7 +108,7 @@ function readFlowId(
   return deps.repository.findFlow(session.visitorId)?.flowId ?? undefined;
 }
 
-async function handleChatRequest(
+export async function handleChatRequest(
   request: FastifyRequest,
   reply: FastifyReply,
   deps: ChatRouteDeps,

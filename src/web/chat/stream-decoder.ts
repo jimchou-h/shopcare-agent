@@ -1,0 +1,101 @@
+import {
+  chatStreamEventSchema,
+  type ChatStage,
+  type ChatStageStatus,
+  type ChatStreamEvent
+} from '../../shared/chat-stream';
+
+/** 页面展示的一段时间线：只含服务端实测的阶段与状态。 */
+export interface TimelineEntry {
+  sequence: number;
+  stage: ChatStage;
+  status: ChatStageStatus;
+  durationMs?: number;
+  label: string;
+}
+
+/** 一轮请求的可回看记录。首字与整轮耗时由浏览器侧计算。 */
+export interface TurnProcess {
+  traceId: string;
+  stages: TimelineEntry[];
+  /** 发出请求到首段可展示正文抵达的毫秒数。 */
+  firstTokenMs?: number;
+  /** 服务端整轮耗时由终态响应之外的独立字段提供；缺失时不填猜测值。 */
+  totalMs?: number;
+  endedStatus?: 'completed' | 'cancelled' | 'disconnected' | 'failed';
+}
+
+/** 阶段标识到本地标签；未知阶段用稳定标识本身，不臆造中文名。 */
+const STAGE_LABELS: Record<ChatStage, string> = {
+  'chat.guardrail': '输入检查',
+  'chat.route': '能力路由',
+  'retrieval.candidates': '政策召回',
+  'retrieval.rerank': '候选重排',
+  'shadow.decision': '意图判定',
+  'evidence.selection': '证据筛选',
+  'evidence.decision': '证据核验',
+  'generation.answer': '生成答复',
+  'business.order_query': '订单查询',
+  'business.exchange_confirm': '换货提交',
+  'tool.orders_get_status': '订单工具'
+};
+
+/** 解析一段 SSE 文本为合法事件；非法事件直接丢弃，不让外部内容进入渲染。 */
+export function decodeStreamEvents(chunk: string): ChatStreamEvent[] {
+  const events: ChatStreamEvent[] = [];
+  for (const block of chunk.split('\n\n')) {
+    const data = block
+      .split('\n')
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trimStart())
+      .join('\n')
+      .trim();
+    if (!data) {
+      continue;
+    }
+    try {
+      const parsed = chatStreamEventSchema.safeParse(JSON.parse(data));
+      if (parsed.success) {
+        events.push(parsed.data);
+      }
+    } catch {
+      // 非契约事件不进入页面。
+    }
+  }
+  return events;
+}
+
+/** 累积事件的纯函数：同一轮按 sequence 去重，迟到事件不会覆盖已完成阶段。 */
+export function mergeTurnProcess(
+  current: TurnProcess | undefined,
+  events: readonly ChatStreamEvent[],
+  traceId: string
+): TurnProcess {
+  const process: TurnProcess = current ?? { traceId, stages: [] };
+  for (const event of events) {
+    if (event.type !== 'stage') {
+      continue;
+    }
+    const exists = process.stages.some((entry) => entry.sequence === event.sequence);
+    if (exists) {
+      continue;
+    }
+    process.stages.push({
+      sequence: event.sequence,
+      stage: event.stage,
+      status: event.status,
+      ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+      label: STAGE_LABELS[event.stage]
+    });
+  }
+  process.stages.sort((a, b) => a.sequence - b.sequence);
+  return process;
+}
+
+/** 格式化实测耗时；没有数据时返回空串，避免把 0 当成真实值展示。 */
+export function formatDuration(durationMs: number | undefined): string {
+  if (durationMs === undefined || !Number.isFinite(durationMs)) {
+    return '';
+  }
+  return durationMs < 1000 ? `${Math.round(durationMs)} ms` : `${(durationMs / 1000).toFixed(2)} s`;
+}

@@ -5,6 +5,16 @@ import {
   type ChatResponse,
   type ExchangeFlowAction
 } from '../../shared/chat';
+import {
+  CHAT_STREAM_ACCEPT,
+  CHAT_STREAM_HEADER,
+  type ChatStreamEvent
+} from '../../shared/chat-stream';
+import {
+  decodeStreamEvents,
+  mergeTurnProcess,
+  type TurnProcess
+} from './stream-decoder';
 
 /** 一次请求要么是文本问题，要么是绑定当前步骤的结构化动作。 */
 export type ChatRequestPayload =
@@ -14,13 +24,20 @@ export type ChatRequestPayload =
 /** 会话区按消息顺序展示；失败消息保留原请求，便于只重试这一轮。 */
 export type ChatMessage =
   | { id: number; role: 'user'; text: string }
-  | { id: number; role: 'assistant'; question: string; response: ChatResponse }
+  | {
+      id: number;
+      role: 'assistant';
+      question: string;
+      response: ChatResponse;
+      process?: TurnProcess;
+    }
   | {
       id: number;
       role: 'failure';
       question: string;
       payload: ChatRequestPayload;
       message: string;
+      process?: TurnProcess;
     };
 
 export type ChatStatus = 'idle' | 'invalid' | 'pending';
@@ -67,24 +84,28 @@ export function useChat() {
       const id = nextId.current;
       setMessages((current) => [...current, { id, role: 'user', text: submittedQuestion }]);
     }
-    // 状态：进入 pending 让界面显示加载提示并禁用提交按钮。
     setStatus('pending');
 
+    const sentAt = performance.now();
+    let process: TurnProcess | undefined;
+    let firstTokenMs: number | undefined;
+
     try {
-      // 提交请求：POST 到同源 /api/chat，携带本轮 payload 与中止信号。
-      const response = await fetch('/api/chat', {
+      // 走同源 SSE 入口；阶段事件先到，正文在终态事件中，已由服务端校验与脱敏。
+      const response = await fetch('/api/chat/stream', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: {
+          'content-type': 'application/json',
+          accept: CHAT_STREAM_ACCEPT
+        },
         body: JSON.stringify(payload),
         signal: controller.signal
       });
-      // 失败响应：非 2xx 时优先展示服务端文案，不把网络异常等技术细节透给顾客。
-      if (!response.ok) {
+
+      if (!response.ok || !response.body) {
         let message = DEFAULT_FAILURE_MESSAGE;
         try {
-          // 错误解析：chatErrorResponseSchema 按约定结构提取应用文案，结构不符时沿用通用文案。
           const error = chatErrorResponseSchema.safeParse(await response.json());
-          // 命中：结构合法时采用服务端文案，否则维持上面的通用兜底文案。
           if (error.success) {
             message = error.data.message;
           }
@@ -94,22 +115,73 @@ export function useChat() {
         throw new ChatRequestError(message);
       }
 
-      // 响应校验：chatResponseSchema.parse 在渲染前校验服务端响应，结构异常直接走失败分支，
-      // 不会让出处或换货摘要渲染出残缺内容。
-      const parsed = chatResponseSchema.parse(await response.json());
-      // 竞态保护：即使旧请求忽略了中止信号，也不能追加到后一次提交之后。
+      const traceId = response.headers.get(CHAT_STREAM_HEADER) ?? 'unknown';
+      process = mergeTurnProcess(undefined, [], traceId);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let finalResponse: ChatResponse | undefined;
+      let streamError: string | undefined;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        const boundary = buffer.lastIndexOf('\n\n');
+        if (boundary < 0) {
+          continue;
+        }
+        const chunk = buffer.slice(0, boundary + 2);
+        buffer = buffer.slice(boundary + 2);
+        const events: ChatStreamEvent[] = decodeStreamEvents(chunk);
+        process = mergeTurnProcess(process, events, traceId);
+
+        for (const event of events) {
+          if (event.type === 'final') {
+            finalResponse = event.response;
+            if (firstTokenMs === undefined) {
+              firstTokenMs = performance.now() - sentAt;
+            }
+          } else if (event.type === 'error') {
+            streamError = event.error.message;
+          }
+        }
+      }
+
+      // 连接提前断开：保留已收到的阶段，明确标记断连，不推断服务端已取消。
+      if (!finalResponse && !streamError && !controller.signal.aborted) {
+        process.endedStatus = 'disconnected';
+        throw new ChatRequestError('连接中断，请重试。');
+      }
+      if (streamError) {
+        process.endedStatus = 'failed';
+        throw new ChatRequestError(streamError);
+      }
+      if (!finalResponse) {
+        process.endedStatus = controller.signal.aborted ? 'cancelled' : 'failed';
+        return;
+      }
+
+      const parsed = chatResponseSchema.parse(finalResponse);
+      process.firstTokenMs = firstTokenMs;
+      process.endedStatus = 'completed';
       if (!controller.signal.aborted) {
         nextId.current += 1;
         const id = nextId.current;
         setMessages((current) => [
           ...current,
-          { id, role: 'assistant', question: submittedQuestion, response: parsed }
+          { id, role: 'assistant', question: submittedQuestion, response: parsed, process }
         ]);
         setStatus('idle');
       }
     } catch (error) {
-      // 失败兜底：未中止的请求追加 failure 消息，保存原 payload 供重试，并恢复 idle。
+      // 中止的请求不写回；其余失败追加可重试消息，保留已收到的阶段供排障。
       if (!controller.signal.aborted) {
+        if (process) {
+          process.endedStatus = process.endedStatus ?? 'failed';
+        }
         nextId.current += 1;
         const id = nextId.current;
         setMessages((current) => [
@@ -119,13 +191,13 @@ export function useChat() {
             role: 'failure',
             question: submittedQuestion,
             payload,
-            message: error instanceof ChatRequestError ? error.message : DEFAULT_FAILURE_MESSAGE
+            message: error instanceof ChatRequestError ? error.message : DEFAULT_FAILURE_MESSAGE,
+            ...(process ? { process } : {})
           }
         ]);
         setStatus('idle');
       }
     } finally {
-      // 清理：仅当当前请求仍是自己时才清空引用，避免误清新提交请求的中止器。
       if (activeRequest.current === controller) {
         activeRequest.current = null;
       }

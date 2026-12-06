@@ -83,10 +83,17 @@ export interface RequestTrace {
   end(): void;
 }
 
+/** 阶段完成的实时监听：只用于同源 SSE，不进入轨迹导出。 */
+export type SpanListener = (
+  name: SpanName,
+  attributes: TraceAttributes,
+  durationMs: number
+) => void;
+
 export interface SupportTracer {
   readonly mode: TraceMode;
   /** traceId 由上游 HTTP 请求传播时传入；跨进程工具执行沿用同一个标识。 */
-  start(input: { route: TraceRoute; traceId?: string }): RequestTrace;
+  start(input: { route: TraceRoute; traceId?: string; onSpan?: SpanListener }): RequestTrace;
   /** 关闭导出端并尽力刷新队列；失败不影响已经返回的业务结果。 */
   shutdown(): Promise<void>;
 }

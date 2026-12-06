@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { sanitizeAttributes } from './attributes.js';
 import type {
   RequestTrace,
+  SpanListener,
   SpanName,
   SupportTracer,
   TraceAttributes,
@@ -56,7 +57,8 @@ function createRequestTrace(
   route: TraceRoute,
   sink: TraceSink,
   now: () => number,
-  externalTraceId?: string
+  externalTraceId?: string,
+  onSpan?: SpanListener
 ): RequestTrace {
   // 跨进程传播来的 ID 必须是本系统生成的 32 位十六进制；不满足就重新生成，
   // 避免外部任意字符串进入轨迹或伪装成另一个请求的标识。
@@ -83,12 +85,21 @@ function createRequestTrace(
         return;
       }
       const duration = roundMs(durationMs);
+      const cleanAttributes = sanitizeAttributes(spanAttributes);
       spans.push({
         name,
         endedAt: endedAt ?? now(),
         durationMs: duration,
-        attributes: sanitizeAttributes(spanAttributes)
+        attributes: cleanAttributes
       });
+      // 监听器只收到同一份脱敏属性；SSE 请求据此发布阶段事件。
+      if (onSpan) {
+        try {
+          onSpan(name, cleanAttributes, duration);
+        } catch {
+          // 推送失败不得影响业务阶段继续推进。
+        }
+      }
     },
     setAttribute(name: string, value: TraceValue) {
       if (!ended) {
@@ -155,7 +166,7 @@ export function createRecordingTracer(options: LocalTracerOptions = {}): Support
   const sink = options.sink ?? createJsonLineSink();
   return {
     mode: options.mode ?? 'local',
-    start: ({ route, traceId }) => createRequestTrace(route, sink, now, traceId),
+    start: ({ route, traceId, onSpan }) => createRequestTrace(route, sink, now, traceId, onSpan),
     shutdown: async () => {}
   };
 }

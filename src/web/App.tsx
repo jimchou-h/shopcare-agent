@@ -15,6 +15,7 @@ import {
 import type { ChatMode, ChatResponse, ExchangeFlowAction } from '../shared/chat';
 import { AddressFlowMessage } from './address/address-message';
 import { useChat } from './chat/use-chat';
+import { ProcessPanel } from './chat/process-panel';
 import { useDemoSession } from './demo-session/use-demo-session';
 import {
   ApplicationReceipt,
@@ -578,14 +579,17 @@ export function App() {
                       )}
                       {/* 助手：AssistantMessage 按响应状态渲染答案、出处或换货引导。 */}
                       {message.role === 'assistant' && (
-                        <AssistantMessage
-                          question={message.question}
-                          response={message.response}
-                          onSend={send}
-                          onAction={sendAction}
-                          onClaim={demoSession.claim}
-                          claimPending={claimPending}
-                        />
+                        <>
+                          <AssistantMessage
+                            question={message.question}
+                            response={message.response}
+                            onSend={send}
+                            onAction={sendAction}
+                            onClaim={demoSession.claim}
+                            claimPending={claimPending}
+                          />
+                          {message.process && <ProcessPanel process={message.process} />}
+                        </>
                       )}
                       {/* 失败：FailureMessage 展示未完成问题与只重试这一轮的入口。 */}
                       {message.role === 'failure' && (
@@ -692,7 +696,7 @@ export function App() {
             )}
           </div>
 
-          <div className="context-block context-block--process" data-testid="process-panel">
+          <div className="context-block context-block--process">
             <span className="context-block__label">本轮处理流程</span>
             <p className="rail-hint">
               每条答复生成后，会在回复下方展开该轮实际执行的阶段与耗时。此处展示处理进度与 Trace ID。

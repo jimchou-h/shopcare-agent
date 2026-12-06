@@ -194,7 +194,16 @@ pnpm start
 
 政策正文与 FAQ 问法分别维护在 `content/policies/` 与 `content/faq/` 的 Markdown 中，按 `## <条款ID>` 关联；正文给出「主题」「标题」「结论」，问法给出问题和「关键词」。`content/version.json` 是语料版本，改动正文、问法或版本后服务会按新指纹构建索引，出处自动指向对应版本。FAQ 关联到不存在的条款、条款缺少问法或同一条款重复等关联问题在构建时报告，`/healthz` 会反映语料状态。容器镜像已包含 `content/`，不受数据卷清空影响。
 
-回答链路由服务端的 `POLICY_ANSWER_CHAIN` 选择，缺省 `legacy`：沿用原证据门禁，公开无 Key 演示不变。`rewrite` 只把已批准的同义说法追加到检索串，原问仍用于证据判定与模型提问；`candidate` 进一步跳过旧前置门禁，从重排后的有限候选中按原问支撑筛选证据，模型引用、引文与政策事实仍由服务端逐项校验。浏览器提交的字段不能切换链路，`CHAT_MODE=preset` 下设置非 `legacy` 会启动失败；模型或检索依赖故障时按现有路线降级并记录实际链路。三组同口径对照可用 `pnpm eval --dataset=<题集> --chains=legacy,rewrite,candidate --strategies=rrf-rerank` 复跑，报告分别给出有答案题正确率、命中、阶段归因与 P95。
+回答链路由服务端的 `POLICY_ANSWER_CHAIN` 选择，缺省 `legacy`：沿用原证据门禁，公开无 Key 演示不变。`rewrite` 只把已批准的同义说法追加到检索串，原问仍用于证据判定与模型提问；`candidate` 进一步跳过旧前置门禁，从重排后的有限候选中按原问支撑筛选证据，模型引用、引文与政策事实仍由服务端逐项校验。`simplified` 是已通过三路对照验收的简化版 C，作为正式单问发布链路：用硬过滤候选一次性生成，只按规则确认的适用条件核对引用，模型不可用时按本轮可核验证据确定性回退，不并行执行 A/B 对照。浏览器提交的字段不能切换链路，`CHAT_MODE=preset` 下设置非 `legacy` 会启动失败；模型或检索依赖故障时按现有路线降级并记录实际链路。三组同口径对照可用 `pnpm eval --dataset=<题集> --chains=legacy,rewrite,candidate --strategies=rrf-rerank` 复跑，报告分别给出有答案题正确率、命中、阶段归因与 P95。
+
+正式发布启用简化链路时配置：
+
+```bash
+CHAT_MODE=deepseek DEEPSEEK_API_KEY=sk-... \
+RETRIEVAL_STRATEGY=rrf-rerank POLICY_ANSWER_CHAIN=simplified pnpm start
+```
+
+切回已验证版本使用 `POLICY_ANSWER_CHAIN=legacy`，切回无 Key 演示设置 `CHAT_MODE=preset` 且不配置非 `legacy` 链路。页面每轮答复下方的「查看处理流程」会展示实际执行的阶段、服务端实测耗时和 Trace ID；阶段事件只含脱敏标识、状态和计时，正文只随终态事件返回。
 
 是否切换默认策略由独立评测侧的聚合报告决定：`pnpm eval:release --report=<聚合报告.json> --out=reports/eval/release`。命令只接受分母、指标、版本与降级字段；夹带题集、问句或逐题作答会被拒绝。门槛为有证据题 Hit@5 ≥ 90%、有答案题端到端正确率 ≥ 85%、相对同版规则有明确收益、关键回归与新增误答为零、P95 不超预算；缺报告或真机未评估记为 `not_evaluated` 并保持 `rule`。
 
@@ -229,6 +238,8 @@ TRACE_MODE=local pnpm dev
 ```
 
 `pnpm dev` 默认已开启 `TRACE_MODE=local`；三个进程各自输出带前缀的日志，聊天服务和工具服务用同一个 Trace ID。单独用 `pnpm dev:server` / `pnpm dev:mcp` 时需要自行提供 `ORDER_MCP_URL` 与双密钥。
+
+页面使用同源 `POST /api/chat/stream` 接收 SSE：阶段事件的终点是已完成的 tracing 阶段，终态事件携带经过校验与脱敏的业务响应，错误事件只带稳定错误码与服务端文案。默认 `POST /api/chat` 仍返回 JSON，两种方式共用同一业务用例、授权与响应校验。用页面每轮流程里的 Trace ID 可在本地轨迹或 Langfuse 回查同一轮阶段；查单的 `tool.orders_get_status` 由工具端用同一 ID 记录。取消请求会终止浏览器连接，重试建立新请求并保留各自流程。
 
 启用后 `POST /api/chat` 与 `POST /api/exchange/confirm` 的响应头带 `x-shopcare-trace-id`；按该 ID 可看到护栏、检索实际路线与降级原因、重排前后候选名次、证据采纳或澄清原因、查单结果，以及换货首次写入与幂等回执。`TRACE_MODE=langfuse` 会把同一套脱敏 Span 导出到 Langfuse（需 `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`）。字段允许列表、两个诊断案例与评测联动见 [docs/tracing.md](docs/tracing.md)。
 

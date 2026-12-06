@@ -157,38 +157,41 @@ describe('规则未命中与政策前提问法', () => {
     ).toBe(false);
   });
 
-  it('C 证据来源：规则未命中但指向政策主题时回退到重排前五', () => {
-    const rerank = ['faq-return-refund', 'faq-refund-timeline', 'faq-return-window'];
+  it('C 证据来源：规则未命中时仍消费硬过滤名单，让模型结合证据判断', () => {
+    const hardFiltered = ['faq-return-refund', 'faq-refund-timeline', 'faq-return-window'];
     const observation: RetrievalObservation = {
       requested: 'rrf-rerank',
       route: 'rrf-rerank',
       degraded: false,
-      candidates: rerank,
+      candidates: hardFiltered,
       protectedCandidateIds: [],
+      hardFilteredCandidateIds: hardFiltered,
       retrievalMs: 1
     };
-    expect(selectCSourceCandidates('东西退回仓库验好后多久给钱？', observation)).toEqual(rerank);
+    expect(selectCSourceCandidates('东西退回仓库验好后多久给钱？', observation)).toEqual(hardFiltered);
   });
 
-  it('C 证据来源：保护名单非空时不受软信号改写', () => {
+  it('C 证据来源：硬过滤名单非空时不受保护名单或软信号改写', () => {
     const observation: RetrievalObservation = {
       requested: 'rrf-rerank',
       route: 'rrf-rerank',
       degraded: false,
       candidates: ['faq-other', 'faq-return-refund'],
-      protectedCandidateIds: ['faq-return-refund'],
+      protectedCandidateIds: [],
+      hardFilteredCandidateIds: ['faq-return-refund'],
       retrievalMs: 1
     };
     expect(selectCSourceCandidates('退款后多久发起？', observation)).toEqual(['faq-return-refund']);
   });
 
-  it('C 证据来源：完全跑题的问题不回退到重排候选', () => {
+  it('C 证据来源：硬过滤后为空则保持空，不从重排候选兜底', () => {
     const observation: RetrievalObservation = {
       requested: 'rrf-rerank',
       route: 'rrf-rerank',
       degraded: false,
       candidates: ['faq-shipping-fee', 'faq-return-shipping'],
       protectedCandidateIds: [],
+      hardFilteredCandidateIds: [],
       retrievalMs: 1
     };
     expect(selectCSourceCandidates('会员积分怎么算？', observation)).toEqual([]);

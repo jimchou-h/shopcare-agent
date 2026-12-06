@@ -41,6 +41,13 @@ export interface CandidateEvidenceSelection {
   protectedEntryIds: string[];
   /** 保护名单有空位时，从后续名次按同等硬过滤补入的条款。 */
   supplementalEntryIds: string[];
+  /**
+   * 仅经过可核验字段硬过滤后保留的候选 ID；不受主题词、字面支撑等软规则裁剪。
+   *
+   * 影子侧让模型结合原问与证据判断时使用这份名单：软规则没命中仍有候选时，
+   * 候选继续参与；权限、版本、索引、日期不满足时条款已被剔除，不会重新进入。
+   */
+  hardFilteredEntryIds: string[];
   /** 每个硬过滤原因对应的条款 ID，供评测和排障核对。 */
   filterReasons: Partial<Record<CandidateFilterReason, string[]>>;
   /** 无可用证据时的稳定原因；有候选时不填。 */
@@ -364,25 +371,8 @@ export function selectCandidateEvidence(
   const knownDate =
     context.questionDate ?? (context.now ? context.now.toISOString().slice(0, 10) : undefined);
 
-  // 范围判断：没有政策主题时，仍要求至少有一条候选带非泛词支撑。
-  // 这只拦截「会员积分」这类完全跑题的词面命中，不用标签删原问保护候选。
-  if (findQuestionTopics(_question, corpus).length === 0) {
-    const hasPolicySupport = ranked.some((candidate) => {
-      const entry = corpus.find((item) => item.id === candidate.id);
-      return !!entry && hasMinimalSupport(_question, entry);
-    });
-    if (!hasPolicySupport) {
-      return {
-        entries: [],
-        allowedEntryIds: [],
-        protectedEntryIds: [],
-        supplementalEntryIds: [],
-        filterReasons,
-        reason: 'insufficient_support'
-      };
-    }
-  }
-
+  // 可核验字段的硬过滤先于任何软规则执行：无论后续是否因字面主题词不足而
+  // 拒绝正式答复，这份名单都如实反映哪些条款真的通过了权限/版本/日期边界。
   const kept: Array<{ entry: FaqEntry; rank: number }> = [];
   ranked.forEach((candidate, rank) => {
     const entry = corpus.find((item) => item.id === candidate.id);
@@ -420,6 +410,30 @@ export function selectCandidateEvidence(
     kept.push({ entry, rank });
   });
 
+  // 硬过滤后的候选按名次取预算数，不受软范围规则裁剪；影子侧据此判断原问与证据。
+  const hardFilteredEntryIds = kept.slice(0, CANDIDATE_BUDGET).map((item) => item.entry.id);
+
+  // 范围判断：没有政策主题时，仍要求至少有一条候选带非泛词支撑。
+  // 这只拦截「会员积分」这类完全跑题的词面命中，不用标签删原问保护候选。
+  // 正式答复保持澄清，但硬过滤名单照常透传，不在这里混淆软规则与硬边界。
+  if (findQuestionTopics(_question, corpus).length === 0) {
+    const hasPolicySupport = ranked.some((candidate) => {
+      const entry = corpus.find((item) => item.id === candidate.id);
+      return !!entry && hasMinimalSupport(_question, entry);
+    });
+    if (!hasPolicySupport) {
+      return {
+        entries: [],
+        allowedEntryIds: [],
+        protectedEntryIds: [],
+        supplementalEntryIds: [],
+        hardFilteredEntryIds,
+        filterReasons,
+        reason: 'insufficient_support'
+      };
+    }
+  }
+
   // 原问重排前五中通过硬过滤的条目是保护名单；后续名次只用于补足空位。
   const protectedEntries = kept.filter((item) => item.rank < CANDIDATE_BUDGET);
   const supplementalEntries = kept
@@ -440,6 +454,7 @@ export function selectCandidateEvidence(
     allowedEntryIds: entries.map((entry) => entry.id),
     protectedEntryIds: protectedOrdered.map((item) => item.entry.id),
     supplementalEntryIds: supplementalOrdered.map((item) => item.entry.id),
+    hardFilteredEntryIds,
     filterReasons,
     ...(entries.length === 0 ? { reason: 'no_candidate' as const } : {})
   };
@@ -467,6 +482,8 @@ export function selectCandidateEvidenceFrozen(
     allowedEntryIds: selected.map((entry) => entry.id),
     protectedEntryIds: selected.map((entry) => entry.id),
     supplementalEntryIds: [],
+    // 冻结影子不做可核验字段过滤；名单即原问重排前五，供旧对照沿用。
+    hardFilteredEntryIds: selected.map((entry) => entry.id),
     filterReasons: {},
     ...(reason ? { reason } : {})
   });

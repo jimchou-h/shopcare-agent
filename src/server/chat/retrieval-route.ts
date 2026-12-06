@@ -36,6 +36,11 @@ export interface RetrievalObservation {
   protectedCandidateIds?: string[];
   /** 保护名单有空位时补入的条款 ID。 */
   supplementalCandidateIds?: string[];
+  /**
+   * 仅经过可核验字段硬过滤后保留的候选 ID，不受字面主题词等软规则裁剪。
+   * 影子侧据此消费原问证据：软规则没命中仍有候选时参与判断，硬过滤后为空则保持为空。
+   */
+  hardFilteredCandidateIds?: string[];
   /** 硬过滤掉的条款 ID 与原因；只在评测观测器中出现。 */
   hardFilterReasons?: Record<string, string[]>;
   /** 从召回开始到融合/规则候选完成的耗时，不含重排与生成。 */

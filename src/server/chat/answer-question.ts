@@ -588,6 +588,8 @@ async function collectGenerationCandidates(
   modelInputCandidateIds?: string[];
   protectedCandidateIds?: string[];
   supplementalCandidateIds?: string[];
+  /** 仅经可核验字段硬过滤后的候选，不受软范围规则裁剪，供影子侧消费。 */
+  hardFilteredCandidateIds?: string[];
   hardFilterReasons?: Record<string, string[]>;
   /** 没有候选时的稳定原因；有候选时不填。 */
   reason?: EvidenceReasonCode;
@@ -797,6 +799,7 @@ async function collectGenerationCandidates(
       modelInputCandidateIds: selected.allowedEntryIds,
       protectedCandidateIds: selected.protectedEntryIds,
       supplementalCandidateIds: selected.supplementalEntryIds,
+      hardFilteredCandidateIds: selected.hardFilteredEntryIds,
       hardFilterReasons: selected.filterReasons,
       ...(selected.reason ? { reason: selected.reason } : {})
     });
@@ -1035,6 +1038,9 @@ export async function answerChatQuestion(
       : {}),
     ...(collected.supplementalCandidateIds
       ? { supplementalCandidateIds: [...collected.supplementalCandidateIds] }
+      : {}),
+    ...(collected.hardFilteredCandidateIds
+      ? { hardFilteredCandidateIds: [...collected.hardFilteredCandidateIds] }
       : {}),
     ...(collected.hardFilterReasons ? { hardFilterReasons: collected.hardFilterReasons } : {}),
     retrievalMs: timings.retrievalMs,

@@ -5,13 +5,12 @@ import { pathToFileURL } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/server/app.js';
 import { loadLocalEnv } from '../../src/server/config.js';
-import { inferTopic } from '../../src/server/chat/candidate-evidence.js';
 import type { RetrievalObservation } from '../../src/server/chat/retrieval-route.js';
 import {
   createDeepSeekClient,
   type DeepSeekGenerator
 } from '../../src/server/deepseek/client.js';
-import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
+import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
 import type { ShadowVerdict } from '../../src/server/policy-intent/shadow.js';
 import {
   createEvaluationGenerator,
@@ -34,19 +33,17 @@ const ORIGIN = `http://${HOST}`;
 const ROUTES: readonly ThreeWayRoute[] = ['A', 'B', 'C'];
 
 /**
- * C 的证据来源：优先原问硬过滤保护名单；规则主题词未命中导致名单为空时，
- * 只要问题仍指向政策主题，就用原问重排前五让模型结合原问与证据判断。
- * 「会员积分」这类完全跑题的问法没有政策主题，仍保持空名单不调用生成器。
+ * C 的证据来源：只消费原问经可核验字段硬过滤后的候选。
+ *
+ * 软规则（字面主题词、字面支撑）只决定正式答复是否澄清，不删这份名单：
+ * 规则没命中仍有硬过滤候选时，交给模型结合原问与证据判断；权限、版本、
+ * 索引或日期不满足时条款已被硬过滤剔除，不会从重排前五重新进入 C。
  */
 export function selectCSourceCandidates(
-  question: string,
+  _question: string,
   observation: RetrievalObservation | undefined
 ): string[] {
-  const observedProtection = observation?.protectedCandidateIds ?? [];
-  if (observedProtection.length > 0) {
-    return [...observedProtection];
-  }
-  return inferTopic(question, FAQ_CORPUS) ? (observation?.candidates.slice(0, 5) ?? []) : [];
+  return [...(observation?.hardFilteredCandidateIds ?? [])];
 }
 
 interface RouteState {

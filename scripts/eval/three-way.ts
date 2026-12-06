@@ -5,12 +5,13 @@ import { pathToFileURL } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/server/app.js';
 import { loadLocalEnv } from '../../src/server/config.js';
+import { inferTopic } from '../../src/server/chat/candidate-evidence.js';
 import type { RetrievalObservation } from '../../src/server/chat/retrieval-route.js';
 import {
   createDeepSeekClient,
   type DeepSeekGenerator
 } from '../../src/server/deepseek/client.js';
-import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
+import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
 import type { ShadowVerdict } from '../../src/server/policy-intent/shadow.js';
 import {
   createEvaluationGenerator,
@@ -31,6 +32,22 @@ import { resolveThreeWayRuntime, type ThreeWayRuntime } from './three-way-runtim
 const HOST = 'three-way.shopcare.test';
 const ORIGIN = `http://${HOST}`;
 const ROUTES: readonly ThreeWayRoute[] = ['A', 'B', 'C'];
+
+/**
+ * C 的证据来源：优先原问硬过滤保护名单；规则主题词未命中导致名单为空时，
+ * 只要问题仍指向政策主题，就用原问重排前五让模型结合原问与证据判断。
+ * 「会员积分」这类完全跑题的问法没有政策主题，仍保持空名单不调用生成器。
+ */
+export function selectCSourceCandidates(
+  question: string,
+  observation: RetrievalObservation | undefined
+): string[] {
+  const observedProtection = observation?.protectedCandidateIds ?? [];
+  if (observedProtection.length > 0) {
+    return [...observedProtection];
+  }
+  return inferTopic(question, FAQ_CORPUS) ? (observation?.candidates.slice(0, 5) ?? []) : [];
+}
 
 interface RouteState {
   observation?: RetrievalObservation;
@@ -181,7 +198,7 @@ async function main(): Promise<void> {
         const protectedCandidateIds =
           route === 'B'
             ? (state.observation?.candidates.slice(0, 5) ?? [])
-            : (state.observation?.protectedCandidateIds ?? baselineModelInputCandidateIds.slice(0, 5));
+            : selectCSourceCandidates(sample.question, state.observation);
         let upstreamError = route === 'A' && baselineResponse.status === 'error';
         const verdict = state.verdict;
 

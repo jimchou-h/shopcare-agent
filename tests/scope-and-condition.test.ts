@@ -7,6 +7,8 @@ import {
   type ShadowVerdict
 } from '../src/server/policy-intent/shadow';
 import { runShadowSideAnswer } from '../scripts/eval/shadow';
+import { selectCSourceCandidates } from '../scripts/eval/three-way';
+import type { RetrievalObservation } from '../src/server/chat/retrieval-route';
 
 const refundEntry = FAQ_CORPUS.find((entry) => entry.id === 'faq-return-refund')!;
 const conditionEntry = FAQ_CORPUS.find((entry) => entry.id === 'faq-return-condition')!;
@@ -153,6 +155,43 @@ describe('规则未命中与政策前提问法', () => {
     expect(
       confirmedConditionsAllow(refundEntry, intent ? { intent, basis: 'rule_verified' } : undefined)
     ).toBe(false);
+  });
+
+  it('C 证据来源：规则未命中但指向政策主题时回退到重排前五', () => {
+    const rerank = ['faq-return-refund', 'faq-refund-timeline', 'faq-return-window'];
+    const observation: RetrievalObservation = {
+      requested: 'rrf-rerank',
+      route: 'rrf-rerank',
+      degraded: false,
+      candidates: rerank,
+      protectedCandidateIds: [],
+      retrievalMs: 1
+    };
+    expect(selectCSourceCandidates('东西退回仓库验好后多久给钱？', observation)).toEqual(rerank);
+  });
+
+  it('C 证据来源：保护名单非空时不受软信号改写', () => {
+    const observation: RetrievalObservation = {
+      requested: 'rrf-rerank',
+      route: 'rrf-rerank',
+      degraded: false,
+      candidates: ['faq-other', 'faq-return-refund'],
+      protectedCandidateIds: ['faq-return-refund'],
+      retrievalMs: 1
+    };
+    expect(selectCSourceCandidates('退款后多久发起？', observation)).toEqual(['faq-return-refund']);
+  });
+
+  it('C 证据来源：完全跑题的问题不回退到重排候选', () => {
+    const observation: RetrievalObservation = {
+      requested: 'rrf-rerank',
+      route: 'rrf-rerank',
+      degraded: false,
+      candidates: ['faq-shipping-fee', 'faq-return-shipping'],
+      protectedCandidateIds: [],
+      retrievalMs: 1
+    };
+    expect(selectCSourceCandidates('会员积分怎么算？', observation)).toEqual([]);
   });
 
   it('简化影子无候选时不强行调用生成器', async () => {

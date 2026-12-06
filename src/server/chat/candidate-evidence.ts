@@ -137,7 +137,7 @@ const TOPIC_PHRASES: ReadonlyArray<{ topic: string; pattern: RegExp }> = [
   { topic: '保修', pattern: /保修|维修|故障/u }
 ];
 
-function inferTopic(question: string, corpus: readonly FaqEntry[]): string | undefined {
+export function inferTopic(question: string, corpus: readonly FaqEntry[]): string | undefined {
   const normalized = normalizeQuestion(question);
   const known = new Set(corpus.map((entry) => entry.topic));
   for (const { topic, pattern } of TOPIC_PHRASES) {

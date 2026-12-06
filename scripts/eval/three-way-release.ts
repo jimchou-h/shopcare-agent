@@ -41,6 +41,8 @@ const runSchema = z
     generationMode: z.enum(['stub', 'real']),
     evaluator: z.string().min(1),
     model: z.string().min(1),
+    embeddingModel: z.string().min(1).optional(),
+    rerankModel: z.string().min(1).optional(),
     retrievalStrategy: z.string().min(1),
     answerChain: z.string().min(1),
     candidateBudget: z.number().int().positive(),

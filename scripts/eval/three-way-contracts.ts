@@ -59,6 +59,10 @@ export interface ThreeWayAnswer {
   latencyMs: number;
   /** HTTP 对照请求耗时，只作诊断，不进入策略 P95。 */
   baselineHttpLatencyMs?: number;
+  /** B/C 策略自身发生的检索耗时；A 不填，避免重复计入 HTTP 全链路。 */
+  strategyRetrievalMs?: number;
+  /** B/C 策略自身发生的精排耗时；A 不填，避免重复计入 HTTP 全链路。 */
+  strategyRerankMs?: number;
   modelInputCandidateIds: string[];
   protectedCandidateIds?: string[];
   generationStatus: ThreeWayGenerationStatus;
@@ -77,6 +81,9 @@ export interface ThreeWayRunConfig {
   candidateBudget: number;
   model: string;
   generationMode: 'stub' | 'real';
+  /** 真机检索配置；只记录模型名，不记录任何 Key。 */
+  embeddingModel?: string;
+  rerankModel?: string;
   evaluator: string;
   evaluationSet: 'public_dev' | 'independent_holdout';
   indexFingerprint?: string;
@@ -144,6 +151,7 @@ export interface ThreeWayCliOptions {
   budgetMs: number;
   evaluationSet: 'public_dev' | 'independent_holdout';
   evaluator: string;
+  generationMode: 'stub' | 'real';
 }
 
 export function parseThreeWayArgs(argv: readonly string[]): ThreeWayCliOptions {
@@ -153,7 +161,8 @@ export function parseThreeWayArgs(argv: readonly string[]): ThreeWayCliOptions {
     subset: 'all',
     budgetMs: 200,
     evaluationSet: 'public_dev',
-    evaluator: 'local'
+    evaluator: 'local',
+    generationMode: 'stub'
   };
   for (const arg of argv) {
     if (arg.startsWith('--dataset=')) {
@@ -180,6 +189,12 @@ export function parseThreeWayArgs(argv: readonly string[]): ThreeWayCliOptions {
       options.evaluationSet = value;
     } else if (arg.startsWith('--evaluator=')) {
       options.evaluator = arg.slice('--evaluator='.length);
+    } else if (arg.startsWith('--generation-mode=')) {
+      const value = arg.slice('--generation-mode='.length);
+      if (value !== 'stub' && value !== 'real') {
+        throw new Error('--generation-mode 只支持 stub 或 real。');
+      }
+      options.generationMode = value;
     } else {
       throw new Error(`未知评测参数：${arg}`);
     }

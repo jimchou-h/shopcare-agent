@@ -38,8 +38,10 @@ export interface RetrievalObservation {
   supplementalCandidateIds?: string[];
   /** 硬过滤掉的条款 ID 与原因；只在评测观测器中出现。 */
   hardFilterReasons?: Record<string, string[]>;
-  /** 从召回开始到候选排序完成的耗时，不含 HTTP 路由与生成开销。 */
+  /** 从召回开始到融合/规则候选完成的耗时，不含重排与生成。 */
   retrievalMs: number;
+  /** 精排实际耗时；未启用或未执行时为 0。 */
+  rerankMs?: number;
 }
 
 /** 路线观测器由服务端调用方注入，不进入 HTTP 响应，避免暴露内部实现。 */

@@ -1033,7 +1033,8 @@ export async function answerChatQuestion(
       ? { supplementalCandidateIds: [...collected.supplementalCandidateIds] }
       : {}),
     ...(collected.hardFilterReasons ? { hardFilterReasons: collected.hardFilterReasons } : {}),
-    retrievalMs: timings.retrievalMs
+    retrievalMs: timings.retrievalMs,
+    rerankMs: collected.rerank?.durationMs ?? 0
   });
 
   const { candidates, ...routeAttributes } = collected.route;

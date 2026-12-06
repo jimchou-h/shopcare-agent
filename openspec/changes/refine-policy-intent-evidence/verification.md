@@ -75,12 +75,18 @@
 | 保留失分（未调用 / 被挤掉） | 0 / 0 | 1 / 0 | 0 / 0 |
 | 范围外题通过率 | 100.0%（1/1） | 100.0%（1/1） | 100.0%（1/1） |
 | 意图正确率（辅助） | 0/6 | 100.0%（6/6） | 100.0%（6/6） |
-| 策略端到端 P95 | 6.30 ms | 0.51 ms | 0.35 ms |
-| HTTP 对照请求 P95 | — | — | 5.90 ms（单列） |
+| 策略端到端 P95 | 3.29 ms | 1.76 ms | 0.90 ms |
+| HTTP 对照请求 P95 | — | — | 4.41 ms（单列） |
 
-三路均未配置向量适配器，路线同为 `rrf-rerank-fallback-bm25`，降级原因一致，配置差异为空。B 的保留失分来自冻结旧影子未调用生成器，不再沿用 HTTP 候选；C 的 P95 只计影子侧生成与校验。替身模式与公开开发集只能做回归；独立真机聚合报告仍缺，发布决策记 `not_evaluated`，默认策略保持 `rule`。
+三路均未配置向量适配器，路线同为 `rrf-rerank-fallback-bm25`，降级原因一致，配置差异为空。B 的保留失分来自冻结旧影子未调用生成器，不再沿用 HTTP 候选；A 的 P95 是完整 HTTP 请求，B/C 的 P95 是本轮检索、精排、影子生成与校验之和，HTTP 对照生成单列。替身模式与公开开发集只能做回归；独立真机聚合报告仍缺，发布决策记 `not_evaluated`，默认策略保持 `rule`。
 
 ## 验证
 
-- 全量 738 项测试通过；`pnpm typecheck`、`pnpm build`、`openspec validate refine-policy-intent-evidence --strict` 通过。
-- 定向覆盖：`tests/candidate-protection.test.ts`、`tests/fallback-coverage.test.ts`、`tests/three-way-evaluation.test.ts`、`tests/three-way-release.test.ts`、`tests/shadow-isolation.test.ts` 以及既有影子/退款阶段/对抗测试。
+- 全量 742 项测试通过；`pnpm typecheck`、`pnpm build`、`openspec validate refine-policy-intent-evidence --strict` 通过。
+- 定向覆盖：`tests/candidate-protection.test.ts`、`tests/fallback-coverage.test.ts`、`tests/three-way-evaluation.test.ts`、`tests/three-way-release.test.ts`、`tests/shadow-isolation.test.ts`、`tests/three-way-real-entry.test.ts` 以及既有影子/退款阶段/对抗测试。
+
+## 2026-12-06 验收取舍与真机前置条件
+
+- 「退款去向问句被替身刻意答成到账时间」转为诊断与成对回归。先核对正确条款排位、实际入模内容和模型选证据的表现，用公开真机样本和独立复评观察失误频率和影响。单条替身反例无需先补一层语义门禁。若真机数据表明有高频或严重错误，再评估有限的规则或轻量模型复核，并同时记录误答、误拒和延迟。既有关键回归、无答案误答和新增关键错误门槛继续执行。参见[产品目标与验收基线](../../product-scope.md#证据约束作用于实际发给顾客的答复)。
+- **端到端计时已补齐。** A 使用完整 HTTP 请求耗时；B/C 使用本轮真实检索耗时 + 精排耗时 + 影子生成/校验/回退耗时，超时按实际等待计入。HTTP 对照请求继续单列 `httpBaselineP95Ms`，不混入策略 P95。
+- **真实三路入口已接通。** `pnpm eval:three-way --generation-mode=real --set=independent_holdout --evaluator=<独立方>` 会读取本地 `.env` 或环境变量中的 `DEEPSEEK_API_KEY`、`SILICONFLOW_API_KEY`，可选 `DEEPSEEK_MODEL`、`EMBEDDING_MODEL`、`RERANK_MODEL`；缺凭证只报告变量名，不在聊天或报告中输出 Key。报告只记录模型名、生成模式和检索/重排模型名。本轮未验证凭证有效性；真实调用失败按上游错误计入报告。

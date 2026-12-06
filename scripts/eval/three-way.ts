@@ -4,7 +4,12 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/server/app.js';
+import { loadLocalEnv } from '../../src/server/config.js';
 import type { RetrievalObservation } from '../../src/server/chat/retrieval-route.js';
+import {
+  createDeepSeekClient,
+  type DeepSeekGenerator
+} from '../../src/server/deepseek/client.js';
 import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
 import type { ShadowVerdict } from '../../src/server/policy-intent/shadow.js';
 import {
@@ -21,6 +26,7 @@ import {
   type ThreeWayRoute
 } from './three-way-contracts.js';
 import { formatThreeWayMarkdown, runThreeWayComparison } from './three-way-runner.js';
+import { resolveThreeWayRuntime, type ThreeWayRuntime } from './three-way-runtime.js';
 
 const HOST = 'three-way.shopcare.test';
 const ORIGIN = `http://${HOST}`;
@@ -37,13 +43,30 @@ function freshState(): RouteState {
   return { baselineCalls: [], shadowCalls: [] };
 }
 
+function recordingGenerator(
+  generator: DeepSeekGenerator | undefined,
+  onCall: (ids: readonly string[]) => void
+): DeepSeekGenerator {
+  if (!generator) {
+    return createEvaluationGenerator(onCall);
+  }
+  return {
+    generate: async (input) => {
+      onCall(input.candidates.map((candidate) => candidate.faqId));
+      return generator.generate(input);
+    }
+  };
+}
+
 function createApp(
   route: ThreeWayRoute,
-  state: () => RouteState
+  state: () => RouteState,
+  runtime: ThreeWayRuntime,
+  baseGenerator: DeepSeekGenerator | undefined
 ): FastifyInstance {
   return buildApp({
-    config: SHADOW_EVAL_CONFIG,
-    generate: createEvaluationGenerator((ids) => state().baselineCalls.push([...ids])),
+    config: runtime.config,
+    generate: recordingGenerator(baseGenerator, (ids) => state().baselineCalls.push([...ids])),
     observeRoute: (observation) => {
       state().observation = observation;
     },
@@ -77,7 +100,17 @@ function generationStatus(
 }
 
 async function main(): Promise<void> {
+  // 与正式服务一样优先读取仓库根目录 .env；容器环境变量仍然优先。
+  loadLocalEnv(resolve(process.cwd(), '.env'));
   const options = parseThreeWayArgs(process.argv.slice(2));
+  const runtime = resolveThreeWayRuntime({ generationMode: options.generationMode });
+  const baseGenerator =
+    runtime.reportConfig.generationMode === 'real'
+      ? createDeepSeekClient({
+          apiKey: runtime.config.deepseekApiKey!,
+          model: runtime.model
+        })
+      : undefined;
   const raw: unknown = JSON.parse(await readFile(options.datasetPath, 'utf8'));
   const parsed = threeWayDatasetSchema.safeParse(raw);
   if (!parsed.success) {
@@ -92,7 +125,10 @@ async function main(): Promise<void> {
     RouteState
   >;
   const apps = Object.fromEntries(
-    ROUTES.map((route) => [route, createApp(route, () => states[route]!)])
+    ROUTES.map((route) => [
+      route,
+      createApp(route, () => states[route]!, runtime, baseGenerator)
+    ])
   ) as Record<ThreeWayRoute, FastifyInstance>;
 
   try {
@@ -112,14 +148,10 @@ async function main(): Promise<void> {
       budgetMs: options.budgetMs,
       warmupRequests: 1,
       config: {
+        ...runtime.reportConfig,
         datasetVersion: dataset.version,
         corpusVersion: FAQ_CORPUS_VERSION,
         codeVersion: process.env.GIT_SHA?.trim() || 'local',
-        retrievalStrategy: SHADOW_EVAL_CONFIG.retrievalStrategy,
-        answerChain: SHADOW_EVAL_CONFIG.policyAnswerChain,
-        candidateBudget: 5,
-        model: 'evaluation-stub',
-        generationMode: 'stub',
         evaluator: options.evaluator,
         evaluationSet: options.evaluationSet
       },
@@ -162,7 +194,9 @@ async function main(): Promise<void> {
               profile: route === 'B' ? 'frozen' : 'simplified',
               ...(route === 'C' ? { protectedCandidateIds: baselineModelInputCandidateIds } : {}),
               baselineResponse,
-              generate: createEvaluationGenerator((ids) => state.shadowCalls.push([...ids]))
+              generate: recordingGenerator(baseGenerator, (ids) =>
+                state.shadowCalls.push([...ids])
+              )
             });
             finalResponse = shadowSide.response;
             // 影子侧的真实入模名单优先；没调用生成器时保持空数组，不能沿用 HTTP 候选。
@@ -188,6 +222,12 @@ async function main(): Promise<void> {
           observation,
           latencyMs: strategyLatencyMs,
           baselineHttpLatencyMs,
+          ...(route !== 'A'
+            ? {
+                strategyRetrievalMs: state.observation?.retrievalMs ?? 0,
+                strategyRerankMs: state.observation?.rerankMs ?? 0
+              }
+            : {}),
           modelInputCandidateIds,
           ...(protectedCandidateIds.length > 0 ? { protectedCandidateIds } : {}),
           generationStatus: generationStatus(

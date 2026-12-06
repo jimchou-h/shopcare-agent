@@ -156,6 +156,51 @@ describe('影子隔离阻塞项', () => {
     expect(run.run.httpBaselineP95Ms).toBe(300);
   });
 
+  it('B/C 策略 P95 包含检索与重排，仍排除 HTTP 对照生成', async () => {
+    const answer = {
+      response: {
+        status: 'answered' as const,
+        answer: '原路退回。',
+        source: { id: 'faq-refund-route', title: '条款', excerpt: '原文', version: 'v' },
+        mode: 'generated' as const
+      },
+      observation: {
+        requested: 'rrf-rerank' as const,
+        route: 'rrf-rerank' as const,
+        degraded: false,
+        candidates: ['faq-refund-route'],
+        retrievalMs: 20,
+        rerankMs: 30
+      },
+      latencyMs: 4,
+      strategyRetrievalMs: 20,
+      strategyRerankMs: 30,
+      baselineHttpLatencyMs: 300,
+      modelInputCandidateIds: ['faq-refund-route'],
+      protectedCandidateIds: ['faq-refund-route'],
+      generationStatus: 'generated' as const
+    };
+    const run = await runThreeWayComparison({
+      dataset: DATASET,
+      budgetMs: 200,
+      config: {
+        datasetVersion: DATASET.version,
+        corpusVersion: 'v',
+        codeVersion: 'test',
+        retrievalStrategy: 'rrf-rerank',
+        answerChain: 'candidate',
+        candidateBudget: 5,
+        model: 'stub',
+        generationMode: 'stub',
+        evaluator: 'local',
+        evaluationSet: 'public_dev'
+      },
+      answer: async () => answer
+    });
+    expect(run.metrics.C.p95EndToEndMs).toBe(54);
+    expect(run.run.httpBaselineP95Ms).toBe(300);
+  });
+
   it('影子生成器出入站复用正式链路脱敏', async () => {
     const phone = '13812345678';
     const seen: string[] = [];

@@ -107,7 +107,14 @@ export async function runThreeWayComparison(
     for (const route of THREE_WAY_ROUTES) {
       const answer = await options.answer(sample, route);
       const metrics = accumulators[route];
-      latencies[route].push(answer.latencyMs);
+      // A 的耗时来自完整 HTTP 请求；B/C 的影子调用耗时另加本轮真实发生的检索与精排。
+      const strategyMs =
+        route === 'A'
+          ? answer.latencyMs
+          : answer.latencyMs +
+            (answer.strategyRetrievalMs ?? 0) +
+            (answer.strategyRerankMs ?? 0);
+      latencies[route].push(strategyMs);
       if (answer.baselineHttpLatencyMs !== undefined) {
         httpBaselineLatencies.push(answer.baselineHttpLatencyMs);
       }

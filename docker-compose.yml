@@ -1,4 +1,32 @@
 services:
+  # 只读订单工具进程：只在 Compose 内网暴露，端口不映射到宿主机。
+  orders-mcp:
+    build:
+      context: .
+    image: shopcare-agent:local
+    command: ["node", "dist/server/orders-mcp/index.js"]
+    environment:
+      HOST: "0.0.0.0"
+      MCP_PORT: "3100"
+      CHAT_MODE: "preset"
+      DATABASE_PATH: "/app/data/shopcare.sqlite"
+      MCP_INTERNAL_TOKEN: "${MCP_INTERNAL_TOKEN:-shopcare-local-dev-token}"
+      TRACE_MODE: "${TRACE_MODE:-off}"
+    volumes:
+      # 与聊天服务共享同一份演示数据；工具进程只执行 SELECT。
+      # 卷以读写方式挂载：SQLite WAL 读取需要创建 -shm 文件，只读挂载会让并发读失败。
+      - shopcare-data:/app/data
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3100/healthz').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
   app:
     build:
       context: .
@@ -11,9 +39,15 @@ services:
       CHAT_MODE: "${CHAT_MODE:-preset}"
       DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
       DATABASE_PATH: "/app/data/shopcare.sqlite"
+      ORDER_MCP_URL: "http://orders-mcp:3100/mcp"
+      MCP_INTERNAL_TOKEN: "${MCP_INTERNAL_TOKEN:-shopcare-local-dev-token}"
+      TRACE_MODE: "${TRACE_MODE:-off}"
     volumes:
       # 命名卷保存演示会话、订单和待补状态；重建容器不会丢失。
       - shopcare-data:/app/data
+    depends_on:
+      orders-mcp:
+        condition: service_healthy
     healthcheck:
       test:
         - CMD

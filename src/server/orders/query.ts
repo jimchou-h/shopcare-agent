@@ -1,4 +1,5 @@
 import type { ChatResponse } from '../../shared/chat.js';
+import type { OrderToolClient } from '../orders-mcp/client.js';
 import type { DemoRepository, DemoSessionRecord } from '../demo-session/repository.js';
 
 /** 只接受 SC- 加 12 位英文字母或数字；查询前统一转大写。 */
@@ -23,7 +24,8 @@ const ORDER_NOTICE_MESSAGES = {
   invalid_number: '订单号格式不正确，请使用 SC- 加 12 位英文字母或数字。',
   session_required: '请先领取示例订单，再查询订单状态。',
   ask_separately: '请把订单查询和售后政策问题分开提交。',
-  query_hint: '请使用明确的查单问法，例如「查订单 SC-XXXXXXXXXXXX」。'
+  query_hint: '请使用明确的查单问法，例如「查订单 SC-XXXXXXXXXXXX」。',
+  tool_unavailable: '订单查询服务暂时不可用，请稍后重试。'
 } as const;
 
 type NoticeOutcome = keyof typeof ORDER_NOTICE_MESSAGES;
@@ -33,6 +35,10 @@ export interface OrderQuestionDeps {
   /** 浏览器 Cookie 令牌的摘要；缺失表示没有演示会话。 */
   tokenHash?: string;
   now: number;
+  /** 查单经 MCP 工具完成；Web 会话与待补状态仍由本服务维护。 */
+  orderTool: OrderToolClient;
+  /** 追踪开启时传播给工具进程，用于跨进程回查。 */
+  traceId?: string;
 }
 
 // 提示构造：把结果码统一包装成查单响应，文案集中在 ORDER_NOTICE_MESSAGES，避免各处硬编码。
@@ -67,13 +73,13 @@ export function containsOrderToken(question: string): boolean {
 /**
  * 识别并处理一轮查单意图。
  *
- * 返回 `null` 表示本轮与查单无关，交由 FAQ 或模型路径处理。单号、订单详情和
- * 会话状态完全在本地处理，即使部署启用模型也不会进入模型请求。
+ * 返回 `null` 表示本轮与查单无关，交由 FAQ 或模型路径处理。意图识别、待补状态和
+ * 会话归属由本服务处理，订单读取交给 MCP 工具；即使部署启用模型也不会进入模型请求。
  */
-export function handleOrderQuestion(
+export async function handleOrderQuestion(
   question: string,
   deps: OrderQuestionDeps
-): ChatResponse | null {
+): Promise<ChatResponse | null> {
   // 单号提取：ORDER_TOKEN 宽松扫出所有 SC- 片段；一次报多个说明混了多笔订单，要求分开提交。
   const tokens = Array.from(question.matchAll(ORDER_TOKEN), (match) => match[0]);
   if (tokens.length > 1) {
@@ -109,9 +115,18 @@ export function handleOrderQuestion(
       return notice('query_hint');
     }
 
-    // 查单：findOrder 按访客标识和单号联合查询，越界或不存在返回同样结果，避免探测他人订单；单号转大写统一格式。
-    const order = deps.repository.findOrder(session.visitorId, token.toUpperCase());
-    if (!order) {
+    // 查单：经 MCP 工具完成双键查询；访客身份只进入服务端签发的委托，
+    // 不进入工具参数、浏览器或模型。越界与不存在由工具统一返回 not_found。
+    const result = await deps.orderTool.getStatus({
+      orderId: token.toUpperCase(),
+      visitorId: session.visitorId,
+      ...(deps.traceId ? { traceId: deps.traceId } : {})
+    });
+    if (result.status === 'error') {
+      // 故障分支不清待补状态，顾客可以在原会话直接重试。
+      return notice('tool_unavailable');
+    }
+    if (result.status === 'not_found') {
       // 查无结果时保留待补状态，顾客可以继续修正单号。
       return notice('not_found');
     }
@@ -122,16 +137,16 @@ export function handleOrderQuestion(
     // 换货回显：findExchangeApplication 查该订单已提交的申请，随订单一并返回，刷新页面后仍能看到原申请编号。
     const application = deps.repository.findExchangeApplication(
       session.visitorId,
-      order.orderId
+      result.order.orderId
     );
-    // 命中返回：带订单三要素与可选换货申请，查单全程在本地完成，不进入模型。
+    // 命中返回：带订单三要素与可选换货申请，查单全程不进入模型。
     return {
       status: 'order_query',
       outcome: 'found',
       order: {
-        orderId: order.orderId,
-        productName: order.productName,
-        status: order.status
+        orderId: result.order.orderId,
+        productName: result.order.productName,
+        status: result.order.status
       },
       ...(application ? { exchange: application } : {})
     };

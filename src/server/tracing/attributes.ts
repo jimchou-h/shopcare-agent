@@ -52,7 +52,10 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'flowId',
   'writeCount',
   // 护栏
-  'guardrailReason'
+  'guardrailReason',
+  // 工具调用：只记录稳定工具名与结果码，不记录参数、委托或订单详情。
+  'toolName',
+  'resultCode'
 ]);
 
 export type EvidenceReasonCode =
@@ -142,11 +145,15 @@ const ENUM_KEYS: ReadonlySet<string> = new Set([
   'outcome',
   'mode',
   'guardrailReason',
-  'decision'
+  'decision',
+  'toolName',
+  'resultCode'
 ]);
 
 /** 模型标识只允许服务端登记的标识符形式，拒绝任意文案、空格与密钥串。 */
 const MODEL_NAME = /^[a-z][a-z0-9-]{0,63}$/;
+/** 工具名只接受服务端登记的标识符，避免把订单号或自由文案当成工具名。 */
+const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 
 /** token 计数只接受非负安全整数，零合法。 */
 const TOKEN_KEYS: ReadonlySet<string> = new Set(['inputTokens', 'outputTokens']);
@@ -204,6 +211,9 @@ function restrictedString(key: string, value: string): string | undefined | null
   }
   if (key === 'model') {
     return MODEL_NAME.test(value) ? value : undefined;
+  }
+  if (key === 'toolName') {
+    return TOOL_NAME.test(value) ? value : undefined;
   }
   if (ENUM_KEYS.has(key)) {
     return ENUM_TOKEN.test(value) ? value : undefined;

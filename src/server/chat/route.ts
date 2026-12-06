@@ -12,6 +12,7 @@ import { hashSessionToken } from '../demo-session/token.js';
 import { DEMO_SESSION_COOKIE, readCookie } from '../http/cookies.js';
 import type { RateLimiter } from '../http/rate-limit.js';
 import { isTrustedSameOrigin } from '../http/same-origin.js';
+import type { OrderToolClient } from '../orders-mcp/client.js';
 import { blockExchangeStart, handleAddressFlow } from '../address/flow.js';
 import type { AddressStore } from '../address/store.js';
 import { handleExchangeFlow } from '../exchange/flow.js';
@@ -50,6 +51,8 @@ export interface ChatRouteDeps {
   generate?: DeepSeekGenerator;
   repository: DemoRepository;
   rateLimiter: RateLimiter;
+  /** 只读订单工具客户端；查单经 MCP 协议调用。 */
+  orderToolClient: OrderToolClient;
   /** 改地址持久化；未提供时不启用改地址流程。 */
   addressStore?: AddressStore;
   now?: () => number;
@@ -259,13 +262,15 @@ async function handleChatRequest(
     return reply.code(400).send(error);
   }
 
-  // 查单：先于 FAQ 和模型分发；handleOrderQuestion 识别查单问法并查库，
+  // 查单：先于 FAQ 和模型分发；handleOrderQuestion 识别查单问法并经 MCP 工具查单，
   // 命中后直接返回，不再发起任何外部生成请求。
   const orderStarted = performance.now();
-  const orderResult = handleOrderQuestion(parsed.data.question, {
+  const orderResult = await handleOrderQuestion(parsed.data.question, {
     repository: deps.repository,
     tokenHash,
-    now: currentTime
+    now: currentTime,
+    orderTool: deps.orderToolClient,
+    ...(trace.enabled ? { traceId: trace.traceId } : {})
   });
   if (orderResult) {
     const outcome =

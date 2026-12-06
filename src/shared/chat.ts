@@ -129,7 +129,8 @@ export const orderQueryResponseSchema = z.discriminatedUnion('outcome', [
       'invalid_number',
       'session_required',
       'ask_separately',
-      'query_hint'
+      'query_hint',
+      'tool_unavailable'
     ]),
     message: z.string()
   })

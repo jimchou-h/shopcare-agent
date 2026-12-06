@@ -1,0 +1,131 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import Fastify, { type FastifyInstance } from 'fastify';
+import {
+  MCP_TOKEN_HEADER,
+  ORDER_DELEGATION_META_KEY,
+  ORDER_TOOL_NAME,
+  orderToolArgumentsSchema,
+  orderToolResultSchema,
+  type OrderToolResultCode
+} from '../../shared/order-tool.js';
+import { NOOP_REQUEST_TRACE, TRACE_HEADER, type SupportTracer } from '../tracing/index.js';
+import { verifyDelegation, verifyServiceToken } from './delegation.js';
+import { createOrderLookup } from './store.js';
+
+/** SDK 的请求头可能是 Headers 或普通对象；两端都归一成单值字符串。 */
+function readHeader(headers: unknown, name: string): string | undefined {
+  if (!headers) {
+    return undefined;
+  }
+  if (typeof (headers as Headers).get === 'function') {
+    return (headers as Headers).get(name) ?? undefined;
+  }
+  const record = headers as Record<string, string | string[] | undefined>;
+  const value = record[name] ?? record[name.toLowerCase()];
+  return Array.isArray(value) ? value[0] : value;
+}
+
+export interface OrdersMcpServerOptions {
+  databasePath: string;
+  /** 服务间共享的 HMAC 密钥；缺失时所有工具调用都拒绝。 */
+  internalToken: string;
+  /** 工具进程独立记录轨迹；Trace ID 由聊天服务经请求头传播。 */
+  tracer?: SupportTracer;
+  now?: () => number;
+}
+
+/**
+ * 构造只提供订单只读工具的 MCP 服务。
+ *
+ * 传输使用无状态 Streamable HTTP：每次请求新建协议连接，Web 会话状态始终留在
+ * 聊天服务，工具进程只处理单次委托查询。
+ */
+export function buildOrdersMcpApp(options: OrdersMcpServerOptions): FastifyInstance {
+  const app = Fastify({ logger: false, bodyLimit: 16 * 1024 });
+  const lookup = createOrderLookup({ databasePath: options.databasePath });
+  const now = options.now ?? Date.now;
+
+  app.addHook('onClose', async () => {
+    lookup.close();
+  });
+
+  app.get('/healthz', async () => ({ status: 'ok' }));
+
+  app.route({
+    method: ['GET', 'POST', 'DELETE'],
+    url: '/mcp',
+    handler: async (request, reply) => {
+      // 交给 MCP SDK 直接接管原始响应流，避免 Fastify 再序列化一次协议消息。
+      reply.hijack();
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      const server = new McpServer({ name: 'shopcare-orders', version: '0.1.0' });
+
+      server.registerTool(
+        ORDER_TOOL_NAME,
+        {
+          title: '查询订单状态',
+          description: '按单号查询当前访客自己的订单摘要',
+          inputSchema: { orderId: orderToolArgumentsSchema.shape.orderId },
+          outputSchema: orderToolResultSchema
+        },
+        async (args, extra) => {
+          const startedAt = performance.now();
+          const headers = extra.requestInfo?.headers;
+          const traceId = readHeader(headers, TRACE_HEADER);
+          const trace =
+            options.tracer?.start({
+              route: 'mcp_tool',
+              ...(traceId ? { traceId } : {})
+            }) ?? NOOP_REQUEST_TRACE;
+          const finish = (resultCode: OrderToolResultCode, order?: unknown) => {
+            trace.addSpan(
+              'tool.orders_get_status',
+              { toolName: ORDER_TOOL_NAME, outcome: resultCode },
+              performance.now() - startedAt
+            );
+            trace.end();
+            const result = { resultCode, ...(order ? { order } : {}) };
+            return {
+              content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+              structuredContent: result
+            };
+          };
+
+          // 服务间身份先于任何参数处理：私网位置不能代替凭证。
+          if (!verifyServiceToken(readHeader(headers, MCP_TOKEN_HEADER), options.internalToken)) {
+            return finish('forbidden');
+          }
+
+          const parsed = orderToolArgumentsSchema.safeParse(args);
+          if (!parsed.success) {
+            // 非法单号与越权使用同一个结果码，不回显校验细节。
+            return finish('invalid_delegation');
+          }
+
+          const delegation = verifyDelegation(
+            (extra._meta as Record<string, unknown> | undefined)?.[ORDER_DELEGATION_META_KEY],
+            { secret: options.internalToken, orderId: parsed.data.orderId, now: now() }
+          );
+          if (!delegation.ok) {
+            return finish('invalid_delegation');
+          }
+
+          // 双键查询：跨访客与不存在的订单对外都是 not_found。
+          const order = lookup.findOrder(delegation.visitorId, parsed.data.orderId);
+          return finish(order ? 'ok' : 'not_found', order);
+        }
+      );
+
+      await server.connect(transport);
+      try {
+        // Fastify 已解析请求体；把它交给 SDK，避免重复读取已消费的原始流。
+        await transport.handleRequest(request.raw, reply.raw, request.body);
+      } finally {
+        await server.close();
+      }
+    }
+  });
+
+  return app;
+}

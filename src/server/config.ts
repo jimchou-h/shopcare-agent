@@ -72,6 +72,12 @@ export interface ServerConfig {
   serviceVersion?: string;
   /** 导出用部署环境名；缺省 local。 */
   deploymentEnvironment?: string;
+  /** 订单工具服务的 MCP 端点；Compose 内网用服务名覆盖。 */
+  orderMcpUrl?: string;
+  /** 服务间身份与委托 HMAC 密钥；只存在于服务端配置。 */
+  mcpInternalToken?: string;
+  /** 单次工具调用超时，毫秒；超时后按可重试故障处理。 */
+  orderToolTimeoutMs?: number;
 }
 
 /** 发布版本允许的字符：语义化版本、Git SHA 和镜像标签都在这个范围内。 */
@@ -186,6 +192,31 @@ export function parseRetrievalStrategy(
 /** 本地默认把演示状态写到工作目录下的 data，容器部署会覆盖为数据卷路径。 */
 export const DEFAULT_DATABASE_PATH = 'data/shopcare.sqlite';
 
+type OrderToolConfig = Pick<
+  ServerConfig,
+  'orderMcpUrl' | 'mcpInternalToken' | 'orderToolTimeoutMs'
+>;
+
+/** 订单工具端点与超时属于部署配置，不接受浏览器输入；错误只提变量名。 */
+function parseOrderToolConfig(env: NodeJS.ProcessEnv): OrderToolConfig {
+  // 只有显式配置端点才启用真实 MCP 客户端；未配置时本地开发使用替身。
+  const orderMcpUrl = env.ORDER_MCP_URL?.trim() || undefined;
+  const mcpInternalToken = env.MCP_INTERNAL_TOKEN?.trim() || undefined;
+  const rawTimeout = env.ORDER_TOOL_TIMEOUT_MS?.trim();
+  const timeout = rawTimeout ? Number(rawTimeout) : undefined;
+  if (
+    timeout !== undefined &&
+    (!Number.isSafeInteger(timeout) || timeout < 100 || timeout > 60_000)
+  ) {
+    throw new ConfigError('ORDER_TOOL_TIMEOUT_MS 只接受 100 到 60000 之间的整数毫秒。');
+  }
+  return {
+    orderMcpUrl,
+    ...(mcpInternalToken ? { mcpInternalToken } : {}),
+    ...(timeout !== undefined ? { orderToolTimeoutMs: timeout } : {})
+  };
+}
+
 /**
  * 解析部署者提供的运行时配置。
  *
@@ -227,7 +258,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       ...(rerankEnabled ? { rerankEnabled } : {}),
       ...(rerankModel ? { rerankModel } : {}),
       ...traceConfig,
-      ...resourceIdentity
+      ...resourceIdentity,
+      ...parseOrderToolConfig(env)
     };
   }
 
@@ -247,6 +279,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(rerankEnabled ? { rerankEnabled } : {}),
     ...(rerankModel ? { rerankModel } : {}),
     ...traceConfig,
-    ...resourceIdentity
+    ...resourceIdentity,
+    ...parseOrderToolConfig(env)
   };
 }

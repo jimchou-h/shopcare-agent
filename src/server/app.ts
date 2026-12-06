@@ -31,6 +31,8 @@ import type { ShadowIntentOptions } from './policy-intent/shadow.js';
 import { findCorpusProblems } from './faq/validate.js';
 import { buildContentSecurityPolicy, createCspNonce } from './http/csp.js';
 import { DEFAULT_RATE_LIMIT, createRateLimiter } from './http/rate-limit.js';
+import { createOrderToolClient, type OrderToolClient } from './orders-mcp/client.js';
+import { createLocalOrderToolClient } from './orders-mcp/local-client.js';
 import { createTracing, type SupportTracer } from './tracing/index.js';
 
 export interface BuildAppOptions {
@@ -58,6 +60,8 @@ export interface BuildAppOptions {
   rateLimit?: { limit?: number; windowMs?: number };
   /** 追踪器替身；未提供时按配置构造，默认关闭。 */
   tracer?: SupportTracer;
+  /** 订单工具客户端替身；未提供时按配置构造真实 MCP 客户端。 */
+  orderToolClient?: OrderToolClient;
 }
 
 /**
@@ -67,6 +71,10 @@ export interface BuildAppOptions {
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 未注入配置时回退到预置模式，公开演示无需任何外部凭证即可启动。
   const config = options.config ?? { chatMode: 'preset' };
+  // 生产入口必须显式指向工具服务，避免部署漏配时静默退化成本地直读。
+  if (process.env.NODE_ENV === 'production' && !config.orderMcpUrl && !options.orderToolClient) {
+    throw new ConfigError('生产环境必须配置 ORDER_MCP_URL 才能启用订单查询工具。');
+  }
   // 注入配置的策略也走同一校验；浏览器传来的字段无法绕过这里的取值约束。
   config.retrievalStrategy = parseRetrievalStrategy(config.retrievalStrategy);
   config.policyAnswerChain = parsePolicyAnswerChain(config.policyAnswerChain);
@@ -148,6 +156,17 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     });
   }
 
+  // 订单工具客户端：显式配置端点时走真实 MCP；本地开发保留直读替身。
+  const orderToolClient =
+    options.orderToolClient ??
+    (config.orderMcpUrl
+      ? createOrderToolClient({
+          endpoint: config.orderMcpUrl,
+          internalToken: config.mcpInternalToken ?? '',
+          ...(config.orderToolTimeoutMs ? { timeoutMs: config.orderToolTimeoutMs } : {})
+        })
+      : createLocalOrderToolClient(repository));
+
   // 每个响应使用独立 nonce；页面 HTML 会写入同一值供 antd 注入运行时样式。
   app.decorateRequest('cspNonce', '');
   app.addHook('onRequest', async (request, reply) => {
@@ -208,6 +227,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     generate,
     repository,
     rateLimiter: chatRateLimiter,
+    orderToolClient,
     addressStore,
     now: options.now
   });

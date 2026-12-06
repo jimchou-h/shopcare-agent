@@ -55,9 +55,15 @@ export function createJsonLineSink(
 function createRequestTrace(
   route: TraceRoute,
   sink: TraceSink,
-  now: () => number
+  now: () => number,
+  externalTraceId?: string
 ): RequestTrace {
-  const traceId = createTraceId();
+  // 跨进程传播来的 ID 必须是本系统生成的 32 位十六进制；不满足就重新生成，
+  // 避免外部任意字符串进入轨迹或伪装成另一个请求的标识。
+  const traceId =
+    externalTraceId && /^[a-f0-9]{32}$/.test(externalTraceId)
+      ? externalTraceId
+      : createTraceId();
   const startedAt = now();
   const attributes: Record<string, unknown> = {};
   const spans: TraceSpanRecord[] = [];
@@ -149,7 +155,7 @@ export function createRecordingTracer(options: LocalTracerOptions = {}): Support
   const sink = options.sink ?? createJsonLineSink();
   return {
     mode: options.mode ?? 'local',
-    start: ({ route }) => createRequestTrace(route, sink, now),
+    start: ({ route, traceId }) => createRequestTrace(route, sink, now, traceId),
     shutdown: async () => {}
   };
 }

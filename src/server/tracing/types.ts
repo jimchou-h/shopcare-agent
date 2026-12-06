@@ -13,7 +13,7 @@ export type TraceMode = 'off' | 'local' | 'langfuse';
 export const TRACE_HEADER = 'x-shopcare-trace-id';
 
 /** 请求入口；业务差异由 span 与属性表达，不靠 trace 类型区分。 */
-export type TraceRoute = 'chat' | 'exchange_confirm';
+export type TraceRoute = 'chat' | 'exchange_confirm' | 'mcp_tool';
 
 /**
  * 允许记录的执行阶段。
@@ -31,7 +31,8 @@ export type SpanName =
   | 'evidence.decision'
   | 'generation.answer'
   | 'business.order_query'
-  | 'business.exchange_confirm';
+  | 'business.exchange_confirm'
+  | 'tool.orders_get_status';
 
 export type TraceValue = string | number | boolean | readonly string[];
 
@@ -84,7 +85,8 @@ export interface RequestTrace {
 
 export interface SupportTracer {
   readonly mode: TraceMode;
-  start(input: { route: TraceRoute }): RequestTrace;
+  /** traceId 由上游 HTTP 请求传播时传入；跨进程工具执行沿用同一个标识。 */
+  start(input: { route: TraceRoute; traceId?: string }): RequestTrace;
   /** 关闭导出端并尽力刷新队列；失败不影响已经返回的业务结果。 */
   shutdown(): Promise<void>;
 }

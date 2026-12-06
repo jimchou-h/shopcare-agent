@@ -133,7 +133,7 @@ $env:PORT = "3200"; $env:MCP_PORT = "3100"; $env:VITE_PORT = "5175"; pnpm dev
 
 对应的三个地址：页面 `http://127.0.0.1:5175`、API `http://127.0.0.1:3200`、工具服务 `http://127.0.0.1:3100`（仅本机）。单独启动 Vite 时可用 `API_PORT` 指定代理目标，默认 3000。
 
-验证开发模式的 MCP 链路（`BASE_URL` 指向页面地址，脚本自动核对 MCP 直连鉴权）：
+验证开发模式的 MCP 链路（默认访问 Vite 页面 5173；端口不同时用 `VERIFY_BASE` 指向页面地址，脚本自动核对 MCP 直连鉴权）：
 
 ```powershell
 pnpm verify:local
@@ -215,7 +215,7 @@ pnpm dev            # 另开终端，或在当前终端后台运行
 pnpm verify:local   # 7 项检查，全 PASS 即链路正常
 ```
 
-覆盖领取订单、直接查单、补单号、Trace ID、不存在的订单，以及无凭证直连工具服务被拒 401。默认访问 `http://127.0.0.1:3200` 与 `http://127.0.0.1:3100/mcp`，用 `VERIFY_BASE` / `VERIFY_MCP` 覆盖。三组走真实 MCP SDK 的测试也可用 `pnpm test tests/order-mcp` 单独跑。
+覆盖领取订单、直接查单、补单号、Trace ID、不存在的订单，以及无凭证直连工具服务被拒 401。默认访问开发模式的 Vite 页面 `http://127.0.0.1:5173` 与工具服务 `http://127.0.0.1:3100/mcp`，用 `VERIFY_BASE` / `VERIFY_MCP` 覆盖（注意与 `pnpm smoke` 用的 `BASE_URL` 是两个不同脚本的变量）。三组走真实 MCP SDK 的测试也可用 `pnpm test tests/order-mcp` 单独跑。
 
 若查单返回「订单查询服务暂时不可用，请稍后重试。」，按以下顺序排查：工具进程是否在运行、`ORDER_MCP_URL` 是否指向它、两把密钥是否一致（必须不同）、两个服务是否指向同一个 `DATABASE_PATH`。
 

@@ -1,6 +1,6 @@
 // 本地 MCP 查单链路验证：按顺序检查领取、查单、补号、越权与鉴权。
-// 用法：node scripts/verify-local.mjs
-const base = process.env.VERIFY_BASE ?? 'http://127.0.0.1:3200';
+// 用法：node scripts/verify-local.mjs（默认对齐 pnpm dev 的 Vite 页面 5173）
+const base = process.env.VERIFY_BASE ?? 'http://127.0.0.1:5173';
 const mcp = process.env.VERIFY_MCP ?? 'http://127.0.0.1:3100/mcp';
 const origin = { origin: base };
 

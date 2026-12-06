@@ -7,13 +7,19 @@ import { runMigrations } from './migrations.js';
  * 打开 SQLite 并执行幂等迁移。`:memory:` 供测试使用，不创建目录。
  * 文件库启用 WAL，容器重建后仍可从数据卷读取未过期会话和订单。
  */
-export function openDatabase(databasePath: string): DatabaseSync {
-  // 内存库无需建目录；文件库先确保父目录存在，容器里通常是数据卷挂载点。
-  if (databasePath !== ':memory:') {
+export function openDatabase(
+  databasePath: string,
+  options: { readOnly?: boolean } = {}
+): DatabaseSync {
+  // 只读连接不建目录、不改 journal、不跑迁移；这些写操作由可写的应用进程完成。
+  if (!options.readOnly && databasePath !== ':memory:') {
     mkdirSync(dirname(databasePath), { recursive: true });
   }
 
-  const db = new DatabaseSync(databasePath);
+  const db = new DatabaseSync(databasePath, options.readOnly ? { readOnly: true } : {});
+  if (options.readOnly) {
+    return db;
+  }
   // 订单清理依赖级联删除，连同其换货摘要和申请一起回收。
   db.exec('PRAGMA foreign_keys = ON');
   // WAL 提升并发读写；内存库不涉及跨进程持久化，无需开启。

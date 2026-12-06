@@ -22,9 +22,14 @@ try {
   // 从环境变量解析部署模式和密钥：预置模式直接放行，真实模式缺 Key 会抛错。
   config = loadConfig();
   // 生产入口必须显式指向工具服务并提供两把独立密钥，禁止静默退化成本地直读。
-  if (!config.orderMcpUrl || !config.mcpInternalToken || !config.delegationSecret) {
+  if (
+    !config.orderMcpUrl ||
+    !config.mcpInternalToken ||
+    !config.delegationSecret ||
+    config.mcpInternalToken === config.delegationSecret
+  ) {
     throw new ConfigError(
-      '缺少 ORDER_MCP_URL、MCP_INTERNAL_TOKEN 或 MCP_DELEGATION_SECRET，订单查询无法启用。'
+      '缺少 ORDER_MCP_URL、MCP_INTERNAL_TOKEN 或 MCP_DELEGATION_SECRET，或两把密钥相同。'
     );
   }
 } catch (error) {
@@ -34,7 +39,7 @@ try {
 }
 
 // 把配置交给 buildApp 组装完整应用：装中间件、限流和会话/问答/换货路由。
-const app = buildApp({ config });
+const app = buildApp({ config, production: true });
 
 await app.register(fastifyStatic, {
   root: webRoot,

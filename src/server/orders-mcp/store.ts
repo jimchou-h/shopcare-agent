@@ -14,7 +14,11 @@ export interface OrderLookup {
  * 查询始终以访客与单号共同定位，越界访问与不存在返回相同结果。
  */
 export function createOrderLookup(options: { databasePath: string }): OrderLookup {
-  const db = openDatabase(options.databasePath);
+  // 首次启动时先按应用约定初始化表结构，随后换成只读连接：
+  // 工具进程从此没有写库能力，即使卷本身以读写方式挂载。
+  const bootstrap = openDatabase(options.databasePath);
+  bootstrap.close();
+  const db = openDatabase(options.databasePath, { readOnly: true });
   const findOrder = db.prepare(`
     SELECT order_id, product_name, status
     FROM demo_orders

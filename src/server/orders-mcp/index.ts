@@ -19,9 +19,9 @@ async function main(): Promise<void> {
   const config = loadConfig(process.env);
   const internalToken = process.env.MCP_INTERNAL_TOKEN?.trim();
   const delegationSecret = process.env.MCP_DELEGATION_SECRET?.trim();
-  if (!internalToken || !delegationSecret) {
+  if (!internalToken || !delegationSecret || internalToken === delegationSecret) {
     throw new ConfigError(
-      '订单工具服务缺少必填环境变量 MCP_INTERNAL_TOKEN 或 MCP_DELEGATION_SECRET。'
+      '订单工具服务缺少 MCP_INTERNAL_TOKEN 或 MCP_DELEGATION_SECRET，或两把密钥相同。'
     );
   }
 

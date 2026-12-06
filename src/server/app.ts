@@ -62,6 +62,8 @@ export interface BuildAppOptions {
   tracer?: SupportTracer;
   /** 订单工具客户端替身；未提供时按配置构造真实 MCP 客户端。 */
   orderToolClient?: OrderToolClient;
+  /** 生产部署标记；开启后强制校验订单工具端点与两把独立密钥。 */
+  production?: boolean;
 }
 
 /**
@@ -70,8 +72,22 @@ export interface BuildAppOptions {
  */
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 未注入配置时回退到预置模式，公开演示无需任何外部凭证即可启动。
-  // 生产部署的端点与密钥校验在 src/server/index.ts 入口完成；这里允许测试注入替身。
   const config = options.config ?? { chatMode: 'preset' };
+  // 生产守卫下沉到装配层：任何调用方只要标记生产，就不能静默退化为本地直读；
+  // 显式配置端点时也必须同时提供两把不同的密钥。
+  if (!options.orderToolClient) {
+    if (!config.orderMcpUrl && options.production) {
+      throw new ConfigError('生产部署必须配置 ORDER_MCP_URL，且不能注入直读替身。');
+    }
+    if (
+      config.orderMcpUrl &&
+      (!config.mcpInternalToken ||
+        !config.delegationSecret ||
+        config.mcpInternalToken === config.delegationSecret)
+    ) {
+      throw new ConfigError('配置 ORDER_MCP_URL 时必须提供两把不同的 MCP 密钥。');
+    }
+  }
   // 注入配置的策略也走同一校验；浏览器传来的字段无法绕过这里的取值约束。
   config.retrievalStrategy = parseRetrievalStrategy(config.retrievalStrategy);
   config.policyAnswerChain = parsePolicyAnswerChain(config.policyAnswerChain);
@@ -160,7 +176,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       ? createOrderToolClient({
           endpoint: config.orderMcpUrl,
           internalToken: config.mcpInternalToken ?? '',
-          delegationSecret: config.delegationSecret ?? config.mcpInternalToken ?? '',
+          delegationSecret: config.delegationSecret ?? '',
           ...(config.orderToolTimeoutMs ? { timeoutMs: config.orderToolTimeoutMs } : {})
         })
       : createLocalOrderToolClient(repository));

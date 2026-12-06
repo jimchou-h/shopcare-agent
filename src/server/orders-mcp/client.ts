@@ -29,8 +29,8 @@ export interface OrderToolClientOptions {
   endpoint: string;
   /** 服务间身份；只存在于服务端配置。 */
   internalToken: string;
-  /** 委托签名密钥；缺省回退到 internalToken 以兼容本地开发。 */
-  delegationSecret?: string;
+  /** 委托签名密钥；必须与 internalToken 不同，不提供回退。 */
+  delegationSecret: string;
   timeoutMs?: number;
   now?: () => number;
   /** 测试可注入 fetch 以观察真实协议调用；生产沿用运行时 fetch。 */
@@ -62,7 +62,7 @@ export function createOrderToolClient(options: OrderToolClientOptions): OrderToo
       const delegation = signDelegation({
         visitorId: input.visitorId,
         orderId: input.orderId,
-        secret: options.delegationSecret ?? options.internalToken,
+        secret: options.delegationSecret,
         now: now()
       });
       const headers: Record<string, string> = {

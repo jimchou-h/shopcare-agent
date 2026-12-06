@@ -7,9 +7,11 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "dev": "concurrently -k -n server,web -c blue,green \"pnpm dev:server\" \"pnpm dev:web\"",
+    "dev": "node scripts/dev.mjs",
     "dev:server": "tsx watch src/server/index.ts",
     "dev:web": "vite",
+    "dev:mcp": "tsx watch src/server/orders-mcp/index.ts",
+    "verify:local": "node scripts/verify-local.mjs",
     "build": "pnpm build:web && pnpm build:server",
     "build:web": "vite build",
     "build:server": "tsc -p tsconfig.server.json",

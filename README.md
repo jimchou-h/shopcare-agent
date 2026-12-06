@@ -17,6 +17,8 @@ docker compose up --build -d
 - 问答页面：<http://localhost:3000>
 - 就绪端点：<http://localhost:3000/healthz>，语料有效时返回 `{"status":"ok","faq":{...}}`
 
+Compose 会同时启动两个服务：`app`（页面与 HTTP API，映射到宿主机 3000）和 `orders-mcp`（只读订单工具，仅容器内 3100，不映射到宿主机）。聊天服务查单时经内网 MCP 协议调用工具进程；`app` 通过 `depends_on: service_healthy` 等待工具就绪。数据卷 `shopcare-data` 由两个服务共享，工具进程用 SQLite 只读连接查询订单。
+
 查单演示：
 
 1. 点击「领取示例订单」，页面会显示服务端绑定的示例单号。
@@ -38,7 +40,9 @@ docker compose up --build -d
 docker compose down -v
 ```
 
-若本机 3000 端口已被占用，可改用 `APP_PORT=3100 docker compose up --build -d`，并把下文地址中的端口相应替换为 3100。
+若本机 3000 端口已被占用，可改用 `APP_PORT=3200 docker compose up --build -d`，并把下文地址中的端口相应替换为 3200。注意 `APP_PORT` 只影响页面对外端口，工具服务仍只在 Compose 内网 3100，不要改成宿主机端口。
+
+两个服务通过 `MCP_INTERNAL_TOKEN`（服务间身份）和 `MCP_DELEGATION_SECRET`（委托签名）通信，默认值仅用于本地与公开演示。真实部署必须在 `.env` 中覆盖为两个不同的随机值，否则任何能访问内网的人都能构造查单委托。
 
 用仓库内冒烟脚本核对就绪、页面、示例订单领取、查单和政策出处：
 
@@ -77,7 +81,13 @@ DEEPSEEK_API_KEY=sk-你的真实Key
 PORT=3200
 ```
 
-然后构建并启动：
+本机非容器启动还需要单独启动订单工具进程。打开两个终端，先起工具服务：
+
+```powershell
+pnpm dev:mcp
+```
+
+另起一个终端构建并启动页面服务：
 
 ```powershell
 pnpm install
@@ -85,10 +95,19 @@ pnpm build
 pnpm start
 ```
 
+`pnpm start` 运行时必须配置三个变量，否则启动即失败（不会静默退化成本地直读）：`ORDER_MCP_URL` 指向工具服务、`MCP_INTERNAL_TOKEN` 与 `MCP_DELEGATION_SECRET` 为两把不同的密钥。在 `.env` 中补齐：
+
+```dotenv
+ORDER_MCP_URL=http://127.0.0.1:3100/mcp
+MCP_INTERNAL_TOKEN=换成随机值A
+MCP_DELEGATION_SECRET=换成不同的随机值B
+```
+
 - 不需要管理员权限；`pnpm start` 需要构建产物，所以先执行 `pnpm build`。
 - 已存在的环境变量优先于 `.env`，临时覆盖时仍可在 PowerShell 里 `$env:CHAT_MODE = "preset"` 等。
 - 修改 `.env` 后需要重启服务；关闭服务不会删除文件。
-- 当前仓库默认端口 3000，示例使用 `PORT=3200` 避开本机已占用的 3000/3100。
+- 当前仓库默认端口 3000，示例使用 `PORT=3200` 避开本机已占用的 3000。工具服务默认 3100，可用 `MCP_PORT` 覆盖；改了工具端口要同步改 `ORDER_MCP_URL`。
+- 用 `pnpm dev` 开发模式时，它会一键拉起两个服务并自动配好这些变量，无需手动设置。
 
 浏览器打开 <http://localhost:3200>。提问「换货期限是多久？」：
 
@@ -104,10 +123,29 @@ pnpm start
 pnpm dev
 ```
 
-开发模式页面是 <http://localhost:5173>，Vite 固定把 `/api` 代理到 3000。因此：
+一条命令同时拉起三个进程：订单工具服务（默认 3100）、聊天服务（默认 3000）和 Vite 页面（默认 5173）。脚本自动注入 `ORDER_MCP_URL`、演示用的双密钥和 `TRACE_MODE=local`，无需手动配置；Vite 的 `/api` 代理会跟随 API 端口。
 
-- 开发时不要在 `.env` 设置 `PORT`，让 API 使用默认 3000；或先把 `PORT` 注释掉再启动。
-- 如果本机 3000 已被占用，请释放 3000，或使用上面的 `pnpm build` + `PORT=3200` + `pnpm start` 方式。
+端口冲突时用环境变量覆盖，例如：
+
+```powershell
+$env:PORT = "3200"; $env:MCP_PORT = "3100"; $env:VITE_PORT = "5175"; pnpm dev
+```
+
+对应的三个地址：页面 `http://127.0.0.1:5175`、API `http://127.0.0.1:3200`、工具服务 `http://127.0.0.1:3100`（仅本机）。单独启动 Vite 时可用 `API_PORT` 指定代理目标，默认 3000。
+
+验证开发模式的 MCP 链路（`BASE_URL` 指向页面地址，脚本自动核对 MCP 直连鉴权）：
+
+```powershell
+pnpm verify:local
+```
+
+端口不是默认值时：
+
+```powershell
+$env:VERIFY_BASE = "http://127.0.0.1:5175"; $env:VERIFY_MCP = "http://127.0.0.1:3100/mcp"; pnpm verify:local
+```
+
+7 项检查全为 PASS 即链路正常。按 Trace ID 可在聊天服务与工具服务的终端日志中分别找到两端轨迹。
 
 ## 受控实例启用 DeepSeek（可选）
 
@@ -139,18 +177,6 @@ docker compose up --build -d
 - 回答会标明「DeepSeek 生成」。生成正文必须通过候选身份、引文来源和政策事实校验；上游失败或校验不通过时，能独立确认政策就降级并标注「降级为预置答复」，否则提示补充信息或返回可重试错误。
 - 公开实例保持 `preset`。浏览器始终只访问同源问答接口，CSP 不开放外部模型域名。
 
-## 本地开发
-
-需要 Node.js 24：服务端使用内置 `node:sqlite` 保存演示会话和订单。默认数据库文件是 `data/shopcare.sqlite`（已被 `.gitignore` 忽略），可用 `DATABASE_PATH` 覆盖。
-
-```bash
-pnpm install
-pnpm dev
-```
-
-- Vite 页面：<http://localhost:5173>，`/api` 代理到 Fastify。
-- Fastify API：<http://localhost:3000>。
-
 ## 生产构建
 
 ```bash
@@ -159,6 +185,10 @@ pnpm start
 ```
 
 `pnpm build` 由 Vite 生成 `dist/web`，TypeScript 编译 `dist/server`。Fastify 同源提供页面、`POST /api/chat`、`POST /api/demo/session`、`POST /api/exchange/preview`、`POST /api/exchange/confirm` 与 `GET /healthz`。
+
+本机用构建产物启动时，先按上文`本机用真实 Key 验收`一节配好工具服务与双密钥；生产入口不允许缺配置退化成本地直读。镜像内由 Compose 提供这些变量，两个进程使用同一份构建产物，分别以 `dist/server/index.js` 和 `dist/server/orders-mcp/index.js` 为入口。
+
+需要 Node.js 24：服务端使用内置 `node:sqlite` 保存演示会话和订单。默认数据库文件是 `data/shopcare.sqlite`（已被 `.gitignore` 忽略），可用 `DATABASE_PATH` 覆盖；工具进程与聊天服务必须指向同一个文件。
 
 ## 政策语料维护
 
@@ -178,14 +208,27 @@ pnpm test
 pnpm build
 ```
 
+MCP 查单链路的端到端检查：
+
+```bash
+pnpm dev            # 另开终端，或在当前终端后台运行
+pnpm verify:local   # 7 项检查，全 PASS 即链路正常
+```
+
+覆盖领取订单、直接查单、补单号、Trace ID、不存在的订单，以及无凭证直连工具服务被拒 401。默认访问 `http://127.0.0.1:3200` 与 `http://127.0.0.1:3100/mcp`，用 `VERIFY_BASE` / `VERIFY_MCP` 覆盖。三组走真实 MCP SDK 的测试也可用 `pnpm test tests/order-mcp` 单独跑。
+
+若查单返回「订单查询服务暂时不可用，请稍后重试。」，按以下顺序排查：工具进程是否在运行、`ORDER_MCP_URL` 是否指向它、两把密钥是否一致（必须不同）、两个服务是否指向同一个 `DATABASE_PATH`。
+
 ## 请求追踪（排障）
 
 追踪默认关闭。需要按请求回查检索、证据判定或换货确认时，用 `TRACE_MODE` 显式开启：
 
 ```bash
 # 本地：每次请求向标准输出写一行脱敏 JSON，无需凭证
-TRACE_MODE=local pnpm dev:server
+TRACE_MODE=local pnpm dev
 ```
+
+`pnpm dev` 默认已开启 `TRACE_MODE=local`；三个进程各自输出带前缀的日志，聊天服务和工具服务用同一个 Trace ID。单独用 `pnpm dev:server` / `pnpm dev:mcp` 时需要自行提供 `ORDER_MCP_URL` 与双密钥。
 
 启用后 `POST /api/chat` 与 `POST /api/exchange/confirm` 的响应头带 `x-shopcare-trace-id`；按该 ID 可看到护栏、检索实际路线与降级原因、重排前后候选名次、证据采纳或澄清原因、查单结果，以及换货首次写入与幂等回执。`TRACE_MODE=langfuse` 会把同一套脱敏 Span 导出到 Langfuse（需 `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`）。字段允许列表、两个诊断案例与评测联动见 [docs/tracing.md](docs/tracing.md)。
 

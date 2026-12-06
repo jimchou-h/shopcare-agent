@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
+import { runShadowSideAnswer } from '../scripts/eval/shadow';
 import { answerChatQuestion } from '../src/server/chat/answer-question';
 import { buildApp } from '../src/server/app';
 import { DeepSeekError } from '../src/server/deepseek/client';
 import { FAQ_CORPUS, type FaqEntry } from '../src/server/faq/corpus';
+import { runShadowIntent } from '../src/server/policy-intent/shadow';
 
 const HOST = 'fallback.shopcare.test';
 const QUESTION = '退货时原包装和赠品需要保持什么状态？';
@@ -22,6 +24,62 @@ function refusingGenerator() {
 }
 
 describe('#43 完整回退文案', () => {
+  it.each([
+    '纸盒有条压痕，退货审核用什么量化标准判断影不影响二次销售？',
+    '寄回的赠品没有防伪贴，退货审核规定可以补什么东西替代贴纸？'
+  ])('政策缺少细节时，HTTP 与简化影子都返回说明（%s）', async (question) => {
+    const generate = {
+      generate: vi.fn(async () => ({
+        status: 'insufficient_evidence' as const,
+        reason: 'policy_detail_not_specified' as const
+      }))
+    };
+    const expected = {
+      status: 'insufficient_evidence',
+      message: '当前可查到的政策没有说明你问的这个细节。'
+    };
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek',
+        retrievalStrategy: 'bm25',
+        policyAnswerChain: 'candidate',
+        databasePath: ':memory:'
+      },
+      generate
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { host: HOST, origin: `http://${HOST}` },
+        payload: { question }
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual(expected);
+
+      const candidates = ['faq-return-condition'];
+      const verdict = await runShadowIntent({
+        question,
+        candidates,
+        corpus: FAQ_CORPUS,
+        options: { enabled: true, profile: 'simplified' }
+      });
+      expect(verdict?.fallbackEligible).toBe(true);
+      const shadow = await runShadowSideAnswer({
+        question,
+        verdict,
+        profile: 'simplified',
+        protectedCandidateIds: candidates,
+        baselineResponse: { status: 'insufficient_evidence', message: '证据不足。' },
+        generate
+      });
+      expect(shadow.response).toEqual(expected);
+      expect(generate.generate).toHaveBeenCalledTimes(2);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('结论漏掉所问对象时，用覆盖全部对象的已核验原文摘录作答', async () => {
     const generate = refusingGenerator();
     const answer = await answerChatQuestion(QUESTION, {

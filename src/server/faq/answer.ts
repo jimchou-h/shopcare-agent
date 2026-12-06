@@ -8,6 +8,14 @@ export type FaqAnswer = Extract<
   { status: 'answered' | 'insufficient_evidence' }
 >;
 
+/** 用固定文案表达本轮可查政策缺少所问细节。 */
+export function policyDetailNotSpecified(): FaqAnswer {
+  return {
+    status: 'insufficient_evidence',
+    message: '当前可查到的政策没有说明你问的这个细节。'
+  };
+}
+
 /**
  * 把一轮顾客问题转换为带出处的回答。
  *

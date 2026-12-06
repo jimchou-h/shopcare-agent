@@ -7,7 +7,11 @@ import {
   type DeepSeekGenerator,
   type EvidenceCandidate
 } from '../deepseek/client.js';
-import { answerQuestion as answerFromFaq, type FaqAnswer } from '../faq/answer.js';
+import {
+  answerQuestion as answerFromFaq,
+  policyDetailNotSpecified,
+  type FaqAnswer
+} from '../faq/answer.js';
 import { findEvidenceCandidates, findQuestionTopics } from '../faq/candidates.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
 import { bm25Retrieve } from '../faq/bm25.js';
@@ -1146,13 +1150,17 @@ export async function answerChatQuestion(
     }
     const generationMs = performance.now() - generationStarted;
 
-    // 模型自认证据不足：按此前是否唯一命中决定复用预置结论还是澄清。
+    // 政策缺少所问细节时，通用条款无法补齐该信息，直接返回固定说明。
     if (generation.status === 'insufficient_evidence') {
+      const detailNotSpecified = generation.reason === 'policy_detail_not_specified';
       deps.trace?.addSpan(
         'generation.answer',
-        { status: 'insufficient_evidence', fallback: matched, ...telemetryAttributes },
+        { status: 'insufficient_evidence', fallback: matched && !detailNotSpecified, ...telemetryAttributes },
         generationMs
       );
+      if (detailNotSpecified) {
+        return conclude(policyDetailNotSpecified(), 'insufficient_support', timings.gateMs);
+      }
       return conclude(
         fallbackOrClarify(
           question,

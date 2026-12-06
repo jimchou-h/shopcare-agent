@@ -7,6 +7,7 @@ import type {
 } from '../../src/server/deepseek/client.js';
 import { validateGeneration } from '../../src/server/chat/validate-generation.js';
 import { buildApp } from '../../src/server/app.js';
+import { policyDetailNotSpecified } from '../../src/server/faq/answer.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, POLICY_CAPABILITIES } from '../../src/server/faq/corpus.js';
 import {
   confirmedConditionsAllow,
@@ -180,8 +181,14 @@ export async function runShadowSideAnswer(input: {
     return { response: input.baselineResponse, modelInputCandidateIds: [] };
   }
 
-  // 判定不适用、被拒或缺条件时，影子侧不能生成完整答案；跳过时也不调用生成器。
-  if (!verdict || verdict.status === 'skipped' || verdict.reasonCode === 'out_of_scope') {
+  // 冻结影子保留字面范围门禁；简化影子不再因规则未命中而跳过生成：
+  // 只要本轮有原问重排保留的候选，就交给模型结合原问与证据判断。
+  const simplifiedCandidates = input.protectedCandidateIds ?? verdict?.retainedCandidateIds ?? [];
+  if (!verdict || (!simplified && (verdict.status === 'skipped' || verdict.reasonCode === 'out_of_scope'))) {
+    return { response: input.baselineResponse, modelInputCandidateIds: [] };
+  }
+  if (simplified && simplifiedCandidates.length === 0) {
+    // 没有任何可交证据时不能凭空调用模型，沿用现有链路答复。
     return { response: input.baselineResponse, modelInputCandidateIds: [] };
   }
   if (verdict.status === 'rejected' || (!simplified && verdict.reasonCode)) {
@@ -189,7 +196,7 @@ export async function runShadowSideAnswer(input: {
   }
 
   const modelInputCandidateIds = [
-    ...(simplified ? (input.protectedCandidateIds ?? verdict.retainedCandidateIds) : verdict.retainedCandidateIds)
+    ...(simplified ? simplifiedCandidates : verdict.retainedCandidateIds)
   ];
   input.onCall?.(modelInputCandidateIds);
   const candidates = modelInputCandidateIds
@@ -212,6 +219,13 @@ export async function runShadowSideAnswer(input: {
       response: { status: 'error', message: '生成超时或失败。' },
       modelInputCandidateIds
     };
+  }
+  if (
+    simplified &&
+    generation.status === 'insufficient_evidence' &&
+    generation.reason === 'policy_detail_not_specified'
+  ) {
+    return { response: policyDetailNotSpecified(), modelInputCandidateIds };
   }
   // 冻结旧影子按能力事项与对象核对；简化影子只用规则确认的适用条件，
   // 关键词、标签或无法通判的自由措辞不能单独否决真实引用。

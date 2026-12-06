@@ -47,7 +47,11 @@ export type DeepSeekGeneration =
       /** 供应商返回的模型与用量；预置回答或非法元数据不带此字段。 */
       telemetry?: GenerationTelemetry;
     }
-  | { status: 'insufficient_evidence'; telemetry?: GenerationTelemetry };
+  | {
+      status: 'insufficient_evidence';
+      reason?: 'policy_detail_not_specified';
+      telemetry?: GenerationTelemetry;
+    };
 
 /** 模型只能返回这两种结构，正文和引用仍需服务端进一步校验。 */
 export const deepseekGenerationSchema = z.discriminatedUnion('status', [
@@ -59,7 +63,10 @@ export const deepseekGenerationSchema = z.discriminatedUnion('status', [
       answer: z.string().min(1)
     })
     .strict(),
-  z.object({ status: z.literal('insufficient_evidence') }).strict()
+  z.object({
+    status: z.literal('insufficient_evidence'),
+    reason: z.literal('policy_detail_not_specified').optional()
+  }).strict()
 ]);
 
 const completionSchema = z.object({
@@ -145,8 +152,10 @@ export interface DeepSeekClientOptions {
 const SYSTEM_PROMPT = [
   '你是售后政策助手。只依据本轮候选证据回答顾客问题。',
   '必须只输出 JSON，不能输出解释、Markdown 或其他文字。',
-  '命中候选时输出：{"status":"answered","faqId":"候选的 faqId","evidenceQuote":"从该候选 excerpt 中逐字摘录的连续原文","answer":"用简体中文复述的政策结论"}。',
-  '没有候选能支持问题时输出：{"status":"insufficient_evidence"}。',
+  '先确定顾客实际询问的事项，再看候选原文能否直接支持该事项的结论及适用条件。标题、相近主题和示例问法不能代替原文证据。',
+  '没有直接依据、原文只说明了相邻事项，或通用条款没有说明顾客问的具体细节时，输出：{"status":"insufficient_evidence","reason":"policy_detail_not_specified"}。通用要求不能当作具体判定标准或补救办法。政策未提及某项费用或限制，也不能据此断定不收费或没有限制。',
+  '必要的个案条件未知时，可按原文说明明确的条件分支；无法给出有据的说明时，输出证据不足。',
+  '有直接依据时输出：{"status":"answered","faqId":"候选的 faqId","evidenceQuote":"从该候选 excerpt 中逐字摘录的连续原文，能支持结论及其条件","answer":"用简体中文复述的政策结论"}。',
   '不得编造候选以外的政策、期限、起算点、费用承担或商品条件；数字和承担方必须与 excerpt 一致。'
 ].join('');
 
@@ -263,6 +272,14 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
 
         // 遥测与业务结果来自同一次调用，随结果一起返回；非法元数据只省略字段，不影响业务。
         const telemetry = parseTelemetry(completion.data);
+        if (generation.data.status === 'insufficient_evidence') {
+          // 旧响应可能省略原因，但真实模型已经明确表示原文不足，应沿用这个结论。
+          return {
+            status: 'insufficient_evidence',
+            reason: 'policy_detail_not_specified',
+            ...(telemetry ? { telemetry } : {})
+          };
+        }
         return telemetry ? { ...generation.data, telemetry } : generation.data;
       } catch (error) {
         // 已归类的受控错误原样上抛；网络中断等未归类异常按是否超时收敛成稳定原因。

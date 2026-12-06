@@ -43,6 +43,11 @@ export interface ShadowVerdict {
   reasonCode?: ShadowReasonCode;
   /** 简化影子丢弃无效提案时保留原因；不影响本次是否继续生成。 */
   proposalReason?: ShadowReasonCode;
+  /**
+   * 字面规则主题判定的诊断记录；不影响本轮是否继续生成。
+   * 简化影子在规则未命中主题词时仍让模型结合原问与证据判断，仅记录该标记。
+   */
+  scopeByRule?: 'in_scope' | 'no_literal_topic';
   /** 只用于聚合报告；不进入 Trace。 */
   capabilityId?: string;
 }
@@ -477,11 +482,17 @@ export async function runShadowIntent(input: ShadowRunInput): Promise<ShadowVerd
   const started = input.now?.() ?? performance.now();
   const duration = () => (input.now?.() ?? performance.now()) - started;
   const retainedCandidateIds = input.candidates.slice(0, 5);
+  const literalTopicHit = inScope(input.question, input.corpus);
+  const scopeByRule = literalTopicHit
+    ? ('in_scope' as const)
+    : ('no_literal_topic' as const);
   const finish = (verdict: Omit<ShadowVerdict, 'durationMs' | 'retainedCandidateIds'>): ShadowVerdict => {
     const result: ShadowVerdict = {
       ...verdict,
       durationMs: duration(),
-      retainedCandidateIds: [...retainedCandidateIds]
+      retainedCandidateIds: [...retainedCandidateIds],
+      // 只给简化影子记录字面主题诊断；冻结影子保持原输出，避免改动旧对照。
+      ...(input.options?.profile === 'simplified' ? { scopeByRule } : {})
     };
     // 观测器与追踪出口属于诊断侧，任何异常都不能改变业务答复或让影子判断失败。
     try {
@@ -497,12 +508,14 @@ export async function runShadowIntent(input: ShadowRunInput): Promise<ShadowVerd
     return result;
   };
 
-  if (!inScope(input.question, input.corpus)) {
+  const simplified = options.profile === 'simplified';
+  // 冻结影子仍按字面主题词判定范围；简化影子把「规则没命中」当诊断信号：
+  // 只要有原问重排保留的候选，就交给模型结合原问与证据判断，不在这里判范围外。
+  if (!literalTopicHit && !simplified) {
     return finish({ status: 'skipped', reasonCode: 'out_of_scope', fallbackEligible: false });
   }
 
   try {
-    const simplified = options.profile === 'simplified';
     const rule = ruleIntent(input.question);
     let intent: QuestionIntent | undefined = rule;
     let basis: 'rule_verified' | 'model_proposed' = 'rule_verified';

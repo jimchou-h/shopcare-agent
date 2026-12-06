@@ -82,8 +82,26 @@ describe('DeepSeek 客户端请求边界', () => {
     expect(body.max_tokens).toBeGreaterThanOrEqual(256);
     expect(body.response_format).toEqual({ type: 'json_object' });
     expect(JSON.stringify(body)).not.toContain('sk-server-secret');
+    const systemPrompt = body.messages.find((item: { role: string }) => item.role === 'system').content;
+    expect(systemPrompt).toContain('通用要求不能当作具体判定标准或补救办法');
+    expect(systemPrompt).toContain('不能据此断定不收费或没有限制');
     expect(JSON.stringify(body.messages)).toContain(windowEntry.excerpt);
     expect(JSON.stringify(body.messages)).toContain('换货期限是多久？');
+  });
+
+  it.each([false, true])('模型返回证据不足（带原因：%s）时保留政策缺少细节的说明', async (withReason) => {
+    const generation = {
+      status: 'insufficient_evidence',
+      reason: 'policy_detail_not_specified'
+    };
+    const wireResult = withReason ? generation : { status: 'insufficient_evidence' };
+    const fetchMock = vi.fn(async () => providerResponse(completion(wireResult)));
+    const client = createClient(fetchMock as unknown as typeof fetch);
+
+    await expect(client.generate({ question: '压痕怎么量？', candidates: [candidate] }))
+      .resolves.toEqual(generation);
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body)).messages[0].content).toContain(JSON.stringify(generation));
   });
 
   it.each([

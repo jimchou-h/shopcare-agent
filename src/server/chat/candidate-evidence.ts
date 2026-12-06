@@ -530,7 +530,11 @@ export function selectCandidateEvidenceFrozen(
 }
 
 /**
- * 只有规则确认的适用条件可以否决引用；缺能力声明或自由措辞不能单独否决。
+ * 只有规则确认的适用条件与政策前提直接矛盾时才否决引用。
+ *
+ * 「政策规定验收后怎么算」是问规则，答复复述条件分支即可；「确认你的订单已经验收」
+ * 才需要个案信息。因此条件缺失不是否决理由，只有原问明确给出相反取值才拒绝。
+ * 事项在语料里完全无能力声明（如手续费）仍是可核对的结构事实。
  */
 export function confirmedConditionsAllow(
   entry: FaqEntry,
@@ -555,8 +559,8 @@ export function confirmedConditionsAllow(
   }
   return capabilities.some((capability) =>
     capability.requires.every((required) =>
-      intent.conditions.some(
-        (actual) => actual.value.key === required.key && actual.value.value === required.value
+      !intent.conditions.some(
+        (actual) => actual.value.key === required.key && actual.value.value !== required.value
       )
     )
   );

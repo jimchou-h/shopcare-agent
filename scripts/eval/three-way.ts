@@ -192,7 +192,8 @@ async function main(): Promise<void> {
               question: sample.question,
               verdict,
               profile: route === 'B' ? 'frozen' : 'simplified',
-              ...(route === 'C' ? { protectedCandidateIds: baselineModelInputCandidateIds } : {}),
+              // C 保护名单取原问重排经硬过滤的前五，不能因 HTTP 侧恰好没调用生成器而丢失证据。
+              ...(route === 'C' ? { protectedCandidateIds } : {}),
               baselineResponse,
               generate: recordingGenerator(baseGenerator, (ids) =>
                 state.shadowCalls.push([...ids])

@@ -8,7 +8,13 @@ import {
 } from '../../shared/chat-stream.js';
 import { chatErrorResponseSchema } from '../../shared/chat.js';
 import { handleChatRequest, type ChatRouteDeps } from './route.js';
-import { createTraceId, NOOP_REQUEST_TRACE, TRACE_HEADER, type SpanName } from '../tracing/index.js';
+import {
+  createProgressOnlyTrace,
+  createTraceId,
+  TRACE_HEADER,
+  type SpanListener,
+  type SpanName
+} from '../tracing/index.js';
 
 /**
  * 注册同源 SSE 入口。
@@ -27,7 +33,24 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
     reply.raw.setHeader('connection', 'keep-alive');
     reply.raw.setHeader('x-accel-buffering', 'no');
 
-    let sequence = 0;
+    let nextSequence = 0;
+    // 同一阶段实例的 running 与终态共用编号；完成事件更新原行而不是新增一行。
+    const pendingSequences = new Map<SpanName, number[]>();
+    const allocateSequence = (name: SpanName, status: string): number => {
+      if (status === 'running') {
+        const value = nextSequence++;
+        const queue = pendingSequences.get(name) ?? [];
+        queue.push(value);
+        pendingSequences.set(name, queue);
+        return value;
+      }
+      const queue = pendingSequences.get(name);
+      const existing = queue?.shift();
+      if (queue?.length === 0) {
+        pendingSequences.delete(name);
+      }
+      return existing ?? nextSequence++;
+    };
     // 即使追踪关闭，也给每轮生成可复制的 ID；只回给本轮页面，不写任何日志。
     let traceId = createTraceId();
     /** 写一帧并立即 flush；写失败只断开连接，不影响业务用例继续完成。 */
@@ -40,23 +63,25 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
     };
 
     // 阶段监听拿到的是 sanitizeAttributes 之后的脱敏副本；这里再按键名白名单过滤。
-    const trace = deps.tracer?.start({
-      route: 'chat',
-      onSpan: (name: SpanName, attributes, durationMs, status) => {
-        const parsed = chatStageEventSchema.safeParse({
-          type: 'stage',
-          sequence: sequence++,
-          stage: name,
-          status,
-          traceId,
-          ...(durationMs === undefined ? {} : { durationMs }),
-          attributes: publicStageAttributes(attributes)
-        });
-        if (parsed.success) {
-          write(parsed.data);
-        }
+    const onSpan: SpanListener = (name, attributes, durationMs, status) => {
+      const parsed = chatStageEventSchema.safeParse({
+        type: 'stage',
+        sequence: allocateSequence(name, status),
+        stage: name,
+        status,
+        traceId,
+        ...(durationMs === undefined ? {} : { durationMs }),
+        attributes: publicStageAttributes(attributes)
+      });
+      if (parsed.success) {
+        write(parsed.data);
       }
-    }) ?? NOOP_REQUEST_TRACE;
+    };
+    // 页面进度独立于遥测导出：trace off 时用只进度的句柄，照样发布阶段。
+    const trace =
+      deps.tracer && deps.tracer.mode !== 'off'
+        ? deps.tracer.start({ route: 'chat', onSpan })
+        : createProgressOnlyTrace({ onSpan });
 
     if (trace.enabled) {
       traceId = trace.traceId;

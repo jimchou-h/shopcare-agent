@@ -83,6 +83,16 @@ describe('POST /api/chat SSE 流', () => {
     expect(typeof traceId).toBe('string');
     expect(events.every((event) => event.traceId === traceId)).toBe(true);
 
+    // 政策问答不应混入查单阶段；能力路由先 running 后 completed，不出现倒序。
+    const routeStages = events.filter(
+      (event): event is Extract<ChatStreamEvent, { type: 'stage' }> =>
+        event.type === 'stage' && event.stage === 'chat.route'
+    );
+    expect(routeStages.length).toBeGreaterThan(0);
+    expect(routeStages[0]?.status).toBe('running');
+    expect(routeStages.at(-1)?.status).toBe('completed');
+    expect(events.some((event) => event.type === 'stage' && event.stage === 'business.order_query')).toBe(false);
+
     const stage = events.find((event) => event.type === 'stage' && event.status === 'completed') ?? events[0];
     if (stage?.type === 'stage') {
       expect(stage.durationMs).toBeGreaterThanOrEqual(0);
@@ -206,9 +216,36 @@ describe('SSE 阶段状态', () => {
       expect(runningIndex).toBeGreaterThanOrEqual(0);
       expect(completedIndex).toBeGreaterThan(runningIndex);
       const running = events[runningIndex];
+      const completed = events[completedIndex];
       if (running?.type === 'stage') {
         expect(running.durationMs).toBeUndefined();
       }
+      if (running?.type === 'stage' && completed?.type === 'stage') {
+        // 同一次阶段执行共用序号，前端据此更新同一行而不是新增一行。
+        expect(running.sequence).toBe(completed.sequence);
+      }
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+
+describe('SSE 进度与遥测开关', () => {
+  it('TRACE_MODE=off 时仍返回阶段事件，且不依赖导出器', async () => {
+    const app = buildApp({ config: { chatMode: 'preset' } });
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/chat/stream',
+        headers: { accept: 'text/event-stream' },
+        payload: { question: '换货期限是多久？' }
+      });
+      expect(response.statusCode).toBe(200);
+      const events = parseEvents(response.body);
+      expect(events.some((event) => event.type === 'stage')).toBe(true);
+      expect(events.at(-1)?.type).toBe('final');
+      expect(typeof response.headers['x-shopcare-trace-id']).toBe('string');
     } finally {
       await app.close();
     }

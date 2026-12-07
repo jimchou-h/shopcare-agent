@@ -39,6 +39,8 @@ export interface OrderQuestionDeps {
   orderTool: OrderToolClient;
   /** 追踪开启时传播给工具进程，用于跨进程回查。 */
   traceId?: string;
+  /** 用例认领本轮请求时调用；政策问答不会收到这个回调。 */
+  onStart?: () => void;
 }
 
 // 提示构造：把结果码统一包装成查单响应，文案集中在 ORDER_NOTICE_MESSAGES，避免各处硬编码。
@@ -82,6 +84,12 @@ export async function handleOrderQuestion(
 ): Promise<ChatResponse | null> {
   // 单号提取：ORDER_TOKEN 宽松扫出所有 SC- 片段；一次报多个说明混了多笔订单，要求分开提交。
   const tokens = Array.from(question.matchAll(ORDER_TOKEN), (match) => match[0]);
+  const hasQueryPhrase = QUERY_PHRASES.some((phrase) => question.includes(phrase));
+  // 只有确实进入查单用例时才发开始事件；政策问句只做识别，不应留下进行中阶段。
+  if (tokens.length === 0 && !hasQueryPhrase) {
+    return null;
+  }
+  deps.onStart?.();
   if (tokens.length > 1) {
     // 多单号：不猜顾客要查哪一笔，先要求逐笔提交。
     return notice('ask_separately');
@@ -109,7 +117,7 @@ export async function handleOrderQuestion(
     }
 
     // 消费判定：明确查单问法或上一轮留下的待补状态，才把这段文本当查单提交；否则只给问法提示。
-    const explicitQuery = QUERY_PHRASES.some((phrase) => question.includes(phrase));
+    const explicitQuery = hasQueryPhrase;
     if (!explicitQuery && !session.pendingOrderQuery) {
       // 没有待补流程时，单独的合法单号不直接被视为查单提交。
       return notice('query_hint');
@@ -152,10 +160,7 @@ export async function handleOrderQuestion(
     };
   }
 
-  // 无单号路径：没有明确查单问法就与本用例无关，返回 null 交给 FAQ 或模型；单独合法单号已在上面处理。
-  if (!QUERY_PHRASES.some((phrase) => question.includes(phrase))) {
-    return null;
-  }
+  // 无单号路径：到这里已确认存在明确查单问法，进入补单号提示。
 
   // 会话校验：缺单号的查单同样需要有效会话，否则连待补状态都无处保存。
   const session = findSession(deps);

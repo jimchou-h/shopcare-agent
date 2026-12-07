@@ -56,7 +56,7 @@ export function createJsonLineSink(
 
 function createRequestTrace(
   route: TraceRoute,
-  sink: TraceSink,
+  sink: TraceSink | undefined,
   now: () => number,
   externalTraceId?: string,
   onSpan?: SpanListener
@@ -138,10 +138,12 @@ function createRequestTrace(
         attributes: sanitizeAttributes(attributes),
         spans
       };
-      try {
-        sink.record(record);
-      } catch {
-        // 本地输出或远端导出故障不得影响已经返回给顾客的结果。
+      if (sink) {
+        try {
+          sink.record(record);
+        } catch {
+          // 本地输出或远端导出故障不得影响已经返回给顾客的结果。
+        }
       }
     }
   };
@@ -166,6 +168,28 @@ export function createNoopTracer(): SupportTracer {
     start: () => NOOP_TRACE,
     shutdown: async () => {}
   };
+}
+
+export interface ProgressTraceOptions {
+  traceId?: string;
+  onSpan: SpanListener;
+  now?: () => number;
+}
+
+/**
+ * 只用于 SSE 页面进度的追踪句柄。
+ *
+ * 它具备完整 enabled 语义，可让业务正常传播 traceId 与发布阶段事件，
+ * 但结束时不写入任何 TraceSink；遥测导出开关因此不影响页面进度。
+ */
+export function createProgressOnlyTrace(options: ProgressTraceOptions): RequestTrace {
+  return createRequestTrace(
+    'chat',
+    undefined,
+    options.now ?? Date.now,
+    options.traceId,
+    options.onSpan
+  );
 }
 
 export interface LocalTracerOptions {

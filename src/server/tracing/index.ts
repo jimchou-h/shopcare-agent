@@ -5,10 +5,17 @@ import type { SupportTracer, TraceMode, TraceSink } from './types.js';
 
 export { ALLOWED_ATTRIBUTE_KEYS, EVIDENCE_REASON_CODES, sanitizeAttributes } from './attributes.js';
 export type { EvidenceReasonCode } from './attributes.js';
-export { createJsonLineSink, createRecordingTracer, createTraceId, NOOP_REQUEST_TRACE } from './recorder.js';
+export {
+  createJsonLineSink,
+  createProgressOnlyTrace,
+  createRecordingTracer,
+  createTraceId,
+  NOOP_REQUEST_TRACE
+} from './recorder.js';
 export { TRACE_HEADER } from './types.js';
 export type {
   RequestTrace,
+  SpanListener,
   SpanName,
   SupportTracer,
   TraceAttributes,

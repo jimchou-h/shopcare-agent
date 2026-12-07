@@ -27,13 +27,13 @@
 - `tests/chat-stream-tools.api.test.ts`：政策问答与查单分别展现实际阶段；换货步骤与摘要阶段可见，等待用户输入不进入服务端阶段耗时。
 - `tests/stream-decoder.test.ts`：非法事件丢弃、迟到事件按序号去重、无耗时不显示猜测值、同一阶段 running 到 completed 更新而非重复。
 - 阶段在 tracing 边界开始时即发 `running`，结束时发 `completed`，页面等待模型时显示真正正在执行的阶段；生成阶段进行中不携带耗时。
-- 页面在每轮答复下方可展开处理流程，显示阶段、实测耗时、首字时间与可复制 Trace ID。
+- 页面在每轮答复下方可展开处理流程，显示阶段、实测耗时、首字时间与可复制 Trace ID；同一次阶段的 running 与 completed 共用序号，只显示一行。
 - 换货确认提交沿用本轮 Trace ID，`business.exchange_confirm` 阶段写回同一条助手消息的流程面板；等待提交时显示进行中，回执后显示完成。
 - Web 测试的请求 mock 与断言已按 SSE 契约迁移到 `POST /api/chat/stream`，`pnpm test` 不再排除 `*.web.test.tsx`。
 
 ### 回归与构建
 
-- `pnpm test`：**87 个文件、798 项测试全部通过**（含全部 `*.web.test.tsx`）。
+- `pnpm test`：**87 个文件、799 项测试全部通过**（含全部 `*.web.test.tsx`）。
 - `pnpm typecheck`：通过。
 - `pnpm build`：通过（仅有既有的大包体积提示）。
 - 本地页面已启动并开放预览，供人工走查三栏布局与交互。
@@ -68,9 +68,19 @@
 首轮发布验收给出「暂不通过」，四项反馈均已修复并补验证：
 
 1. **Docker 没有启用 C**：`docker-compose.yml` 的 `app.environment` 原先只透传 `CHAT_MODE` 与 Key，没有透传 `POLICY_ANSWER_CHAIN` 与 `RETRIEVAL_STRATEGY`。现已补齐链路与检索依赖变量，README 同步更新启动命令；`docker compose config` 注入宿主机取值后确认容器收到 `simplified` 与 `rrf-rerank`。
-2. **Web 回归 14 项失败**：全量 `pnpm test` 复现后，按 SSE 契约迁移 `tests/app.web.test.tsx` 与 `tests/exchange-chat.web.test.tsx` 的 mock/断言；另修正三栏布局拆分领取文案后的断言。最终 **798/798 通过**。
+2. **Web 回归 14 项失败**：全量 `pnpm test` 复现后，按 SSE 契约迁移 `tests/app.web.test.tsx` 与 `tests/exchange-chat.web.test.tsx` 的 mock/断言；另修正三栏布局拆分领取文案后的断言。最终 **799/799 通过**。
 3. **流程面板缺 running 与换货确认**：tracing 监听器新增 `startSpan`，服务端在生成、召回、重排、证据筛选、影子判定、查单、换货步骤与确认开始时发布 running 事件；前端把同序号的 running 更新为 completed。换货确认复用本轮 Trace ID，并把 `business.exchange_confirm` 阶段写回同一条助手消息。
 4. **验收记录失实**：删除「Web DOM 环境阻塞」「阶段只有 completed」「换货确认未接入流程」三条已不成立的限制；保留真实模型、Langfuse 与独立复评作为受控发布待办。
+
+### 第二轮复验：处理流程面板
+
+复验用「换货期限是多久？」跑实际 SSE，再按页面合并逻辑处理事件，发现三项显示缺陷，均已修复：
+
+1. **同一阶段显示两行**：SSE 监听器原先每发一帧就自增 `sequence`，running 与 completed 被当成两个实例。现在按阶段名维护待完成队列，同一次执行的 running 与终态共用序号，完成事件更新原行并填耗时；测试断言两者序号相同。
+2. **政策问答混入订单查询**：`business.order_query` 的开始事件原先在路由判断前就发出，政策问句因此留下悬挂的「进行中」。现在由 `handleOrderQuestion` 在真正认领请求时才发开始事件；`chat.route` 也改为先 running 后 completed，并在业务分支结束后结算。测试断言政策问答没有订单查询阶段，且能力路由顺序正确。
+3. **`TRACE_MODE=off` 没有阶段**：页面进度原先依赖遥测导出器。现在 SSE 在追踪关闭时使用只发布进度的 trace 句柄，正常发阶段与 Trace ID，但不写日志、不导出；测试覆盖默认 Compose 配置下的阶段流。
+
+计时口径复验一致：`firstTokenMs` 由浏览器从发请求计到收到可展示正文，`totalMs` 由服务端计到结果就绪；两者相差的传输与浏览器处理时间符合预期。
 
 ## 已知限制
 

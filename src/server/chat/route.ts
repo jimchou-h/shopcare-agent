@@ -119,6 +119,9 @@ export async function handleChatRequest(
   const now = deps.now ?? Date.now;
   const startedAt = performance.now();
   // 能力分支：先记下本轮最终由谁处理，trace 结束时随请求属性导出。
+  const startRoute = (capability: string, attributes: Record<string, string | number | boolean> = {}): void => {
+    trace.startSpan('chat.route', { capability, ...attributes });
+  };
   const routed = (capability: string, attributes: Record<string, string | number | boolean> = {}): void => {
     trace.setAttribute('capability', capability);
     // 关联标识同时写到请求级，按办理回查时不必先猜是哪条 Span。
@@ -135,6 +138,7 @@ export async function handleChatRequest(
   // 限流：consume 按来源 IP 扣减本轮额度，超限直接拒绝，不再进入任何业务用例。
   // 换货、查单、问答三条线各有独立窗口，互不挤占。
   if (!deps.rateLimiter.consume(request.ip)) {
+    startRoute('rate_limited');
     routed('rate_limited');
     const limited: ChatErrorResponse = {
       status: 'rate_limited',
@@ -146,6 +150,7 @@ export async function handleChatRequest(
 
   // 同源校验：isTrustedSameOrigin 检查请求来自本站页面，挡住外部站点直接调用公开接口。
   if (!isTrustedSameOrigin(request)) {
+    startRoute('forbidden');
     routed('forbidden');
     const forbidden: ChatErrorResponse = {
       status: 'forbidden',
@@ -159,6 +164,7 @@ export async function handleChatRequest(
   // safeParse 不抛异常，结构不合法时走统一的错误响应，不进入后续分发。
   const parsed = chatRequestSchema.safeParse(request.body);
   if (!parsed.success) {
+    startRoute('invalid');
     routed('invalid');
     const error: ChatErrorResponse = {
       status: 'invalid_request',
@@ -182,6 +188,7 @@ export async function handleChatRequest(
       performance.now() - guardrailStarted
     );
     if (reason) {
+      startRoute('guardrail', { guardrailReason: reason });
       routed('guardrail', { guardrailReason: reason });
       const blocked: ChatBlockedResponse = {
         status: 'blocked',
@@ -212,6 +219,7 @@ export async function handleChatRequest(
       parsed.data.question
     );
     if (crossFlowBlock) {
+      startRoute('address', { outcome: 'cross_flow_block' });
       routed('address', { outcome: 'cross_flow_block' });
       onResult?.(reply.statusCode, crossFlowBlock);
       return crossFlowBlock;
@@ -233,9 +241,14 @@ export async function handleChatRequest(
   if (exchangeResult) {
     const flowId =
       (trace.enabled ? readFlowId(deps, tokenHash, currentTime) : undefined) ?? exchangeFlowBefore;
-    routed('exchange', {
+    startRoute('exchange', {
       outcome: 'outcome' in exchangeResult ? exchangeResult.outcome : 'unknown',
       // 步骤名让轨迹能直接对上「原因 / 申报 / 摘要」，不必再猜 outcome=step 是哪一步。
+      ...('step' in exchangeResult ? { step: exchangeResult.step } : {}),
+      ...(flowId ? { flowId } : {})
+    });
+    routed('exchange', {
+      outcome: 'outcome' in exchangeResult ? exchangeResult.outcome : 'unknown',
       ...('step' in exchangeResult ? { step: exchangeResult.step } : {}),
       ...(flowId ? { flowId } : {})
     });
@@ -257,6 +270,9 @@ export async function handleChatRequest(
       }
     );
     if (addressResult) {
+      startRoute('address', {
+        outcome: 'outcome' in addressResult ? addressResult.outcome : 'unknown'
+      });
       routed('address', {
         outcome: 'outcome' in addressResult ? addressResult.outcome : 'unknown'
       });
@@ -267,6 +283,7 @@ export async function handleChatRequest(
 
   // 动作校验：结构化动作由办理流程处理；到这里仍没有文本时不再进入问答。
   if (!parsed.data.question) {
+    startRoute('invalid');
     routed('invalid');
     const error: ChatErrorResponse = {
       status: 'invalid_request',
@@ -279,13 +296,13 @@ export async function handleChatRequest(
   // 查单：先于 FAQ 和模型分发；handleOrderQuestion 识别查单问法并经 MCP 工具查单，
   // 命中后直接返回，不再发起任何外部生成请求。
   const orderStarted = performance.now();
-  trace.startSpan('business.order_query', {});
   const orderResult = await handleOrderQuestion(parsed.data.question, {
     repository: deps.repository,
     tokenHash,
     now: currentTime,
     orderTool: deps.orderToolClient,
-    ...(trace.enabled ? { traceId: trace.traceId } : {})
+    ...(trace.enabled ? { traceId: trace.traceId } : {}),
+    onStart: () => trace.startSpan('business.order_query', {})
   });
   if (orderResult) {
     const outcome =
@@ -298,6 +315,7 @@ export async function handleChatRequest(
     // 查单与正在进行的办理属于同一条服务路径：带上当前有效关联标识，
     // 让「查单 → 换货 → 确认」可以用一个 ID 串起来。
     const flowId = trace.enabled ? readFlowId(deps, tokenHash, currentTime) : undefined;
+    startRoute('order_query', { outcome, ...(flowId ? { flowId } : {}) });
     routed('order_query', { outcome, ...(flowId ? { flowId } : {}) });
     onResult?.(reply.statusCode, orderResult);
     return orderResult;
@@ -309,8 +327,7 @@ export async function handleChatRequest(
     deps.repository.setPending(tokenHash, false, currentTime);
   }
 
-  routed('policy');
-  trace.startSpan('chat.route', { capability: 'policy' });
+  startRoute('policy');
   try {
     // 问答：answerChatQuestion 编排政策回答——预置检索 / 模型生成 / 证据校验 / 降级澄清，
     // 并在构造模型请求与展示正文时做个人信息脱敏。
@@ -328,5 +345,8 @@ export async function handleChatRequest(
     return reply.code(502).send(body);
     }
     throw error;
+  } finally {
+    // 能力路由的完成事件必须晚于开始事件，且在业务分支结束后才结算。
+    routed('policy');
   }
 }

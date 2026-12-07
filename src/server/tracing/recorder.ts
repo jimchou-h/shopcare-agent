@@ -11,7 +11,8 @@ import type {
   TraceRoute,
   TraceSink,
   TraceSpanRecord,
-  TraceValue
+  TraceValue,
+  SpanStatus
 } from './types.js';
 
 /** 诊断 Trace ID 采用 32 位十六进制，与 OpenTelemetry 的 traceId 格式一致。 */
@@ -71,6 +72,22 @@ function createRequestTrace(
   const spans: TraceSpanRecord[] = [];
   let ended = false;
 
+  const notify = (
+    name: SpanName,
+    cleanAttributes: TraceAttributes,
+    durationMs: number | undefined,
+    status: SpanStatus
+  ): void => {
+    if (!onSpan) {
+      return;
+    }
+    try {
+      onSpan(name, cleanAttributes, durationMs, status);
+    } catch {
+      // 推送失败不得影响业务阶段继续推进。
+    }
+  };
+
   return {
     traceId,
     enabled: true,
@@ -78,7 +95,8 @@ function createRequestTrace(
       name: SpanName,
       spanAttributes: TraceAttributes,
       durationMs: number,
-      endedAt?: number
+      endedAt?: number,
+      status: Exclude<SpanStatus, 'running'> = 'completed'
     ) {
       // 结束后的写入来自迟到的异步回调，忽略即可，不能改写已导出的轨迹。
       if (ended) {
@@ -93,13 +111,14 @@ function createRequestTrace(
         attributes: cleanAttributes
       });
       // 监听器只收到同一份脱敏属性；SSE 请求据此发布阶段事件。
-      if (onSpan) {
-        try {
-          onSpan(name, cleanAttributes, duration);
-        } catch {
-          // 推送失败不得影响业务阶段继续推进。
-        }
+      notify(name, cleanAttributes, duration, status);
+    },
+    startSpan(name: SpanName, spanAttributes: TraceAttributes) {
+      // 只发布 running 事件，不写 spans，避免把未完成的阶段导出成终态。
+      if (ended) {
+        return;
       }
+      notify(name, sanitizeAttributes(spanAttributes), undefined, 'running');
     },
     setAttribute(name: string, value: TraceValue) {
       if (!ended) {
@@ -132,6 +151,7 @@ const NOOP_TRACE: RequestTrace = {
   traceId: '',
   enabled: false,
   addSpan() {},
+  startSpan() {},
   setAttribute() {},
   end() {}
 };

@@ -174,6 +174,7 @@ export async function handleChatRequest(
     // 注入识别：classifyInputGuardrail 返回注入/跑题原因，null 表示放行；
     // 话题不明确时不拦，交给澄清路径，避免误伤正常售后问法。
     const guardrailStarted = performance.now();
+    trace.startSpan('chat.guardrail', {});
     const reason = classifyInputGuardrail(parsed.data.question);
     trace.addSpan(
       'chat.guardrail',
@@ -278,6 +279,7 @@ export async function handleChatRequest(
   // 查单：先于 FAQ 和模型分发；handleOrderQuestion 识别查单问法并经 MCP 工具查单，
   // 命中后直接返回，不再发起任何外部生成请求。
   const orderStarted = performance.now();
+  trace.startSpan('business.order_query', {});
   const orderResult = await handleOrderQuestion(parsed.data.question, {
     repository: deps.repository,
     tokenHash,
@@ -308,6 +310,7 @@ export async function handleChatRequest(
   }
 
   routed('policy');
+  trace.startSpan('chat.route', { capability: 'policy' });
   try {
     // 问答：answerChatQuestion 编排政策回答——预置检索 / 模型生成 / 证据校验 / 降级澄清，
     // 并在构造模型请求与展示正文时做个人信息脱敏。

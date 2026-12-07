@@ -731,6 +731,7 @@ async function collectGenerationCandidates(
     }
     if (rerankRequested && deps.rerankClient) {
       beforeRerank = ranked.map((candidate) => candidate.id);
+      deps.trace?.startSpan('retrieval.rerank', {});
       const rerankStarted = performance.now();
       const outcome = await rerankCandidates(retrievalQuestion, ranked, deps.rerankClient);
       rerankMs = Number((performance.now() - rerankStarted).toFixed(3));
@@ -779,6 +780,7 @@ async function collectGenerationCandidates(
   if (deps.answerChain === 'candidate' || deps.answerChain === 'simplified') {
     const candidateStarted = performance.now();
     if (deps.candidateSelectionProfile === 'frozen') {
+      deps.trace?.startSpan('evidence.selection', {});
       const frozen = selectCandidateEvidenceFrozen(question, ranked, corpus);
       timings.gateMs = Number((performance.now() - candidateStarted).toFixed(3));
       return withMeta({
@@ -789,6 +791,7 @@ async function collectGenerationCandidates(
         ...(frozen.reason ? { reason: frozen.reason } : {})
       });
     }
+    deps.trace?.startSpan('evidence.selection', {});
     const selected = selectCandidateEvidence(question, ranked, corpus, {
       corpusVersion: FAQ_CORPUS_VERSION,
       now: new Date(),
@@ -1021,6 +1024,7 @@ export async function answerChatQuestion(
   // 证据按配置的检索策略收集；规则策略保持原有 retrieveFaq 行为，
   // bm25/vector/rrf 则把实际召回的候选交给模型，验证多路召回对生成的影响。
   const timings: CandidateTimings = { retrievalMs: 0, retrievalEndedAt: 0, gateMs: 0 };
+  deps.trace?.startSpan('retrieval.candidates', {});
   const collected = await collectGenerationCandidates(question, corpus, deps, timings);
   const { entries: evidence, matched, allowedEntryIds, reason } = collected;
 
@@ -1127,6 +1131,7 @@ export async function answerChatQuestion(
     const protectedIds =
       collected.hardFilteredCandidateIds ?? collected.protectedCandidateIds ?? modelInputCandidateIds;
     const simplifiedStarted = performance.now();
+    deps.trace?.startSpan('generation.answer', {});
     try {
       const answer = await answerWithSimplifiedChain({
         question,
@@ -1161,8 +1166,11 @@ export async function answerChatQuestion(
           // 上游故障回退仍需能力边界：只从本轮证据里挑规则意图明确覆盖的条款，
           // 并检查文案是否覆盖所问对象；不满足时宁可澄清，不硬套相近政策。
           const ruleIntent = inferRuleIntent(question);
-          const verified = verdict?.plan?.verified ??
-            (ruleIntent ? { intent: ruleIntent, basis: 'rule_verified' as const } : undefined);
+          const verified = ruleIntent?.state === 'resolved'
+            ? { intent: ruleIntent, basis: 'rule_verified' as const }
+            : undefined;
+          // 没有规则确认的意图时，buildVerifiedFallbackAnswer 会跳过对象级覆盖检查；
+          // 因此只允许本轮硬过滤的顶部证据参与回退，并强制出站脱敏，避免硬套相近政策。
           // 用本轮硬过滤候选的顶部证据，而不是全语料的规则命中集合。
           const scoped = protectedIds
             .map((id) => corpus.find((entry) => entry.id === id))
@@ -1202,6 +1210,7 @@ export async function answerChatQuestion(
     // 检索与证据判断用原始问题；只有构造模型请求时才脱敏个人信息与地址原文。
     // 地址属于顾客业务数据，不能发给第三方模型；generate 只拿到脱敏问题和有限候选。
     const generationStarted = performance.now();
+    deps.trace?.startSpan('generation.answer', {});
     let generation: DeepSeekGeneration;
     let telemetryAttributes: Record<string, string | number> = {};
     try {

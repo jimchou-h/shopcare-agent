@@ -158,7 +158,9 @@ CHAT_MODE=deepseek DEEPSEEK_API_KEY=sk-... pnpm start
 使用容器时同样在运行时注入：
 
 ```bash
-CHAT_MODE=deepseek DEEPSEEK_API_KEY=sk-... docker compose up --build -d
+CHAT_MODE=deepseek DEEPSEEK_API_KEY=sk-... \
+POLICY_ANSWER_CHAIN=simplified RETRIEVAL_STRATEGY=rrf-rerank \
+docker compose up --build -d
 ```
 
 Windows PowerShell：
@@ -166,8 +168,16 @@ Windows PowerShell：
 ```powershell
 $env:CHAT_MODE = "deepseek"
 $env:DEEPSEEK_API_KEY = "sk-你的真实Key"
+$env:POLICY_ANSWER_CHAIN = "simplified"
+$env:RETRIEVAL_STRATEGY = "rrf-rerank"
 $env:APP_PORT = "3200"
 docker compose up --build -d
+```
+
+Compose 不会自动继承宿主机变量；`docker-compose.yml` 的 `app.environment` 必须显式声明这些键，否则真实模型仍会退回默认的 `legacy` 问答与 `rule` 检索。部署前可用下面的命令核对渲染结果：
+
+```bash
+POLICY_ANSWER_CHAIN=simplified RETRIEVAL_STRATEGY=rrf-rerank docker compose config
 ```
 
 容器方式不需要本机 Node 或管理员权限，但需要 Docker Desktop 正在运行；首次启动会构建镜像。停止用 `docker compose down`。

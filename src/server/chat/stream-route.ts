@@ -42,14 +42,14 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
     // 阶段监听拿到的是 sanitizeAttributes 之后的脱敏副本；这里再按键名白名单过滤。
     const trace = deps.tracer?.start({
       route: 'chat',
-      onSpan: (name: SpanName, attributes, durationMs) => {
+      onSpan: (name: SpanName, attributes, durationMs, status) => {
         const parsed = chatStageEventSchema.safeParse({
           type: 'stage',
           sequence: sequence++,
           stage: name,
-          status: 'completed',
+          status,
           traceId,
-          durationMs,
+          ...(durationMs === undefined ? {} : { durationMs }),
           attributes: publicStageAttributes(attributes)
         });
         if (parsed.success) {

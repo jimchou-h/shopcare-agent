@@ -6,6 +6,7 @@ import { App } from '../src/web/App';
 import type { ChatResponse } from '../src/shared/chat';
 import type { FaqSource } from '../src/shared/faq';
 import type { DemoSessionResponse } from '../src/shared/orders';
+import { sseResponse } from './support/sse-mock';
 
 const demoOrder = {
   orderId: 'SC-AB12CD34EF56',
@@ -111,12 +112,12 @@ function mockConversation(chatResponses: ChatResponse[]) {
     if (url === '/api/demo/session') {
       return jsonResponse(claimed);
     }
-    if (url === '/api/chat') {
+    if (url === '/api/chat/stream') {
       const next = queue.shift();
       if (!next) {
         throw new Error('测试没有为这次问答准备响应');
       }
-      return jsonResponse(next);
+      return sseResponse(next);
     }
     if (url === '/api/exchange/confirm') {
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
@@ -170,6 +171,11 @@ describe('顾客在对话里办理换货', () => {
 
     expect(await screen.findByTestId('exchange-receipt')).toHaveTextContent('已提交');
     expect(screen.getByTestId('exchange-application-id')).toHaveTextContent('EX-AB12CD34EF56');
+
+    // 确认提交写回本轮流程：同一条助手消息的面板出现「换货提交」阶段。
+    const toggles = screen.getAllByRole('button', { name: /查看处理流程/ });
+    await user.click(toggles.at(-1)!);
+    expect(await screen.findByText('换货提交')).toBeInTheDocument();
   });
 
   it('步骤按钮提交结构化动作并携带当前交互标识', async () => {
@@ -189,7 +195,7 @@ describe('顾客在对话里办理换货', () => {
     await screen.findByTestId('exchange-summary');
 
     const bodies = fetchMock.mock.calls
-      .filter(([url]) => url === '/api/chat')
+      .filter(([url]) => url === '/api/chat/stream')
       .map(([, init]) => JSON.parse(String(init?.body)));
 
     // 文本输入仍走 question；步骤按钮只提交绑定标识的动作，不再发送选项文本。
@@ -285,8 +291,8 @@ describe('顾客在对话里办理换货', () => {
         if (url === '/api/demo/session') {
           return jsonResponse(claimed);
         }
-        if (url === '/api/chat') {
-          return jsonResponse(queue.shift());
+        if (url === '/api/chat/stream') {
+          return sseResponse(queue.shift());
         }
         if (url === '/api/exchange/confirm') {
           return pendingConfirm;
@@ -336,8 +342,8 @@ describe('顾客在对话里办理换货', () => {
         if (url === '/api/demo/session') {
           return jsonResponse(claimed);
         }
-        if (url === '/api/chat') {
-          return jsonResponse(queue.shift());
+        if (url === '/api/chat/stream') {
+          return sseResponse(queue.shift());
         }
         throw new Error(`未预期的请求：${url}`);
       })

@@ -77,17 +77,24 @@ export interface RequestTrace {
     name: SpanName,
     attributes: TraceAttributes,
     durationMs: number,
-    endedAt?: number
+    endedAt?: number,
+    status?: Exclude<SpanStatus, 'running'>
   ): void;
+  /** 阶段开始时只推送实时事件，不写入最终轨迹。 */
+  startSpan(name: SpanName, attributes: TraceAttributes): void;
   setAttribute(name: string, value: TraceValue): void;
   end(): void;
 }
 
-/** 阶段完成的实时监听：只用于同源 SSE，不进入轨迹导出。 */
+/** 阶段状态：开始、完成、失败与取消。 */
+export type SpanStatus = 'running' | 'completed' | 'failed' | 'cancelled';
+
+/** 阶段实时监听：只用于同源 SSE，不进入轨迹导出。 */
 export type SpanListener = (
   name: SpanName,
   attributes: TraceAttributes,
-  durationMs: number
+  durationMs: number | undefined,
+  status: SpanStatus
 ) => void;
 
 export interface SupportTracer {

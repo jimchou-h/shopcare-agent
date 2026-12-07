@@ -261,12 +261,27 @@ export function useChat() {
     }
   }
 
+  /** 换货确认等消息内动作把新阶段写回同一条助手消息，避免另起一份流程。 */
+  function updateMessageProcess(
+    id: number,
+    updater: (current: TurnProcess | undefined) => TurnProcess
+  ): void {
+    setMessages((current) =>
+      current.map((item) =>
+        item.id === id && item.role === 'assistant'
+          ? { ...item, process: updater(item.process) }
+          : item
+      )
+    );
+  }
+
   return {
     draft,
     setDraft,
     status,
     messages,
     liveProcess,
+    updateMessageProcess,
     cancel() {
       // 取消当前请求：保留已收到的阶段由 catch 路径处理，输入区立刻恢复。
       activeRequest.current?.abort();

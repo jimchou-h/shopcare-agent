@@ -183,8 +183,13 @@ export function registerExchangeRoute(
    * 不会消耗顾客的待确认摘要。
    */
   app.post('/api/exchange/confirm', async (request, reply) => {
-    // 确认请求单独一条 Trace；启用时同样只对外暴露诊断 ID。
-    const trace = deps.tracer?.start({ route: 'exchange_confirm' }) ?? NOOP_REQUEST_TRACE;
+    // 确认请求可沿用页面本轮 Trace ID；启用时同样只对外暴露诊断 ID。
+    const propagated = request.headers[TRACE_HEADER];
+    const trace =
+      deps.tracer?.start({
+        route: 'exchange_confirm',
+        ...(typeof propagated === 'string' ? { traceId: propagated } : {})
+      }) ?? NOOP_REQUEST_TRACE;
     if (trace.enabled) {
       reply.header(TRACE_HEADER, trace.traceId);
     }
@@ -276,6 +281,7 @@ async function handleConfirm(
     }
 
     // 仓储在同一事务中复核摘要、归属与资格后写入，结果已涵盖幂等与各类失效情况。
+    trace.startSpan('business.exchange_confirm', {});
     const result = deps.repository.confirmExchange({
       tokenHash,
       visitorId: session.visitorId,

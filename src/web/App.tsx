@@ -16,6 +16,7 @@ import type { ChatMode, ChatResponse, ExchangeFlowAction } from '../shared/chat'
 import { AddressFlowMessage } from './address/address-message';
 import { useChat } from './chat/use-chat';
 import { ProcessPanel } from './chat/process-panel';
+import type { TurnProcess } from './chat/stream-decoder';
 import { useDemoSession } from './demo-session/use-demo-session';
 import {
   ApplicationReceipt,
@@ -56,13 +57,17 @@ function ExchangeFlowMessage({
   onSend,
   onAction,
   onClaim,
-  claimPending
+  claimPending,
+  traceId,
+  onProcess
 }: {
   response: ExchangeFlow;
   onSend: (question: string) => void;
   onAction: (action: ExchangeFlowAction, label: string) => void;
   onClaim: () => void;
   claimPending: boolean;
+  traceId?: string;
+  onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
 }) {
   // 换货分支：按办理结果分别渲染步骤引导、摘要、不可换货、已提交、通知和需领取会话。
   switch (response.outcome) {
@@ -127,6 +132,8 @@ function ExchangeFlowMessage({
         <ExchangeSummaryCard
           confirmationId={response.confirmationId}
           summary={response.summary}
+          traceId={traceId}
+          onProcess={onProcess}
         />
       );
     // 不符合分支：展示不可换货警告与支撑结论的政策出处。
@@ -188,7 +195,9 @@ function AssistantMessage({
   onSend,
   onAction,
   onClaim,
-  claimPending
+  claimPending,
+  traceId,
+  onProcess
 }: {
   question: string;
   response: ChatResponse;
@@ -196,6 +205,8 @@ function AssistantMessage({
   onAction: (action: ExchangeFlowAction, label: string) => void;
   onClaim: () => void;
   claimPending: boolean;
+  traceId?: string;
+  onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
 }) {
   // 已回答：展示答案与政策出处，并用模式标签让用户知道本轮回答来源。
   if (response.status === 'answered') {
@@ -336,6 +347,8 @@ function AssistantMessage({
       onAction={onAction}
       onClaim={onClaim}
       claimPending={claimPending}
+      traceId={traceId}
+      onProcess={onProcess}
     />
   );
 }
@@ -374,7 +387,7 @@ function FailureMessage({
 
 export function App() {
   // 会话：useChat 管理草稿、消息列表、请求状态以及提交/重试等入口。
-  const { draft, setDraft, status, messages, submit, retry, send, sendAction, liveProcess, cancel } = useChat();
+  const { draft, setDraft, status, messages, submit, retry, send, sendAction, liveProcess, cancel, updateMessageProcess } = useChat();
   // 演示会话：useDemoSession 负责领取示例订单并暴露领取入口与当前状态。
   const demoSession = useDemoSession();
   // CSP：readCspNonce 读取页面注入的 nonce，供 antd 运行时样式使用。
@@ -587,6 +600,8 @@ export function App() {
                             onAction={sendAction}
                             onClaim={demoSession.claim}
                             claimPending={claimPending}
+                            traceId={message.process?.traceId}
+                            onProcess={(updater) => updateMessageProcess(message.id, updater)}
                           />
                           {message.process && <ProcessPanel process={message.process} />}
                         </>

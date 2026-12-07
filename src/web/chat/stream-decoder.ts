@@ -76,8 +76,13 @@ export function mergeTurnProcess(
     if (event.type !== 'stage') {
       continue;
     }
-    const exists = process.stages.some((entry) => entry.sequence === event.sequence);
-    if (exists) {
+    const existing = process.stages.find((entry) => entry.sequence === event.sequence);
+    if (existing) {
+      // 同一阶段的 running 先到、completed/failed 后到；终态覆盖进行中状态。
+      existing.status = event.status;
+      if (event.durationMs !== undefined) {
+        existing.durationMs = event.durationMs;
+      }
       continue;
     }
     process.stages.push({
@@ -85,7 +90,7 @@ export function mergeTurnProcess(
       stage: event.stage,
       status: event.status,
       ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
-      label: STAGE_LABELS[event.stage]
+      label: STAGE_LABELS[event.stage] ?? String(event.stage)
     });
   }
   process.stages.sort((a, b) => a.sequence - b.sequence);

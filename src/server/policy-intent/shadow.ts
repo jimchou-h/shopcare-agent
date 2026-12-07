@@ -480,6 +480,7 @@ export async function runShadowIntent(input: ShadowRunInput): Promise<ShadowVerd
     return undefined;
   }
   const started = input.now?.() ?? performance.now();
+  input.trace?.startSpan('shadow.decision', {});
   const duration = () => (input.now?.() ?? performance.now()) - started;
   const retainedCandidateIds = input.candidates.slice(0, 5);
   const literalTopicHit = inScope(input.question, input.corpus);

@@ -83,7 +83,7 @@ describe('POST /api/chat SSE 流', () => {
     expect(typeof traceId).toBe('string');
     expect(events.every((event) => event.traceId === traceId)).toBe(true);
 
-    const stage = events[0];
+    const stage = events.find((event) => event.type === 'stage' && event.status === 'completed') ?? events[0];
     if (stage?.type === 'stage') {
       expect(stage.durationMs).toBeGreaterThanOrEqual(0);
       expect(JSON.stringify(stage.attributes)).not.toContain('换货期限是多久？');
@@ -160,6 +160,55 @@ describe('SSE 实时性', () => {
       expect(sawFinal).toBe(true);
       // 阶段必须在生成器延迟结束前抵达，证明不是响应结束后的补发。
       expect(firstStageAt!).toBeLessThan(200);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+
+describe('SSE 阶段状态', () => {
+  it('生成阶段先发 running，再发 completed，且进行中不带耗时', async () => {
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek' as const,
+        deepseekApiKey: 'sk-server-test',
+        retrievalStrategy: 'rrf-rerank' as const,
+        policyAnswerChain: 'simplified' as const,
+        traceMode: 'local' as const
+      },
+      generate: {
+        generate: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 120));
+          return {
+            status: 'answered' as const,
+            faqId: windowEntry.id,
+            evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请',
+            answer: '签收后 7 天内可申请换货。'
+          };
+        }
+      }
+    });
+    try {
+      const address = await app.listen({ port: 0, host: '127.0.0.1' });
+      const response = await fetch(`${address}/api/chat/stream`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+        body: JSON.stringify({ question: '换货期限是多久？' })
+      });
+      const events = parseEvents(await response.text());
+      const runningIndex = events.findIndex(
+        (event) => event.type === 'stage' && event.stage === 'generation.answer' && event.status === 'running'
+      );
+      const completedIndex = events.findIndex(
+        (event) => event.type === 'stage' && event.stage === 'generation.answer' && event.status === 'completed'
+      );
+      expect(runningIndex).toBeGreaterThanOrEqual(0);
+      expect(completedIndex).toBeGreaterThan(runningIndex);
+      const running = events[runningIndex];
+      if (running?.type === 'stage') {
+        expect(running.durationMs).toBeUndefined();
+      }
     } finally {
       await app.close();
     }

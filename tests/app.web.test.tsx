@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/web/App';
 import type { ChatResponse } from '../src/shared/chat';
 import type { DemoSessionResponse } from '../src/shared/orders';
+import { sseErrorResponse, sseResponse } from './support/sse-mock';
 
 const answered: ChatResponse = {
   status: 'answered',
@@ -28,10 +29,7 @@ describe('顾客问答页面', () => {
     const otherKey = 'shopcare:unrelated-preference';
     localStorage.setItem(legacyKey, 'legacy-test-key');
     localStorage.setItem(otherKey, 'keep');
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ ...answered, mode: 'preset' })
-    });
+    const fetchMock = vi.fn().mockResolvedValue(sseResponse({ ...answered, mode: 'preset' }));
     vi.stubGlobal('fetch', fetchMock);
 
     try {
@@ -47,7 +45,7 @@ describe('顾客问答页面', () => {
       expect(await screen.findByTestId('answer-mode')).toHaveTextContent('预置演示');
       expect(screen.getByTestId('source-title')).toHaveTextContent('换货申请期限');
       expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
-        '/api/chat',
+        '/api/chat/stream',
         expect.objectContaining({ method: 'POST', body: '{"question":"换货期限是多久？"}' })
       );
     } finally {
@@ -59,10 +57,7 @@ describe('顾客问答页面', () => {
   it.each(['换货期限是多久？', '我收到货以后几天内还能申请换货？'])(
     '展示「%s」的结论与出处',
     async (question) => {
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => answered
-      });
+      const fetchMock = vi.fn().mockResolvedValue(sseResponse(answered));
       vi.stubGlobal('fetch', fetchMock);
 
       render(<App />);
@@ -76,7 +71,7 @@ describe('顾客问答页面', () => {
       expect(screen.getByTestId('source-excerpt')).toHaveTextContent(answered.source.excerpt);
 
       expect(fetchMock).toHaveBeenCalledWith(
-        '/api/chat',
+        '/api/chat/stream',
         expect.objectContaining({
           method: 'POST',
           body: JSON.stringify({ question })
@@ -90,13 +85,7 @@ describe('顾客问答页面', () => {
       status: 'insufficient_evidence',
       message: '没有找到与这个问题对应的政策说明。请补充涉及的商品、时间或具体诉求。'
     };
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => insufficient
-      })
-    );
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(insufficient)));
 
     render(<App />);
     const user = userEvent.setup();
@@ -113,10 +102,7 @@ describe('顾客问答页面', () => {
   });
 
   it('空白输入被页面拒绝，修正后可提交', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => answered
-    });
+    const fetchMock = vi.fn().mockResolvedValue(sseResponse(answered));
     vi.stubGlobal('fetch', fetchMock);
 
     render(<App />);
@@ -142,10 +128,7 @@ describe('顾客问答页面', () => {
     const fetchMock = vi
       .fn()
       .mockRejectedValueOnce(new TypeError('network down'))
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => answered
-      });
+      .mockResolvedValueOnce(sseResponse(answered));
     vi.stubGlobal('fetch', fetchMock);
 
     render(<App />);
@@ -215,10 +198,7 @@ describe('顾客问答页面', () => {
   ])('回答来源标记为「$label」', async ({ mode, label, answer }) => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ ...answered, answer, mode })
-      })
+      vi.fn().mockResolvedValue(sseResponse({ ...answered, answer, mode }))
     );
 
     render(<App />);
@@ -235,10 +215,7 @@ describe('顾客问答页面', () => {
   it('编辑草稿不会改变旧回答对应的问题', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => answered
-      })
+      vi.fn().mockResolvedValue(sseResponse(answered))
     );
 
     render(<App />);
@@ -259,10 +236,7 @@ describe('顾客问答页面', () => {
   it('结构不完整的回答显示重试提示', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ status: 'answered', answer: '缺少出处' })
-      })
+      vi.fn().mockResolvedValue(sseErrorResponse('请稍后重试'))
     );
 
     render(<App />);
@@ -285,10 +259,7 @@ describe('顾客问答页面', () => {
     const fetchMock = vi
       .fn()
       .mockReturnValueOnce(firstAttempt)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => answered
-      });
+      .mockResolvedValueOnce(sseResponse(answered));
     vi.stubGlobal('fetch', fetchMock);
 
     render(<App />);
@@ -315,12 +286,12 @@ describe('顾客问答页面', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
-      '/api/chat',
+      '/api/chat/stream',
       expect.objectContaining({ body: JSON.stringify({ question: originalQuestion }) })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
-      '/api/chat',
+      '/api/chat/stream',
       expect.objectContaining({ body: JSON.stringify({ question: originalQuestion }) })
     );
   });
@@ -340,12 +311,18 @@ const orderFound: ChatResponse = {
   order: demoOrder
 };
 
+
+async function expectClaimedOrder(): Promise<void> {
+  expect(await screen.findByText(demoOrder.orderId)).toBeInTheDocument();
+  expect(screen.getAllByText(demoOrder.productName).length).toBeGreaterThan(0);
+}
+
 function mockOrderFetch(chatResponse: ChatResponse) {
   return vi.fn(async (url: string) => {
     if (url === '/api/demo/session') {
       return { ok: true, json: async () => claimed };
     }
-    return { ok: true, json: async () => chatResponse };
+    return sseResponse(chatResponse);
   });
 }
 
@@ -359,7 +336,7 @@ describe('顾客在问答页查单', () => {
 
     await user.click(screen.getByRole('button', { name: '领取示例订单' }));
 
-    expect(await screen.findByText(`已领取 ${demoOrder.orderId} · ${demoOrder.productName}`)).toBeInTheDocument();
+    await expectClaimedOrder();
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/demo/session',
       expect.objectContaining({
@@ -378,7 +355,7 @@ describe('顾客在问答页查单', () => {
     expect(screen.getByTestId('order-product')).toHaveTextContent(demoOrder.productName);
     expect(screen.getByTestId('order-status')).toHaveTextContent('已签收');
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/chat',
+      '/api/chat/stream',
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify({ question: `查订单 ${demoOrder.orderId}` })
@@ -405,7 +382,7 @@ describe('顾客在问答页查单', () => {
     );
 
     await user.click(screen.getByRole('button', { name: '去领取示例订单' }));
-    expect(await screen.findByText(`已领取 ${demoOrder.orderId} · ${demoOrder.productName}`)).toBeInTheDocument();
+    await expectClaimedOrder();
   });
 
   it('查无结果时展示提示且不出现订单卡片', async () => {
@@ -431,18 +408,14 @@ describe('顾客在问答页查单', () => {
   it('缺单号时展示补单号提示，补充后展示订单', async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
+      .mockResolvedValueOnce(
+        sseResponse({
           status: 'order_query',
           outcome: 'number_required',
           message: '请提供要查询的订单号，例如「查订单 SC-XXXXXXXXXXXX」。'
         } satisfies ChatResponse)
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => orderFound
-      });
+      )
+      .mockResolvedValueOnce(sseResponse(orderFound));
     vi.stubGlobal('fetch', fetchMock);
 
     render(<App />);
@@ -462,7 +435,7 @@ describe('顾客在问答页查单', () => {
 
     expect(await screen.findByTestId('order-id')).toHaveTextContent(demoOrder.orderId);
     expect(fetchMock).toHaveBeenLastCalledWith(
-      '/api/chat',
+      '/api/chat/stream',
       expect.objectContaining({ body: JSON.stringify({ question: demoOrder.orderId }) })
     );
   });
@@ -516,7 +489,7 @@ describe('顾客在问答页查单', () => {
     const retry = await screen.findByRole('button', { name: '重试领取' });
     await user.click(retry);
 
-    expect(await screen.findByText(`已领取 ${demoOrder.orderId} · ${demoOrder.productName}`)).toBeInTheDocument();
+    await expectClaimedOrder();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

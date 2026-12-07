@@ -7,6 +7,8 @@ import {
   type ExchangeSummary
 } from '../../shared/exchange';
 import type { FaqSource } from '../../shared/faq';
+import { TRACE_HEADER, type ChatStreamEvent } from '../../shared/chat-stream';
+import { mergeTurnProcess, type TurnProcess } from '../chat/stream-decoder';
 
 const DEFAULT_FAILURE_MESSAGE = '换货服务暂时不可用，请稍后重试。';
 
@@ -39,20 +41,23 @@ async function readErrorMessage(response: Response): Promise<string> {
 /** 政策出处统一用 antd 卡片呈现，便于问答与换货消息复用。 */
 export function SourceList({ sources }: { sources: FaqSource[] }) {
   return (
-    <Flex vertical gap={8} data-testid="exchange-sources">
+    <Flex vertical gap={8} className="source-list" data-testid="exchange-sources">
       {sources.map((source) => (
         <Card
           key={source.id}
           size="small"
           type="inner"
-          title={<span data-testid="source-title">{source.title}</span>}
+          className="source-stub"
+          title={<span className="source-stub__title" data-testid="source-title">{source.title}</span>}
         >
-          <Typography.Paragraph data-testid="source-excerpt" style={{ marginBottom: 8 }}>
+          {/* 依据存根：原文摘录与单据元数据分层，元数据用等宽字便于核对版本。 */}
+          <p className="source-stub__excerpt" data-testid="source-excerpt">
             {source.excerpt}
-          </Typography.Paragraph>
-          <Typography.Text type="secondary">
+          </p>
+          <div className="source-stub__meta">
+            <span className="stamp-dot" aria-hidden="true" />
             FAQ {source.id} · 语料版本 {source.version}
-          </Typography.Text>
+          </div>
         </Card>
       ))}
     </Flex>
@@ -63,6 +68,7 @@ export function SourceList({ sources }: { sources: FaqSource[] }) {
 export function ApplicationReceipt({ application }: { application: ExchangeApplication }) {
   return (
     <Alert
+      className="receipt-card"
       type="success"
       showIcon
       data-testid="exchange-receipt"
@@ -84,31 +90,80 @@ export function ApplicationReceipt({ application }: { application: ExchangeAppli
  */
 export function ExchangeSummaryCard({
   confirmationId,
-  summary
+  summary,
+  traceId,
+  onProcess
 }: {
   confirmationId: string;
   summary: ExchangeSummary;
+  traceId?: string;
+  onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
 }) {
   const [state, setState] = useState<SummaryState>({ kind: 'idle' });
 
   async function requestConfirm() {
     // 状态：提交前进入 pending，让确认按钮显示加载并禁用重复点击。
     setState({ kind: 'pending' });
+    const requestTraceId = traceId ?? 'a'.repeat(32);
+    const startedAt = performance.now();
+    let settled = false;
+    const settle = (status: 'completed' | 'failed', outcome: string): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      onProcess?.((current) => {
+        const stages = current?.stages ?? [];
+        const previous = [...stages].reverse().find((stage) => stage.stage === 'business.exchange_confirm');
+        const sequence = previous?.sequence ?? stages.reduce((max, stage) => Math.max(max, stage.sequence), -1) + 1;
+        const event: ChatStreamEvent = {
+          type: 'stage',
+          sequence,
+          stage: 'business.exchange_confirm',
+          status,
+          traceId: requestTraceId,
+          durationMs: Number((performance.now() - startedAt).toFixed(3)),
+          attributes: { outcome }
+        };
+        const merged = mergeTurnProcess(current, [event], requestTraceId);
+        merged.totalMs = Number((performance.now() - startedAt).toFixed(3));
+        merged.endedStatus = status === 'failed' ? 'failed' : 'completed';
+        return merged;
+      });
+    };
+    onProcess?.((current) => {
+      const stages = current?.stages ?? [];
+      const sequence = stages.reduce((max, stage) => Math.max(max, stage.sequence), -1) + 1;
+      const event: ChatStreamEvent = {
+        type: 'stage',
+        sequence,
+        stage: 'business.exchange_confirm',
+        status: 'running',
+        traceId: requestTraceId,
+        attributes: {}
+      };
+      return mergeTurnProcess(current, [event], requestTraceId);
+    });
     try {
       // 确认提交：POST /api/exchange/confirm，只发送无业务含义的 confirmationId，
       // 订单、原因与申报由服务端按摘要还原，重复提交由服务端幂等保证。
       const response = await fetch('/api/exchange/confirm', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: {
+          'content-type': 'application/json',
+          [TRACE_HEADER]: requestTraceId
+        },
         body: JSON.stringify({ confirmationId })
       });
       // 失败响应：readErrorMessage 提取服务端文案并转成受控错误，不展示技术细节。
       if (!response.ok) {
+        settle('failed', 'error');
         throw new SummaryRequestError(await readErrorMessage(response));
       }
 
       // 响应校验：exchangeConfirmResponseSchema.parse 保证结果结构合法，异常结构走失败分支。
       const parsed = exchangeConfirmResponseSchema.parse(await response.json());
+      settle('completed', parsed.outcome);
       // 已受理：服务端确认提交成功，切到回执状态并结束后续判断。
       if (parsed.outcome === 'submitted') {
         setState({ kind: 'submitted', application: parsed.application });
@@ -122,7 +177,8 @@ export function ExchangeSummaryCard({
       // 其它结果：按 notice 展示服务端提示文案。
       setState({ kind: 'notice', message: parsed.message });
     } catch (error) {
-      // 失败兜底：记录 failed 提示，保留原确认标识供用户重试。
+      // 失败兜底：记录 failed 阶段与提示，保留原确认标识供用户重试。
+      settle('failed', 'error');
       setState({
         kind: 'failed',
         message: error instanceof SummaryRequestError ? error.message : DEFAULT_FAILURE_MESSAGE
@@ -139,7 +195,7 @@ export function ExchangeSummaryCard({
   if (state.kind === 'ineligible') {
     return (
       <Flex vertical gap={8} data-testid="exchange-ineligible">
-        <Alert type="warning" showIcon title="暂不能申请换货" description={state.message} />
+        <Alert className="notice-card" type="warning" showIcon title="暂不能申请换货" description={state.message} />
         <SourceList sources={state.sources} />
       </Flex>
     );
@@ -149,6 +205,7 @@ export function ExchangeSummaryCard({
   if (state.kind === 'notice' || state.kind === 'failed') {
     return (
       <Alert
+        className="notice-card"
         type="warning"
         showIcon
         data-testid="exchange-notice"
@@ -167,7 +224,7 @@ export function ExchangeSummaryCard({
 
   // 待确认分支：展示订单、原因、配送说明与出处，提供确认提交入口。
   return (
-    <Card size="small" title="待确认的换货申请" data-testid="exchange-summary">
+    <Card size="small" className="flow-card summary-card" title="待确认的换货申请" data-testid="exchange-summary">
       <Descriptions
         size="small"
         column={1}
@@ -184,6 +241,7 @@ export function ExchangeSummaryCard({
         ]}
       />
       <Alert
+        className="notice-card notice-card--info"
         type="info"
         data-testid="exchange-shipping"
         title={summary.shipping.note}

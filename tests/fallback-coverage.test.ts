@@ -146,6 +146,7 @@ describe('#43 完整回退文案', () => {
           addSpan: (name: string, attributes: Record<string, unknown>) => {
             spans.push({ name, attributes });
           },
+          startSpan: () => undefined,
           end: () => undefined
         }),
         shutdown: async () => undefined

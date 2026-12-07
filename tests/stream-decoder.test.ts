@@ -50,6 +50,36 @@ describe('SSE 事件解码', () => {
     expect(process.stages[0]?.label).toBe('政策召回');
   });
 
+  it('running 先到、completed 后到时更新同一阶段', () => {
+    const running = decodeStreamEvents(
+      eventLine({
+        type: 'stage',
+        sequence: 1,
+        stage: 'generation.answer',
+        status: 'running',
+        traceId,
+        attributes: {}
+      })
+    );
+    const completed = decodeStreamEvents(
+      eventLine({
+        type: 'stage',
+        sequence: 1,
+        stage: 'generation.answer',
+        status: 'completed',
+        traceId,
+        durationMs: 42,
+        attributes: { mode: 'generated' }
+      })
+    );
+    let process: TurnProcess | undefined;
+    process = mergeTurnProcess(process, running, traceId);
+    expect(process.stages[0]?.status).toBe('running');
+    process = mergeTurnProcess(process, completed, traceId);
+    expect(process.stages).toHaveLength(1);
+    expect(process.stages[0]).toMatchObject({ status: 'completed', durationMs: 42 });
+  });
+
   it('无耗时时不显示猜测值', () => {
     expect(formatDuration(undefined)).toBe('');
     expect(formatDuration(12.6)).toBe('13 ms');

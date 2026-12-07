@@ -5,14 +5,14 @@
 ## 运行环境
 
 - 本机：`pnpm dev`（MCP 工具进程 + Fastify + Vite），页面 `http://127.0.0.1:5173`。
-- 配置：`CHAT_MODE=preset`、`TRACE_MODE=local`、`RETRIEVAL_STRATEGY=rule`（演示默认）；正式链路另用 `CHAT_MODE=deepseek`、`RETRIEVAL_STRATEGY=rrf-rerank`、`POLICY_ANSWER_CHAIN=simplified`。
+- 配置：`CHAT_MODE=preset`、`TRACE_MODE=local`、`RETRIEVAL_STRATEGY=rule`（演示默认）；正式链路另用 `CHAT_MODE=deepseek`、`RETRIEVAL_STRATEGY=rrf-rerank`、`POLICY_ANSWER_CHAIN=simplified`。Compose 的 `app.environment` 已显式透传这些链路变量与检索依赖变量，`docker compose config` 在注入宿主机取值后渲染出对应值。
 - 构建：`pnpm build`；类型检查：`pnpm typecheck`。
 
 ## 已验证
 
 ### 无 Key 公开演示
 
-- Docker Compose 部署说明见 README；本轮使用本机一键开发脚本验证同等链路。
+- Docker Compose 部署说明见 README；无 Key 演示已在隔离 Docker 环境跑通，政策问答与 MCP 查单可用，查单 Trace ID 在聊天端与工具端一致。
 - 页面可领取合成订单、政策问答带出处、查单、换货逐轮办理到摘要、改地址入口与提示均可用。
 - 预置模式不发模型请求；`POST /api/chat` 的 JSON 响应契约不变。
 
@@ -25,12 +25,15 @@
 
 - `tests/chat-stream.api.test.ts`：默认 JSON 不变；协商后先收到阶段事件、再收到终态答复，Trace ID 一致；模型生成阶段来自同一次请求。
 - `tests/chat-stream-tools.api.test.ts`：政策问答与查单分别展现实际阶段；换货步骤与摘要阶段可见，等待用户输入不进入服务端阶段耗时。
-- `tests/stream-decoder.test.ts`：非法事件丢弃、迟到事件按序号去重、无耗时不显示猜测值。
+- `tests/stream-decoder.test.ts`：非法事件丢弃、迟到事件按序号去重、无耗时不显示猜测值、同一阶段 running 到 completed 更新而非重复。
+- 阶段在 tracing 边界开始时即发 `running`，结束时发 `completed`，页面等待模型时显示真正正在执行的阶段；生成阶段进行中不携带耗时。
 - 页面在每轮答复下方可展开处理流程，显示阶段、实测耗时、首字时间与可复制 Trace ID。
+- 换货确认提交沿用本轮 Trace ID，`business.exchange_confirm` 阶段写回同一条助手消息的流程面板；等待提交时显示进行中，回执后显示完成。
+- Web 测试的请求 mock 与断言已按 SSE 契约迁移到 `POST /api/chat/stream`，`pnpm test` 不再排除 `*.web.test.tsx`。
 
 ### 回归与构建
 
-- `pnpm exec vitest run --exclude 'tests/*.web.test.tsx'`：**79 个文件、756 项测试通过**。
+- `pnpm test`：**87 个文件、798 项测试全部通过**（含全部 `*.web.test.tsx`）。
 - `pnpm typecheck`：通过。
 - `pnpm build`：通过（仅有既有的大包体积提示）。
 - 本地页面已启动并开放预览，供人工走查三栏布局与交互。
@@ -41,14 +44,14 @@
 
 | 缺陷 | 修复 |
 | --- | --- |
-| SSE 是伪流式，阶段在响应结束后一次性下发 | `stream-route.ts` 改为 `reply.hijack()` + `reply.raw.write()`，阶段在 tracing 边界实时写出；新增真实 HTTP 测试用 200ms 延迟生成器证明阶段先于终态抵达 |
+| SSE 是伪流式，阶段在响应结束后一次性下发 | `stream-route.ts` 改为 `reply.hijack()` + `reply.raw.write()`，阶段在 tracing 边界实时写出；新增真实 HTTP 测试用 400ms 延迟生成器证明阶段先于终态抵达 |
 | 访客无法取消，abort 后状态卡在 pending | `use-chat.ts` 暴露 `cancel()`，所有 abort/断连/异常路径恢复 `idle`；页面增加「取消」按钮 |
 | 失败轮次不显示已收到的阶段 | `App.tsx` 对 failure 消息同样渲染 `ProcessPanel`，展示 `endedStatus` |
 | 无服务端整轮耗时，用阶段求和冒充 | 终态事件新增 `totalMs`（服务端实测），页面优先展示；无数据时不显示 0 ms |
 | 阶段属性只按键值类型过滤 | 改为键名白名单，仅放行已登记的稳定标识字段 |
 | 上游失败回退越过能力边界 | 简化链路回退改用本轮硬过滤顶部证据 + 规则意图，执行对象覆盖检查与出站脱敏 |
 | 默认追踪关闭时 Trace ID 为 unknown | SSE 请求始终生成本轮 ID 并写入响应头，追踪关闭时不写日志 |
-| Web 测试 mock 与新 SSE 契约不匹配 | `use-chat.ts` 兼容无流 JSON 响应直连，并为 SSE 不可用提供 JSON 回退；旧 mock 行为保持可用 |
+| Web 测试 mock 与新 SSE 契约不匹配 | 测试替身改为真实 SSE Response；请求地址断言统一到 `/api/chat/stream`，领取文案拆节点后按订单号与商品名断言 |
 
 ### 复验发现的遗留问题（已修复）
 
@@ -60,10 +63,16 @@
 
 另补 SSE 限流错误路径测试，确认 4xx 以 error 事件呈现而非空阶段流；实时性测试的生成器延迟从 200ms 拉到 400ms 以降低抖动。
 
+## 发布验收反馈修复（2026-12-07）
+
+首轮发布验收给出「暂不通过」，四项反馈均已修复并补验证：
+
+1. **Docker 没有启用 C**：`docker-compose.yml` 的 `app.environment` 原先只透传 `CHAT_MODE` 与 Key，没有透传 `POLICY_ANSWER_CHAIN` 与 `RETRIEVAL_STRATEGY`。现已补齐链路与检索依赖变量，README 同步更新启动命令；`docker compose config` 注入宿主机取值后确认容器收到 `simplified` 与 `rrf-rerank`。
+2. **Web 回归 14 项失败**：全量 `pnpm test` 复现后，按 SSE 契约迁移 `tests/app.web.test.tsx` 与 `tests/exchange-chat.web.test.tsx` 的 mock/断言；另修正三栏布局拆分领取文案后的断言。最终 **798/798 通过**。
+3. **流程面板缺 running 与换货确认**：tracing 监听器新增 `startSpan`，服务端在生成、召回、重排、证据筛选、影子判定、查单、换货步骤与确认开始时发布 running 事件；前端把同序号的 running 更新为 completed。换货确认复用本轮 Trace ID，并把 `business.exchange_confirm` 阶段写回同一条助手消息。
+4. **验收记录失实**：删除「Web DOM 环境阻塞」「阶段只有 completed」「换货确认未接入流程」三条已不成立的限制；保留真实模型、Langfuse 与独立复评作为受控发布待办。
+
 ## 已知限制
 
-- **Web DOM 测试环境**：Vitest 下 React 的 ESM import 与 react-dom 内部 CJS require 得到两份 internals，最小 `useState` 渲染即失败；原始页面文件同样失败，属既有环境问题。尝试过依赖内联、`ssr.noExternal`、alias、CJS 解析条件与 React 19.2.0 降版本，均无效。依赖与配置已恢复。本轮以 HTTP 层测试 + 浏览器实测 + 类型检查/构建替代，未把 Web DOM 测试计为通过。
-- **阶段状态仅有 completed**：契约定义了 `running/failed/cancelled`，服务端目前只在阶段完成时发布事件。页面在等待期间显示最近完成的阶段名，失败/取消通过 `endedStatus` 区分；更细的开始/失败事件需要扩展 tracing 监听器，留作后续增强。
-- **换货确认提交未进入同一流程展示**：`/api/exchange/confirm` 使用独立 tracer 且前端由确认卡片直接 fetch，该阶段暂不在对话轮次的处理流程里；其幂等与回执契约保持原样。
 - **真实模型与 Langfuse**：本环境无 DeepSeek Key 与受控 Langfuse 实例，未跑真实模型端到端；按设计这属于受控发布验证，需在部署环境用页面 Trace ID 回查检索、生成、引用与工具阶段，记录模型、路线、首字与端到端 P95 后再做发布判断。
 - **独立复评**：若接入改变了候选范围、提示词、校验或回退行为，交由独立评测方按冻结口径复评；开发侧只收聚合结果。本轮 C 复用已验收判定，未自行宣称复评结论。

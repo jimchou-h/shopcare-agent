@@ -1,13 +1,10 @@
 import type { DeepSeekGeneration } from '../deepseek/client.js';
 import { FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
 import { normalizeQuestion } from '../faq/retrieve.js';
+import { VALIDATION_PROBLEMS } from '../tracing/attributes.js';
 
-export type GenerationProblem =
-  | 'unknown_candidate'
-  | 'quote_mismatch'
-  | 'answer_invalid'
-  | 'fact_mismatch'
-  | 'topic_mismatch';
+/** 与遥测允许列表共用同一份固定枚举，避免诊断字段和业务返回值漂移。 */
+export type GenerationProblem = (typeof VALIDATION_PROBLEMS)[number];
 
 export type GenerationValidation =
   | {

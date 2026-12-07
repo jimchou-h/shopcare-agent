@@ -44,6 +44,7 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   // 回答生成遥测：只记录条款 ID、模型标识、token 计数与固定原因枚举。
   'modelInputCandidateIds',
   'generationReasonCode',
+  'validationProblem',
   'model',
   'inputTokens',
   'outputTokens',
@@ -97,6 +98,22 @@ export const GENERATION_REASON_CODES: readonly GenerationReasonCode[] = [
   'policy_detail_not_specified',
   'citation_validation_failed',
   'upstream_error'
+];
+
+/** validateGeneration() 已有的固定问题枚举；只用于诊断，不承载正文或引文。 */
+export type ValidationProblem =
+  | 'unknown_candidate'
+  | 'quote_mismatch'
+  | 'answer_invalid'
+  | 'fact_mismatch'
+  | 'topic_mismatch';
+
+export const VALIDATION_PROBLEMS: readonly ValidationProblem[] = [
+  'unknown_candidate',
+  'quote_mismatch',
+  'answer_invalid',
+  'fact_mismatch',
+  'topic_mismatch'
 ];
 
 /**
@@ -176,6 +193,7 @@ const TOKEN_KEYS: ReadonlySet<string> = new Set(['inputTokens', 'outputTokens'])
 
 const EVIDENCE_REASON_CODE_SET: ReadonlySet<string> = new Set(EVIDENCE_REASON_CODES);
 const GENERATION_REASON_CODE_SET: ReadonlySet<string> = new Set(GENERATION_REASON_CODES);
+const VALIDATION_PROBLEM_SET: ReadonlySet<string> = new Set(VALIDATION_PROBLEMS);
 
 /** 形如 `flow_xxx` 的办理标识；由服务端生成，格式固定。 */
 const FLOW_ID = /^flow_[A-Za-z0-9_-]{1,64}$/;
@@ -204,6 +222,9 @@ function restrictedString(key: string, value: string): string | undefined | null
   }
   if (key === 'generationReasonCode') {
     return GENERATION_REASON_CODE_SET.has(value) ? value : undefined;
+  }
+  if (key === 'validationProblem') {
+    return VALIDATION_PROBLEM_SET.has(value) ? value : undefined;
   }
   // 影子链路的枚举字段按固定集合裁剪；自由文案、问句和引文不能伪装成枚举。
   if (key === 'shadowStatus') {

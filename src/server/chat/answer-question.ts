@@ -27,7 +27,7 @@ import {
   type RerankClient
 } from '../faq/hybrid.js';
 import { entryAnswersQuestion, retrieveFaq } from '../faq/retrieve.js';
-import { validateGeneration } from './validate-generation.js';
+import { validateGeneration, type GenerationProblem } from './validate-generation.js';
 import {
   answerWithSimplifiedChain,
   SimplifiedUpstreamError
@@ -1138,6 +1138,7 @@ export async function answerChatQuestion(
     // 只记录调用当帧实际入模的名单；没有发起模型调用时保持 undefined，不写占位数组。
     let actualModelInputCandidateIds: string[] | undefined;
     let generationReasonCode: GenerationReasonCode | undefined;
+    let validationProblem: GenerationProblem | undefined;
     deps.trace?.startSpan('generation.answer', {});
     try {
       const answer = await answerWithSimplifiedChain({
@@ -1151,6 +1152,9 @@ export async function answerChatQuestion(
         },
         onGenerationOutcome: (reasonCode) => {
           generationReasonCode = reasonCode;
+        },
+        onValidationProblem: (problem) => {
+          validationProblem = problem;
         }
       });
       const usedFallback = answer.status === 'answered' && answer.mode === 'fallback';
@@ -1161,6 +1165,7 @@ export async function answerChatQuestion(
           ...(answer.status === 'answered' ? { mode: answer.mode, evidenceId: answer.source.id } : {}),
           ...(actualModelInputCandidateIds ? { modelInputCandidateIds: actualModelInputCandidateIds } : {}),
           ...(generationReasonCode ? { generationReasonCode } : {}),
+          ...(validationProblem ? { validationProblem } : {}),
           ...(usedFallback ? { fallback: true } : {})
         },
         performance.now() - simplifiedStarted,
@@ -1245,6 +1250,7 @@ export async function answerChatQuestion(
     const generationCandidates = evidence.map(toEvidenceCandidate);
     const actualModelInputCandidateIds = generationCandidates.map((entry) => entry.faqId);
     let generationReasonCode: GenerationReasonCode | undefined;
+    let validationProblem: GenerationProblem | undefined;
     let generation: DeepSeekGeneration;
     let telemetryAttributes: Record<string, string | number> = {};
     try {
@@ -1319,6 +1325,9 @@ export async function answerChatQuestion(
     // 只有校验通过的条款 ID 才能作为 evidenceId 导出，模型自报的 faqId 一律不采信。
     const validationStarted = performance.now();
     const validation = validateGeneration(generation, evidence, allowedEntryIds);
+    if (!validation.ok) {
+      validationProblem = validation.problem;
+    }
     // HTTP 答复路径与影子完全解耦：这里只做线上既有校验，不读影子判定。
     const applicable =
       deps.answerChain !== 'candidate' ||
@@ -1335,6 +1344,7 @@ export async function answerChatQuestion(
         status: validation.ok && applicable ? 'accepted' : 'rejected',
         modelInputCandidateIds: actualModelInputCandidateIds,
         ...(generationReasonCode ? { generationReasonCode } : {}),
+        ...(validationProblem ? { validationProblem } : {}),
         ...(validation.ok && applicable
           ? { evidenceId: validation.source.id }
           : { ...(matched ? { fallback: true } : {}) }),

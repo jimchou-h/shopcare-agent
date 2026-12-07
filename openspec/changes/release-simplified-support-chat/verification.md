@@ -95,12 +95,16 @@
 
 - `generation.answer` 新增 `modelInputCandidateIds`：直接取本次 `generate()` 收到的 `candidates[].faqId`，保留调用顺序；没有发起模型调用时不写该属性。`retrieval.candidates.candidateIds` 与 `evidence.selection.candidateIds` 仍分别记录各自阶段的候选，三者互不替代。
 - 新增固定枚举 `generationReasonCode`，区分 `model_insufficient_evidence`（模型主动报证据不足）、`policy_detail_not_specified`（政策未说明所问细节）、`citation_validation_failed`（服务端引用/事实校验失败）与 `upstream_error`（上游异常）。二者都登记在既有遥测允许列表中；入模名单按条款 ID 数组裁剪，原因码只接受固定枚举。
+- `generation.answer` 在 `citation_validation_failed` 时再补 `validationProblem`，直接复用 `validateGeneration()` 返回的固定枚举 `unknown_candidate` / `quote_mismatch` / `answer_invalid` / `fact_mismatch` / `topic_mismatch`；校验通过时省略。业务校验规则与 Prompt 未改动，允许列表同样只放行这些枚举。
 - 新增 `tests/generation-trace-candidates.test.ts`，断言追踪里的入模名单与模型替身实际收到的名单一致且保序，并覆盖模型主动拒答、政策未说明细节、引用校验失败、上游异常、未调用模型与允许列表收紧。
 - 更新 `docs/tracing.md` 的 Span 属性表与原因码说明；检索、提示词与回答行为均未改动。
 
 验收实测：本地简化版 C + Langfuse 用「我收到货14天后还能退货嘛？」跑一轮，Trace ID `8a031cd6a9c778714b92a6a311efa629`。SSE 的 `generation.answer` 与同一 Trace 的 Langfuse observation 一致：`modelInputCandidateIds` 为 `faq-return-window`、`faq-return-refund`、`faq-exchange-window`、`faq-return-condition`、`faq-exchange-condition`，说明 `faq-return-window` 确实实际入模且排在第一位；`generationReasonCode` 为 `citation_validation_failed`，最终答复为 `insufficient_evidence`。Langfuse 中该 observation 类型为 `GENERATION`，元数据属性与页面事件逐项一致。
 
-验证：`pnpm test` 89 个文件 / 810 项通过，`pnpm typecheck`、`pnpm build`、`openspec validate --strict` 全部通过。
+诊断字段复测：同一问句再跑一轮，Trace ID `8e93659da6938d94d3372c4323d2cd2f`。SSE 的 `generation.answer` 为 `generationReasonCode=citation_validation_failed`、`validationProblem=fact_mismatch`，最终 `insufficient_evidence`；`faq-return-window` 仍实际入模且排在第一位。说明这次卡在数字事实核对：模型正文中的期限与 `faq-return-window` 原文不一致，而不是引文不匹配或主题不匹配。
+Langfuse 同一 Trace 的 `shopcare.generation.answer` observation 回查到相同属性：类型 `GENERATION`、`status=clarify`、`generationReasonCode=citation_validation_failed`、`validationProblem=fact_mismatch`，入模名单逐项一致。
+
+验证：`pnpm test` 89 个文件 / 811 项通过，`pnpm typecheck`、`pnpm build`、`openspec validate --strict` 全部通过。
 
 ## 已知限制
 

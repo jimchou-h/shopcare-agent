@@ -10,8 +10,9 @@ import { createRecordingTracer, sanitizeAttributes, type TraceRecord } from '../
 import type { ChatResponse } from '../src/shared/chat';
 
 const returnWindow = FAQ_CORPUS.find((entry) => entry.id === 'faq-return-window');
-if (!returnWindow) {
-  throw new Error('测试语料缺少退货期限条目');
+const exchangeWindow = FAQ_CORPUS.find((entry) => entry.id === 'faq-exchange-window');
+if (!returnWindow || !exchangeWindow) {
+  throw new Error('测试语料缺少期限条目');
 }
 
 function generatorReturning(generation: DeepSeekGeneration | Error): DeepSeekGenerator {
@@ -59,16 +60,19 @@ async function run(question: string, generation: DeepSeekGeneration | Error) {
 
 describe('生成阶段遥测：入模名单与固定原因码', () => {
   it('generation.answer 的入模 ID 与模型替身实际收到的名单一致且保序', async () => {
-    const { records, generate } = await run('我收到货14天后还能退货嘛？', {
+    const { records, generate } = await run('换货期限是多久？', {
       status: 'answered',
-      faqId: returnWindow.id,
-      evidenceQuote: returnWindow.excerpt,
-      answer: '签收后 7 天内（含第 7 天）可以申请无理由退货。'
+      faqId: exchangeWindow.id,
+      evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请',
+      answer: '签收后 7 天内（含第 7 天）可申请换货。'
     });
 
     const received = modelInputIds(generate);
     expect(received.length).toBeGreaterThan(0);
-    expect(span(records[0]!, 'generation.answer')?.attributes.modelInputCandidateIds).toEqual(received);
+    const generation = span(records[0]!, 'generation.answer');
+    expect(generation?.attributes.modelInputCandidateIds).toEqual(received);
+    expect(generation?.attributes.generationReasonCode).toBeUndefined();
+    expect(generation?.attributes.validationProblem).toBeUndefined();
 
     // 检索候选和证据筛选仍各记各的阶段，不被入模名单覆盖。
     const retrievalIds = span(records[0]!, 'retrieval.candidates')?.attributes.candidateIds;
@@ -113,16 +117,30 @@ describe('生成阶段遥测：入模名单与固定原因码', () => {
   });
 
   it('服务端引用校验失败时记录 citation_validation_failed', async () => {
-    const { records } = await run('我收到货14天后还能退货嘛？', {
+    const { records } = await run('换货期限是多久？', {
       status: 'answered',
-      faqId: returnWindow.id,
+      faqId: exchangeWindow.id,
       evidenceQuote: '这段引文不在政策原文中',
-      answer: '签收后 7 天内（含第 7 天）可以申请无理由退货。'
+      answer: '签收后 7 天内（含第 7 天）可申请换货。'
     });
 
     const generation = span(records[0]!, 'generation.answer');
     expect(generation?.attributes.status).toBe('clarify');
     expect(generation?.attributes.generationReasonCode).toBe('citation_validation_failed');
+    expect(generation?.attributes.validationProblem).toBe('quote_mismatch');
+  });
+
+  it('数字事实校验失败时上报 fact_mismatch，与引文不匹配区分', async () => {
+    const { records } = await run('换货期限是多久？', {
+      status: 'answered',
+      faqId: exchangeWindow.id,
+      evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请',
+      answer: '签收后 14 天内可申请换货。'
+    });
+
+    const generation = span(records[0]!, 'generation.answer');
+    expect(generation?.attributes.generationReasonCode).toBe('citation_validation_failed');
+    expect(generation?.attributes.validationProblem).toBe('fact_mismatch');
   });
 
   it('上游异常时记录 upstream_error 与已发出的入模名单', async () => {
@@ -148,5 +166,11 @@ describe('生成阶段遥测：入模名单与固定原因码', () => {
         modelInputCandidateIds: ['faq-return-window', 'phone=13812345678']
       }).modelInputCandidateIds
     ).toEqual(['faq-return-window']);
+    expect(sanitizeAttributes({ validationProblem: 'fact_mismatch' }).validationProblem).toBe(
+      'fact_mismatch'
+    );
+    expect(
+      sanitizeAttributes({ validationProblem: '正文包含 13812345678' }).validationProblem
+    ).toBeUndefined();
   });
 });

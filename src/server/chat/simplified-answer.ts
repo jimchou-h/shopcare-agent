@@ -9,7 +9,7 @@ import {
 } from '../policy-intent/shadow.js';
 import type { GenerationReasonCode } from '../tracing/index.js';
 import { confirmedConditionsAllow } from './candidate-evidence.js';
-import { validateGeneration } from './validate-generation.js';
+import { validateGeneration, type GenerationProblem } from './validate-generation.js';
 
 /** 简化链路 C 的正式入口参数。 */
 export interface SimplifiedAnswerInput {
@@ -24,6 +24,8 @@ export interface SimplifiedAnswerInput {
   onCall?: (candidateIds: readonly string[]) => void;
   /** 记录生成阶段的稳定原因码；成功或没有发起模型调用时不回调。 */
   onGenerationOutcome?: (reasonCode: GenerationReasonCode) => void;
+  /** 记录 validateGeneration() 返回的固定问题枚举；校验通过时不回调。 */
+  onValidationProblem?: (problem: GenerationProblem) => void;
 }
 
 /** 上游等异常统一为可统计失败，不把技术细节透给顾客。 */
@@ -116,6 +118,8 @@ export async function answerWithSimplifiedChain(
   if (!generationReasonCode) {
     generationReasonCode = 'citation_validation_failed';
     input.onGenerationOutcome?.(generationReasonCode);
+    // 只在服务端引用/事实校验真正拦下时附带问题枚举；模型主动拒答不冒充校验失败。
+    input.onValidationProblem?.(validation.problem);
   }
 
   // 回退只在意图判定确认可回退且绑定能力条款时才启用，避免相近政策硬套。

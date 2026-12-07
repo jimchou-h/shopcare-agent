@@ -7,9 +7,14 @@ export {
   ALLOWED_ATTRIBUTE_KEYS,
   EVIDENCE_REASON_CODES,
   GENERATION_REASON_CODES,
+  VALIDATION_PROBLEMS,
   sanitizeAttributes
 } from './attributes.js';
-export type { EvidenceReasonCode, GenerationReasonCode } from './attributes.js';
+export type {
+  EvidenceReasonCode,
+  GenerationReasonCode,
+  ValidationProblem
+} from './attributes.js';
 export {
   createJsonLineSink,
   createProgressOnlyTrace,

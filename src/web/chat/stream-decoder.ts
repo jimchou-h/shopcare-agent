@@ -12,6 +12,8 @@ export interface TimelineEntry {
   status: ChatStageStatus;
   durationMs?: number;
   label: string;
+  /** 生成阶段发生确定性回退时标记，供流程面板显式展示。 */
+  fallback?: boolean;
 }
 
 /** 一轮请求的可回看记录。首字与整轮耗时由浏览器侧计算。 */
@@ -90,6 +92,7 @@ export function mergeTurnProcess(
       stage: event.stage,
       status: event.status,
       ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+      ...(event.attributes.fallback === true ? { fallback: true } : {}),
       label: STAGE_LABELS[event.stage] ?? String(event.stage)
     });
   }

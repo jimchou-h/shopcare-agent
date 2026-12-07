@@ -1017,6 +1017,17 @@ body {
   font-size: 10px;
 }
 
+.process-step__fallback {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid #d9a441;
+  border-radius: 3px;
+  color: #8a5a10;
+  font-size: 9px;
+  line-height: 14px;
+}
+
 .process-step__time {
   color: var(--sc-desk);
   font-size: 10px;

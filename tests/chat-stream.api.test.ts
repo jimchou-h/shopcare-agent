@@ -251,3 +251,47 @@ describe('SSE 进度与遥测开关', () => {
     }
   });
 });
+
+
+describe('SSE 回退可见性', () => {
+  it('模型失败并回退时，生成阶段标记为失败并带回退标记', async () => {
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek' as const,
+        deepseekApiKey: 'sk-server-test',
+        retrievalStrategy: 'rrf-rerank' as const,
+        policyAnswerChain: 'simplified' as const,
+        traceMode: 'local' as const
+      },
+      generate: {
+        generate: vi.fn(async () => {
+          throw new Error('model unavailable');
+        })
+      }
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/chat/stream',
+        headers: { accept: 'text/event-stream' },
+        payload: { question: '换货期限是多久？' }
+      });
+      expect(response.statusCode).toBe(200);
+      const events = parseEvents(response.body);
+      const generation = events.find(
+        (event) => event.type === 'stage' && event.stage === 'generation.answer' && event.status === 'failed'
+      );
+      expect(generation).toBeDefined();
+      if (generation?.type === 'stage') {
+        expect(generation.attributes.fallback).toBe(true);
+      }
+      const final = events.at(-1);
+      expect(final?.type).toBe('final');
+      if (final?.type === 'final') {
+        expect(final.response).toMatchObject({ status: 'answered', mode: 'fallback' });
+      }
+    } finally {
+      await app.close();
+    }
+  });
+});

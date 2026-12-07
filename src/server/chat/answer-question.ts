@@ -1140,13 +1140,17 @@ export async function answerChatQuestion(
         generate: deps.generate,
         corpus
       });
+      const usedFallback = answer.status === 'answered' && answer.mode === 'fallback';
       deps.trace?.addSpan(
         'generation.answer',
         {
           status: answer.status === 'answered' ? 'accepted' : 'clarify',
-          ...(answer.status === 'answered' ? { mode: answer.mode, evidenceId: answer.source.id } : {})
+          ...(answer.status === 'answered' ? { mode: answer.mode, evidenceId: answer.source.id } : {}),
+          ...(usedFallback ? { fallback: true } : {})
         },
-        performance.now() - simplifiedStarted
+        performance.now() - simplifiedStarted,
+        undefined,
+        usedFallback ? 'failed' : 'completed'
       );
       if (answer.status === 'answered' && answer.mode) {
         deps.trace?.setAttribute('mode', answer.mode);
@@ -1160,7 +1164,13 @@ export async function answerChatQuestion(
       if (error instanceof SimplifiedUpstreamError) {
         // 上游失败与既有链路一致：有本轮候选时可安全回退，否则转成可重试错误。
         if (matched || protectedIds.length > 0) {
-          deps.trace?.addSpan('generation.answer', { status: 'error', fallback: true }, performance.now() - simplifiedStarted);
+          deps.trace?.addSpan(
+            'generation.answer',
+            { status: 'error', fallback: true },
+            performance.now() - simplifiedStarted,
+            undefined,
+            'failed'
+          );
           // 上游故障回退同样受能力边界约束：用规则意图核对对象覆盖，并做出站脱敏。
           // 没有可核验意图时宁可澄清，不把相近政策原文硬套到问题上。
           // 上游故障回退仍需能力边界：只从本轮证据里挑规则意图明确覆盖的条款，
@@ -1232,9 +1242,12 @@ export async function answerChatQuestion(
         'generation.answer',
         {
           status: 'error',
-          ...(error instanceof DeepSeekError ? { reason: error.reason } : {})
+          ...(error instanceof DeepSeekError ? { reason: error.reason } : {}),
+          ...(matched ? { fallback: true } : {})
         },
-        performance.now() - generationStarted
+        performance.now() - generationStarted,
+        undefined,
+        'failed'
       );
       throw error;
     }
@@ -1243,10 +1256,13 @@ export async function answerChatQuestion(
     // 政策缺少所问细节时，通用条款无法补齐该信息，直接返回固定说明。
     if (generation.status === 'insufficient_evidence') {
       const detailNotSpecified = generation.reason === 'policy_detail_not_specified';
+      const usedFallback = matched && !detailNotSpecified;
       deps.trace?.addSpan(
         'generation.answer',
-        { status: 'insufficient_evidence', fallback: matched && !detailNotSpecified, ...telemetryAttributes },
-        generationMs
+        { status: 'insufficient_evidence', ...(usedFallback ? { fallback: true } : {}), ...telemetryAttributes },
+        generationMs,
+        undefined,
+        usedFallback ? 'failed' : 'completed'
       );
       if (detailNotSpecified) {
         return conclude(policyDetailNotSpecified(), 'insufficient_support', timings.gateMs);
@@ -1274,16 +1290,19 @@ export async function answerChatQuestion(
       !validation.ok ||
       entryAppliesToQuestion(question, validation.entry, corpus);
     const validationMs = Number((performance.now() - validationStarted).toFixed(3));
+    const usedFallback = !validation.ok || !applicable;
     deps.trace?.addSpan(
       'generation.answer',
       {
         status: validation.ok && applicable ? 'accepted' : 'rejected',
         ...(validation.ok && applicable
           ? { evidenceId: validation.source.id }
-          : { fallback: matched }),
+          : { ...(matched ? { fallback: true } : {}) }),
         ...telemetryAttributes
       },
-      generationMs
+      generationMs,
+      undefined,
+      usedFallback ? 'failed' : 'completed'
     );
     // 校验或适用性失败同样降级：唯一命中时复用预置结论，否则澄清。
     if (!validation.ok || !applicable) {

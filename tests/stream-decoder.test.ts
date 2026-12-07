@@ -80,6 +80,22 @@ describe('SSE 事件解码', () => {
     expect(process.stages[0]).toMatchObject({ status: 'completed', durationMs: 42 });
   });
 
+  it('回退标记进入时间线', () => {
+    const events = decodeStreamEvents(
+      eventLine({
+        type: 'stage',
+        sequence: 3,
+        stage: 'generation.answer',
+        status: 'failed',
+        traceId,
+        durationMs: 9,
+        attributes: { fallback: true }
+      })
+    );
+    const process = mergeTurnProcess(undefined, events, traceId);
+    expect(process.stages[0]).toMatchObject({ status: 'failed', fallback: true });
+  });
+
   it('无耗时时不显示猜测值', () => {
     expect(formatDuration(undefined)).toBe('');
     expect(formatDuration(12.6)).toBe('13 ms');

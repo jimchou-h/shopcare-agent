@@ -38,7 +38,8 @@ export type ChatMessage =
       payload: ChatRequestPayload;
       message: string;
       process?: TurnProcess;
-    };
+    }
+  | { id: number; role: 'cancelled'; question: string; process: TurnProcess };
 
 export type ChatStatus = 'idle' | 'invalid' | 'pending';
 
@@ -91,6 +92,30 @@ export function useChat() {
     const sentAt = performance.now();
     let process: TurnProcess | undefined;
     let firstTokenMs: number | undefined;
+
+    // 取消不是丢弃：把已经抵达的阶段落进一条消息，标记为已取消，
+    // 让页面仍可展开回看。被新请求取代的旧请求不写回，避免串线。
+    const persistCancellation = (): void => {
+      if (activeRequest.current !== controller) {
+        return;
+      }
+      if (process) {
+        const cancelled: TurnProcess = {
+          ...process,
+          stages: [...process.stages],
+          endedStatus: 'cancelled'
+        };
+        process = cancelled;
+        nextId.current += 1;
+        const id = nextId.current;
+        setMessages((current) => [
+          ...current,
+          { id, role: 'cancelled', question: submittedQuestion, process: cancelled }
+        ]);
+      }
+      setStatus('idle');
+      setLiveProcess(null);
+    };
 
     try {
       // 走同源 SSE 入口；阶段事件先到，正文在终态事件中，已由服务端校验与脱敏。
@@ -206,10 +231,10 @@ export function useChat() {
         throw new ChatRequestError(streamError);
       }
       if (!finalResponse) {
-        process.endedStatus = controller.signal.aborted ? 'cancelled' : 'failed';
         if (controller.signal.aborted) {
-          setStatus('idle');
-          setLiveProcess(null);
+          persistCancellation();
+        } else {
+          process.endedStatus = 'failed';
         }
         return;
       }
@@ -231,10 +256,7 @@ export function useChat() {
       // 中止的请求不写回，但要恢复输入可用；其余失败追加可重试消息。
       if (controller.signal.aborted) {
         // 被新请求取代时不恢复状态，避免旧请求的迟到 catch 把新请求的 pending 覆盖。
-        if (activeRequest.current === controller) {
-          setStatus('idle');
-          setLiveProcess(null);
-        }
+        persistCancellation();
       } else {
         if (process) {
           process.endedStatus = process.endedStatus ?? 'failed';

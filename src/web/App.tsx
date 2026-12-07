@@ -613,6 +613,20 @@ export function App() {
                           {message.process && <ProcessPanel process={message.process} />}
                         </>
                       )}
+                      {/* 取消：保留已收到阶段，用户仍可展开回看本轮做到哪一步。 */}
+                      {message.role === 'cancelled' && (
+                        <>
+                          <Alert
+                            className="notice-card notice-card--info"
+                            type="info"
+                            showIcon
+                            data-testid="request-cancelled"
+                            title="本轮请求已取消"
+                            description={<span data-testid="cancelled-question">{message.question}</span>}
+                          />
+                          <ProcessPanel process={message.process} />
+                        </>
+                      )}
                     </div>
                   </div>
                 ))}

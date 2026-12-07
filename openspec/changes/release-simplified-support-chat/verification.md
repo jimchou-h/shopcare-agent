@@ -33,7 +33,7 @@
 
 ### 回归与构建
 
-- `pnpm test`：**87 个文件、799 项测试全部通过**（含全部 `*.web.test.tsx`）。
+- `pnpm test`：**88 个文件、803 项测试全部通过**（含全部 `*.web.test.tsx`）。
 - `pnpm typecheck`：通过。
 - `pnpm build`：通过（仅有既有的大包体积提示）。
 - 本地页面已启动并开放预览，供人工走查三栏布局与交互。
@@ -68,7 +68,7 @@
 首轮发布验收给出「暂不通过」，四项反馈均已修复并补验证：
 
 1. **Docker 没有启用 C**：`docker-compose.yml` 的 `app.environment` 原先只透传 `CHAT_MODE` 与 Key，没有透传 `POLICY_ANSWER_CHAIN` 与 `RETRIEVAL_STRATEGY`。现已补齐链路与检索依赖变量，README 同步更新启动命令；`docker compose config` 注入宿主机取值后确认容器收到 `simplified` 与 `rrf-rerank`。
-2. **Web 回归 14 项失败**：全量 `pnpm test` 复现后，按 SSE 契约迁移 `tests/app.web.test.tsx` 与 `tests/exchange-chat.web.test.tsx` 的 mock/断言；另修正三栏布局拆分领取文案后的断言。最终 **799/799 通过**。
+2. **Web 回归 14 项失败**：全量 `pnpm test` 复现后，按 SSE 契约迁移 `tests/app.web.test.tsx` 与 `tests/exchange-chat.web.test.tsx` 的 mock/断言；另修正三栏布局拆分领取文案后的断言。最终 **803/803 通过**。
 3. **流程面板缺 running 与换货确认**：tracing 监听器新增 `startSpan`，服务端在生成、召回、重排、证据筛选、影子判定、查单、换货步骤与确认开始时发布 running 事件；前端把同序号的 running 更新为 completed。换货确认复用本轮 Trace ID，并把 `business.exchange_confirm` 阶段写回同一条助手消息。
 4. **验收记录失实**：删除「Web DOM 环境阻塞」「阶段只有 completed」「换货确认未接入流程」三条已不成立的限制；保留真实模型、Langfuse 与独立复评作为受控发布待办。
 
@@ -81,6 +81,15 @@
 3. **`TRACE_MODE=off` 没有阶段**：页面进度原先依赖遥测导出器。现在 SSE 在追踪关闭时使用只发布进度的 trace 句柄，正常发阶段与 Trace ID，但不写日志、不导出；测试覆盖默认 Compose 配置下的阶段流。
 
 计时口径复验一致：`firstTokenMs` 由浏览器从发请求计到收到可展示正文，`totalMs` 由服务端计到结果就绪；两者相差的传输与浏览器处理时间符合预期。
+
+### 第三轮复验：取消与回退留痕
+
+复验又发现两项流程记录缺口，均已修复：
+
+1. **取消后流程丢失**：原先取消分支只清空 `liveProcess`，已抵达的阶段没有写进会话。现在取消会新增一条 `role=cancelled` 消息，复制已收到的阶段并标记 `endedStatus=cancelled`；页面展示「本轮请求已取消」并可展开回看。被新请求取代的旧请求不写回，避免串线。
+2. **回退看不出来**：模型失败并走确定性回退时，`generation.answer` 原先仍以 completed 呈现。现在简化链路与既有链路的上游失败、校验失败、证据不足回退都把该阶段标为 `failed` 并带 `fallback: true`；前端时间线保留该标记，流程面板在「生成答复」旁显示「回退」。
+
+计时口径保持不变：浏览器首字时间与服务端整轮耗时各自独立，不因取消或回退改成估算值。
 
 ## 已知限制
 

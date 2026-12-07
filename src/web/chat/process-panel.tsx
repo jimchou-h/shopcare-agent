@@ -43,7 +43,10 @@ export function ProcessPanel({ process }: { process: TurnProcess }) {
             {process.stages.map((entry) => (
               <li key={entry.sequence} className={`process-step process-step--${entry.status}`}>
                 <span className="process-step__index mono">{String(entry.sequence + 1).padStart(2, '0')}</span>
-                <span className="process-step__label">{entry.label}</span>
+                <span className="process-step__label">
+                  {entry.label}
+                  {entry.fallback && <span className="process-step__fallback">回退</span>}
+                </span>
                 <span className="process-step__status">{STATUS_TEXT[entry.status] ?? entry.status}</span>
                 <span className="process-step__time mono">{formatDuration(entry.durationMs)}</span>
               </li>

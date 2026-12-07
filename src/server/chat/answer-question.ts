@@ -41,7 +41,11 @@ import {
 } from './candidate-evidence.js';
 import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
 import type { RetrievalRoute, RouteObserver } from './retrieval-route.js';
-import type { EvidenceReasonCode, RequestTrace } from '../tracing/index.js';
+import type {
+  EvidenceReasonCode,
+  GenerationReasonCode,
+  RequestTrace
+} from '../tracing/index.js';
 import {
   buildVerifiedFallbackAnswer,
   inferRuleIntent,
@@ -1131,6 +1135,9 @@ export async function answerChatQuestion(
     const protectedIds =
       collected.hardFilteredCandidateIds ?? collected.protectedCandidateIds ?? modelInputCandidateIds;
     const simplifiedStarted = performance.now();
+    // 只记录调用当帧实际入模的名单；没有发起模型调用时保持 undefined，不写占位数组。
+    let actualModelInputCandidateIds: string[] | undefined;
+    let generationReasonCode: GenerationReasonCode | undefined;
     deps.trace?.startSpan('generation.answer', {});
     try {
       const answer = await answerWithSimplifiedChain({
@@ -1138,7 +1145,13 @@ export async function answerChatQuestion(
         protectedCandidateIds: protectedIds,
         verdict,
         generate: deps.generate,
-        corpus
+        corpus,
+        onCall: (candidateIds) => {
+          actualModelInputCandidateIds = [...candidateIds];
+        },
+        onGenerationOutcome: (reasonCode) => {
+          generationReasonCode = reasonCode;
+        }
       });
       const usedFallback = answer.status === 'answered' && answer.mode === 'fallback';
       deps.trace?.addSpan(
@@ -1146,6 +1159,8 @@ export async function answerChatQuestion(
         {
           status: answer.status === 'answered' ? 'accepted' : 'clarify',
           ...(answer.status === 'answered' ? { mode: answer.mode, evidenceId: answer.source.id } : {}),
+          ...(actualModelInputCandidateIds ? { modelInputCandidateIds: actualModelInputCandidateIds } : {}),
+          ...(generationReasonCode ? { generationReasonCode } : {}),
           ...(usedFallback ? { fallback: true } : {})
         },
         performance.now() - simplifiedStarted,
@@ -1166,7 +1181,12 @@ export async function answerChatQuestion(
         if (matched || protectedIds.length > 0) {
           deps.trace?.addSpan(
             'generation.answer',
-            { status: 'error', fallback: true },
+            {
+              status: 'error',
+              ...(actualModelInputCandidateIds ? { modelInputCandidateIds: actualModelInputCandidateIds } : {}),
+              generationReasonCode: 'upstream_error',
+              fallback: true
+            },
             performance.now() - simplifiedStarted,
             undefined,
             'failed'
@@ -1221,12 +1241,16 @@ export async function answerChatQuestion(
     // 地址属于顾客业务数据，不能发给第三方模型；generate 只拿到脱敏问题和有限候选。
     const generationStarted = performance.now();
     deps.trace?.startSpan('generation.answer', {});
+    // 与简化链路一致：遥测里的入模名单直接来自本次模型调用的 candidates。
+    const generationCandidates = evidence.map(toEvidenceCandidate);
+    const actualModelInputCandidateIds = generationCandidates.map((entry) => entry.faqId);
+    let generationReasonCode: GenerationReasonCode | undefined;
     let generation: DeepSeekGeneration;
     let telemetryAttributes: Record<string, string | number> = {};
     try {
       generation = await deps.generate.generate({
         question: redactAddressInfo(redactPii(question)),
-        candidates: evidence.map(toEvidenceCandidate)
+        candidates: generationCandidates
       });
       // 遥测来自同一次调用：模型名与用量随结果返回，接受/拒绝/回退都记录同一份，
       // 避免在不同分支重复计数或漏记。
@@ -1242,6 +1266,8 @@ export async function answerChatQuestion(
         'generation.answer',
         {
           status: 'error',
+          modelInputCandidateIds: actualModelInputCandidateIds,
+          generationReasonCode: 'upstream_error',
           ...(error instanceof DeepSeekError ? { reason: error.reason } : {}),
           ...(matched ? { fallback: true } : {})
         },
@@ -1256,10 +1282,19 @@ export async function answerChatQuestion(
     // 政策缺少所问细节时，通用条款无法补齐该信息，直接返回固定说明。
     if (generation.status === 'insufficient_evidence') {
       const detailNotSpecified = generation.reason === 'policy_detail_not_specified';
+      generationReasonCode = detailNotSpecified
+        ? 'policy_detail_not_specified'
+        : 'model_insufficient_evidence';
       const usedFallback = matched && !detailNotSpecified;
       deps.trace?.addSpan(
         'generation.answer',
-        { status: 'insufficient_evidence', ...(usedFallback ? { fallback: true } : {}), ...telemetryAttributes },
+        {
+          status: 'insufficient_evidence',
+          modelInputCandidateIds: actualModelInputCandidateIds,
+          generationReasonCode,
+          ...(usedFallback ? { fallback: true } : {}),
+          ...telemetryAttributes
+        },
         generationMs,
         undefined,
         usedFallback ? 'failed' : 'completed'
@@ -1291,10 +1326,15 @@ export async function answerChatQuestion(
       entryAppliesToQuestion(question, validation.entry, corpus);
     const validationMs = Number((performance.now() - validationStarted).toFixed(3));
     const usedFallback = !validation.ok || !applicable;
+    if (usedFallback && !generationReasonCode) {
+      generationReasonCode = 'citation_validation_failed';
+    }
     deps.trace?.addSpan(
       'generation.answer',
       {
         status: validation.ok && applicable ? 'accepted' : 'rejected',
+        modelInputCandidateIds: actualModelInputCandidateIds,
+        ...(generationReasonCode ? { generationReasonCode } : {}),
         ...(validation.ok && applicable
           ? { evidenceId: validation.source.id }
           : { ...(matched ? { fallback: true } : {}) }),

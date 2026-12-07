@@ -91,7 +91,18 @@
 
 计时口径保持不变：浏览器首字时间与服务端整轮耗时各自独立，不因取消或回退改成估算值。
 
+### Langfuse 追踪完善（2026-12-07）
+
+- `generation.answer` 新增 `modelInputCandidateIds`：直接取本次 `generate()` 收到的 `candidates[].faqId`，保留调用顺序；没有发起模型调用时不写该属性。`retrieval.candidates.candidateIds` 与 `evidence.selection.candidateIds` 仍分别记录各自阶段的候选，三者互不替代。
+- 新增固定枚举 `generationReasonCode`，区分 `model_insufficient_evidence`（模型主动报证据不足）、`policy_detail_not_specified`（政策未说明所问细节）、`citation_validation_failed`（服务端引用/事实校验失败）与 `upstream_error`（上游异常）。二者都登记在既有遥测允许列表中；入模名单按条款 ID 数组裁剪，原因码只接受固定枚举。
+- 新增 `tests/generation-trace-candidates.test.ts`，断言追踪里的入模名单与模型替身实际收到的名单一致且保序，并覆盖模型主动拒答、政策未说明细节、引用校验失败、上游异常、未调用模型与允许列表收紧。
+- 更新 `docs/tracing.md` 的 Span 属性表与原因码说明；检索、提示词与回答行为均未改动。
+
+验收实测：本地简化版 C + Langfuse 用「我收到货14天后还能退货嘛？」跑一轮，Trace ID `8a031cd6a9c778714b92a6a311efa629`。SSE 的 `generation.answer` 与同一 Trace 的 Langfuse observation 一致：`modelInputCandidateIds` 为 `faq-return-window`、`faq-return-refund`、`faq-exchange-window`、`faq-return-condition`、`faq-exchange-condition`，说明 `faq-return-window` 确实实际入模且排在第一位；`generationReasonCode` 为 `citation_validation_failed`，最终答复为 `insufficient_evidence`。Langfuse 中该 observation 类型为 `GENERATION`，元数据属性与页面事件逐项一致。
+
+验证：`pnpm test` 89 个文件 / 810 项通过，`pnpm typecheck`、`pnpm build`、`openspec validate --strict` 全部通过。
+
 ## 已知限制
 
-- **真实模型与 Langfuse**：本环境无 DeepSeek Key 与受控 Langfuse 实例，未跑真实模型端到端；按设计这属于受控发布验证，需在部署环境用页面 Trace ID 回查检索、生成、引用与工具阶段，记录模型、路线、首字与端到端 P95 后再做发布判断。
+- **真实模型与 Langfuse**：本机已用 `.env` 中的 DeepSeek 与 Langfuse 凭据跑通简化版 C，并用页面 Trace ID 回查生成阶段；这属于本地联调证据，不替代受控发布验证。正式发布仍需用部署环境凭据复核模型链路、检索路线、引用阶段与工具阶段，记录首字与端到端 P95 后再做发布判断。
 - **独立复评**：若接入改变了候选范围、提示词、校验或回退行为，交由独立评测方按冻结口径复评；开发侧只收聚合结果。本轮 C 复用已验收判定，未自行宣称复评结论。

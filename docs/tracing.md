@@ -65,11 +65,13 @@ grep '<trace-id>' trace.log | jq .
 | `retrieval.candidates` | `requested`、`actualRoute`、`degraded`、`reason`、`candidateIds`、`candidateCount` | 实际走完的检索路线与候选名次 |
 | `retrieval.rerank` | `applied`、`reason`、`beforeIds`、`afterIds` | 重排是否生效，以及前后的名次变化 |
 | `evidence.decision` | `decision`、`evidenceId`、`reasonCode` | 采纳了哪条依据，或为什么澄清 |
-| `generation.answer` | `status`、`evidenceId`、`model`、`inputTokens`、`outputTokens` | 真实模式下模型的结论、降级，以及本次调用的模型与 token 用量 |
+| `generation.answer` | `status`、`modelInputCandidateIds`、`generationReasonCode`、`evidenceId`、`model`、`inputTokens`、`outputTokens` | 实际入模的条款名单与顺序、生成阶段原因码，以及本次调用的模型与 token 用量 |
 | `business.order_query` | `outcome` | 查单结果 |
 | `business.exchange_confirm` | `outcome`、`firstWrite`、`flowId` | 确认是否真正写入，还是幂等回执 |
 
 证据拒绝的原因码是稳定值，评测与排障共用：`ambiguous_request`（问法落在多条政策之间）、`topic_mismatch`（问题主题与首位候选不一致）、`insufficient_support`（关键词或分数不足）、`no_candidate`（没有可用候选）、`intent_mismatch`（同主题但不回答该诉求）。
+
+生成阶段另有独立原因码 `generationReasonCode`，只出现在 `generation.answer`：`model_insufficient_evidence`（模型主动报证据不足）、`policy_detail_not_specified`（政策未说明所问细节）、`citation_validation_failed`（服务端引用或事实校验未通过）、`upstream_error`（模型上游异常）。`modelInputCandidateIds` 直接来自本次 `generate()` 收到的 `candidates[].faqId`，保留顺序；没有发起模型调用时不写该属性。`retrieval.candidates.candidateIds` 与 `evidence.selection.candidateIds` 仍分别记录各自阶段的候选，三者不要互相替代。
 
 ## 案例一：重排把期限条款挤下去
 

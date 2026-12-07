@@ -3,8 +3,13 @@ import { createLangfuseExporter, verifyLangfuseCredentials } from './langfuse.js
 import { createNoopTracer, createRecordingTracer } from './recorder.js';
 import type { SupportTracer, TraceMode, TraceSink } from './types.js';
 
-export { ALLOWED_ATTRIBUTE_KEYS, EVIDENCE_REASON_CODES, sanitizeAttributes } from './attributes.js';
-export type { EvidenceReasonCode } from './attributes.js';
+export {
+  ALLOWED_ATTRIBUTE_KEYS,
+  EVIDENCE_REASON_CODES,
+  GENERATION_REASON_CODES,
+  sanitizeAttributes
+} from './attributes.js';
+export type { EvidenceReasonCode, GenerationReasonCode } from './attributes.js';
 export {
   createJsonLineSink,
   createProgressOnlyTrace,

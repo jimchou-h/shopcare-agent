@@ -7,6 +7,7 @@ import {
   buildVerifiedFallbackAnswer,
   type ShadowVerdict
 } from '../policy-intent/shadow.js';
+import type { GenerationReasonCode } from '../tracing/index.js';
 import { confirmedConditionsAllow } from './candidate-evidence.js';
 import { validateGeneration } from './validate-generation.js';
 
@@ -21,6 +22,8 @@ export interface SimplifiedAnswerInput {
   corpus?: readonly FaqEntry[];
   /** 记录实际入模名单，评测据此核对候选边界。 */
   onCall?: (candidateIds: readonly string[]) => void;
+  /** 记录生成阶段的稳定原因码；成功或没有发起模型调用时不回调。 */
+  onGenerationOutcome?: (reasonCode: GenerationReasonCode) => void;
 }
 
 /** 上游等异常统一为可统计失败，不把技术细节透给顾客。 */
@@ -66,27 +69,35 @@ export async function answerWithSimplifiedChain(
     return { status: 'insufficient_evidence', message: '证据不足。' };
   }
 
-  input.onCall?.(ids);
+  // 名单直接来自这次 generate 调用的入参，顺序与模型实际看到的一致。
+  const generationCandidates = candidates.map((entry) => ({
+    faqId: entry.id,
+    title: entry.title,
+    questionExamples: [...entry.questions],
+    excerpt: entry.excerpt
+  }));
+  input.onCall?.(generationCandidates.map((entry) => entry.faqId));
   let generation: DeepSeekGeneration;
   try {
     generation = await input.generate.generate({
       question: redactAddressInfo(redactPii(input.question)),
-      candidates: candidates.map((entry) => ({
-        faqId: entry.id,
-        title: entry.title,
-        questionExamples: [...entry.questions],
-        excerpt: entry.excerpt
-      }))
+      candidates: generationCandidates
     });
   } catch {
+    input.onGenerationOutcome?.('upstream_error');
     throw new SimplifiedUpstreamError();
   }
 
-  if (
-    generation.status === 'insufficient_evidence' &&
-    generation.reason === 'policy_detail_not_specified'
-  ) {
-    return policyDetailNotSpecified();
+  let generationReasonCode: GenerationReasonCode | undefined;
+  if (generation.status === 'insufficient_evidence') {
+    generationReasonCode =
+      generation.reason === 'policy_detail_not_specified'
+        ? 'policy_detail_not_specified'
+        : 'model_insufficient_evidence';
+    input.onGenerationOutcome?.(generationReasonCode);
+    if (generationReasonCode === 'policy_detail_not_specified') {
+      return policyDetailNotSpecified();
+    }
   }
 
   const allowedEntryIds = candidates
@@ -100,6 +111,11 @@ export async function answerWithSimplifiedChain(
       source: validation.source,
       mode: 'generated'
     };
+  }
+  // 模型没有主动拒答时，没通过校验说明是服务端引用/事实校验拦下的。
+  if (!generationReasonCode) {
+    generationReasonCode = 'citation_validation_failed';
+    input.onGenerationOutcome?.(generationReasonCode);
   }
 
   // 回退只在意图判定确认可回退且绑定能力条款时才启用，避免相近政策硬套。

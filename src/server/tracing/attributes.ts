@@ -41,7 +41,9 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'topicMatch',
   'status',
   'fallback',
-  // 回答生成遥测：模型标识与单次调用的 token 计数。
+  // 回答生成遥测：只记录条款 ID、模型标识、token 计数与固定原因枚举。
+  'modelInputCandidateIds',
+  'generationReasonCode',
   'model',
   'inputTokens',
   'outputTokens',
@@ -81,6 +83,20 @@ export const EVIDENCE_REASON_CODES: readonly EvidenceReasonCode[] = [
   'access_denied',
   'date_inapplicable',
   'unknown_clause'
+];
+
+/** 生成阶段的稳定原因码；只描述生成环节发生了什么，不承载自由文案。 */
+export type GenerationReasonCode =
+  | 'model_insufficient_evidence'
+  | 'policy_detail_not_specified'
+  | 'citation_validation_failed'
+  | 'upstream_error';
+
+export const GENERATION_REASON_CODES: readonly GenerationReasonCode[] = [
+  'model_insufficient_evidence',
+  'policy_detail_not_specified',
+  'citation_validation_failed',
+  'upstream_error'
 ];
 
 /**
@@ -159,12 +175,14 @@ const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 const TOKEN_KEYS: ReadonlySet<string> = new Set(['inputTokens', 'outputTokens']);
 
 const EVIDENCE_REASON_CODE_SET: ReadonlySet<string> = new Set(EVIDENCE_REASON_CODES);
+const GENERATION_REASON_CODE_SET: ReadonlySet<string> = new Set(GENERATION_REASON_CODES);
 
 /** 形如 `flow_xxx` 的办理标识；由服务端生成，格式固定。 */
 const FLOW_ID = /^flow_[A-Za-z0-9_-]{1,64}$/;
 /** 候选名次类数组；每一项都必须是语料标识，不能混入自由文本。 */
 const FAQ_ID_ARRAY_KEYS: ReadonlySet<string> = new Set([
   'candidateIds',
+  'modelInputCandidateIds',
   'beforeIds',
   'afterIds'
 ]);
@@ -183,6 +201,9 @@ function restrictedString(key: string, value: string): string | undefined | null
   }
   if (key === 'reasonCode') {
     return EVIDENCE_REASON_CODE_SET.has(value) ? value : undefined;
+  }
+  if (key === 'generationReasonCode') {
+    return GENERATION_REASON_CODE_SET.has(value) ? value : undefined;
   }
   // 影子链路的枚举字段按固定集合裁剪；自由文案、问句和引文不能伪装成枚举。
   if (key === 'shadowStatus') {

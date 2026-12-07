@@ -183,6 +183,7 @@ const ALLOWED_KEYS = new Set([
   'fallback',
   'firstWrite',
   'reasonCode',
+  'generationReasonCode',
   'beforeIds',
   'afterIds',
   'applied',

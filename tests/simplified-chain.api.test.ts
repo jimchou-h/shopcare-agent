@@ -97,12 +97,14 @@ describe('正式单问链路 C', () => {
     expect(generate.generate).not.toHaveBeenCalled();
   });
 
-  it('模型失败且有本轮候按时走确定性回退', async () => {
+  it('生成上游故障返回可重试错误，不再回退或二次分流', async () => {
     const generate = generatorReturning(new Error('upstream down'));
 
-    const { body } = await askWith('换货期限是多久？', generate);
+    const { statusCode, body } = await askWith('换货期限是多久？', generate);
 
-    expect(body).toMatchObject({ status: 'answered', mode: 'fallback' });
+    expect(statusCode).toBe(502);
+    expect(body).toMatchObject({ status: 'upstream_error' });
+    expect(generate.generate).toHaveBeenCalledTimes(1);
   });
 
   it('无 Key 预置模式仍能回答，且不发起模型请求', async () => {

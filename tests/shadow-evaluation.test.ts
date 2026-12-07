@@ -534,7 +534,7 @@ describe('影子对照评测', () => {
     expect(result.response.mode).toBe('fallback');
   });
 
-  it('影子答复引用不支持本轮退货事项的条款时不通过', async () => {
+  it('影子答复的规则意图冲突只作诊断，引用合法时仍通过', async () => {
     const question = '退货时，原包装和赠品需要保持什么状态？';
     const full = { start: 0, end: question.length, quote: question };
     const exchange = FAQ_CORPUS.find((entry) => entry.id === 'faq-exchange-condition')!;
@@ -572,7 +572,10 @@ describe('影子对照评测', () => {
         })
       }
     });
-    expect(result.response.status).toBe('insufficient_evidence');
+    expect(result.response.status).toBe('answered');
+    if (result.response.status === 'answered') {
+      expect(result.response.source.id).toBe('faq-exchange-condition');
+    }
   });
 
   it('HTTP 上游 502 映射为可统计失败并从 HTTP 入口计数', async () => {
@@ -714,7 +717,7 @@ describe('影子对照评测', () => {
     ).rejects.toThrow();
   });
 
-  it('影子侧答复来自实际生成与校验，无依据问题不展示答案', async () => {
+  it('影子侧答复来自实际生成与校验，词面冲突只作诊断', async () => {
     const fee = await runShadowSideAnswer({
       question: '跨境退款手续费怎么算？',
       verdict: verdict({ retainedCandidateIds: ['faq-refund-timeline'] }),
@@ -722,7 +725,7 @@ describe('影子对照评测', () => {
       generate: createEvaluationGenerator(() => undefined)
     });
     expect(fee.modelInputCandidateIds).toEqual(['faq-refund-timeline']);
-    expect(fee.response.status).toBe('insufficient_evidence');
+    expect(fee.response.status).toBe('answered');
 
     const condition = await runShadowSideAnswer({
       question: '退货原包装有什么要求？',

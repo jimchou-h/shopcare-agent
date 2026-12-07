@@ -36,8 +36,12 @@ function readCspNonce(): string | undefined {
   return document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content || undefined;
 }
 
-/** 页面必须让顾客看出本轮是预置、模型生成还是降级答复。 */
+/** 页面必须让顾客看出本轮是预置、精排直答、模型生成还是降级答复。 */
 function modeLabel(mode?: ChatMode): string {
+  // 直答：标注精排直答，让用户知道本轮没有调用模型。
+  if (mode === 'direct') {
+    return '精排直答';
+  }
   // 生成：标注 DeepSeek 生成，让用户知道本轮来自模型。
   if (mode === 'generated') {
     return 'DeepSeek 生成';

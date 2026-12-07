@@ -234,6 +234,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     embeddingClient,
     rerankEnabled: config.rerankEnabled,
     rerankClient,
+    directAnswer: config.directAnswer,
     observeRoute: options.observeRoute,
     shadowIntent: options.shadowIntent,
     candidateSelectionProfile: options.candidateSelectionProfile,

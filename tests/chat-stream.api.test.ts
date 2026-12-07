@@ -254,7 +254,7 @@ describe('SSE 进度与遥测开关', () => {
 
 
 describe('SSE 回退可见性', () => {
-  it('模型失败并回退时，生成阶段标记为失败并带回退标记', async () => {
+  it('简化链路生成故障时返回可重试错误，生成阶段不带回退标记', async () => {
     const app = buildApp({
       config: {
         chatMode: 'deepseek' as const,
@@ -276,19 +276,20 @@ describe('SSE 回退可见性', () => {
         headers: { accept: 'text/event-stream' },
         payload: { question: '换货期限是多久？' }
       });
-      expect(response.statusCode).toBe(200);
+      expect(response.statusCode).toBe(502);
       const events = parseEvents(response.body);
       const generation = events.find(
         (event) => event.type === 'stage' && event.stage === 'generation.answer' && event.status === 'failed'
       );
       expect(generation).toBeDefined();
       if (generation?.type === 'stage') {
-        expect(generation.attributes.fallback).toBe(true);
+        expect(generation.attributes.fallback).toBeUndefined();
+        expect(generation.attributes.generationReasonCode).toBe('upstream_error');
       }
-      const final = events.at(-1);
-      expect(final?.type).toBe('final');
-      if (final?.type === 'final') {
-        expect(final.response).toMatchObject({ status: 'answered', mode: 'fallback' });
+      const last = events.at(-1);
+      expect(last?.type).toBe('error');
+      if (last?.type === 'error') {
+        expect(last.error.status).toBe('upstream_error');
       }
     } finally {
       await app.close();

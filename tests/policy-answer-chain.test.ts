@@ -101,7 +101,7 @@ describe('候选链路从现有聊天入口作答', () => {
     expect(legacyQuery).not.toContain('质量问题');
   });
 
-  it('候选外引用与错误事实不得展示，回退只用本轮证据；无依据问题仍澄清', async () => {
+  it('候选外引用仍硬拦，词面事实冲突只作诊断；无依据问题仍澄清', async () => {
     const outsideCandidate = {
       generate: vi.fn(async (): Promise<DeepSeekGeneration> => ({
         status: 'answered',
@@ -139,8 +139,8 @@ describe('候选链路从现有聊天入口作答', () => {
       answerChain: 'candidate',
       generate: wrongFact
     });
-    expect(rejected.status).toBe('insufficient_evidence');
-    expect(JSON.stringify(rejected)).not.toContain('30 天');
+    expect(rejected.status).toBe('answered');
+    expect(rejected).toMatchObject({ source: { id: 'faq-exchange-shipping' } });
 
     const noBasis = stubGenerator();
     const clarify = await answerChatQuestion('会员积分怎么算？', {

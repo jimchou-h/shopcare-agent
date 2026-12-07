@@ -126,9 +126,10 @@ describe('POST /api/chat 真实模式：回复脱敏并保留出处', () => {
   });
 
   it('生成结果校验失败时降级为预置答复，正文不含上游原始个人信息', async () => {
-    const generate = generatorReturning(
-      generatedWindow('错误的 14 天期限，请联系 13812345678。')
-    );
+    const generate = generatorReturning({
+      ...generatedWindow('错误的 14 天期限，请联系 13812345678。'),
+      evidenceQuote: '这段原文并不存在'
+    });
     const { body } = await askWith('换货期限是多久？', generate);
 
     expect(body).toMatchObject({

@@ -17,6 +17,8 @@ export type GenerationValidation =
         excerpt: string;
         version: string;
       };
+      /** 词面事实与规则意图冲突只作诊断，不否决答复。 */
+      diagnostics?: GenerationProblem[];
     }
   | { ok: false; problem: GenerationProblem };
 
@@ -134,10 +136,11 @@ export function validateGeneration(
     return { ok: false, problem: 'unknown_candidate' };
   }
 
-  // 候选身份合法不等于能回答用户诉求：同主题下问期限却引用流程/条件条款时，
-  // 正文对所选条款自身是自洽的，但答非所问。接受前必须核对所选条款在诉求白名单内。
+  // 规则意图冲突只作诊断：词面或背景词推导出的诉求白名单不能否决引用合法、
+  // 引文可追溯且契约有效的答复；正式质量由评测衡量。
+  const diagnostics: GenerationProblem[] = [];
   if (allowedEntryIds && !allowedEntryIds.includes(entry.id)) {
-    return { ok: false, problem: 'topic_mismatch' };
+    diagnostics.push('topic_mismatch');
   }
 
   // normalizeQuestion 抹平大小写与标点差异后，引文仍须是原文摘录的连续子串。
@@ -152,16 +155,17 @@ export function validateGeneration(
     return { ok: false, problem: 'answer_invalid' };
   }
 
-  // 数字、起算点与费用归属都要和同一条目原文对得上。
+  // 数字、起算点与费用归属的词面核对同样只作诊断；它不能替代评测判分。
   if (!factsAreSupported(entry, answer)) {
-    return { ok: false, problem: 'fact_mismatch' };
+    diagnostics.push('fact_mismatch');
   }
 
-  // 全部校验通过才放行正文；出处取自同一条目并附上语料版本便于核对。
+  // 契约、候选范围、引文与脱敏相关的硬校验通过后才放行正文。
   return {
     ok: true,
     entry,
     answer,
+    ...(diagnostics.length > 0 ? { diagnostics } : {}),
     source: {
       id: entry.id,
       title: entry.title,

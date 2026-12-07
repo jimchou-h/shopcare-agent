@@ -21,7 +21,7 @@ describe('生成校验的诉求白名单', () => {
     }
   });
 
-  it('所选条款不在诉求白名单内时返回 topic_mismatch，即使同主题', () => {
+  it('规则意图冲突只作诊断，不再否决引用合法的答复', () => {
     const wrong: DeepSeekGeneration = {
       ...generation,
       faqId: process.id,
@@ -29,7 +29,22 @@ describe('生成校验的诉求白名单', () => {
       answer: '请提交换货单并寄回商品。'
     };
     const result = validateGeneration(wrong, [window, process], [window.id]);
-    expect(result).toEqual({ ok: false, problem: 'topic_mismatch' });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.diagnostics).toContain('topic_mismatch');
+    }
+  });
+
+  it('自由文本数字不一致只作诊断，不再否决答复', () => {
+    const numeric: DeepSeekGeneration = {
+      ...generation,
+      answer: '顾客自签收商品之日起 14 天内可以申请换货。'
+    };
+    const result = validateGeneration(numeric, [window, process], [window.id]);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.diagnostics).toContain('fact_mismatch');
+    }
   });
 
   it('未提供白名单时退化为候选范围校验', () => {

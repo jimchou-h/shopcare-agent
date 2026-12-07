@@ -185,6 +185,7 @@ const ALLOWED_KEYS = new Set([
   'reasonCode',
   'generationReasonCode',
   'validationProblem',
+  'validationDiagnostics',
   'beforeIds',
   'afterIds',
   'applied',

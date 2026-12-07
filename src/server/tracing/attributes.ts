@@ -45,6 +45,7 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'modelInputCandidateIds',
   'generationReasonCode',
   'validationProblem',
+  'validationDiagnostics',
   'model',
   'inputTokens',
   'outputTokens',
@@ -131,6 +132,15 @@ const STABLE_REASONS: ReadonlySet<string> = new Set([
   'invalid_response',
   'dimension_mismatch',
   'upstream_error',
+  'direct_disabled',
+  'direct_rerank_degraded',
+  'direct_not_full_scoring',
+  'direct_scores_missing',
+  'direct_top1_below',
+  'direct_competitor_too_high',
+  'direct_single_below',
+  'direct_not_covered',
+  'direct_selected',
   'vector_unavailable',
   'rerank_unavailable',
   'rerank_empty',
@@ -204,6 +214,8 @@ const FAQ_ID_ARRAY_KEYS: ReadonlySet<string> = new Set([
   'beforeIds',
   'afterIds'
 ]);
+/** 诊断数组只接受固定枚举，避免自由文本借数组进入轨迹。 */
+const ENUM_ARRAY_KEYS: ReadonlySet<string> = new Set(['validationDiagnostics']);
 
 /**
  * 按字段收紧字符串取值。
@@ -327,6 +339,18 @@ export function sanitizeAttributes(input: Readonly<Record<string, unknown>>): Tr
         output[key] = restricted;
         continue;
       }
+    }
+    if (ENUM_ARRAY_KEYS.has(key)) {
+      if (!Array.isArray(value)) {
+        continue;
+      }
+      const values = value
+        .filter((item): item is string => typeof item === 'string' && VALIDATION_PROBLEM_SET.has(item))
+        .slice(0, MAX_ARRAY_ITEMS);
+      if (values.length > 0) {
+        output[key] = values;
+      }
+      continue;
     }
     // 名次类字段只接受数组：单字符串即使恰好是合法条款 ID 也不放行，
     // 避免调用方误传时把一段自由文本当成名次保留下来。

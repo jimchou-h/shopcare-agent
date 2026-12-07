@@ -116,6 +116,14 @@ export function createSiliconFlowRerank(options: SiliconFlowRerankOptions): Rera
 
 export interface RerankOutcome {
   candidates: RankedCandidate[];
+  /** 精排器按条款 ID 返回的原始分数；融合分数不得写入这里。 */
+  scores: Record<string, number>;
+  /** 实际拿到有效分数的条款数；用于区分完整打分与供应商漏分。 */
+  scoredCount: number;
+  /** 本轮实际请求精排的条款数。 */
+  requestedCount: number;
+  /** 精排前可供选择的条款总数；小于它说明只请求了 Top N。 */
+  availableCount: number;
   /** 重排是否真正执行成功；失败时上层必须把整条路线记为降级。 */
   applied: boolean;
   /** 失败原因；成功时不带此字段。 */
@@ -136,38 +144,76 @@ export async function rerankCandidates(
   budget = 5
 ): Promise<RerankOutcome> {
   if (candidates.length === 0) {
-    return { candidates: [], applied: true };
+    return {
+      candidates: [],
+      scores: {},
+      scoredCount: 0,
+      requestedCount: 0,
+      availableCount: 0,
+      applied: true
+    };
   }
   const limited = candidates.slice(0, Math.max(1, budget));
+  const failure = (reason: string): RerankOutcome => ({
+    candidates: limited,
+    scores: {},
+    scoredCount: 0,
+    requestedCount: limited.length,
+    availableCount: candidates.length,
+    applied: false,
+    reason
+  });
   try {
     const ranked = await client.rank(
       query,
       limited.map((candidate) => candidate.excerpt)
     );
     if (ranked.length === 0) {
-      return {
-        candidates: limited,
-        applied: false,
-        reason: '重排服务返回空结果'
-      };
+      return failure('重排服务返回空结果');
     }
-    const byIndex = new Map(ranked.map((row) => [row.index, row.relevance]));
+    const byIndex = new Map<number, number>();
+    for (const row of ranked) {
+      if (
+        Number.isInteger(row.index) &&
+        row.index >= 0 &&
+        row.index < limited.length &&
+        Number.isFinite(row.relevance)
+      ) {
+        byIndex.set(row.index, row.relevance);
+      }
+    }
+    // 供应商漏分时不能把融合分数或 0 分冒充实测分数；无分候选按原顺序排在有分候选之后。
+    const scored = new Map<string, number>();
     const reordered = limited
-      .map((candidate, index) => ({
-        candidate,
-        relevance: byIndex.get(index) ?? 0
-      }))
-      .sort((left, right) => {
-        if (right.relevance !== left.relevance) {
-          return right.relevance - left.relevance;
+      .map((candidate, index) => {
+        const relevance = byIndex.get(index);
+        if (relevance !== undefined) {
+          scored.set(candidate.id, relevance);
         }
-        // 未给出分数的候选维持原相对顺序，避免无依据地提前。
-        return limited.indexOf(left.candidate) - limited.indexOf(right.candidate);
+        return { candidate, index, relevance };
+      })
+      .sort((left, right) => {
+        if (left.relevance !== undefined && right.relevance !== undefined) {
+          if (right.relevance !== left.relevance) {
+            return right.relevance - left.relevance;
+          }
+        } else if (left.relevance !== undefined) {
+          return -1;
+        } else if (right.relevance !== undefined) {
+          return 1;
+        }
+        return left.index - right.index;
       })
       .map((entry) => entry.candidate);
-    return { candidates: reordered, applied: true };
+    return {
+      candidates: reordered,
+      scores: Object.fromEntries(scored),
+      scoredCount: scored.size,
+      requestedCount: limited.length,
+      availableCount: candidates.length,
+      applied: true
+    };
   } catch (error) {
-    const reason = error instanceof Error ? error.message : '重排服务异常';
-    return { candidates: limited, applied: false, reason };
+    return failure(error instanceof Error ? error.message : '重排服务异常');
   }
 }

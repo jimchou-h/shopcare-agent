@@ -35,6 +35,45 @@ function span(record: TraceRecord, name: string) {
   return record.spans.find((item) => item.name === name);
 }
 
+function parseSse(body: string) {
+  return body
+    .split('\n\n')
+    .map((block) =>
+      block
+        .split('\n')
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).trimStart())
+        .join('\n')
+        .trim()
+    )
+    .filter(Boolean)
+    .map((data) => JSON.parse(data));
+}
+
+async function askSse(question: string, generate: DeepSeekGenerator) {
+  const app = buildApp({
+    config: {
+      chatMode: 'deepseek',
+      deepseekApiKey: 'sk-test',
+      retrievalStrategy: 'rrf-rerank',
+      policyAnswerChain: 'simplified',
+      databasePath: ':memory:'
+    },
+    generate
+  });
+  try {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/chat/stream',
+      headers: { accept: 'text/event-stream' },
+      payload: { question }
+    });
+    return parseSse(response.body);
+  } finally {
+    await app.close();
+  }
+}
+
 async function run(question: string, generation: DeepSeekGeneration | Error) {
   const records: TraceRecord[] = [];
   const tracer = createRecordingTracer({ sink: { record: (record) => records.push(record) } });
@@ -130,8 +169,8 @@ describe('生成阶段遥测：入模名单与固定原因码', () => {
     expect(generation?.attributes.validationProblem).toBe('quote_mismatch');
   });
 
-  it('数字事实校验失败时上报 fact_mismatch，与引文不匹配区分', async () => {
-    const { records } = await run('换货期限是多久？', {
+  it('数字事实不一致只作诊断，不再触发引用校验失败', async () => {
+    const { records, body } = await run('换货期限是多久？', {
       status: 'answered',
       faqId: exchangeWindow.id,
       evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请',
@@ -139,8 +178,10 @@ describe('生成阶段遥测：入模名单与固定原因码', () => {
     });
 
     const generation = span(records[0]!, 'generation.answer');
-    expect(generation?.attributes.generationReasonCode).toBe('citation_validation_failed');
-    expect(generation?.attributes.validationProblem).toBe('fact_mismatch');
+    expect(body.status).toBe('answered');
+    expect(generation?.attributes.generationReasonCode).toBeUndefined();
+    expect(generation?.attributes.validationProblem).toBeUndefined();
+    expect(generation?.attributes.validationDiagnostics).toContain('fact_mismatch');
   });
 
   it('上游异常时记录 upstream_error 与已发出的入模名单', async () => {
@@ -152,6 +193,41 @@ describe('生成阶段遥测：入模名单与固定原因码', () => {
     const generation = span(records[0]!, 'generation.answer');
     expect(generation?.attributes.generationReasonCode).toBe('upstream_error');
     expect(generation?.attributes.modelInputCandidateIds).toEqual(modelInputIds(generate));
+  });
+
+  it('SSE 下词面冲突仍只作诊断，答复正常返回', async () => {
+    const events = await askSse(
+      '换货期限是多久？',
+      generatorReturning({
+        status: 'answered',
+        faqId: exchangeWindow.id,
+        evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请',
+        answer: '签收后 14 天内可申请换货。'
+      })
+    );
+    const final = events.find((event) => event.type === 'final');
+    const generation = events.find(
+      (event) =>
+        event.type === 'stage' &&
+        event.stage === 'generation.answer' &&
+        event.status === 'completed'
+    );
+
+    expect(final?.response.status).toBe('answered');
+    expect(generation?.attributes.generationReasonCode).toBeUndefined();
+    expect(generation?.attributes.validationDiagnostics).toContain('fact_mismatch');
+  });
+
+  it('SSE 下生成上游故障返回可重试错误事件', async () => {
+    const events = await askSse('换货期限是多久？', generatorReturning(new Error('upstream down')));
+    const error = events.find((event) => event.type === 'error');
+    const generation = events
+      .filter((event) => event.type === 'stage' && event.stage === 'generation.answer')
+      .at(-1);
+
+    expect(error?.error.status).toBe('upstream_error');
+    expect(generation?.attributes.generationReasonCode).toBe('upstream_error');
+    expect(events.some((event) => event.type === 'final')).toBe(false);
   });
 
   it('允许列表只放行固定原因码和条款 ID，不收自由文本', () => {
@@ -172,5 +248,9 @@ describe('生成阶段遥测：入模名单与固定原因码', () => {
     expect(
       sanitizeAttributes({ validationProblem: '正文包含 13812345678' }).validationProblem
     ).toBeUndefined();
+    expect(
+      sanitizeAttributes({ validationDiagnostics: ['fact_mismatch', '正文含 13812345678'] })
+        .validationDiagnostics
+    ).toEqual(['fact_mismatch']);
   });
 });

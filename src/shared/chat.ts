@@ -87,8 +87,8 @@ export const chatBlockedResponseSchema = z.object({
 
 export type ChatBlockedResponse = z.infer<typeof chatBlockedResponseSchema>;
 
-/** 本轮实际采用的回答来源：预置、模型生成或上游失败后的预置降级。 */
-export const chatModeSchema = z.enum(['preset', 'generated', 'fallback']);
+/** 本轮实际采用的回答来源：预置、精排直答、模型生成或上游失败后的预置降级。 */
+export const chatModeSchema = z.enum(['preset', 'direct', 'generated', 'fallback']);
 
 export type ChatMode = z.infer<typeof chatModeSchema>;
 

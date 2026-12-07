@@ -153,10 +153,6 @@ describe('POST /api/chat 真实模式：生成结果校验', () => {
       label: '引文不属于该条目',
       generation: generatedWindow({ evidenceQuote: '这段原文并不存在' })
     },
-    {
-      label: '错误期限',
-      generation: generatedWindow({ answer: '签收后 14 天内可以申请换货。' })
-    }
   ])('$label 时降级为同一政策的预置答复', async ({ generation }) => {
     const generate = generatorReturning(generation as DeepSeekGeneration);
     const { statusCode, body } = await askWith('换货期限是多久？', generate);
@@ -168,6 +164,15 @@ describe('POST /api/chat 真实模式：生成结果校验', () => {
       answer: windowEntry.answer,
       source: { id: windowEntry.id }
     });
+  });
+
+  it('错误期限只作诊断，不再否决生成正文', async () => {
+    const generate = generatorReturning(
+      generatedWindow({ answer: '签收后 14 天内可以申请换货。' })
+    );
+    const { body } = await askWith('换货期限是多久？', generate);
+
+    expect(body).toMatchObject({ status: 'answered', mode: 'generated', source: { id: windowEntry.id } });
   });
 
   it('费用承担与摘录一致时保留生成正文', async () => {
@@ -197,7 +202,7 @@ describe('POST /api/chat 真实模式：生成结果校验', () => {
 
     expect(body).toMatchObject({
       status: 'answered',
-      mode: 'fallback',
+      mode: 'generated',
       source: { id: shippingEntry.id }
     });
   });

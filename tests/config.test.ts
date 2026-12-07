@@ -133,4 +133,37 @@ describe('loadLocalEnv', () => {
       removeTempDir(dir);
     }
   });
+
+  it('精排直答默认关闭，门槛未冻结时不改变生成路径', () => {
+    const config = loadConfig({ CHAT_MODE: 'deepseek', DEEPSEEK_API_KEY: 'sk-test' });
+    expect(config.directAnswer).toBeUndefined();
+  });
+
+  it('精排直答开关和三项门槛只由服务端环境变量提供', () => {
+    const config = loadConfig({
+      CHAT_MODE: 'deepseek',
+      DEEPSEEK_API_KEY: 'sk-test',
+      DIRECT_ANSWER_ENABLED: 'true',
+      DIRECT_ANSWER_MULTI_TOP1_MIN: '0.97',
+      DIRECT_ANSWER_MULTI_TOP2_MAX: '0.35',
+      DIRECT_ANSWER_SINGLE_MIN: '0.96'
+    });
+    expect(config.directAnswer).toEqual({
+      enabled: true,
+      multiTop1Min: 0.97,
+      multiTop2Max: 0.35,
+      singleMin: 0.96
+    });
+  });
+
+  it('拒绝不在 0 到 1 之间的直答门槛', () => {
+    expect(() =>
+      loadConfig({
+        CHAT_MODE: 'deepseek',
+        DEEPSEEK_API_KEY: 'sk-test',
+        DIRECT_ANSWER_ENABLED: 'true',
+        DIRECT_ANSWER_SINGLE_MIN: '1.2'
+      })
+    ).toThrowError(/DIRECT_ANSWER_SINGLE_MIN/);
+  });
 });

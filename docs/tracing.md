@@ -65,13 +65,16 @@ grep '<trace-id>' trace.log | jq .
 | `retrieval.candidates` | `requested`、`actualRoute`、`degraded`、`reason`、`candidateIds`、`candidateCount` | 实际走完的检索路线与候选名次 |
 | `retrieval.rerank` | `applied`、`reason`、`beforeIds`、`afterIds` | 重排是否生效，以及前后的名次变化 |
 | `evidence.decision` | `decision`、`evidenceId`、`reasonCode` | 采纳了哪条依据，或为什么澄清 |
-| `generation.answer` | `status`、`modelInputCandidateIds`、`generationReasonCode`、`validationProblem`、`evidenceId`、`model`、`inputTokens`、`outputTokens` | 实际入模的条款名单与顺序、生成阶段原因码与具体校验问题，以及本次调用的模型与 token 用量 |
+| `direct.answer` | `decision`、`reason` | 精排后是否直答，以及未命中时的具体原因 |
+| `generation.answer` | `status`、`modelInputCandidateIds`、`generationReasonCode`、`validationProblem`、`validationDiagnostics`、`evidenceId`、`model`、`inputTokens`、`outputTokens` | 实际入模的条款名单与顺序、生成阶段原因码、硬校验问题与诊断信号，以及本次调用的模型与 token 用量 |
 | `business.order_query` | `outcome` | 查单结果 |
 | `business.exchange_confirm` | `outcome`、`firstWrite`、`flowId` | 确认是否真正写入，还是幂等回执 |
 
 证据拒绝的原因码是稳定值，评测与排障共用：`ambiguous_request`（问法落在多条政策之间）、`topic_mismatch`（问题主题与首位候选不一致）、`insufficient_support`（关键词或分数不足）、`no_candidate`（没有可用候选）、`intent_mismatch`（同主题但不回答该诉求）。
 
-生成阶段另有独立原因码 `generationReasonCode`，只出现在 `generation.answer`：`model_insufficient_evidence`（模型主动报证据不足）、`policy_detail_not_specified`（政策未说明所问细节）、`citation_validation_failed`（服务端引用或事实校验未通过）、`upstream_error`（模型上游异常）。当原因码是 `citation_validation_failed` 时，`validationProblem` 记录 `validateGeneration()` 已有的固定问题枚举：`unknown_candidate`、`quote_mismatch`、`answer_invalid`、`fact_mismatch`、`topic_mismatch`；校验通过时不写该字段。`modelInputCandidateIds` 直接来自本次 `generate()` 收到的 `candidates[].faqId`，保留顺序；没有发起模型调用时不写该属性。`retrieval.candidates.candidateIds` 与 `evidence.selection.candidateIds` 仍分别记录各自阶段的候选，三者不要互相替代。
+生成阶段另有独立原因码 `generationReasonCode`，只出现在 `generation.answer`：`model_insufficient_evidence`（模型主动报证据不足）、`policy_detail_not_specified`（政策未说明所问细节）、`citation_validation_failed`（服务端引用或事实校验未通过）、`upstream_error`（模型上游异常）。当原因码是 `citation_validation_failed` 时，`validationProblem` 记录 `validateGeneration()` 已有的固定问题枚举：`unknown_candidate`、`quote_mismatch`、`answer_invalid`、`fact_mismatch`、`topic_mismatch`；校验通过时不写该字段。词面事实与规则意图冲突已降为诊断，通过校验时以 `validationDiagnostics` 数组记录 `fact_mismatch` 或 `topic_mismatch`，不再否决答复。`modelInputCandidateIds` 直接来自本次 `generate()` 收到的 `candidates[].faqId`，保留顺序；没有发起模型调用时不写该属性。`retrieval.candidates.candidateIds` 与 `evidence.selection.candidateIds` 仍分别记录各自阶段的候选，三者不要互相替代。
+
+开启直答时，`direct.answer.reason` 使用固定枚举：`direct_selected`、`direct_disabled`、`direct_rerank_degraded`、`direct_not_full_scoring`、`direct_scores_missing`、`direct_top1_below`、`direct_competitor_too_high`、`direct_single_below`、`direct_not_covered`；`decision=direct` 表示该轮没有调用模型。
 
 ## 案例一：重排把期限条款挤下去
 
@@ -133,7 +136,7 @@ Span 状态按实际结果设置，不是一律 `OK`：
 
 - `shopcare.request`：`httpStatus >= 500` 记为 Error，消息为 `http_502` 这类固定码；4xx（限流、跨源、参数错误）按 OpenTelemetry 对服务端 Span 的约定不标 Error。
 - 阶段 Span：生成 `status=error`（上游不可用）或 `rejected`（输出未通过校验）、确认 `outcome=unavailable` 记为 Error，消息取已裁剪的 `reason` 或状态码。
-- 降级成功时会出现「子 Span 失败、请求 Span 成功」：例如模型超时后用预置结论答完，整轮仍是 200，`shopcare.generation.answer` 为 Error 而 `shopcare.request` 为 OK。证据不足与正常澄清不算失败。
+- 简化链路生成超时或上游故障现在返回 502，`shopcare.generation.answer` 为 Error、`shopcare.request` 同时为 Error；不会再出现「生成失败但用候选排名二次直答」。证据不足与正常澄清不算失败。
 
 子阶段的时间在导出时会被夹紧到根 Span 区间 `[startedAt, startedAt + durationMs]`：先夹结束，再夹起点，保证非负数且不晚于结束。这样反推起点与根开始之间约 1 ms 的时钟精度偏差不会画出「子阶段早于父请求」的时间线；原本落在区间内的阶段（含并行重叠）保持原样，本地 JSONL 里的 `endedAt` 与 `durationMs` 也仍是原始计时。
 

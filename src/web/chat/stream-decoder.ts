@@ -36,6 +36,7 @@ const STAGE_LABELS: Record<ChatStage, string> = {
   'shadow.decision': '意图判定',
   'evidence.selection': '证据筛选',
   'evidence.decision': '证据核验',
+  'direct.answer': '精排直答',
   'generation.answer': '生成答复',
   'business.order_query': '订单查询',
   'business.exchange_confirm': '换货提交',

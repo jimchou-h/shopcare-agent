@@ -42,6 +42,14 @@ export type RetrievalStrategy = 'rule' | 'bm25' | 'vector' | 'rrf' | 'rrf-rerank
  */
 export type PolicyAnswerChain = 'legacy' | 'rewrite' | 'candidate' | 'simplified';
 
+/** 精排后直答的服务端门槛；开发与评测可分别设置，浏览器不能覆盖。 */
+export interface DirectAnswerConfig {
+  enabled: boolean;
+  multiTop1Min: number;
+  multiTop2Max: number;
+  singleMin: number;
+}
+
 export interface ServerConfig {
   chatMode: DeploymentMode;
   /** 只在真实模式下存在，仅用于服务端直达 DeepSeek 官方端点。 */
@@ -60,6 +68,8 @@ export interface ServerConfig {
   rerankEnabled?: boolean;
   /** 重排模型名；缺省使用 BAAI/bge-reranker-v2-m3。 */
   rerankModel?: string;
+  /** 精排后直答配置；门槛未冻结前缺省关闭，继续走生成。 */
+  directAnswer?: DirectAnswerConfig;
   /** 追踪模式；缺省关闭，公开演示不产生轨迹。 */
   traceMode?: TraceMode;
   /** Langfuse 公钥；只在 traceMode=langfuse 时需要。 */
@@ -197,6 +207,38 @@ export function parseRetrievalStrategy(
   return normalized as RetrievalStrategy;
 }
 
+function parseUnitScore(
+  value: string | undefined,
+  name: string,
+  fallback: number
+): number {
+  const raw = value?.trim();
+  if (!raw) {
+    return fallback;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+    throw new ConfigError(`${name} 必须是 0 到 1 之间的分数。`);
+  }
+  return parsed;
+}
+
+/** 直答缺省关闭；显式开启时三项门槛必须由服务端配置，浏览器无法传入。 */
+export function parseDirectAnswerConfig(
+  env: NodeJS.ProcessEnv = process.env
+): DirectAnswerConfig | undefined {
+  if (env.DIRECT_ANSWER_ENABLED?.trim().toLowerCase() !== 'true') {
+    return undefined;
+  }
+  const multiTop1Min = parseUnitScore(env.DIRECT_ANSWER_MULTI_TOP1_MIN, 'DIRECT_ANSWER_MULTI_TOP1_MIN', 0.98);
+  const multiTop2Max = parseUnitScore(env.DIRECT_ANSWER_MULTI_TOP2_MAX, 'DIRECT_ANSWER_MULTI_TOP2_MAX', 0.4);
+  const singleMin = parseUnitScore(env.DIRECT_ANSWER_SINGLE_MIN, 'DIRECT_ANSWER_SINGLE_MIN', 0.98);
+  if (multiTop1Min <= multiTop2Max) {
+    throw new ConfigError('多候选直答的第一名下限必须高于第二名上限。');
+  }
+  return { enabled: true, multiTop1Min, multiTop2Max, singleMin };
+}
+
 /** 本地默认把演示状态写到工作目录下的 data，容器部署会覆盖为数据卷路径。 */
 export const DEFAULT_DATABASE_PATH = 'data/shopcare.sqlite';
 
@@ -252,6 +294,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const embeddingModel = env.EMBEDDING_MODEL?.trim() || undefined;
   const rerankEnabled = env.RERANK_ENABLED?.trim().toLowerCase() === 'true';
   const rerankModel = env.RERANK_MODEL?.trim() || undefined;
+  const directAnswer = rawMode === 'deepseek' ? parseDirectAnswerConfig(env) : undefined;
   // 追踪默认关闭：只有显式配置时才把模式写进返回值，未启用时配置对象保持原样。
   const tracing = parseTraceMode(env.TRACE_MODE, env);
   const traceConfig = tracing.traceMode === 'off' ? {} : tracing;
@@ -288,6 +331,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(embeddingModel ? { embeddingModel } : {}),
     ...(rerankEnabled ? { rerankEnabled } : {}),
     ...(rerankModel ? { rerankModel } : {}),
+    ...(directAnswer ? { directAnswer } : {}),
     ...traceConfig,
     ...resourceIdentity,
     ...parseOrderToolConfig(env)

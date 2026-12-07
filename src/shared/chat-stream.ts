@@ -21,6 +21,7 @@ export const chatStageSchema = z.enum([
   'shadow.decision',
   'evidence.selection',
   'evidence.decision',
+  'direct.answer',
   'generation.answer',
   'business.order_query',
   'business.exchange_confirm',

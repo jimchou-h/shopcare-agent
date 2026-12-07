@@ -1,5 +1,10 @@
-import type { ChatResponse } from '../../shared/chat.js';
-import type { DeploymentMode, PolicyAnswerChain, RetrievalStrategy } from '../config.js';
+import { chatResponseSchema, type ChatResponse } from '../../shared/chat.js';
+import type {
+  DeploymentMode,
+  DirectAnswerConfig,
+  PolicyAnswerChain,
+  RetrievalStrategy
+} from '../config.js';
 import {
   DeepSeekError,
   type DeepSeekFailureReason,
@@ -72,6 +77,8 @@ export interface AnswerChatDeps {
   embeddingClient?: EmbeddingClient;
   rerankEnabled?: boolean;
   rerankClient?: RerankClient;
+  /** 精排直答门槛；HTTP 与 SSE 共用，缺省关闭。 */
+  directAnswer?: DirectAnswerConfig;
   generate?: DeepSeekGenerator;
   corpus?: readonly FaqEntry[];
   /** 实际检索路线观测器；评测据此区分完整双路与降级，不进入对外响应。 */
@@ -617,6 +624,11 @@ async function collectGenerationCandidates(
     afterIds: string[];
     /** 重排自身耗时；与召回耗时分列。 */
     durationMs: number;
+    /** 精排器原始分数，供直答门槛使用；融合分数不得写入。 */
+    scoresById: Record<string, number>;
+    scoredCount: number;
+    requestedCount: number;
+    availableCount: number;
   };
 }> {
   const strategy = deps.strategy ?? 'rule';
@@ -687,6 +699,10 @@ async function collectGenerationCandidates(
   let rerankMs = 0;
   let beforeRerank: string[] | undefined;
   let afterRerank: string[] | undefined;
+  let rerankScores: Record<string, number> = {};
+  let rerankScoredCount = 0;
+  let rerankRequestedCount = 0;
+  let rerankAvailableCount = 0;
 
   let ranked: ReturnType<typeof bm25Retrieve>;
   if (strategy === 'bm25') {
@@ -737,10 +753,21 @@ async function collectGenerationCandidates(
       beforeRerank = ranked.map((candidate) => candidate.id);
       deps.trace?.startSpan('retrieval.rerank', {});
       const rerankStarted = performance.now();
-      const outcome = await rerankCandidates(retrievalQuestion, ranked, deps.rerankClient);
+      // 直答要求多候选完整打分；开启直答时对本轮全部候选请求精排，默认仍只取前五。
+      const rerankBudget = deps.directAnswer?.enabled ? ranked.length : 5;
+      const outcome = await rerankCandidates(
+        retrievalQuestion,
+        ranked,
+        deps.rerankClient,
+        rerankBudget
+      );
       rerankMs = Number((performance.now() - rerankStarted).toFixed(3));
       ranked = [...outcome.candidates];
       rerankUsed = outcome.applied;
+      rerankScores = outcome.scores;
+      rerankScoredCount = outcome.scoredCount;
+      rerankRequestedCount = outcome.requestedCount;
+      rerankAvailableCount = outcome.availableCount;
       if (outcome.reason) {
         rerankReason = outcome.reason;
       }
@@ -770,7 +797,11 @@ async function collectGenerationCandidates(
           ...(rerankReason ? { reason: rerankReason } : {}),
           beforeIds: beforeRerank,
           afterIds: afterRerank ?? [],
-          durationMs: rerankMs
+          durationMs: rerankMs,
+          scoresById: rerankScores,
+          scoredCount: rerankScoredCount,
+          requestedCount: rerankRequestedCount,
+          availableCount: rerankAvailableCount
         }
       : undefined;
   const withMeta = <T extends object>(value: T) => ({
@@ -950,6 +981,106 @@ function fallbackOrClarify(
  * 歧义或主题不明直接澄清，不发起模型请求。生成结果必须通过引用和政策事实校验，
  * 上游失败或校验不通过时，能独立确认政策就降级，否则澄清或交给路由返回可重试错误。
  */
+type DirectAnswerReason =
+  | 'direct_disabled'
+  | 'direct_rerank_degraded'
+  | 'direct_not_full_scoring'
+  | 'direct_scores_missing'
+  | 'direct_top1_below'
+  | 'direct_competitor_too_high'
+  | 'direct_single_below'
+  | 'direct_not_covered'
+  | 'direct_selected';
+
+interface DirectAnswerDecision {
+  direct: boolean;
+  reason: DirectAnswerReason;
+  response?: ChatResponse;
+}
+
+/**
+ * 精排后直答：只用精排器原始分数与硬过滤后的实际候选数判断。
+ * 融合分数、Top N 截断、缺分与降级都不能冒充高置信；默认关闭，门槛未冻结前继续生成。
+ */
+export function decideDirectAnswer(
+  question: string,
+  corpus: readonly FaqEntry[],
+  collected: {
+    route: { actualRoute: RetrievalRoute };
+    rerank?: {
+      applied: boolean;
+      scoresById: Record<string, number>;
+      requestedCount: number;
+      availableCount: number;
+    };
+    hardFilteredCandidateIds?: string[];
+    protectedCandidateIds?: string[];
+    modelInputCandidateIds?: string[];
+    allowedEntryIds: string[];
+  },
+  config: DirectAnswerConfig | undefined
+): DirectAnswerDecision {
+  if (!config?.enabled) {
+    return { direct: false, reason: 'direct_disabled' };
+  }
+  if (
+    collected.route.actualRoute !== 'rrf-rerank' ||
+    !collected.rerank?.applied ||
+    collected.rerank.requestedCount < collected.rerank.availableCount
+  ) {
+    return { direct: false, reason: collected.rerank?.applied ? 'direct_not_full_scoring' : 'direct_rerank_degraded' };
+  }
+
+  const ids = collected.hardFilteredCandidateIds ?? collected.protectedCandidateIds ??
+    collected.modelInputCandidateIds ?? collected.allowedEntryIds;
+  const scores = collected.rerank.scoresById;
+  const missing = ids.some((id) => typeof scores[id] !== 'number' || !Number.isFinite(scores[id]));
+  if (ids.length === 0 || missing) {
+    return { direct: false, reason: 'direct_scores_missing' };
+  }
+
+  const ordered = [...ids].sort((left, right) => scores[right]! - scores[left]!);
+  if (ids.length === 1) {
+    if (scores[ordered[0]!]! < config.singleMin) {
+      return { direct: false, reason: 'direct_single_below' };
+    }
+  } else {
+    if (scores[ordered[0]!]! < config.multiTop1Min) {
+      return { direct: false, reason: 'direct_top1_below' };
+    }
+    if (scores[ordered[1]!]! >= config.multiTop2Max) {
+      return { direct: false, reason: 'direct_competitor_too_high' };
+    }
+  }
+
+  const entry = corpus.find((candidate) => candidate.id === ordered[0]);
+  const exact = retrieveFaq(question, corpus);
+  if (
+    !entry?.answer ||
+    exact.status !== 'matched' ||
+    exact.entry.id !== entry.id ||
+    findQuestionTopics(question, corpus).length > 1
+  ) {
+    return { direct: false, reason: 'direct_not_covered' };
+  }
+
+  const parsed = chatResponseSchema.safeParse({
+    status: 'answered',
+    answer: redactPii(entry.answer),
+    source: {
+      id: entry.id,
+      title: entry.title,
+      excerpt: entry.excerpt,
+      version: FAQ_CORPUS_VERSION
+    },
+    mode: 'direct'
+  });
+  if (!parsed.success) {
+    return { direct: false, reason: 'direct_not_covered' };
+  }
+  return { direct: true, reason: 'direct_selected', response: parsed.data };
+}
+
 export async function answerChatQuestion(
   question: string,
   deps: AnswerChatDeps
@@ -1067,7 +1198,7 @@ export async function answerChatQuestion(
     timings.retrievalEndedAt || undefined
   );
   if (collected.rerank) {
-    const { durationMs, ...rerankAttributes } = collected.rerank;
+    const { durationMs, scoresById: _scoresById, ...rerankAttributes } = collected.rerank;
     deps.trace?.addSpan('retrieval.rerank', rerankAttributes, durationMs);
   }
   // 回答调用实际收到的名单单独成段，评测不再用重排名冒充入模证据。
@@ -1084,6 +1215,28 @@ export async function answerChatQuestion(
       },
       timings.gateMs
     );
+  }
+
+  // 精排直答发生在生成之前；HTTP 与 SSE 共用这一用例，因此命中时两条入口都不调用模型。
+  if (deps.directAnswer?.enabled) {
+    const directStarted = performance.now();
+    deps.trace?.startSpan('direct.answer', {});
+    const decision = decideDirectAnswer(question, corpus, collected, deps.directAnswer);
+    deps.trace?.addSpan(
+      'direct.answer',
+      { decision: decision.direct ? 'direct' : 'generate', reason: decision.reason },
+      performance.now() - directStarted
+    );
+    const direct = decision.response;
+    if (decision.direct && direct?.status === 'answered') {
+      deps.trace?.addSpan(
+        'evidence.decision',
+        { decision: 'accepted', evidenceId: direct.source.id },
+        timings.gateMs
+      );
+      deps.trace?.setAttribute('mode', 'direct');
+      return direct;
+    }
   }
 
   // 影子只看脱敏后的判定输入；即便开启也绝不参与本轮 HTTP 答复的校验或回退。
@@ -1139,6 +1292,7 @@ export async function answerChatQuestion(
     let actualModelInputCandidateIds: string[] | undefined;
     let generationReasonCode: GenerationReasonCode | undefined;
     let validationProblem: GenerationProblem | undefined;
+    let validationDiagnostics: GenerationProblem[] | undefined;
     deps.trace?.startSpan('generation.answer', {});
     try {
       const answer = await answerWithSimplifiedChain({
@@ -1155,6 +1309,9 @@ export async function answerChatQuestion(
         },
         onValidationProblem: (problem) => {
           validationProblem = problem;
+        },
+        onValidationDiagnostics: (problems) => {
+          validationDiagnostics = [...problems];
         }
       });
       const usedFallback = answer.status === 'answered' && answer.mode === 'fallback';
@@ -1166,6 +1323,7 @@ export async function answerChatQuestion(
           ...(actualModelInputCandidateIds ? { modelInputCandidateIds: actualModelInputCandidateIds } : {}),
           ...(generationReasonCode ? { generationReasonCode } : {}),
           ...(validationProblem ? { validationProblem } : {}),
+          ...(validationDiagnostics ? { validationDiagnostics } : {}),
           ...(usedFallback ? { fallback: true } : {})
         },
         performance.now() - simplifiedStarted,
@@ -1182,50 +1340,18 @@ export async function answerChatQuestion(
       );
     } catch (error) {
       if (error instanceof SimplifiedUpstreamError) {
-        // 上游失败与既有链路一致：有本轮候选时可安全回退，否则转成可重试错误。
-        if (matched || protectedIds.length > 0) {
-          deps.trace?.addSpan(
-            'generation.answer',
-            {
-              status: 'error',
-              ...(actualModelInputCandidateIds ? { modelInputCandidateIds: actualModelInputCandidateIds } : {}),
-              generationReasonCode: 'upstream_error',
-              fallback: true
-            },
-            performance.now() - simplifiedStarted,
-            undefined,
-            'failed'
-          );
-          // 上游故障回退同样受能力边界约束：用规则意图核对对象覆盖，并做出站脱敏。
-          // 没有可核验意图时宁可澄清，不把相近政策原文硬套到问题上。
-          // 上游故障回退仍需能力边界：只从本轮证据里挑规则意图明确覆盖的条款，
-          // 并检查文案是否覆盖所问对象；不满足时宁可澄清，不硬套相近政策。
-          const ruleIntent = inferRuleIntent(question);
-          const verified = ruleIntent?.state === 'resolved'
-            ? { intent: ruleIntent, basis: 'rule_verified' as const }
-            : undefined;
-          // 没有规则确认的意图时，buildVerifiedFallbackAnswer 会跳过对象级覆盖检查；
-          // 因此只允许本轮硬过滤的顶部证据参与回退，并强制出站脱敏，避免硬套相近政策。
-          // 用本轮硬过滤候选的顶部证据，而不是全语料的规则命中集合。
-          const scoped = protectedIds
-            .map((id) => corpus.find((entry) => entry.id === id))
-            .filter((entry): entry is FaqEntry => !!entry)
-            .filter((entry) => !verdict?.capabilityId || entry.id === verdict.capabilityId)
-            .slice(0, 1);
-          const built = scoped.length === 1
-            ? buildVerifiedFallbackAnswer(scoped[0]!, verified)
-            : undefined;
-          const fallback: ChatResponse = built
-            ? { status: 'answered', ...built, mode: 'fallback' }
-            : insufficientForEvidence();
-          return conclude(
-            fallback.status === 'answered'
-              ? { ...fallback, answer: redactPii(fallback.answer) }
-              : fallback,
-            'insufficient_support',
-            timings.gateMs
-          );
-        }
+        deps.trace?.addSpan(
+          'generation.answer',
+          {
+            status: 'error',
+            ...(actualModelInputCandidateIds ? { modelInputCandidateIds: actualModelInputCandidateIds } : {}),
+            generationReasonCode: 'upstream_error'
+          },
+          performance.now() - simplifiedStarted,
+          undefined,
+          'failed'
+        );
+        // 生成故障必须返回可重试错误；候选排名不再触发第二次直答或回退。
         throw new ChatUpstreamError('timeout');
       }
       throw error;
@@ -1251,6 +1377,7 @@ export async function answerChatQuestion(
     const actualModelInputCandidateIds = generationCandidates.map((entry) => entry.faqId);
     let generationReasonCode: GenerationReasonCode | undefined;
     let validationProblem: GenerationProblem | undefined;
+    let validationDiagnostics: GenerationProblem[] | undefined;
     let generation: DeepSeekGeneration;
     let telemetryAttributes: Record<string, string | number> = {};
     try {
@@ -1327,6 +1454,8 @@ export async function answerChatQuestion(
     const validation = validateGeneration(generation, evidence, allowedEntryIds);
     if (!validation.ok) {
       validationProblem = validation.problem;
+    } else if (validation.diagnostics?.length) {
+      validationDiagnostics = [...validation.diagnostics];
     }
     // HTTP 答复路径与影子完全解耦：这里只做线上既有校验，不读影子判定。
     const applicable =
@@ -1345,6 +1474,7 @@ export async function answerChatQuestion(
         modelInputCandidateIds: actualModelInputCandidateIds,
         ...(generationReasonCode ? { generationReasonCode } : {}),
         ...(validationProblem ? { validationProblem } : {}),
+        ...(validationDiagnostics ? { validationDiagnostics } : {}),
         ...(validation.ok && applicable
           ? { evidenceId: validation.source.id }
           : { ...(matched ? { fallback: true } : {}) }),

@@ -26,6 +26,8 @@ export interface SimplifiedAnswerInput {
   onGenerationOutcome?: (reasonCode: GenerationReasonCode) => void;
   /** 记录 validateGeneration() 返回的固定问题枚举；校验通过时不回调。 */
   onValidationProblem?: (problem: GenerationProblem) => void;
+  /** 记录已降为诊断的词面事实与规则意图冲突。 */
+  onValidationDiagnostics?: (problems: readonly GenerationProblem[]) => void;
 }
 
 /** 上游等异常统一为可统计失败，不把技术细节透给顾客。 */
@@ -107,6 +109,9 @@ export async function answerWithSimplifiedChain(
     .map((entry) => entry.id);
   const validation = validateGeneration(redactGeneration(generation), candidates, allowedEntryIds);
   if (validation.ok) {
+    if (validation.diagnostics?.length) {
+      input.onValidationDiagnostics?.(validation.diagnostics);
+    }
     return {
       status: 'answered',
       answer: redactPii(validation.answer),

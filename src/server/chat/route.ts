@@ -5,7 +5,12 @@ import {
   type ChatBlockedResponse,
   type ChatErrorResponse
 } from '../../shared/chat.js';
-import type { DeploymentMode, PolicyAnswerChain, RetrievalStrategy } from '../config.js';
+import type {
+  DeploymentMode,
+  DirectAnswerConfig,
+  PolicyAnswerChain,
+  RetrievalStrategy
+} from '../config.js';
 import type { DeepSeekGenerator } from '../deepseek/client.js';
 import type { DemoRepository } from '../demo-session/repository.js';
 import { hashSessionToken } from '../demo-session/token.js';
@@ -42,6 +47,8 @@ export interface ChatRouteDeps {
   /** 重排是否启用；缺省关闭。 */
   rerankEnabled?: boolean;
   rerankClient?: RerankClient;
+  /** 精排直答门槛；缺省关闭，HTTP 与 SSE 共用同一份配置。 */
+  directAnswer?: DirectAnswerConfig;
   observeRoute?: RouteObserver;
   /** 受控评测开关；默认关闭，普通请求不调用影子模型。 */
   shadowIntent?: ShadowIntentOptions;

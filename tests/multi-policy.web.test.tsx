@@ -150,6 +150,20 @@ describe('双诉求政策问答的对话呈现', () => {
     expect(screen.queryByTestId('multi-policy')).not.toBeInTheDocument();
   });
 
+  it('fetch 尚未返回时取消也会把占位消息收敛为已取消', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    render(<App />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('你的问题'), '退款多久到账？');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    expect(await screen.findByTestId('assistant-pending')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '取消' }));
+
+    expect(await screen.findByTestId('request-cancelled')).toBeInTheDocument();
+    expect(screen.queryByTestId('assistant-pending')).not.toBeInTheDocument();
+  });
+
   it('直答或缓存命中时占位消息直接显示正文，不伪造等待阶段', async () => {
     const answered: ChatResponse = {
       status: 'answered',

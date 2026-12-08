@@ -73,3 +73,17 @@ export function redactAddressInfo(text: string): string {
     .replace(PHONE_PATTERN, (_match, first3: string, last4: string) => `${first3}****${last4}`)
     .replace(EMAIL_PATTERN, (_match, first: string, _rest: string, domain: string) => `${first}***@${domain}`);
 }
+
+/** 省略行政区划的路名门牌（如「朝阳区建国路88号」）。 */
+const STREET_PATTERN =
+  /(?:[\u4e00-\u9fa5]{2,8}(?:省|市|自治区|区|县))?[\u4e00-\u9fa5]{2,12}(?:路|街|道|巷|弄)\s*[0-9]+\s*号?/gu;
+
+/**
+ * 政策计划与模型分类共用同一份脱敏文本。
+ *
+ * 计划里的所有位置范围都以这份结果为唯一坐标；两处脱敏不一致会让合法问法
+ * 因偏移错位被误判为无效计划。
+ */
+export function redactPolicyText(text: string): string {
+  return redactPii(redactAddressInfo(text)).replace(STREET_PATTERN, '[地址]');
+}

@@ -80,8 +80,10 @@ export function useChat() {
       return;
     }
 
-    // 中止旧请求：新一轮开始前取消上一轮，防止迟到的旧响应把消息追加到新会话后面。
-    activeRequest.current?.abort();
+    // 中止旧请求：先把上一轮的占位消息收敛为已取消，避免它永久停在等待态。
+    const previousRequest = activeRequest.current;
+    cancelCurrent.current?.();
+    previousRequest?.abort();
     const controller = new AbortController();
     activeRequest.current = controller;
 
@@ -110,21 +112,21 @@ export function useChat() {
       if (activeRequest.current !== controller) {
         return;
       }
-      if (process) {
-        const cancelled: TurnProcess = {
-          ...process,
-          stages: [...process.stages],
-          endedStatus: 'cancelled'
-        };
-        process = cancelled;
-        setMessages((current) =>
-          current.map((item) =>
-            item.id === pendingId
-              ? { id: pendingId, role: 'cancelled', question: submittedQuestion, process: cancelled }
-              : item
-          )
-        );
-      }
+      // fetch 尚未返回时 process 可能还没建立；仍要把占位消息落为已取消。
+      const base = process ?? mergeTurnProcess(undefined, [], 'cancelled');
+      const cancelled: TurnProcess = {
+        ...base,
+        stages: [...base.stages],
+        endedStatus: 'cancelled'
+      };
+      process = cancelled;
+      setMessages((current) =>
+        current.map((item) =>
+          item.id === pendingId
+            ? { id: pendingId, role: 'cancelled', question: submittedQuestion, process: cancelled }
+            : item
+        )
+      );
       setStatus('idle');
       setLiveProcess(null);
       // 先摘掉当前请求：迟到的 catch 再调用时也满足守卫，不会重复写消息。

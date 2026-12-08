@@ -64,7 +64,7 @@ import {
   type PlanRejectionReason
 } from '../policy-intent/multi-plan.js';
 import { runMultiPolicy, type MultiPolicyRuntime } from './multi-policy.js';
-import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
+import { redactPolicyText } from '../guardrails/redact.js';
 import {
   NOOP_REQUEST_TRACE,
   TRACE_HEADER,
@@ -186,10 +186,17 @@ interface IntentResolution {
 }
 
 /** 分类器与计划共用一次调用；这里只拆开外层信封，计划本体仍由服务端核验。 */
+/**
+ * 问号或逗号分隔的办理指令：整句审核规则看不到它们，但政策拆分不能吞掉办理请求。
+ * 只匹配明确的命令形式，政策问法里提到「换货期限」不会被误伤。
+ */
+const BUSINESS_COMMAND_PATTERN =
+  /(?:我要|我想|帮我|请帮我|申请|办理|开始)(?:换货|改收货地址|修改收货地址|改地址|查订单|查询订单)|(?:查询订单号|订单号\s*[A-Za-z0-9])/u;
+
 const combinedResultSchema = z
   .object({
     intent: z.enum(['policy', 'exchange', 'address', 'handoff', 'clarify']),
-    policyPlan: z.unknown()
+    policyPlan: z.unknown().optional()
   })
   .strict();
 
@@ -251,7 +258,8 @@ async function resolveIntent(
     if (
       isAuditedExchangeInstruction(question) ||
       isExplicitOrderRequest(question) ||
-      hasMultipleBusinessIntents(question)
+      hasMultipleBusinessIntents(question) ||
+      BUSINESS_COMMAND_PATTERN.test(question)
     ) {
       trace.addSpan(
         'chat.policy_plan',
@@ -293,6 +301,20 @@ async function resolveIntent(
       const intent = normalizeIntent(envelope.data.intent);
       if (!intent) {
         throw new Error('invalid planner intent');
+      }
+      // 模型先判意图：转人工与办理不能被一个合法计划劫持成政策答复。
+      if (intent !== 'policy') {
+        trace.addSpan(
+          'chat.policy_plan',
+          { planKind: 'skipped' },
+          performance.now() - started
+        );
+        return {
+          intent,
+          source: 'model',
+          reason: 'intent_model',
+          ...(intent === 'exchange' || intent === 'address' ? { forcedFlow: intent } : {})
+        };
       }
       const verified = verifyPolicyPlan(envelope.data.policyPlan, context.policyText);
       trace.addSpan(
@@ -518,9 +540,7 @@ export async function handleChatRequest(
       parsed.data.question &&
       parsed.data.action === undefined
   );
-  const policyText = parsed.data.question
-    ? redactAddressInfo(redactPii(parsed.data.question))
-    : '';
+  const policyText = parsed.data.question ? redactPolicyText(parsed.data.question) : '';
 
   // 缓存只在服务端显式启用时进入本轮：未命中或资格不足都沿用原分流。
   // 资格判断放在模型分类之前，命中时才能真正省掉分类、召回、精排和生成调用。

@@ -396,6 +396,7 @@ function AssistantMessage({
                 className="notice-card"
                 type="warning"
                 showIcon
+                title={item.status === 'unavailable' ? '本项暂时无法回答' : '需要补充信息'}
                 description={<span data-testid="multi-item-message">{item.message}</span>}
               />
             )}

@@ -154,14 +154,14 @@ describe('POST /api/chat 双诉求部分成功（#58）', () => {
     });
   });
 
-  it('重复子项 ID 与漏项只影响对应子项', async () => {
+  it('重复子项 ID 只丢弃重复项，漏项才标记对应子项不可用', async () => {
     const body = await ask({ items: [answered('q1'), answered('q1')] });
     expect(body).toMatchObject({ status: 'multi_policy' });
     if (body.status !== 'multi_policy') {
       throw new Error('期望多诉求响应');
     }
-    expect(body.items[0]!.status).toBe('unavailable');
-    expect(body.items[1]!.status).toBe('unavailable');
+    expect(body.items[0]!.status).toBe('answered');
+    expect(body.items[1]).toMatchObject({ status: 'unavailable', reason: 'invalid_item' });
   });
 
   it('单项检索超时后另一项继续作答，超时项稳定可重试', async () => {

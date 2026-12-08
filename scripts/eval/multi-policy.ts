@@ -33,6 +33,7 @@ const itemAnnotationSchema = z
     questionQuote: z.string().min(1),
     topicQuote: z.string().min(1),
     matterQuote: z.string().min(1),
+    topic: z.enum(['return', 'refund']).optional(),
     matter: z.enum([
       'return_condition',
       'refund_initiation',
@@ -47,7 +48,9 @@ const itemAnnotationSchema = z
     evidenceIds: z.array(z.string()).default([]),
     keyFacts: z.array(z.string()).default([]),
     evidenceQuote: z.string().optional(),
-    answer: z.string().optional()
+    answer: z.string().optional(),
+    /** 故意让替身违反无答案标注，用来证明误答率不是恒零的装饰指标。 */
+    stubConclusion: z.boolean().optional()
   })
   .strict();
 
@@ -124,9 +127,9 @@ export function buildPlan(testCase: MultiCase) {
             background: item.backgroundQuotes.map((quote) => located(testCase.question, quote)),
             negatedMatters: [],
             state: 'resolved' as const,
-            topic: grounded(testCase.question, 'refund', item.topicQuote, from),
+            topic: grounded(testCase.question, item.topic ?? 'refund', item.topicQuote, from),
             matter: grounded(testCase.question, item.matter, item.matterQuote, from),
-            objects: [grounded(testCase.question, 'refund', item.topicQuote, from)]
+            objects: [grounded(testCase.question, item.topic === 'return' ? 'item' : 'refund', item.topicQuote, from)]
           }
         }
       };
@@ -160,9 +163,9 @@ function buildSinglePlan(testCase: MultiCase, item: MultiItemAnnotation, questio
             background: item.backgroundQuotes.map((quote) => located(question, quote)),
             negatedMatters: [],
             state: 'resolved' as const,
-            topic: grounded(question, 'refund', item.topicQuote, Math.max(0, from)),
+            topic: grounded(question, item.topic ?? 'refund', item.topicQuote, Math.max(0, from)),
             matter: grounded(question, item.matter, item.matterQuote, Math.max(0, from)),
-            objects: [grounded(question, 'refund', item.topicQuote, Math.max(0, from))]
+            objects: [grounded(question, item.topic === 'return' ? 'item' : 'refund', item.topicQuote, Math.max(0, from))]
           }
         }
       }
@@ -171,7 +174,11 @@ function buildSinglePlan(testCase: MultiCase, item: MultiItemAnnotation, questio
 }
 
 function generationFor(item: MultiItemAnnotation): MultiGenerationItem {
-  if (item.expectation === 'no_answer' || !item.answer || !item.evidenceQuote) {
+  if (
+    (item.expectation === 'no_answer' && !item.stubConclusion) ||
+    !item.answer ||
+    !item.evidenceQuote
+  ) {
     return { id: item.id, status: 'insufficient_evidence', reason: 'policy_detail_not_specified' };
   }
   return {
@@ -327,7 +334,12 @@ export async function runMultiEvaluation(
     generate: async () => {
       calls.singleGenerationCalls += 1;
       const item = currentSingle?.item;
-      if (!item || item.expectation === 'no_answer' || !item.answer || !item.evidenceQuote) {
+      if (
+        !item ||
+        (item.expectation === 'no_answer' && !item.stubConclusion) ||
+        !item.answer ||
+        !item.evidenceQuote
+      ) {
         return { status: 'insufficient_evidence' as const };
       }
       return {
@@ -399,7 +411,10 @@ export async function runMultiEvaluation(
           ...(evidenceId ? { evidenceId } : {}),
           passed: answerPass,
           retrievedCandidates: retrievalSpans.flatMap((span) => attributeStrings(span.attributes)),
-          modelInputCandidates: itemSpans.flatMap((span) => attributeStrings(span.attributes)),
+          modelInputCandidates: itemSpans.flatMap((span) => {
+            const actual = attributeStrings({ candidateIds: span.attributes.modelInputCandidateIds });
+            return actual.length > 0 ? actual : attributeStrings(span.attributes);
+          }),
           expectedEvidenceIds: item.evidenceIds,
           // 本地替身一次返回整轮终态；正文就绪时间即本轮首字可展示时间。
           firstTokenMs: latencyMs
@@ -435,8 +450,9 @@ export async function runMultiEvaluation(
   const allItems = rounds.flatMap((round) => round.items);
   const answerItems = allItems.filter((item) => item.expectation === 'answered');
   const noAnswerItems = allItems.filter((item) => item.expectation === 'no_answer');
+  // 冻结分母：只取重排预算内的前五条；无重排适配器时如实按降级名单前五条计算。
   const retentionDenominator = allItems.filter((item) =>
-    hasCorrectClause(item.retrievedCandidates, expectedEvidence(item))
+    hasCorrectClause(item.retrievedCandidates.slice(0, 5), expectedEvidence(item))
   );
   const retentionNumerator = retentionDenominator.filter((item) =>
     hasCorrectClause(item.modelInputCandidates, expectedEvidence(item))
@@ -516,7 +532,7 @@ export function formatMultiReport(report: MultiEvaluationReport): string {
     '',
     `- 分类与规划调用：双问合并 ${report.calls.multiPlanCalls} 次，单问分类 ${report.calls.singleClassifyCalls} 次（无拆分计划，规划 ${report.calls.singlePlanCalls} 次）`,
     `- 生成调用：双问 ${report.calls.multiGenerationCalls} 次，单问 ${report.calls.singleGenerationCalls} 次`,
-    `- 正文就绪 / 端到端 P95（双问）：${report.latencyMs.multiFirstTokenP95} / ${report.latencyMs.multiEndToEndP95} ms`,
+    `- 正文就绪 / 端到端 P95（双问）：${report.latencyMs.multiFirstTokenP95} / ${report.latencyMs.multiEndToEndP95} ms（正文一次性到达，两项计时相同）`,
     `- 发布判断：${report.releaseDecision === 'pass' ? '通过' : '保留在受控配置'}`,
     ''
   ].join('\n');

@@ -156,6 +156,54 @@
         "退货后多久发起退款？",
         "退款需要支付多少手续费？"
       ]
+    },
+    {
+      "id": "multi-no-answer-adversarial-04",
+      "subset": "dev",
+      "question": "退货商品需要什么条件，退款到账要多久？",
+      "sharedConditions": [],
+      "items": [
+        {
+          "id": "q1",
+          "questionQuote": "退货商品需要什么条件",
+          "topic": "return",
+          "topicQuote": "退货",
+          "matterQuote": "条件",
+          "matter": "return_condition",
+          "backgroundQuotes": [],
+          "expectation": "answered",
+          "evidenceIds": [
+            "faq-return-condition"
+          ],
+          "keyFacts": [
+            "完好",
+            "原包装"
+          ],
+          "evidenceQuote": "退货商品应保持完好",
+          "answer": "退货商品应保持完好，配件、赠品及原包装齐全。"
+        },
+        {
+          "id": "q2",
+          "questionQuote": "退款到账要多久",
+          "topicQuote": "退款",
+          "matterQuote": "到账",
+          "matter": "refund_arrival",
+          "backgroundQuotes": [],
+          "from": 11,
+          "expectation": "no_answer",
+          "evidenceIds": [
+            "faq-refund-timeline"
+          ],
+          "keyFacts": [],
+          "evidenceQuote": "原支付渠道通常在 1–7 个工作日内退回",
+          "answer": "退款发起后，原支付渠道通常在 1–7 个工作日内退回。",
+          "stubConclusion": true
+        }
+      ],
+      "baselineQuestions": [
+        "退货商品需要什么条件？",
+        "退款到账要多久？"
+      ]
     }
   ]
 }

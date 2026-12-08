@@ -65,7 +65,38 @@ const GAP_PATTERN =
   /^(?:[\s，,。？?！!；;、：:~—-]*|(?:和|与|及|以及|并|并且|同时|另外|还有|请|请问|帮我|我想|问下|一下|呢|吗|的话)*)$/u;
 
 /** 局部否定、例外与条件冲突不能作为请求级共享条件继承。 */
-const LOCAL_CONDITION_PATTERN = /(?:不是|不|非|除|除非|例外|只|仅|但是|但|然而|否则)/u;
+const LOCAL_CONDITION_PATTERN =
+  /(?:不是|不|非|无|没|未|免|除|除非|例外|只|仅|但是|但|然而|否则|无需|无须|不必|不用|不需要|不要求|仅作登记)/u;
+
+/** 共享条件必须是条件短语，不能把第三个政策诉求藏进条件里。 */
+const QUESTION_PATTERN = /(?:吗|呢|多少|多久|怎么|如何|什么|哪里|哪|费用|手续费|收费)/u;
+
+/** 「验收无误」里的「无」属于正向表述，不能被当成否定。 */
+function isNegatedConditionQuote(quote: string): boolean {
+  return LOCAL_CONDITION_PATTERN.test(quote) && !/(?:验收无误|验收通过|验收合格)/u.test(quote);
+}
+
+/** 条件值与原文片段方向必须一致，避免「无需验收」被渲染成「验收无误」。 */
+function conditionQuoteMatchesValue(condition: GroundedCondition): boolean {
+  const quote = condition.source.quote;
+  const value = condition.value;
+  // 「验收无误」里的「无」不是否定词；先按正向 phrases 排除再判否定。
+  const positiveInspection = /(?:验收无误|验收通过|验收合格)/u.test(quote);
+  if (positiveInspection && LOCAL_CONDITION_PATTERN.test(quote)) {
+    if (value.key !== 'inspection' || value.value !== 'passed') {
+      return false;
+    }
+  }
+  if (value.key === 'inspection') {
+    return value.value === 'passed'
+      ? /(?:验收无误|验收通过|验收合格|验收后)/u.test(quote)
+      : /(?:待验收|未验收|待核验)/u.test(quote);
+  }
+  if (value.key === 'return_extent') {
+    return value.value === 'partial' ? quote.includes('部分') : /(?:整件|全部|全量)/u.test(quote);
+  }
+  return value.value === 'cross_border' ? quote.includes('跨境') : /(?:境内|国内)/u.test(quote);
+}
 
 function allSpans(verified: VerifiedIntent): SourceSpan[] {
   const intent = verified.intent;
@@ -113,10 +144,20 @@ function verifyMultiple(
   const ranges = items.map((item) => item.verified.intent.question);
   for (const item of items) {
     const range = item.verified.intent.question;
-    const allowed = [range, ...item.verified.intent.background];
-    if (!allowed.every((span) => validSpan(span, question))) {
+    // 背景可以在子项之外做前置说明，但不能是问句、不能太长，也不能压到另一子项。
+    // 否则第三个政策诉求可藏进 background 而永不作答，或借背景跨项认领证据。
+    const backgroundOk = item.verified.intent.background.every(
+      (span) =>
+        validSpan(span, question) &&
+        (within(span, range) ||
+          (span.quote.length <= 8 &&
+            !QUESTION_PATTERN.test(span.quote) &&
+            !ranges.some((other) => overlaps(other, span))))
+    );
+    if (!backgroundOk) {
       return false;
     }
+    const allowed = [range, ...item.verified.intent.background];
     // topic/matter/objects/conditions/negated 都必须属于本项，不能跨项借证据。
     for (const span of allSpans(item.verified)) {
       if (!allowed.some((outer) => within(span, outer))) {
@@ -125,7 +166,12 @@ function verifyMultiple(
     }
   }
   for (const condition of sharedConditions) {
-    if (!validSpan(condition.source, question) || LOCAL_CONDITION_PATTERN.test(condition.source.quote)) {
+    if (
+      !validSpan(condition.source, question) ||
+      isNegatedConditionQuote(condition.source.quote) ||
+      QUESTION_PATTERN.test(condition.source.quote) ||
+      !conditionQuoteMatchesValue(condition)
+    ) {
       return false;
     }
     if (ranges.some((range) => overlaps(range, condition.source))) {

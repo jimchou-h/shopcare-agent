@@ -11,17 +11,17 @@ describe('双诉求复评脚本', () => {
     const dataset = readMultiDataset(DEFAULT_MULTI_DATASET);
     const report = await runMultiEvaluation(dataset);
 
-    expect(report.cases).toBe(3);
-    expect(report.metrics.roundPassRate).toMatchObject({ numerator: 3, denominator: 3 });
-    expect(report.metrics.itemCitationAccuracy).toMatchObject({ numerator: 5, denominator: 5 });
-    expect(report.metrics.noAnswerFalseAnswerRate).toMatchObject({ numerator: 0, denominator: 1 });
+    expect(report.cases).toBe(4);
+    expect(report.metrics.roundPassRate).toMatchObject({ numerator: 3, denominator: 4 });
+    expect(report.metrics.itemCitationAccuracy).toMatchObject({ numerator: 6, denominator: 6 });
+    expect(report.metrics.noAnswerFalseAnswerRate).toMatchObject({ numerator: 1, denominator: 2 });
     expect(report.metrics.evidenceRetention.denominator).toBeGreaterThan(0);
     expect(report.calls).toEqual({
-      multiPlanCalls: 3,
-      multiGenerationCalls: 3,
+      multiPlanCalls: 4,
+      multiGenerationCalls: 4,
       singlePlanCalls: 0,
-      singleClassifyCalls: 6,
-      singleGenerationCalls: 6
+      singleClassifyCalls: 8,
+      singleGenerationCalls: 8
     });
     // 一次共享生成：生成调用数不能随子项数翻倍。
     expect(report.calls.multiGenerationCalls).toBe(report.calls.multiPlanCalls);

@@ -7,6 +7,7 @@ import {
 } from '../deepseek/client.js';
 import { FAQ_CORPUS, POLICY_CAPABILITIES, type FaqEntry } from '../faq/corpus.js';
 import { entryAnswersQuestion } from '../faq/retrieve.js';
+import { redactPii } from '../guardrails/redact.js';
 import type { RequestTrace } from '../tracing/index.js';
 import type { AnswerChatDeps } from './answer-question.js';
 import { collectGenerationCandidates } from './answer-question.js';
@@ -81,10 +82,9 @@ function withConditions(item: PlannedItem, sharedConditions: readonly GroundedCo
   if (base.intent.state !== 'resolved' || sharedConditions.length === 0) {
     return base;
   }
-  const existing = base.intent.conditions.map((condition) => condition.source.quote);
-  const added = sharedConditions.filter(
-    (condition) => !existing.includes(condition.source.quote)
-  );
+  // 明示的局部条件优先：同 key 的共享条件不覆盖子项自己的取值。
+  const localKeys = new Set(base.intent.conditions.map((condition) => condition.value.key));
+  const added = sharedConditions.filter((condition) => !localKeys.has(condition.value.key));
   if (added.length === 0) {
     return base;
   }
@@ -161,35 +161,13 @@ function generationReason(reason: 'timeout' | 'unavailable' | 'invalid_response'
   return reason === 'timeout' ? 'generation_timeout' : 'generation_unavailable';
 }
 
-function answerFromGeneration(
-  item: ItemEvidence,
-  generation: MultiGeneration | undefined,
-  trace: RequestTrace
-): PolicyItem {
-  if (!generation) {
-    return unavailable(item.id, item.labels, 'generation_unavailable');
-  }
-  const matches = generation.items.filter((entry) => entry.id === item.id);
-  if (matches.length !== 1) {
-    return unavailable(item.id, item.labels, 'invalid_item');
-  }
-  const found = matches[0]!;
+function validateOne(item: ItemEvidence, found: MultiGeneration['items'][number]): PolicyItem | undefined {
   if (found.status === 'insufficient_evidence') {
     const reason = found.reason === 'policy_detail_not_specified' ? 'missing_context' : 'no_evidence';
-    trace.addSpan(
-      'evidence.decision',
-      { itemId: item.id, decision: 'clarify', itemReason: reason },
-      0
-    );
     return insufficient(item.id, item.labels, reason);
   }
+  // 引用另一子项的候选（或语料外 ID）只否决这一个结果，不牵连另一项。
   if (!item.allowedEntryIds.includes(found.faqId)) {
-    // 引用另一子项的候选（或语料外 ID）只否决本项，不牵连另一项。
-    trace.addSpan(
-      'evidence.decision',
-      { itemId: item.id, decision: 'clarify', itemReason: 'invalid_evidence' },
-      0
-    );
     return insufficient(item.id, item.labels, 'invalid_evidence');
   }
   const validation = validateGeneration(
@@ -199,28 +177,53 @@ function answerFromGeneration(
   );
   if (!validation.ok) {
     if (validation.problem === 'quote_mismatch' || validation.problem === 'unknown_candidate') {
-      trace.addSpan(
-        'evidence.decision',
-        { itemId: item.id, decision: 'clarify', itemReason: 'invalid_evidence' },
-        0
-      );
       return insufficient(item.id, item.labels, 'invalid_evidence');
     }
     return unavailable(item.id, item.labels, 'invalid_generation');
   }
-  trace.addSpan(
-    'evidence.decision',
-    { itemId: item.id, decision: 'accepted', evidenceId: validation.source.id },
-    0
-  );
   return {
     id: item.id,
     label: item.labels,
     status: 'answered',
-    answer: validation.answer,
+    // 与单问 C 出站路径一致：正文也要过一次脱敏。
+    answer: redactPii(validation.answer),
     source: validation.source,
     mode: 'generated'
   };
+}
+
+function answerFromGeneration(
+  item: ItemEvidence,
+  generation: MultiGeneration | undefined,
+  trace: RequestTrace
+): PolicyItem {
+  if (!generation) {
+    return unavailable(item.id, item.labels, 'generation_unavailable');
+  }
+  const matches = generation.items.filter((entry) => entry.id === item.id);
+  if (matches.length === 0) {
+    return unavailable(item.id, item.labels, 'invalid_item');
+  }
+  // 重复 ID 时保留第一条通过核验的结果；只有重复项本身被丢弃。
+  let firstInvalid: PolicyItem | undefined;
+  for (const found of matches) {
+    const result = validateOne(item, found);
+    if (!result) {
+      continue;
+    }
+    if (result.status !== 'unavailable') {
+      trace.addSpan(
+        'evidence.decision',
+        result.status === 'answered'
+          ? { itemId: item.id, decision: 'accepted', evidenceId: result.source.id }
+          : { itemId: item.id, decision: 'clarify', itemReason: result.reason },
+        0
+      );
+      return result;
+    }
+    firstInvalid ??= result;
+  }
+  return firstInvalid ?? unavailable(item.id, item.labels, 'invalid_item');
 }
 
 /**
@@ -268,17 +271,19 @@ export async function runMultiPolicy(
             confirmedConditionsAllow(entry, verified) && relevantToItem(entry, verified, text)
           )
           .map((entry) => entry.id);
+        const candidateIds = entries.map((entry) => entry.id);
         trace.addSpan(
           'evidence.selection',
-          { itemId: item.id, candidateIds: allowedEntryIds, candidateCount: allowedEntryIds.length },
+          {
+            itemId: item.id,
+            candidateIds: allowedEntryIds,
+            candidateCount: allowedEntryIds.length,
+            // 真正发给模型的是本项全部候选，评测据此核算入模证据保留率。
+            modelInputCandidateIds: candidateIds
+          },
           0
         );
-        return {
-          ...base,
-          entries,
-          allowedEntryIds,
-          candidateIds: entries.map((entry) => entry.id)
-        };
+        return { ...base, entries, allowedEntryIds, candidateIds };
       } catch (error) {
         const reason = error instanceof Error && error.message === 'retrieval_timeout'
           ? 'retrieval_timeout'
@@ -320,7 +325,12 @@ export async function runMultiPolicy(
         generationFailure = generationReason(reason);
         trace.addSpan(
           'generation.answer',
-          { status: 'error', itemIds: ready.map((item) => item.id), generationReasonCode: reason },
+          {
+            status: 'error',
+            itemIds: ready.map((item) => item.id),
+            // 供应商原始原因不进入导出；受控码与 itemReason 共同说明失败阶段。
+            generationReasonCode: 'upstream_error'
+          },
           performance.now() - started,
           undefined,
           'failed'

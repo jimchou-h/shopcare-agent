@@ -165,31 +165,29 @@ export interface MultiGenerationInput {
 }
 
 /** 顶层只接受 items 数组；子项再逐条校验，坏项不牵连另一项。 */
+/** 单个子项输出：字段非法时只丢弃这一项，不牵连另一项。 */
+export const multiGenerationItemSchema = z.discriminatedUnion('status', [
+  z
+    .object({
+      id: z.enum(['q1', 'q2']),
+      status: z.literal('answered'),
+      faqId: z.string().min(1),
+      evidenceQuote: z.string().min(1),
+      answer: z.string().min(1)
+    })
+    .strict(),
+  z
+    .object({
+      id: z.enum(['q1', 'q2']),
+      status: z.literal('insufficient_evidence'),
+      reason: z.literal('policy_detail_not_specified').optional()
+    })
+    .strict()
+]);
+
+/** 顶层只要求 items 是数组；逐项校验交给调用方，避免坏项拖垮整轮。 */
 export const multiGenerationSchema = z
-  .object({
-    items: z
-      .array(
-        z.discriminatedUnion('status', [
-          z
-            .object({
-              id: z.enum(['q1', 'q2']),
-              status: z.literal('answered'),
-              faqId: z.string().min(1),
-              evidenceQuote: z.string().min(1),
-              answer: z.string().min(1)
-            })
-            .strict(),
-          z
-            .object({
-              id: z.enum(['q1', 'q2']),
-              status: z.literal('insufficient_evidence'),
-              reason: z.literal('policy_detail_not_specified').optional()
-            })
-            .strict()
-        ])
-      )
-      .max(2)
-  })
+  .object({ items: z.array(z.unknown()) })
   .strict();
 
 export interface DeepSeekGenerator {
@@ -445,8 +443,13 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
         if (!parsed.success) {
           throw new DeepSeekError('invalid_response');
         }
+        // 单个子项字段非法只是这一项不可用；其余通过校验的子项照常进入逐项核验。
+        const items = parsed.data.items
+          .map((entry) => multiGenerationItemSchema.safeParse(entry))
+          .filter((result): result is z.SafeParseSuccess<z.infer<typeof multiGenerationItemSchema>> => result.success)
+          .map((result) => result.data);
         const telemetry = parseTelemetry(completion.data);
-        return telemetry ? { items: parsed.data.items, telemetry } : { items: parsed.data.items };
+        return telemetry ? { items, telemetry } : { items };
       } catch (error) {
         if (error instanceof DeepSeekError) {
           throw error;

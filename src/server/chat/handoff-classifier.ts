@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
+import { redactPolicyText } from '../guardrails/redact.js';
 import {
   DeepSeekError,
   DEFAULT_MODEL,
@@ -18,14 +18,6 @@ const classificationSchema = z
     decision: z.enum(['handoff', 'continue_route', 'clarify']).optional()
   })
   .strict();
-
-/** 省略行政区划的路名门牌（如「朝阳区建国路88号」）也要在入模前遮盖。 */
-const STREET_PATTERN =
-  /(?:[\u4e00-\u9fa5]{2,8}(?:省|市|自治区|区|县))?[\u4e00-\u9fa5]{2,12}(?:路|街|道|巷|弄)\s*[0-9]+\s*号?/gu;
-
-function redactClassifierInput(text: string): string {
-  return redactPii(redactAddressInfo(text)).replace(STREET_PATTERN, '[地址]');
-}
 
 const completionSchema = z.object({
   choices: z
@@ -68,6 +60,7 @@ const combinedSchema = z
     policyPlan: z.unknown().optional()
   })
   .strict();
+
 
 export interface HandoffClassifierOptions {
   apiKey: string;
@@ -117,7 +110,7 @@ export function createHandoffClassifier(options: HandoffClassifierOptions): Inte
               {
                 role: 'user',
                 content: JSON.stringify({
-                  question: redactClassifierInput(context.question),
+                  question: redactPolicyText(context.question),
                   flowState: context.flowState,
                   hasSession: context.hasSession
                 })
@@ -203,7 +196,7 @@ export function createHandoffClassifier(options: HandoffClassifierOptions): Inte
               {
                 role: 'user',
                 content: JSON.stringify({
-                  question: redactClassifierInput(input.question),
+                  question: redactPolicyText(input.question),
                   flowState: input.flowState,
                   hasSession: input.hasSession
                 })
@@ -253,7 +246,14 @@ export function createHandoffClassifier(options: HandoffClassifierOptions): Inte
               : parsed.data.decision === 'clarify'
                 ? 'clarify'
                 : undefined);
-        if (!intent || !parsed.data.policyPlan) {
+        if (!intent) {
+          throw new DeepSeekError('invalid_response');
+        }
+        // 非政策意图按既有路由处理，不能因为没有计划被误判成规划故障。
+        if (intent !== 'policy') {
+          return { intent };
+        }
+        if (!parsed.data.policyPlan) {
           throw new DeepSeekError('invalid_response');
         }
         // 只把意图与待校验计划交给路由；计划里的每个范围仍由服务端核对原文。

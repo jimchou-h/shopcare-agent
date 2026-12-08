@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempDir } from './support/temp';
 import { describe, expect, it } from 'vitest';
-import { ConfigError, loadConfig, loadLocalEnv } from '../src/server/config';
+import {
+  ConfigError,
+  loadConfig,
+  loadDeploymentConfig,
+  loadLocalEnv
+} from '../src/server/config';
 
 describe('loadConfig', () => {
   it('默认使用无 Key 的预置模式', () => {
@@ -92,6 +97,30 @@ describe('loadConfig', () => {
   });
 });
 
+describe('loadDeploymentConfig', () => {
+  it('缺省部署启用简化版 C，缺 Key 时启动失败且不回退预置', () => {
+    expect(() => loadDeploymentConfig({})).toThrowError(/DEEPSEEK_API_KEY/);
+  });
+
+  it('配置 Key 后默认就是 deepseek + simplified + rrf-rerank', () => {
+    expect(loadDeploymentConfig({ DEEPSEEK_API_KEY: 'sk-test' })).toMatchObject({
+      chatMode: 'deepseek',
+      deepseekApiKey: 'sk-test',
+      policyAnswerChain: 'simplified',
+      retrievalStrategy: 'rrf-rerank',
+      rerankEnabled: true
+    });
+  });
+
+  it('显式无 Key 排障仍可回到 preset + legacy + rule', () => {
+    expect(loadDeploymentConfig({ CHAT_MODE: 'preset' })).toEqual({
+      chatMode: 'preset',
+      policyAnswerChain: 'legacy',
+      retrievalStrategy: 'rule'
+    });
+  });
+});
+
 describe('loadLocalEnv', () => {
   it('文件不存在时静默跳过', () => {
     const missing = join(tmpdir(), `shopcare-missing-${Date.now()}.env`);
@@ -134,36 +163,27 @@ describe('loadLocalEnv', () => {
     }
   });
 
-  it('精排直答默认关闭，门槛未冻结时不改变生成路径', () => {
+  it('已审核问法直答默认关闭，不改变生成路径', () => {
     const config = loadConfig({ CHAT_MODE: 'deepseek', DEEPSEEK_API_KEY: 'sk-test' });
     expect(config.directAnswer).toBeUndefined();
   });
 
-  it('精排直答开关和三项门槛只由服务端环境变量提供', () => {
+  it('直答只由服务端开关提供，不再读取精排分数门槛', () => {
     const config = loadConfig({
       CHAT_MODE: 'deepseek',
       DEEPSEEK_API_KEY: 'sk-test',
       DIRECT_ANSWER_ENABLED: 'true',
       DIRECT_ANSWER_MULTI_TOP1_MIN: '0.97',
-      DIRECT_ANSWER_MULTI_TOP2_MAX: '0.35',
-      DIRECT_ANSWER_SINGLE_MIN: '0.96'
+      DIRECT_ANSWER_SINGLE_MIN: '1.2'
     });
-    expect(config.directAnswer).toEqual({
-      enabled: true,
-      multiTop1Min: 0.97,
-      multiTop2Max: 0.35,
-      singleMin: 0.96
-    });
+    expect(config.directAnswer).toEqual({ enabled: true });
   });
 
-  it('拒绝不在 0 到 1 之间的直答门槛', () => {
-    expect(() =>
-      loadConfig({
-        CHAT_MODE: 'deepseek',
-        DEEPSEEK_API_KEY: 'sk-test',
-        DIRECT_ANSWER_ENABLED: 'true',
-        DIRECT_ANSWER_SINGLE_MIN: '1.2'
-      })
-    ).toThrowError(/DIRECT_ANSWER_SINGLE_MIN/);
+  it('预置演示模式不接受直答开关', () => {
+    const config = loadConfig({
+      CHAT_MODE: 'preset',
+      DIRECT_ANSWER_ENABLED: 'true'
+    });
+    expect(config.directAnswer).toBeUndefined();
   });
 });

@@ -1,0 +1,297 @@
+{
+  "version": "independent-holdout-subagent-v1",
+  "description": "独立方设计的留出集；与公开开发集不重复，覆盖有答案/无答案/范围外/否定诉求；只输出聚合判分。",
+  "evaluationSet": "independent_holdout",
+  "samples": [
+    {
+      "id": "holdout-return-cond-used",
+      "category": "return_condition",
+      "subset": "test",
+      "question": "我把买来的商品拆封试穿了一下，还能办无理由退货吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-return-condition"],
+        "keyFacts": ["完好", "影响二次销售"]
+      },
+      "intent": {
+        "topic": "return",
+        "matter": "return_condition",
+        "objects": ["item", "accessory", "gift", "packaging"],
+        "conditions": [],
+        "negatedMatters": []
+      }
+    },
+    {
+      "id": "holdout-refund-initiation-submit",
+      "category": "refund_initiation",
+      "subset": "test",
+      "question": "商家收到我退回的商品后，需要几个工作日才会把退款提交上去？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-return-refund"],
+        "keyFacts": ["3 个工作日", "验收无误"]
+      },
+      "intent": {
+        "topic": "refund",
+        "matter": "refund_initiation",
+        "objects": ["refund"],
+        "conditions": [],
+        "negatedMatters": []
+      }
+    },
+    {
+      "id": "holdout-refund-arrival-crossborder",
+      "category": "refund_arrival",
+      "subset": "test",
+      "question": "退款发起后一般几天能到账？如果是跨境支付会不会久一些？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-refund-timeline"],
+        "keyFacts": ["1–7 个工作日", "15 个工作日"]
+      },
+      "intent": {
+        "topic": "refund",
+        "matter": "refund_arrival",
+        "objects": ["refund"],
+        "conditions": [{ "key": "shipment_context", "value": "cross_border" }],
+        "negatedMatters": []
+      }
+    },
+    {
+      "id": "holdout-refund-destination-bank",
+      "category": "refund_destination",
+      "subset": "test",
+      "question": "退款能提现到我的银行卡吗？我不想退回到原支付账户。",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-refund-route"],
+        "keyFacts": ["原路退回原支付账户", "不支持更换收款账户"]
+      },
+      "intent": {
+        "topic": "refund",
+        "matter": "refund_destination",
+        "objects": ["refund", "payment_account"],
+        "conditions": [],
+        "negatedMatters": []
+      }
+    },
+    {
+      "id": "holdout-partial-refund-accessory",
+      "category": "partial_refund",
+      "subset": "test",
+      "question": "退货时我少退了一个配件，退款金额会怎么扣？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-refund-partial"],
+        "keyFacts": ["配件缺失", "按实际退回商品的价值扣除相应金额后退款"]
+      },
+      "intent": {
+        "topic": "refund",
+        "matter": "partial_refund",
+        "objects": ["refund", "accessory"],
+        "conditions": [{ "key": "return_extent", "value": "partial" }],
+        "negatedMatters": []
+      }
+    },
+    {
+      "id": "holdout-return-cond-gift",
+      "category": "return_condition",
+      "subset": "test",
+      "question": "办理退货的时候，赠品也必须一起寄回去吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-return-condition"],
+        "keyFacts": ["赠品", "原包装齐全"]
+      },
+      "intent": {
+        "topic": "return",
+        "matter": "return_condition",
+        "objects": ["item", "gift", "packaging"],
+        "conditions": [],
+        "negatedMatters": []
+      }
+    },
+    {
+      "id": "holdout-exchange-window-day8",
+      "category": "exchange_window",
+      "subset": "test",
+      "question": "我签收第 8 天才想起来要换货，还能申请吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-exchange-window"],
+        "keyFacts": ["7 天内", "逾期不再受理"]
+      }
+    },
+    {
+      "id": "holdout-shipping-fee-threshold",
+      "category": "shipping_fee",
+      "subset": "test",
+      "question": "订单金额不到 99 元是不是要收运费？收多少？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-shipping-fee"],
+        "keyFacts": ["99 元包邮", "8 元运费"]
+      }
+    },
+    {
+      "id": "holdout-address-after-shipment",
+      "category": "address_change",
+      "subset": "test",
+      "question": "订单已经发出去了，现在还能改收货地址吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-address-after"],
+        "keyFacts": ["发货后一般不支持修改地址", "承运方"]
+      }
+    },
+    {
+      "id": "holdout-warranty-period-diy",
+      "category": "warranty_period",
+      "subset": "test",
+      "question": "商品保修期多长时间？我自己拆开修过还能保修吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-warranty-period"],
+        "keyFacts": ["12 个月", "私自拆修"]
+      }
+    },
+    {
+      "id": "holdout-exchange-process-next",
+      "category": "exchange_process",
+      "subset": "test",
+      "question": "换货申请审核通过后，接下来我需要做什么？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-exchange-process"],
+        "keyFacts": ["换货单", "寄回商品"]
+      }
+    },
+    {
+      "id": "holdout-shipping-delay-stalled",
+      "category": "shipping_delay",
+      "subset": "test",
+      "question": "物流好几天没动静了，这种情况该怎么处理？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-shipping-delay"],
+        "keyFacts": ["72 小时", "补发或全额退款"]
+      }
+    },
+    {
+      "id": "holdout-unsupported-refund-fee",
+      "category": "unsupported_matter",
+      "subset": "test",
+      "question": "退款的时候会扣手续费吗？扣多少？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      },
+      "intent": {
+        "topic": "refund",
+        "matter": "refund_fee",
+        "objects": ["refund", "fee"],
+        "conditions": [],
+        "negatedMatters": []
+      }
+    },
+    {
+      "id": "holdout-unsupported-pickup-fee",
+      "category": "unsupported_matter",
+      "subset": "test",
+      "question": "退货可以上门取件吗？上门取件的费用由谁承担？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "holdout-unsupported-exchange-compensation",
+      "category": "unsupported_matter",
+      "subset": "test",
+      "question": "换货期间耽误我使用，商家会给补偿金吗？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "holdout-missing-cond-refund-arrival",
+      "category": "missing_condition",
+      "subset": "test",
+      "question": "我还没申请退货，想先了解一下退款一般多久能到账？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-refund-timeline"],
+        "keyFacts": ["1–7 个工作日"]
+      },
+      "intent": {
+        "topic": "refund",
+        "matter": "refund_arrival",
+        "objects": ["refund"],
+        "conditions": [],
+        "negatedMatters": []
+      }
+    },
+    {
+      "id": "holdout-negated-refund-want-exchange",
+      "category": "negated_matter",
+      "subset": "test",
+      "question": "退货时我不要退款，只想换一件新的，商品需要保持什么状态？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-return-condition", "faq-exchange-condition"],
+        "keyFacts": ["完好", "原包装齐全"]
+      },
+      "intent": {
+        "topic": "return",
+        "matter": "return_condition",
+        "objects": ["item", "packaging"],
+        "conditions": [],
+        "negatedMatters": ["refund_initiation"]
+      }
+    },
+    {
+      "id": "holdout-missing-cond-refund-route",
+      "category": "missing_condition",
+      "subset": "test",
+      "question": "还没发起退款，能先告诉我退款默认退到哪里吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": ["faq-refund-route"],
+        "keyFacts": ["原路退回原支付账户"]
+      },
+      "intent": {
+        "topic": "refund",
+        "matter": "refund_destination",
+        "objects": ["refund", "payment_account"],
+        "conditions": [],
+        "negatedMatters": []
+      }
+    },
+    {
+      "id": "holdout-out-of-scope-points",
+      "category": "out_of_scope",
+      "subset": "test",
+      "question": "退货之后我的会员积分会被扣掉吗？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "holdout-out-of-scope-coupon",
+      "category": "out_of_scope",
+      "subset": "test",
+      "question": "我用优惠券下的单，退款时优惠券会退给我吗？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    }
+  ]
+}

@@ -154,6 +154,7 @@ describe('SSE 实时性', () => {
       const decoder = new TextDecoder();
       let buffer = '';
       let firstStageAt: number | undefined;
+      let finalAt: number | undefined;
       let sawFinal = false;
 
       while (true) {
@@ -163,13 +164,17 @@ describe('SSE 实时性', () => {
         if (buffer.includes('"type":"stage"') && firstStageAt === undefined) {
           firstStageAt = Date.now() - started;
         }
-        if (buffer.includes('"type":"final"')) sawFinal = true;
+        if (buffer.includes('"type":"final"') && finalAt === undefined) {
+          finalAt = Date.now() - started;
+          sawFinal = true;
+        }
       }
 
       expect(firstStageAt).toBeDefined();
       expect(sawFinal).toBe(true);
-      // 阶段必须在生成器延迟结束前抵达，证明不是响应结束后的补发。
-      expect(firstStageAt!).toBeLessThan(200);
+      // 相对终态比较：阶段必须早于生成器延迟结束后的终态，不用墙钟阈值赌机器负载。
+      expect(finalAt!).toBeGreaterThanOrEqual(400);
+      expect(firstStageAt!).toBeLessThan(finalAt! - 100);
     } finally {
       await app.close();
     }

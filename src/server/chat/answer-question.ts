@@ -32,6 +32,11 @@ import {
   type RerankClient
 } from '../faq/hybrid.js';
 import { entryAnswersQuestion, retrieveFaq } from '../faq/retrieve.js';
+import {
+  DIRECT_ANSWER_SET,
+  matchDirectAnswer,
+  type DirectAnswerSet
+} from '../faq/direct-answers.js';
 import { validateGeneration, type GenerationProblem } from './validate-generation.js';
 import {
   answerWithSimplifiedChain,
@@ -77,8 +82,10 @@ export interface AnswerChatDeps {
   embeddingClient?: EmbeddingClient;
   rerankEnabled?: boolean;
   rerankClient?: RerankClient;
-  /** 精排直答门槛；HTTP 与 SSE 共用，缺省关闭。 */
+  /** 已审核问法直答开关；HTTP 与 SSE 共用，缺省关闭。 */
   directAnswer?: DirectAnswerConfig;
+  /** 冻结的直答问法集；缺省加载 content/direct-answers.json。 */
+  directAnswerSet?: DirectAnswerSet;
   generate?: DeepSeekGenerator;
   corpus?: readonly FaqEntry[];
   /** 实际检索路线观测器；评测据此区分完整双路与降级，不进入对外响应。 */
@@ -753,14 +760,8 @@ async function collectGenerationCandidates(
       beforeRerank = ranked.map((candidate) => candidate.id);
       deps.trace?.startSpan('retrieval.rerank', {});
       const rerankStarted = performance.now();
-      // 直答要求多候选完整打分；开启直答时对本轮全部候选请求精排，默认仍只取前五。
-      const rerankBudget = deps.directAnswer?.enabled ? ranked.length : 5;
-      const outcome = await rerankCandidates(
-        retrievalQuestion,
-        ranked,
-        deps.rerankClient,
-        rerankBudget
-      );
+      // 分数只用于排序；已审核问法直答发生在检索前，不需要为它扩大重排预算。
+      const outcome = await rerankCandidates(retrievalQuestion, ranked, deps.rerankClient, 5);
       rerankMs = Number((performance.now() - rerankStarted).toFixed(3));
       ranked = [...outcome.candidates];
       rerankUsed = outcome.applied;
@@ -981,14 +982,10 @@ function fallbackOrClarify(
  * 歧义或主题不明直接澄清，不发起模型请求。生成结果必须通过引用和政策事实校验，
  * 上游失败或校验不通过时，能独立确认政策就降级，否则澄清或交给路由返回可重试错误。
  */
-type DirectAnswerReason =
+export type DirectAnswerReason =
   | 'direct_disabled'
-  | 'direct_rerank_degraded'
-  | 'direct_not_full_scoring'
-  | 'direct_scores_missing'
-  | 'direct_top1_below'
-  | 'direct_competitor_too_high'
-  | 'direct_single_below'
+  | 'direct_not_matched'
+  | 'direct_clause_unavailable'
   | 'direct_not_covered'
   | 'direct_selected';
 
@@ -999,79 +996,33 @@ interface DirectAnswerDecision {
 }
 
 /**
- * 精排后直答：只用精排器原始分数与硬过滤后的实际候选数判断。
- * 融合分数、Top N 截断、缺分与降级都不能冒充高置信；默认关闭，门槛未冻结前继续生成。
+ * 已审核问法直答：在检索之前按完整问法匹配冻结文案，并复核绑定条款。
+ *
+ * 业务路由已经先处理查单、办理与转人工；这里只处理单一政策咨询。
+ * 分数、候选数、降级状态都不参与决策，命中时检索、精排与生成调用均为零。
  */
 export function decideDirectAnswer(
   question: string,
   corpus: readonly FaqEntry[],
-  collected: {
-    route: { actualRoute: RetrievalRoute };
-    rerank?: {
-      applied: boolean;
-      scoresById: Record<string, number>;
-      requestedCount: number;
-      availableCount: number;
-    };
-    hardFilteredCandidateIds?: string[];
-    protectedCandidateIds?: string[];
-    modelInputCandidateIds?: string[];
-    allowedEntryIds: string[];
-  },
-  config: DirectAnswerConfig | undefined
+  config: DirectAnswerConfig | undefined,
+  set: DirectAnswerSet = DIRECT_ANSWER_SET,
+  context: CandidateEvidenceContext = { corpusVersion: FAQ_CORPUS_VERSION, now: new Date() }
 ): DirectAnswerDecision {
   if (!config?.enabled) {
     return { direct: false, reason: 'direct_disabled' };
   }
-  if (
-    collected.route.actualRoute !== 'rrf-rerank' ||
-    !collected.rerank?.applied ||
-    collected.rerank.requestedCount < collected.rerank.availableCount
-  ) {
-    return { direct: false, reason: collected.rerank?.applied ? 'direct_not_full_scoring' : 'direct_rerank_degraded' };
+  const match = matchDirectAnswer(question, corpus, set, context);
+  if (!match.matched) {
+    return { direct: false, reason: match.reason };
   }
-
-  const ids = collected.hardFilteredCandidateIds ?? collected.protectedCandidateIds ??
-    collected.modelInputCandidateIds ?? collected.allowedEntryIds;
-  const scores = collected.rerank.scoresById;
-  const missing = ids.some((id) => typeof scores[id] !== 'number' || !Number.isFinite(scores[id]));
-  if (ids.length === 0 || missing) {
-    return { direct: false, reason: 'direct_scores_missing' };
-  }
-
-  const ordered = [...ids].sort((left, right) => scores[right]! - scores[left]!);
-  if (ids.length === 1) {
-    if (scores[ordered[0]!]! < config.singleMin) {
-      return { direct: false, reason: 'direct_single_below' };
-    }
-  } else {
-    if (scores[ordered[0]!]! < config.multiTop1Min) {
-      return { direct: false, reason: 'direct_top1_below' };
-    }
-    if (scores[ordered[1]!]! >= config.multiTop2Max) {
-      return { direct: false, reason: 'direct_competitor_too_high' };
-    }
-  }
-
-  const entry = corpus.find((candidate) => candidate.id === ordered[0]);
-  const exact = retrieveFaq(question, corpus);
-  if (
-    !entry?.answer ||
-    exact.status !== 'matched' ||
-    exact.entry.id !== entry.id ||
-    findQuestionTopics(question, corpus).length > 1
-  ) {
-    return { direct: false, reason: 'direct_not_covered' };
-  }
-
   const parsed = chatResponseSchema.safeParse({
     status: 'answered',
-    answer: redactPii(entry.answer),
+    answer: redactPii(match.entry.answer),
     source: {
-      id: entry.id,
-      title: entry.title,
-      excerpt: entry.excerpt,
-      version: FAQ_CORPUS_VERSION
+      id: match.clause.id,
+      title: match.clause.title,
+      excerpt: match.clause.excerpt,
+      version: context.corpusVersion
     },
     mode: 'direct'
   });
@@ -1156,6 +1107,46 @@ export async function answerChatQuestion(
     throw new Error('真实模式缺少模型调用实现。');
   }
 
+  // 已审核问法直答在检索之前完成。HTTP 与 SSE 共用这一用例，命中时两条入口
+  // 都不做召回、重排或生成；未命中才继续下面的检索链路。
+  if (deps.directAnswer?.enabled) {
+    const directStarted = performance.now();
+    deps.trace?.startSpan('direct.answer', {});
+    const decision = decideDirectAnswer(
+      question,
+      corpus,
+      deps.directAnswer,
+      deps.directAnswerSet ?? DIRECT_ANSWER_SET,
+      {
+        corpusVersion: deps.candidateEvidenceContext?.corpusVersion ?? FAQ_CORPUS_VERSION,
+        ...(deps.candidateEvidenceContext?.now
+          ? { now: deps.candidateEvidenceContext.now }
+          : { now: new Date() }),
+        ...(deps.candidateEvidenceContext?.questionDate
+          ? { questionDate: deps.candidateEvidenceContext.questionDate }
+          : {}),
+        ...(deps.candidateEvidenceContext?.accessGrantedIds
+          ? { accessGrantedIds: deps.candidateEvidenceContext.accessGrantedIds }
+          : {})
+      }
+    );
+    deps.trace?.addSpan(
+      'direct.answer',
+      { decision: decision.direct ? 'direct' : 'generate', reason: decision.reason },
+      performance.now() - directStarted
+    );
+    const direct = decision.response;
+    if (decision.direct && direct?.status === 'answered') {
+      deps.trace?.addSpan(
+        'evidence.decision',
+        { decision: 'accepted', evidenceId: direct.source.id },
+        performance.now() - directStarted
+      );
+      deps.trace?.setAttribute('mode', 'direct');
+      return direct;
+    }
+  }
+
   // 证据按配置的检索策略收集；规则策略保持原有 retrieveFaq 行为，
   // bm25/vector/rrf 则把实际召回的候选交给模型，验证多路召回对生成的影响。
   const timings: CandidateTimings = { retrievalMs: 0, retrievalEndedAt: 0, gateMs: 0 };
@@ -1217,28 +1208,6 @@ export async function answerChatQuestion(
     );
   }
 
-  // 精排直答发生在生成之前；HTTP 与 SSE 共用这一用例，因此命中时两条入口都不调用模型。
-  if (deps.directAnswer?.enabled) {
-    const directStarted = performance.now();
-    deps.trace?.startSpan('direct.answer', {});
-    const decision = decideDirectAnswer(question, corpus, collected, deps.directAnswer);
-    deps.trace?.addSpan(
-      'direct.answer',
-      { decision: decision.direct ? 'direct' : 'generate', reason: decision.reason },
-      performance.now() - directStarted
-    );
-    const direct = decision.response;
-    if (decision.direct && direct?.status === 'answered') {
-      deps.trace?.addSpan(
-        'evidence.decision',
-        { decision: 'accepted', evidenceId: direct.source.id },
-        timings.gateMs
-      );
-      deps.trace?.setAttribute('mode', 'direct');
-      return direct;
-    }
-  }
-
   // 影子只看脱敏后的判定输入；即便开启也绝不参与本轮 HTTP 答复的校验或回退。
   const simplified = deps.answerChain === 'simplified';
   const shadowCandidates =
@@ -1293,6 +1262,7 @@ export async function answerChatQuestion(
     let generationReasonCode: GenerationReasonCode | undefined;
     let validationProblem: GenerationProblem | undefined;
     let validationDiagnostics: GenerationProblem[] | undefined;
+    let telemetryAttributes: Record<string, string | number> = {};
     deps.trace?.startSpan('generation.answer', {});
     try {
       const answer = await answerWithSimplifiedChain({
@@ -1303,6 +1273,14 @@ export async function answerChatQuestion(
         corpus,
         onCall: (candidateIds) => {
           actualModelInputCandidateIds = [...candidateIds];
+        },
+        onTelemetry: (telemetry) => {
+          // 与旧链路同名字段：经属性白名单校验后由 Langfuse 映射成原生用量。
+          telemetryAttributes = {
+            ...(telemetry.model ? { model: telemetry.model } : {}),
+            ...(telemetry.inputTokens !== undefined ? { inputTokens: telemetry.inputTokens } : {}),
+            ...(telemetry.outputTokens !== undefined ? { outputTokens: telemetry.outputTokens } : {})
+          };
         },
         onGenerationOutcome: (reasonCode) => {
           generationReasonCode = reasonCode;
@@ -1324,7 +1302,8 @@ export async function answerChatQuestion(
           ...(generationReasonCode ? { generationReasonCode } : {}),
           ...(validationProblem ? { validationProblem } : {}),
           ...(validationDiagnostics ? { validationDiagnostics } : {}),
-          ...(usedFallback ? { fallback: true } : {})
+          ...(usedFallback ? { fallback: true } : {}),
+          ...telemetryAttributes
         },
         performance.now() - simplifiedStarted,
         undefined,
@@ -1345,7 +1324,8 @@ export async function answerChatQuestion(
           {
             status: 'error',
             ...(actualModelInputCandidateIds ? { modelInputCandidateIds: actualModelInputCandidateIds } : {}),
-            generationReasonCode: 'upstream_error'
+            generationReasonCode: 'upstream_error',
+            ...telemetryAttributes
           },
           performance.now() - simplifiedStarted,
           undefined,

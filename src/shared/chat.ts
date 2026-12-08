@@ -87,7 +87,17 @@ export const chatBlockedResponseSchema = z.object({
 
 export type ChatBlockedResponse = z.infer<typeof chatBlockedResponseSchema>;
 
-/** 本轮实际采用的回答来源：预置、精排直答、模型生成或上游失败后的预置降级。 */
+/**
+ * 明确要求转人工但当前部署未提供交接能力：只给固定提示，不带政策出处或订单详情。
+ */
+export const handoffResponseSchema = z.object({
+  status: z.literal('handoff'),
+  message: z.string()
+});
+
+export type HandoffResponse = z.infer<typeof handoffResponseSchema>;
+
+/** 本轮实际采用的回答来源：预置、已审核问法直答、模型生成或上游失败后的预置降级。 */
 export const chatModeSchema = z.enum(['preset', 'direct', 'generated', 'fallback']);
 
 export type ChatMode = z.infer<typeof chatModeSchema>;
@@ -273,7 +283,8 @@ export const chatResponseSchema = z.union([
   orderQueryResponseSchema,
   exchangeFlowResponseSchema,
   addressFlowResponseSchema,
-  chatBlockedResponseSchema
+  chatBlockedResponseSchema,
+  handoffResponseSchema
 ]);
 
 export type ChatResponse = z.infer<typeof chatResponseSchema>;

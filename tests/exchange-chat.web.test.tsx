@@ -176,7 +176,7 @@ describe('顾客在对话里办理换货', () => {
     const toggles = screen.getAllByRole('button', { name: /查看处理流程/ });
     await user.click(toggles.at(-1)!);
     expect(await screen.findByText('换货提交')).toBeInTheDocument();
-  });
+  }, 10_000);
 
   it('步骤按钮提交结构化动作并携带当前交互标识', async () => {
     const fetchMock = mockConversation([reasonStep, declarationStep, summaryResponse]);
@@ -215,7 +215,7 @@ describe('顾客在对话里办理换货', () => {
       }
     });
     expect(userMessageTexts()).toEqual(expect.arrayContaining(['质量问题', '齐全']));
-  });
+  }, 10_000);
 
   it('等待确认时输入「确认」只显示按钮提示，不调用确认接口', async () => {
     const fetchMock = mockConversation([

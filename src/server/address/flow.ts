@@ -31,7 +31,17 @@ const ADDRESS_SOURCES = [
   })
 ];
 
-const COMMAND_START = new Set(['改地址', '我要改地址', '修改地址', '修改收货地址', '更换地址']);
+const COMMAND_START = new Set([
+  '改地址',
+  '改收货地址',
+  '我要改地址',
+  '换地址',
+  '我要换地址',
+  '修改地址',
+  '修改收货地址',
+  '更换地址',
+  '更换收货地址'
+]);
 const COMMAND_RESUME = new Set(['继续改地址', '继续办理改地址']);
 const COMMAND_CANCEL = new Set(['取消改地址', '不改了', '取消地址修改']);
 const COMMAND_CONFIRM = new Set(['确认', '确定', '确认提交', '提交']);
@@ -49,7 +59,7 @@ function normalize(text: string): string {
     .trim();
 }
 
-function detectIntent(question: string) {
+export function detectIntent(question: string) {
   const text = normalize(question);
   if (COMMAND_START.has(text)) {
     return 'start' as const;
@@ -64,6 +74,35 @@ function detectIntent(question: string) {
     return 'confirm' as const;
   }
   return null;
+}
+
+/**
+ * 当前改地址步骤能否明确接住这条消息；只读判断，不推进状态。
+ *
+ * 只有结构化地址片段或流程控制命令算补答；「地址填错了，怎么办？」这类
+ * 疑问仍交给一次分类，由模型判断当前诉求。
+ */
+export function isStepAnswer(question: string): boolean {
+  if (detectIntent(question) !== null) {
+    return true;
+  }
+  const segments = question
+    .split(/[,，\n]+/u)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (
+    /[？?]/u.test(question) ||
+    /期限|运费|政策|规则|规定|多久|几天|怎么办|如何|什么|吗|呢/u.test(question)
+  ) {
+    return false;
+  }
+  if (segments.length >= 2 && /省|市|区|县/u.test(segments[1] ?? '')) {
+    return true;
+  }
+  if (/^1\d{10}$/u.test(segments[1] ?? '')) {
+    return true;
+  }
+  return segments.length >= 1 && /[\u4e00-\u9fa5]{2,}/u.test(segments[0] ?? '');
 }
 
 function stepResponse(

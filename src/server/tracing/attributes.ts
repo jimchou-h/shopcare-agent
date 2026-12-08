@@ -57,6 +57,11 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'writeCount',
   // 护栏
   'guardrailReason',
+  // 转人工分流：只记录规则判定与固定原因，不记录问句。
+  'handoffRule',
+  // 统一路由只记录固定意图与来源，不记录问句或会话细节。
+  'intent',
+  'routeSource',
   // 工具调用：只记录稳定工具名与结果码，不记录参数、委托或订单详情。
   'toolName',
   'resultCode'
@@ -132,13 +137,20 @@ const STABLE_REASONS: ReadonlySet<string> = new Set([
   'invalid_response',
   'dimension_mismatch',
   'upstream_error',
+  'handoff_rule',
+  'handoff_model',
+  'handoff_unavailable',
+  'rule_continue',
+  'policy_rule',
+  'direct_rule',
+  'policy_fallback',
+  'multi_business_intent',
+  'rule_undetermined',
+  'intent_model',
+  'intent_unavailable',
   'direct_disabled',
-  'direct_rerank_degraded',
-  'direct_not_full_scoring',
-  'direct_scores_missing',
-  'direct_top1_below',
-  'direct_competitor_too_high',
-  'direct_single_below',
+  'direct_not_matched',
+  'direct_clause_unavailable',
   'direct_not_covered',
   'direct_selected',
   'vector_unavailable',

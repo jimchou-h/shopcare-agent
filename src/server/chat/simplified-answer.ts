@@ -1,12 +1,13 @@
 import type { ChatResponse } from '../../shared/chat.js';
-import type { DeepSeekGeneration, DeepSeekGenerator } from '../deepseek/client.js';
+import type {
+  DeepSeekGeneration,
+  DeepSeekGenerator,
+  GenerationTelemetry
+} from '../deepseek/client.js';
 import { policyDetailNotSpecified } from '../faq/answer.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
 import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
-import {
-  buildVerifiedFallbackAnswer,
-  type ShadowVerdict
-} from '../policy-intent/shadow.js';
+import type { ShadowVerdict } from '../policy-intent/shadow.js';
 import type { GenerationReasonCode } from '../tracing/index.js';
 import { confirmedConditionsAllow } from './candidate-evidence.js';
 import { validateGeneration, type GenerationProblem } from './validate-generation.js';
@@ -16,12 +17,14 @@ export interface SimplifiedAnswerInput {
   question: string;
   /** 原问经可核验字段硬过滤后的候选；空数组表示没有可交证据。 */
   protectedCandidateIds: readonly string[];
-  /** 本轮意图判定，仅用于条件核对与确定性回退。 */
+  /** 本轮意图判定，仅用于核对条款适用条件，不参与答复回退。 */
   verdict?: ShadowVerdict;
   generate: DeepSeekGenerator;
   corpus?: readonly FaqEntry[];
   /** 记录实际入模名单，评测据此核对候选边界。 */
   onCall?: (candidateIds: readonly string[]) => void;
+  /** 记录同一次调用的供应商遥测：模型名与输入/输出 token，缺失时不回调。 */
+  onTelemetry?: (telemetry: GenerationTelemetry) => void;
   /** 记录生成阶段的稳定原因码；成功或没有发起模型调用时不回调。 */
   onGenerationOutcome?: (reasonCode: GenerationReasonCode) => void;
   /** 记录 validateGeneration() 返回的固定问题枚举；校验通过时不回调。 */
@@ -54,8 +57,8 @@ function redactGeneration(generation: DeepSeekGeneration): DeepSeekGeneration {
  * 简化版 C：用原问和硬过滤候选调用模型，按规则确认的适用条件核对引用。
  *
  * 与原链路的差别是不因字面主题词未命中而跳过生成，也不让意图标签单独否决
- * 已有候选；引用只允许落在确认适用的条款上。校验不通过时有条件地确定性回退，
- * 否则给出证据不足，绝不臆造政策。
+ * 已有候选；引用只允许落在确认适用的条款上。模型拒答与引用核验失败分别给出
+ * 澄清提示，不复用预置文案；上游故障由调用方转成可重试错误，绝不臆造政策。
  */
 export async function answerWithSimplifiedChain(
   input: SimplifiedAnswerInput
@@ -92,6 +95,12 @@ export async function answerWithSimplifiedChain(
     throw new SimplifiedUpstreamError();
   }
 
+  // 遥测与业务结果来自同一次调用：拒答、核验失败与正常回答都记同一份用量，
+  // 避免只在成功分支记账导致 Langfuse 里生成阶段用量为空。
+  if (generation.telemetry) {
+    input.onTelemetry?.(generation.telemetry);
+  }
+
   let generationReasonCode: GenerationReasonCode | undefined;
   if (generation.status === 'insufficient_evidence') {
     generationReasonCode =
@@ -102,6 +111,10 @@ export async function answerWithSimplifiedChain(
     if (generationReasonCode === 'policy_detail_not_specified') {
       return policyDetailNotSpecified();
     }
+    return {
+      status: 'insufficient_evidence',
+      message: '现有政策依据不足以回答这个问题，请补充具体条件。'
+    };
   }
 
   const allowedEntryIds = candidates
@@ -127,17 +140,11 @@ export async function answerWithSimplifiedChain(
     input.onValidationProblem?.(validation.problem);
   }
 
-  // 回退只在意图判定确认可回退且绑定能力条款时才启用，避免相近政策硬套。
-  const verified = input.verdict?.plan?.verified;
-  if (input.verdict?.fallbackEligible && verified?.basis === 'rule_verified' && verified.intent.state === 'resolved') {
-    const entry = candidates.find((candidate) => candidate.id === input.verdict?.capabilityId);
-    const built = entry ? buildVerifiedFallbackAnswer(entry, verified) : undefined;
-    if (built) {
-      return { status: 'answered', answer: redactPii(built.answer), source: built.source, mode: 'fallback' };
-    }
-  }
-
-  return { status: 'insufficient_evidence', message: '证据不足。' };
+  // 引用或事实核验失败不再复用预置答复；只给澄清提示，避免相近政策硬套。
+  return {
+    status: 'insufficient_evidence',
+    message: '引用未能通过核验，请补充更具体的信息或稍后重试。'
+  };
 }
 
 /** 供评测核对的语料版本，避免评测脚本另取常量导致版本漂移。 */

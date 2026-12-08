@@ -1,29 +1,32 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
-import { answerChatQuestion, decideDirectAnswer } from '../src/server/chat/answer-question';
+import {
+  answerChatQuestion,
+  decideDirectAnswer
+} from '../src/server/chat/answer-question';
 import type {
   DeepSeekGeneration,
   DeepSeekGenerator,
   EvidenceCandidate
 } from '../src/server/deepseek/client';
-import { FAQ_CORPUS } from '../src/server/faq/corpus';
+import type { IntentClassifier } from '../src/server/chat/handoff';
+import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../src/server/faq/corpus';
 import type { EmbeddingClient } from '../src/server/faq/vector';
 import type { RerankClient, RerankResult } from '../src/server/faq/hybrid';
-import { createRecordingTracer, type SupportTracer, type TraceRecord } from '../src/server/tracing';
+import {
+  createRecordingTracer,
+  type SupportTracer,
+  type TraceRecord
+} from '../src/server/tracing';
 import type { ChatResponse } from '../src/shared/chat';
 
 const returnWindow = FAQ_CORPUS.find((entry) => entry.id === 'faq-return-window')!;
-const directAnswer = {
-  enabled: true,
-  multiTop1Min: 0.98,
-  multiTop2Max: 0.4,
-  singleMin: 0.98
-};
+const directAnswer = { enabled: true };
 
 const embeddingClient: EmbeddingClient = {
   model: 'test-embedding',
   dimensions: 4,
-  embed: async (inputs) => inputs.map(() => [1, 0, 0, 0])
+  embed: vi.fn(async (inputs) => inputs.map(() => [1, 0, 0, 0]))
 };
 
 const validGeneration: DeepSeekGeneration = {
@@ -39,27 +42,15 @@ function generator(): DeepSeekGenerator {
   };
 }
 
-function rerankWith(
-  score: (document: string, index: number, documents: readonly string[]) => number,
-  options: { throwError?: boolean; dropHigh?: boolean } = {}
-): RerankClient {
+function rerankWith(score: (document: string) => number): RerankClient {
   return {
     model: 'test-reranker',
-    rank: async (_query, documents) => {
-      if (options.throwError) {
-        throw new Error('rerank_http_503');
-      }
-      const results: RerankResult[] = documents.map((document, index) => ({
-        index,
-        relevance: score(document, index, documents)
-      }));
-      return options.dropHigh ? results.filter((row) => row.relevance < 0.9) : results;
-    }
+    rank: async (_query, documents) =>
+      documents.map(
+        (document, index): RerankResult => ({ index, relevance: score(document) })
+      )
   };
 }
-
-const highForReturnWindow = (document: string) =>
-  document.includes('无理由退货申请') ? 0.99 : 0.1;
 
 function recording() {
   const records: TraceRecord[] = [];
@@ -70,8 +61,12 @@ function span(record: TraceRecord, name: string) {
   return record.spans.find((item) => item.name === name);
 }
 
+function findSpan(records: TraceRecord[], name: string) {
+  return records.map((record) => span(record, name)).find((item) => item !== undefined);
+}
+
 function directReason(records: TraceRecord[]) {
-  return span(records[0]!, 'direct.answer')?.attributes.reason;
+  return findSpan(records, 'direct.answer')?.attributes.reason;
 }
 
 function parseSse(body: string) {
@@ -89,63 +84,79 @@ function parseSse(body: string) {
     .map((data) => JSON.parse(data));
 }
 
-async function askHttp(
-  question: string,
-  rerankClient: RerankClient,
-  generate = generator(),
-  tracer?: SupportTracer
-) {
-  const app = buildApp({
+function buildTestApp(options: {
+  generate: DeepSeekGenerator;
+  rerankClient?: RerankClient;
+  tracer?: SupportTracer;
+  directAnswer?: { enabled: boolean } | null;
+  classifier?: IntentClassifier;
+}) {
+  return buildApp({
     config: {
       chatMode: 'deepseek',
       deepseekApiKey: 'sk-test',
       retrievalStrategy: 'rrf-rerank',
       policyAnswerChain: 'simplified',
       rerankEnabled: true,
-      directAnswer,
+      directAnswer:
+        options.directAnswer === null ? undefined : (options.directAnswer ?? { enabled: true }),
       databasePath: ':memory:'
     },
-    rerankClient,
+    rerankClient: options.rerankClient ?? rerankWith(() => 0.9),
     embeddingClient,
-    generate,
-    ...(tracer ? { tracer } : {})
+    generate: options.generate,
+    ...(options.classifier ? { handoffClassifier: options.classifier } : {}),
+    ...(options.tracer ? { tracer: options.tracer } : {})
   });
+}
+
+async function askHttp(
+  question: string,
+  options: {
+    generate?: DeepSeekGenerator;
+    rerankClient?: RerankClient;
+    tracer?: SupportTracer;
+    directAnswer?: { enabled: boolean } | null;
+    classifier?: IntentClassifier;
+  } = {}
+) {
+  const generate = options.generate ?? generator();
+  const app = buildTestApp({ ...options, generate });
   try {
     const response = await app.inject({ method: 'POST', url: '/api/chat', payload: { question } });
-    return { statusCode: response.statusCode, body: response.json() as ChatResponse };
+    return { statusCode: response.statusCode, body: response.json() as ChatResponse, generate };
   } finally {
     await app.close();
   }
 }
 
-describe('精排后直答', () => {
-  it('HTTP 命中时返回带出处答复且 DeepSeek 调用为零', async () => {
+describe('已审核问法直答', () => {
+  it('HTTP 命中时返回冻结答复与出处，检索、精排和生成调用为零', async () => {
     const { records, tracer } = recording();
     const generate = generator();
-    const { body } = await askHttp('退货期限是多久？', rerankWith(highForReturnWindow), generate, tracer);
+    const rerankClient: RerankClient = {
+      model: 'test-reranker',
+      rank: vi.fn(async () => [])
+    };
+    const { body } = await askHttp('退货期限是多久？', { generate, rerankClient, tracer });
 
-    expect(body).toMatchObject({ status: 'answered', mode: 'direct', source: { id: returnWindow.id } });
+    expect(body).toMatchObject({
+      status: 'answered',
+      mode: 'direct',
+      answer: returnWindow.answer,
+      source: { id: returnWindow.id, version: FAQ_CORPUS_VERSION }
+    });
     expect(generate.generate).not.toHaveBeenCalled();
+    expect(rerankClient.rank).not.toHaveBeenCalled();
+    expect(embeddingClient.embed).not.toHaveBeenCalled();
+    expect(findSpan(records, 'retrieval.candidates')).toBeUndefined();
     expect(directReason(records)).toBe('direct_selected');
-    expect(span(records[0]!, 'direct.answer')?.attributes.decision).toBe('direct');
+    expect(findSpan(records, 'direct.answer')?.attributes.decision).toBe('direct');
   });
 
-  it('SSE 与 HTTP 共用分流，命中时同样不调用模型', async () => {
+  it('SSE 与 HTTP 共用分流，命中时终态同样为零模型调用', async () => {
     const generate = generator();
-    const app = buildApp({
-      config: {
-        chatMode: 'deepseek',
-        deepseekApiKey: 'sk-test',
-        retrievalStrategy: 'rrf-rerank',
-        policyAnswerChain: 'simplified',
-        rerankEnabled: true,
-        directAnswer,
-        databasePath: ':memory:'
-      },
-      rerankClient: rerankWith(highForReturnWindow),
-      embeddingClient,
-      generate
-    });
+    const app = buildTestApp({ generate });
     try {
       const response = await app.inject({
         method: 'POST',
@@ -155,98 +166,121 @@ describe('精排后直答', () => {
       });
       const events = parseSse(response.body);
       const final = events.find((event) => event.type === 'final');
-      expect(final?.response).toMatchObject({ mode: 'direct', source: { id: returnWindow.id } });
+      expect(final?.response).toMatchObject({
+        mode: 'direct',
+        source: { id: returnWindow.id }
+      });
       expect(events.some((event) => event.type === 'stage' && event.stage === 'direct.answer')).toBe(true);
+      expect(events.some((event) => event.type === 'stage' && event.stage === 'retrieval.candidates')).toBe(false);
       expect(generate.generate).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }
   });
 
-  it('真实单候选达到单候选门槛时直答', async () => {
-    const { tracer, records } = recording();
+  it('句末标点、大小写与首尾空白差异仍命中', () => {
+    const decision = decideDirectAnswer(' 退货期限是多久. ', [returnWindow], directAnswer);
+    expect(decision).toMatchObject({ direct: true, reason: 'direct_selected' });
+  });
+
+  it('数字、个案和附加诉求被保留，不按相近问法直答', async () => {
+    const { records, tracer } = recording();
     const generate = generator();
+    await askHttp('我收到货14天后还能退货嘛？', { generate, tracer });
+    expect(generate.generate).toHaveBeenCalledTimes(1);
+    expect(directReason(records)).toBe('direct_not_matched');
+
+    const appended = decideDirectAnswer(
+      '退货期限是多久？顺便告诉我退款什么时候到账',
+      FAQ_CORPUS,
+      directAnswer
+    );
+    expect(appended.direct).toBe(false);
+    expect(appended.reason).toBe('direct_not_matched');
+  });
+
+  it('政策背景下的转人工诉求先按交接意图处理', async () => {
+    const { records, tracer } = recording();
+    const generate = generator();
+    const rerankClient: RerankClient = {
+      model: 'test-reranker',
+      rank: vi.fn(async () => [])
+    };
+    const classifier: IntentClassifier = {
+      classify: vi.fn(async (): Promise<'handoff'> => 'handoff')
+    };
+    const { body } = await askHttp('退货期限我已经知道了，帮我转人工', {
+      generate,
+      rerankClient,
+      tracer,
+      classifier
+    });
+
+    expect(body.status).toBe('handoff');
+    expect(body).toMatchObject({ message: expect.stringContaining('无法为你转接') });
+    expect(generate.generate).not.toHaveBeenCalled();
+    expect(rerankClient.rank).not.toHaveBeenCalled();
+    expect(findSpan(records, 'retrieval.candidates')).toBeUndefined();
+    expect(findSpan(records, 'chat.route')?.attributes.capability).toBe('handoff');
+  });
+
+  it('同主题高分也不改变直答判断，非冻结问法继续走生成', async () => {
+    const { records, tracer } = recording();
+    const generate = generator();
+    await askHttp('无理由退货几天内有效？', {
+      generate,
+      rerankClient: rerankWith(() => 0.999),
+      tracer
+    });
+    expect(generate.generate).toHaveBeenCalledTimes(1);
+    expect(directReason(records)).toBe('direct_not_matched');
+  });
+
+  it('绑定条款通不过语料版本检查时不直答', async () => {
+    const { records, tracer } = recording();
     const trace = tracer.start({ route: 'chat' });
+    const generate = generator();
     const response = await answerChatQuestion('退货期限是多久？', {
       mode: 'deepseek',
       strategy: 'rrf-rerank',
       answerChain: 'simplified',
       rerankEnabled: true,
-      rerankClient: rerankWith(() => 0.99),
+      rerankClient: rerankWith(() => 0.9),
       embeddingClient,
-      directAnswer,
       generate,
-      corpus: [returnWindow],
+      directAnswer,
+      candidateEvidenceContext: { corpusVersion: '2020-01-01' },
       trace
     });
     trace.end();
 
-    expect(response).toMatchObject({ status: 'answered', mode: 'direct', source: { id: returnWindow.id } });
-    expect(generate.generate).not.toHaveBeenCalled();
-    expect(directReason(records)).toBe('direct_selected');
+    expect(response.status).toBe('insufficient_evidence');
+    expect(directReason(records)).toBe('direct_clause_unavailable');
   });
 
-  it('低分时不直答，继续走生成', async () => {
+  it('服务端关闭直答时继续走生成，用于对照评测', async () => {
     const { records, tracer } = recording();
     const generate = generator();
-    await askHttp('退货期限是多久？', rerankWith(() => 0.5), generate, tracer);
-
+    await askHttp('退货期限是多久？', { generate, tracer, directAnswer: null });
     expect(generate.generate).toHaveBeenCalledTimes(1);
-    expect(directReason(records)).toBe('direct_top1_below');
-  });
-
-  it('近分时不直答，继续走生成', async () => {
-    const { records, tracer } = recording();
-    const generate = generator();
-    await askHttp(
-      '退货期限是多久？',
-      rerankWith((document) => (document.includes('无理由退货申请') ? 0.99 : 0.5)),
-      generate,
-      tracer
+    expect(findSpan(records, 'direct.answer')).toBeUndefined();
+    expect(decideDirectAnswer('退货期限是多久？', FAQ_CORPUS, undefined).reason).toBe(
+      'direct_disabled'
     );
-
-    expect(generate.generate).toHaveBeenCalledTimes(1);
-    expect(directReason(records)).toBe('direct_competitor_too_high');
   });
 
-  it('供应商漏分或只请求 Top 1 时不满足直答条件', () => {
-    const collected = {
-      route: { actualRoute: 'rrf-rerank' as const },
-      rerank: { applied: true, scoresById: {}, requestedCount: 1, availableCount: 1 },
-      hardFilteredCandidateIds: [returnWindow.id],
-      allowedEntryIds: [returnWindow.id]
-    };
-    expect(decideDirectAnswer('退货期限是多久？', [returnWindow], collected, directAnswer).reason).toBe(
-      'direct_scores_missing'
-    );
-    expect(
-      decideDirectAnswer(
-        '退货期限是多久？',
-        [returnWindow],
-        {
-          ...collected,
-          rerank: { ...collected.rerank, scoresById: { [returnWindow.id]: 0.99 }, availableCount: 5 }
-        },
-        directAnswer
-      ).reason
-    ).toBe('direct_not_full_scoring');
-  });
-
-  it('个案问法即使高分也不直答', async () => {
-    const { records, tracer } = recording();
+  it('直接调用业务用例时也可关闭直答', async () => {
     const generate = generator();
-    await askHttp('我收到货14天后还能退货嘛？', rerankWith(highForReturnWindow), generate, tracer);
-
+    const response = await answerChatQuestion('退货期限是多久？', {
+      mode: 'deepseek',
+      strategy: 'rrf-rerank',
+      answerChain: 'simplified',
+      rerankEnabled: true,
+      rerankClient: rerankWith(() => 0.9),
+      embeddingClient,
+      generate
+    });
+    expect(response.status).toBe('answered');
     expect(generate.generate).toHaveBeenCalledTimes(1);
-    expect(directReason(records)).not.toBe('direct_selected');
-  });
-
-  it('精排降级时不直答', async () => {
-    const { records, tracer } = recording();
-    const generate = generator();
-    await askHttp('退货期限是多久？', rerankWith(highForReturnWindow, { throwError: true }), generate, tracer);
-
-    expect(generate.generate).toHaveBeenCalledTimes(1);
-    expect(directReason(records)).toBe('direct_rerank_degraded');
   });
 });

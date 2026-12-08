@@ -3,6 +3,7 @@ import { createAddressStore, type AddressStore } from './address/store.js';
 import { registerAddressRoute } from './address/route.js';
 import { openDatabase } from './db/database.js';
 import { registerChatRoute } from './chat/route.js';
+import { createHandoffClassifier } from './chat/handoff-classifier.js';
 import {
   DEFAULT_DATABASE_PATH,
   ConfigError,
@@ -60,6 +61,8 @@ export interface BuildAppOptions {
   rateLimit?: { limit?: number; windowMs?: number };
   /** 追踪器替身；未提供时按配置构造，默认关闭。 */
   tracer?: SupportTracer;
+  /** 转人工歧义分类器替身；未提供且真实模式时构造官方客户端。 */
+  handoffClassifier?: import('./chat/handoff.js').HandoffClassifier;
   /** 订单工具客户端替身；未提供时按配置构造真实 MCP 客户端。 */
   orderToolClient?: OrderToolClient;
   /** 生产部署标记；开启后强制校验订单工具端点与两把独立密钥。 */
@@ -239,6 +242,26 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     shadowIntent: options.shadowIntent,
     candidateSelectionProfile: options.candidateSelectionProfile,
     tracer: tracing.tracer,
+    handoffClassifier:
+      options.handoffClassifier ??
+      // 注入模型替身的是受控测试/评测，分类器也用本地替身，避免替身链路误发真实请求。
+      (options.generate
+        ? {
+            classify: async (
+              input: Parameters<NonNullable<BuildAppOptions['handoffClassifier']>['classify']>[0]
+            ) => {
+              const question = typeof input === 'string' ? input : input.question;
+              const flowState = typeof input === 'string' ? 'none' : input.flowState;
+              // 受控替身要接住办理中的步骤补答，同时保留政策插问的既有路径。
+              if (flowState !== 'none' && !/期限|条件|政策|规则|怎么|怎么办|吗|呢|？/u.test(question)) {
+                return flowState;
+              }
+              return 'policy';
+            }
+          }
+        : config.chatMode === 'deepseek' && config.deepseekApiKey
+          ? createHandoffClassifier({ apiKey: config.deepseekApiKey })
+          : undefined),
     generate,
     repository,
     rateLimiter: chatRateLimiter,

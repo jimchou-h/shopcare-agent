@@ -1,16 +1,18 @@
 # ShopCare Agent
 
-可部署的电商售后演示。顾客在聊天式页面提交中文售后问题，得到带政策出处的回答，证据不足时可补充信息；也可以领取一笔合成示例订单，在同一条对话里查询订单状态、办理换货。消息按时间顺序追加，输入区固定在页面底部；界面使用 antd 组件库。公开演示默认使用合成 FAQ 语料和确定性关键词检索，无需模型 Key；受控实例可由部署者在服务端启用 DeepSeek 生成。
+可部署的电商售后演示。顾客在聊天式页面提交中文售后问题，得到带政策出处的回答，证据不足时可补充信息；也可以领取一笔合成示例订单，在同一条对话里查询订单状态、办理换货。消息按时间顺序追加，输入区固定在页面底部；界面使用 antd 组件库。公开演示与正式部署默认共用服务端配置凭证的简化版 C（`CHAT_MODE=deepseek`、`POLICY_ANSWER_CHAIN=simplified`、`RETRIEVAL_STRATEGY=rrf-rerank`）；缺少 `DEEPSEEK_API_KEY` 时启动报错，不会静默退回预置答复。显式设置 `CHAT_MODE=preset` 才回到无 Key 排障模式。
 
 成品效果、开发边界与验收场景见 [产品目标与验收基线](openspec/product-scope.md)。
 
 ## 容器启动（推荐验收方式）
 
-需要 Docker 与 Docker Compose。在干净工作区执行：
+需要 Docker 与 Docker Compose。先在 `.env`（可复制 `.env.example`）中配置服务端 `DEEPSEEK_API_KEY`，然后在干净工作区执行：
 
 ```bash
 docker compose up --build -d
 ```
+
+未配置 Key 时 `app` 启动即失败并只报告 `DEEPSEEK_API_KEY` 变量名；`docker compose logs app` 可核对原因。Key 配好后访客直接打开页面即可使用 C，不需要在浏览器里选择模式。
 
 服务就绪后：
 
@@ -112,8 +114,8 @@ MCP_DELEGATION_SECRET=换成不同的随机值B
 浏览器打开 <http://localhost:3200>。提问「换货期限是多久？」：
 
 - 显示「DeepSeek 生成」：真实 Key 和上游调用成功，正文通过了服务端校验。
-- 显示「降级为预置答复」：Key 鉴权、额度、网络或生成结果校验失败，已回退到同一政策的预置答复。
-- 显示「生成服务暂时不可用，请稍后重试。」：该问题没有可降级的唯一政策，需要检查 Key、额度或网络后重试。
+- 显示「引用未能通过核验」或「现有政策依据不足」：模型拒答或引用/事实校验未通过，简化版 C 不再硬套预置答复。
+- 显示「生成服务暂时不可用，请稍后重试。」：上游鉴权、额度、网络或超时故障，检查 Key、额度或网络后重试。
 
 停止服务用 `Ctrl+C`。`.env` 不要提交；如果不小心把 Key 写进其他文件，请立即在 DeepSeek 控制台轮换。
 
@@ -147,45 +149,43 @@ $env:VERIFY_BASE = "http://127.0.0.1:5175"; $env:VERIFY_MCP = "http://127.0.0.1:
 
 7 项检查全为 PASS 即链路正常。按 Trace ID 可在聊天服务与工具服务的终端日志中分别找到两端轨迹。
 
-## 受控实例启用 DeepSeek（可选）
+## 模型与回答链路配置（默认简化版 C）
 
-默认 `CHAT_MODE=preset`，公开演示不会发起模型请求。受控本地或私有实例可以让服务端调用 DeepSeek：
-
-```bash
-CHAT_MODE=deepseek DEEPSEEK_API_KEY=sk-... pnpm start
-```
-
-使用容器时同样在运行时注入：
+公开演示与正式部署使用同一套服务端配置，缺省就是简化版 C：
 
 ```bash
-CHAT_MODE=deepseek DEEPSEEK_API_KEY=sk-... \
-POLICY_ANSWER_CHAIN=simplified RETRIEVAL_STRATEGY=rrf-rerank \
-docker compose up --build -d
+DEEPSEEK_API_KEY=sk-... pnpm start
+# 或
+DEEPSEEK_API_KEY=sk-... docker compose up --build -d
 ```
+
+`CHAT_MODE` 未显式设置时为 `deepseek`，`POLICY_ANSWER_CHAIN` 未显式设置时为 `simplified`，`RETRIEVAL_STRATEGY` 未显式设置时为 `rrf-rerank`，重排默认开启。缺少 Key 时启动报错，错误只报告变量名，不会退回预置答复。
 
 Windows PowerShell：
 
 ```powershell
-$env:CHAT_MODE = "deepseek"
 $env:DEEPSEEK_API_KEY = "sk-你的真实Key"
-$env:POLICY_ANSWER_CHAIN = "simplified"
-$env:RETRIEVAL_STRATEGY = "rrf-rerank"
 $env:APP_PORT = "3200"
 docker compose up --build -d
 ```
 
-Compose 不会自动继承宿主机变量；`docker-compose.yml` 的 `app.environment` 必须显式声明这些键，否则真实模型仍会退回默认的 `legacy` 问答与 `rule` 检索。部署前可用下面的命令核对渲染结果：
+只在本地无 Key 排障时显式切回历史演示：
 
 ```bash
-POLICY_ANSWER_CHAIN=simplified RETRIEVAL_STRATEGY=rrf-rerank docker compose config
+CHAT_MODE=preset POLICY_ANSWER_CHAIN=legacy RETRIEVAL_STRATEGY=rule docker compose up --build -d
+```
+
+Compose 不会自动继承宿主机变量；`docker-compose.yml` 的 `app.environment` 必须显式声明这些键，浏览器也无法覆盖。部署前可用下面的命令核对渲染结果：
+
+```bash
+docker compose config
 ```
 
 容器方式不需要本机 Node 或管理员权限，但需要 Docker Desktop 正在运行；首次启动会构建镜像。停止用 `docker compose down`。
 
 - 部署 Key 只由 Fastify 运行时读取，只会进入服务端发往 `https://api.deepseek.com/chat/completions` 的鉴权头；浏览器、API 响应、日志和构建产物都不包含 Key。
-- 真实模式缺少 Key 时启动失败，错误只报告变量名。
-- 回答会标明「DeepSeek 生成」。生成正文必须通过候选身份、引文来源和政策事实校验；上游失败或校验不通过时，能独立确认政策就降级并标注「降级为预置答复」，否则提示补充信息或返回可重试错误。
-- 公开实例保持 `preset`。浏览器始终只访问同源问答接口，CSP 不开放外部模型域名。
+- 回答会标明「DeepSeek 生成」。生成正文必须通过候选身份、引文来源和脱敏校验；上游失败返回可重试错误，引用或事实核验失败只给澄清提示，不再硬套预置答复。
+- 浏览器始终只访问同源问答接口，CSP 不开放外部模型域名。
 
 ## 生产构建
 
@@ -204,7 +204,7 @@ pnpm start
 
 政策正文与 FAQ 问法分别维护在 `content/policies/` 与 `content/faq/` 的 Markdown 中，按 `## <条款ID>` 关联；正文给出「主题」「标题」「结论」，问法给出问题和「关键词」。`content/version.json` 是语料版本，改动正文、问法或版本后服务会按新指纹构建索引，出处自动指向对应版本。FAQ 关联到不存在的条款、条款缺少问法或同一条款重复等关联问题在构建时报告，`/healthz` 会反映语料状态。容器镜像已包含 `content/`，不受数据卷清空影响。
 
-回答链路由服务端的 `POLICY_ANSWER_CHAIN` 选择，缺省 `legacy`：沿用原证据门禁，公开无 Key 演示不变。`rewrite` 只把已批准的同义说法追加到检索串，原问仍用于证据判定与模型提问；`candidate` 进一步跳过旧前置门禁，从重排后的有限候选中按原问支撑筛选证据，模型引用、引文与政策事实仍由服务端逐项校验。`simplified` 是已通过三路对照验收的简化版 C，作为正式单问发布链路：用硬过滤候选一次性生成，只按规则确认的适用条件核对引用，模型超时或上游故障时返回可重试错误，不再用候选排名二次分流或确定性回退，也不并行执行 A/B 对照。正文数字、起算点、费用归属与规则意图冲突只作诊断，非法引用、引文不可追溯和脱敏边界仍按硬校验处理。浏览器提交的字段不能切换链路，`CHAT_MODE=preset` 下设置非 `legacy` 会启动失败；模型或检索依赖故障时按现有路线降级并记录实际链路。三组同口径对照可用 `pnpm eval --dataset=<题集> --chains=legacy,rewrite,candidate --strategies=rrf-rerank` 复跑，报告分别给出有答案题正确率、命中、阶段归因与 P95。
+回答链路由服务端的 `POLICY_ANSWER_CHAIN` 选择，公开演示与正式部署缺省 `simplified`：这是已通过三路对照验收的简化版 C，正式单问只跑这一条，不并行 A/B 对照。它用硬过滤候选一次性生成，只按规则确认的适用条件核对引用，模型超时或上游故障时返回可重试错误，不再用候选排名二次分流或确定性回退。正文数字、起算点、费用归属与规则意图冲突只作诊断，非法引用、引文不可追溯和脱敏边界仍按硬校验处理。`legacy` 是历史门禁链路，只在显式 `CHAT_MODE=preset` 的无 Key 排障中使用；`rewrite`、`candidate` 是历史对照链路。浏览器提交的字段不能切换链路，`CHAT_MODE=preset` 下设置非 `legacy` 会启动失败。三组同口径对照可用 `pnpm eval --dataset=<题集> --chains=legacy,rewrite,candidate --strategies=rrf-rerank` 复跑，报告分别给出有答案题正确率、命中、阶段归因与 P95。
 
 正式发布启用简化链路时配置：
 
@@ -213,13 +213,13 @@ CHAT_MODE=deepseek DEEPSEEK_API_KEY=sk-... \
 RETRIEVAL_STRATEGY=rrf-rerank POLICY_ANSWER_CHAIN=simplified pnpm start
 ```
 
-切回已验证版本使用 `POLICY_ANSWER_CHAIN=legacy`，切回无 Key 演示设置 `CHAT_MODE=preset` 且不配置非 `legacy` 链路。页面每轮答复下方的「查看处理流程」会展示实际执行的阶段、服务端实测耗时和 Trace ID；阶段事件只含脱敏标识、状态和计时，正文只随终态事件返回。
+切回历史版本使用 `POLICY_ANSWER_CHAIN=legacy`；切回无 Key 排障需显式设置 `CHAT_MODE=preset` 且不配置非 `legacy` 链路。页面每轮答复下方的「查看处理流程」会展示实际执行的阶段、服务端实测耗时和 Trace ID；阶段事件只含脱敏标识、状态和计时，正文只随终态事件返回。
 
 是否切换默认策略由独立评测侧的聚合报告决定：`pnpm eval:release --report=<聚合报告.json> --out=reports/eval/release`。命令只接受分母、指标、版本与降级字段；夹带题集、问句或逐题作答会被拒绝。门槛为有证据题 Hit@5 ≥ 90%、有答案题端到端正确率 ≥ 85%、相对同版规则有明确收益、关键回归与新增误答为零、P95 不超预算；缺报告或真机未评估记为 `not_evaluated` 并保持 `rule`。
 
-政策检索策略由 `RETRIEVAL_STRATEGY` 选择，缺省 `rule`（规则基线），另有 `bm25`、`vector`、`rrf`。`bm25` 使用确定性中文切词，无需凭证。`vector` 通过服务端适配器调用硅基流动 Embeddings API（`BAAI/bge-large-zh-v1.5`），小语料在内存做精确余弦；适配器以接口隔离，可替换为硅基流动向量库而不动业务用例。`rrf` 融合 BM25 与向量候选并按条款去重，可选经硅基流动 Rerank API（`BAAI/bge-reranker-v2-m3`）重排；重排默认关闭，需 `RERANK_ENABLED=true` 显式开启。向量凭证通过 `SILICONFLOW_API_KEY` 在服务端配置，Key 只进发往硅基流动的鉴权头，查询先脱敏；未配置凭证或向量、重排服务超时/失败时自动降级到可用路线，回答仍带同一语料版本的原文出处。公开演示默认无需任何 Key。
+政策检索策略由 `RETRIEVAL_STRATEGY` 选择，公开部署缺省 `rrf-rerank`；显式 `CHAT_MODE=preset` 时缺省回到 `rule`（规则基线），另有 `bm25`、`vector`、`rrf`。`bm25` 使用确定性中文切词，无需凭证。`vector` 通过服务端适配器调用硅基流动 Embeddings API（`BAAI/bge-large-zh-v1.5`），小语料在内存做精确余弦；适配器以接口隔离，可替换为硅基流动向量库而不动业务用例。`rrf` 融合 BM25 与向量候选并按条款去重，可选经硅基流动 Rerank API（`BAAI/bge-reranker-v2-m3`）重排；公开部署默认开启重排，可用 `RERANK_ENABLED=false` 关闭。向量凭证通过 `SILICONFLOW_API_KEY` 在服务端配置，Key 只进发往硅基流动的鉴权头，查询先脱敏；未配置凭证或向量、重排服务超时/失败时自动降级到可用路线，回答仍带同一语料版本的原文出处。公开部署必须配置 `DEEPSEEK_API_KEY`；硅基流动 Key 属于可选检索增强。
 
-精排后直答由服务端配置，默认关闭：`DIRECT_ANSWER_ENABLED=true` 开启后，使用 `DIRECT_ANSWER_MULTI_TOP1_MIN`、`DIRECT_ANSWER_MULTI_TOP2_MAX`、`DIRECT_ANSWER_SINGLE_MIN` 分别设置多候选第一名下限、第二名上限与真实单候选下限（均为 0 到 1 的小数）。直答只使用精排器原始分数和硬过滤后的实际候选数；多候选必须完整打分、第一名达到下限且第二名低于上限，单候选必须实际只有一条证据且达到单候选门槛。供应商漏分、只请求 Top N、检索或重排降级、问法不是已维护条款的单一政策诉求时都继续走生成。命中时直接返回语料已维护答复与出处，DeepSeek 调用为零；HTTP 与 SSE 共用同一分流，Trace 中 `direct.answer` 会记录直答或生成及原因。`98/40` 与单候选 `98` 只是开发集试算基线，正式门槛以冻结配置后的独立评测为准。
+已审核问法直答由服务端配置，默认关闭：`DIRECT_ANSWER_ENABLED=true` 开启后，按 `content/direct-answers.json` 中冻结的完整问法精确匹配（只容忍首尾空白、大小写与句末标点差异），并复核绑定条款的语料版本、权限和有效期。业务路由默认让自由文本走一次模型分类；当前部署没有人工交接，模型确认本轮明确转人工时直接告知无法转接，并优先于同句办理请求。规则只给整句已审核肯定短指令省掉这次调用：整句明确的查单指令或单号（复合句不再按分句认领，统一交给模型判断）、「帮我转人工」、「我要改收货地址」以及换货的六条审核指令（我要换货、我想换货、申请换货、办理换货、开始换货、帮我申请换货，允许已审核礼貌前缀与句末标点）。句中有分隔标点、否定或问号时一律交给模型判断整轮，例如「换货期限是多久？帮我转人工」、「不用转人工，我要改地址」和「先帮我换货，办完再转人工」。模型无法判定或没有分类器时给出澄清，分类服务失败时提示重试。办理流程中只有当前步骤能明确解析的答案（如「齐全」、结构化地址）才由原流程接住；「质量问题可以换货吗？」这类政策插问即使含步骤词也走一次分类，原进度与已收集信息保留，确认与写操作仍按原有契约执行。命中的单问直接返回冻结答复与出处，检索、精排和生成调用均为零；其余问法继续走检索与生成，精排分数只用于排序。HTTP 与 SSE 共用同一分流，Trace 中 `direct.answer` 记录直答或生成及原因。`98/40` 与单候选 `98` 只是离线试算记录，不是直答条件。
 
 ## 检查
 

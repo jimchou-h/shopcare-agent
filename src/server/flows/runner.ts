@@ -140,24 +140,29 @@ export function runFlow(
   deps: RunFlowDeps,
   definition: FlowDefinition
 ): ChatResponse | null {
+  // 会话识别：findSession 只返回当前访客的有效会话，缺失时多数分支会引导先领取订单。
   const session = deps.findSession();
 
   // 结构化动作不看文本：先由流程认领动作类型，再用当前步骤与交互标识判定是否推进。
   if (input.action !== undefined) {
+    // 动作认领：claimAction 判断按钮属于哪条流程并取出交互标识；不属于本流程就返回 null 让给别的流程。
     const ref = definition.claimAction(input.action);
     if (!ref) {
       return null;
     }
+    // 无会话时按钮无从校验归属，提示先领取订单。
     if (!session) {
       return definition.messages.sessionRequired();
     }
 
+    // 已完成：有业务回执时清掉遗留进度并直接返回回执，不重复办理。
     const completed = definition.findCompleted(session, null);
     if (completed) {
       deps.store.clear(session.visitorId);
       return completed;
     }
 
+    // 读进度：按访客取出当前步骤；没有进度说明按钮来路不明。
     const progress = deps.store.find(session.visitorId);
     if (!progress) {
       return definition.messages.noActiveFlow();
@@ -169,19 +174,25 @@ export function runFlow(
       return definition.resumeResponse(ctx) ?? definition.messages.confirmHint();
     }
 
+    // 动作匹配：类型必须允许在当前步骤出现，且按钮携带的交互标识等于库里的标识。
+    // 不匹配就只重问当前步骤，不推进、不写入，防止旧按钮或乱序点击改错数据。
     const allowedSteps = definition.actionSteps[ref.type] ?? [];
     if (!allowedSteps.includes(progress.step) || progress.interactionId !== ref.interactionId) {
       return definition.reprompt(ctx);
     }
+    // 匹配才交给业务回调，写入只发生在业务用例里。
     return definition.onAction(input.action, ctx);
   }
 
+  // 文本为空且没有动作：本流程无事可做，交回路由。
   if (!input.question) {
     return null;
   }
 
+  // 命令识别：只有整句命令才算开始/恢复/取消/确认，普通文本留给当前步骤处理。
   const intent = definition.detectIntent(input.question);
 
+  // 发起办理：有会话且未完成时建新进度，从首步开始。
   if (intent === 'start') {
     if (!session) {
       return definition.messages.sessionRequired();
@@ -192,6 +203,7 @@ export function runFlow(
       return completed;
     }
 
+    // 建进度：store.start 落库并返回新步骤的交互标识，供下一步按钮携带。
     const interactionId = deps.store.start({
       visitorId: session.visitorId,
       orderId: session.orderId,
@@ -205,9 +217,11 @@ export function runFlow(
       confirmationId: null,
       expiresAt: null
     };
+    // 首步的文案和选项由业务定义决定。
     return definition.onStart(context(session, fresh, deps, intent));
   }
 
+  // 恢复/取消：都要求已有进行中的进度；已完成时同样先返回回执。
   if (intent === 'resume' || intent === 'cancel') {
     if (!session) {
       return definition.messages.sessionRequired();
@@ -224,11 +238,13 @@ export function runFlow(
     }
 
     const ctx = context(session, progress, deps, intent);
+    // 取消：store.cancel 撤销未提交的摘要并删除进度，业务只负责回执文案。
     if (intent === 'cancel') {
       deps.store.cancel(session.visitorId, deps.now);
       return definition.onCancel(ctx);
     }
 
+    // 恢复：能重新展示的结果（如摘要）优先展示，不再重复问当前步骤。
     const resumed = definition.resumeResponse(ctx);
     if (resumed) {
       return resumed;
@@ -245,21 +261,26 @@ export function runFlow(
     );
   }
 
+  // 普通文本没有会话：只有确认命令需要提示领取，其它交回路由（可能是政策问题）。
   if (!session) {
     return intent === 'confirm' ? definition.messages.sessionRequired() : null;
   }
 
+  // 没有进行中的进度：本流程不认领这轮输入，交回查单或问答。
   const progress = deps.store.find(session.visitorId);
   if (!progress) {
     return null;
   }
 
   const ctx = context(session, progress, deps, intent);
+  // 补问冲突：办理中又发起缺单号的查单时提示先结束当前办理，避免两个补问争抢下一轮输入。
   if (definition.isConflictingQuery(input.question)) {
     return definition.messages.conflict();
   }
+  // 让路：政策等其它能力的问题返回 null，由路由继续分发；进度不动，下轮接着办。
   if (definition.yieldsToOtherCapability(input.question)) {
     return null;
   }
+  // 普通文本：交给业务按当前步骤解析，例如记录原因或申报。
   return definition.onText(input.question, ctx);
 }

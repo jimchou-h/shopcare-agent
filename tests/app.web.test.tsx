@@ -193,6 +193,7 @@ describe('顾客问答页面', () => {
   });
 
   it.each([
+    { mode: 'direct', label: '已审核问法直答', answer: answered.answer },
     { mode: 'generated', label: 'DeepSeek 生成', answer: '模型生成的换货期限正文。' },
     { mode: 'fallback', label: '降级为预置答复', answer: answered.answer }
   ])('回答来源标记为「$label」', async ({ mode, label, answer }) => {
@@ -210,6 +211,24 @@ describe('顾客问答页面', () => {
     expect(await screen.findByTestId('answer-mode')).toHaveTextContent(label);
     expect(screen.getByTestId('answer-text')).toHaveTextContent(answer);
     expect(screen.getByTestId('source-title')).toHaveTextContent(answered.source.title);
+  });
+
+  it('转人工诉求显示无法转接提示且不展示政策出处', async () => {
+    const message = '当前部署未提供人工交接服务，无法为你转接人工客服。';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(sseResponse({ status: 'handoff', message }))
+    );
+
+    render(<App />);
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText('你的问题'), '退货政策我已经知道了，只想转人工');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+
+    expect(await screen.findByTestId('handoff-message')).toHaveTextContent('无法转接人工客服');
+    expect(screen.getByTestId('handoff-text')).toHaveTextContent(message);
+    expect(screen.queryByTestId('answer-source')).not.toBeInTheDocument();
   });
 
   it('编辑草稿不会改变旧回答对应的问题', async () => {

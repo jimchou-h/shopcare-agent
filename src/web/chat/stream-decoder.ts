@@ -30,13 +30,15 @@ export interface TurnProcess {
 /** 阶段标识到本地标签；未知阶段用稳定标识本身，不臆造中文名。 */
 const STAGE_LABELS: Record<ChatStage, string> = {
   'chat.guardrail': '输入检查',
+  'chat.handoff': '转人工识别',
+  'chat.intent_route': '意图分流',
   'chat.route': '能力路由',
   'retrieval.candidates': '政策召回',
   'retrieval.rerank': '候选重排',
   'shadow.decision': '意图判定',
   'evidence.selection': '证据筛选',
   'evidence.decision': '证据核验',
-  'direct.answer': '精排直答',
+  'direct.answer': '已审核问法直答',
   'generation.answer': '生成答复',
   'business.order_query': '订单查询',
   'business.exchange_confirm': '换货提交',

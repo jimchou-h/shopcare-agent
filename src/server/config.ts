@@ -42,12 +42,9 @@ export type RetrievalStrategy = 'rule' | 'bm25' | 'vector' | 'rrf' | 'rrf-rerank
  */
 export type PolicyAnswerChain = 'legacy' | 'rewrite' | 'candidate' | 'simplified';
 
-/** 精排后直答的服务端门槛；开发与评测可分别设置，浏览器不能覆盖。 */
+/** 已审核问法直答开关；问法与文案在冻结文件里维护，浏览器不能覆盖。 */
 export interface DirectAnswerConfig {
   enabled: boolean;
-  multiTop1Min: number;
-  multiTop2Max: number;
-  singleMin: number;
 }
 
 export interface ServerConfig {
@@ -68,7 +65,7 @@ export interface ServerConfig {
   rerankEnabled?: boolean;
   /** 重排模型名；缺省使用 BAAI/bge-reranker-v2-m3。 */
   rerankModel?: string;
-  /** 精排后直答配置；门槛未冻结前缺省关闭，继续走生成。 */
+  /** 已审核问法直答开关；缺省关闭，用于对照评测。 */
   directAnswer?: DirectAnswerConfig;
   /** 追踪模式；缺省关闭，公开演示不产生轨迹。 */
   traceMode?: TraceMode;
@@ -207,36 +204,34 @@ export function parseRetrievalStrategy(
   return normalized as RetrievalStrategy;
 }
 
-function parseUnitScore(
-  value: string | undefined,
-  name: string,
-  fallback: number
-): number {
-  const raw = value?.trim();
-  if (!raw) {
-    return fallback;
-  }
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
-    throw new ConfigError(`${name} 必须是 0 到 1 之间的分数。`);
-  }
-  return parsed;
-}
-
-/** 直答缺省关闭；显式开启时三项门槛必须由服务端配置，浏览器无法传入。 */
+/** 直答缺省关闭；只接受服务端显式开关，浏览器与其它来源不能覆盖。 */
 export function parseDirectAnswerConfig(
   env: NodeJS.ProcessEnv = process.env
 ): DirectAnswerConfig | undefined {
   if (env.DIRECT_ANSWER_ENABLED?.trim().toLowerCase() !== 'true') {
     return undefined;
   }
-  const multiTop1Min = parseUnitScore(env.DIRECT_ANSWER_MULTI_TOP1_MIN, 'DIRECT_ANSWER_MULTI_TOP1_MIN', 0.98);
-  const multiTop2Max = parseUnitScore(env.DIRECT_ANSWER_MULTI_TOP2_MAX, 'DIRECT_ANSWER_MULTI_TOP2_MAX', 0.4);
-  const singleMin = parseUnitScore(env.DIRECT_ANSWER_SINGLE_MIN, 'DIRECT_ANSWER_SINGLE_MIN', 0.98);
-  if (multiTop1Min <= multiTop2Max) {
-    throw new ConfigError('多候选直答的第一名下限必须高于第二名上限。');
-  }
-  return { enabled: true, multiTop1Min, multiTop2Max, singleMin };
+  return { enabled: true };
+}
+
+/**
+ * 公开部署入口的默认值：服务端配置凭证的简化版 C。
+ *
+ * 只有显式 `CHAT_MODE=preset` 才回到无 Key 演示，且同时回到 legacy/rule；
+ * 缺省按 deepseek + simplified + rrf-rerank 启动，缺少 DEEPSEEK_API_KEY 时
+ * 由 loadConfig 抛错，绝不静默退回预置答复。浏览器无法覆盖这些服务端配置。
+ */
+export function loadDeploymentConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
+  const mode = (env.CHAT_MODE ?? 'deepseek').trim().toLowerCase();
+  const simplifiedDefaults = mode === 'deepseek';
+  return loadConfig({
+    ...env,
+    CHAT_MODE: env.CHAT_MODE ?? 'deepseek',
+    POLICY_ANSWER_CHAIN:
+      env.POLICY_ANSWER_CHAIN ?? (simplifiedDefaults ? 'simplified' : 'legacy'),
+    RETRIEVAL_STRATEGY: env.RETRIEVAL_STRATEGY ?? (simplifiedDefaults ? 'rrf-rerank' : 'rule'),
+    RERANK_ENABLED: env.RERANK_ENABLED ?? (simplifiedDefaults ? 'true' : 'false')
+  });
 }
 
 /** 本地默认把演示状态写到工作目录下的 data，容器部署会覆盖为数据卷路径。 */

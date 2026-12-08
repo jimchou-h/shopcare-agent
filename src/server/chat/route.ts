@@ -18,13 +18,35 @@ import { DEMO_SESSION_COOKIE, readCookie } from '../http/cookies.js';
 import type { RateLimiter } from '../http/rate-limit.js';
 import { isTrustedSameOrigin } from '../http/same-origin.js';
 import type { OrderToolClient } from '../orders-mcp/client.js';
-import { blockExchangeStart, handleAddressFlow } from '../address/flow.js';
+import {
+  blockExchangeStart,
+  handleAddressFlow,
+  isStepAnswer as isAddressStepAnswer
+} from '../address/flow.js';
 import type { AddressStore } from '../address/store.js';
-import { handleExchangeFlow } from '../exchange/flow.js';
-import { handleOrderQuestion } from '../orders/query.js';
+import {
+  handleExchangeFlow,
+  isStepAnswer as isExchangeStepAnswer
+} from '../exchange/flow.js';
+import { handleOrderQuestion, isExplicitOrderRequest } from '../orders/query.js';
 import { ChatUpstreamError, answerChatQuestion } from './answer-question.js';
 import { registerChatStreamRoute } from './stream-route.js';
 import { classifyInputGuardrail } from './input-guardrail.js';
+import {
+  CLASSIFY_RETRY_MESSAGE,
+  classifyHandoffByRule,
+  classifyIntentByRule,
+  clarifyMessageFor,
+  hasExplicitStart,
+  hasMultipleBusinessIntents,
+  hasSelectedAddressInstruction,
+  HANDOFF_MESSAGE,
+  isAuditedExchangeInstruction,
+  MULTI_INTENT_CLARIFY_MESSAGE,
+  type FlowState,
+  type HandoffClassifier,
+  type IntentName
+} from './handoff.js';
 import type { EmbeddingClient } from '../faq/vector.js';
 import type { RerankClient } from '../faq/hybrid.js';
 import type { RouteObserver } from './retrieval-route.js';
@@ -47,7 +69,7 @@ export interface ChatRouteDeps {
   /** 重排是否启用；缺省关闭。 */
   rerankEnabled?: boolean;
   rerankClient?: RerankClient;
-  /** 精排直答门槛；缺省关闭，HTTP 与 SSE 共用同一份配置。 */
+  /** 已审核问法直答开关；缺省关闭，HTTP 与 SSE 共用同一份配置。 */
   directAnswer?: DirectAnswerConfig;
   observeRoute?: RouteObserver;
   /** 受控评测开关；默认关闭，普通请求不调用影子模型。 */
@@ -56,6 +78,8 @@ export interface ChatRouteDeps {
   candidateSelectionProfile?: 'current' | 'frozen';
   /** 请求级追踪；缺省关闭，不影响响应契约。 */
   tracer?: SupportTracer;
+  /** 否定或转述场景的模型分类器；缺省时按分类不可用处理。 */
+  handoffClassifier?: HandoffClassifier;
   generate?: DeepSeekGenerator;
   repository: DemoRepository;
   rateLimiter: RateLimiter;
@@ -113,6 +137,125 @@ function readFlowId(
     return undefined;
   }
   return deps.repository.findFlow(session.visitorId)?.flowId ?? undefined;
+}
+
+interface IntentResolution {
+  intent: IntentName | 'continue';
+  source: 'none' | 'rule' | 'model';
+  reason: string;
+  /** 分类选中的办理入口：流程本身仍负责参数、归属和确认。 */
+  forcedFlow?: 'exchange' | 'address';
+  /** 多意图澄清等特殊文案；缺省由流程状态决定。 */
+  message?: string;
+  /** 分类服务超时或不可用时只提示重试，不臆造澄清结论。 */
+  error?: boolean;
+}
+
+/** 旧替身的三分类结果映射到统一意图；未知值按不确定处理。 */
+function normalizeIntent(value: unknown): IntentName | undefined {
+  if (
+    value === 'policy' ||
+    value === 'exchange' ||
+    value === 'address' ||
+    value === 'handoff' ||
+    value === 'clarify'
+  ) {
+    return value;
+  }
+  if (value === 'continue_route') {
+    return 'policy';
+  }
+  return undefined;
+}
+
+/**
+ * 统一单轮路由：规则给出明确诉求时零分类，未判定时最多一次模型分流。
+ * 明确转人工优先于同句办理请求；分类与生成分开写轨迹，互不冒用。
+ */
+async function resolveIntent(
+  question: string,
+  deps: ChatRouteDeps,
+  trace: RequestTrace,
+  context: { flowState: FlowState; hasSession: boolean }
+): Promise<IntentResolution> {
+  const rule = classifyIntentByRule(question, {
+    directAnswerEnabled: Boolean(deps.directAnswer?.enabled)
+  });
+  if (rule.outcome === 'matched' && rule.intent === 'handoff') {
+    const started = performance.now();
+    trace.startSpan('chat.intent_route', {});
+    trace.addSpan(
+      'chat.intent_route',
+      { decision: 'handoff', intent: 'handoff', routeSource: 'rule', reason: rule.reason },
+      performance.now() - started
+    );
+    return { intent: 'handoff', source: 'rule', reason: rule.reason };
+  }
+  if (rule.outcome === 'matched') {
+    return {
+      intent: 'continue',
+      source: 'rule',
+      reason: rule.reason,
+      ...(rule.flow ? { forcedFlow: rule.flow } : {})
+    };
+  }
+
+  const multiIntent = hasMultipleBusinessIntents(question);
+  // 本地预置模式没有分类器：政策问法沿用既有问答，其余只澄清，不伪造模型结论。
+  if (deps.mode !== 'deepseek' || !deps.handoffClassifier) {
+    if (rule.fallbackIntent === 'policy') {
+      return {
+        intent: 'continue',
+        source: 'rule',
+        reason: 'policy_fallback'
+      };
+    }
+    return { intent: 'clarify', source: 'none', reason: 'intent_unavailable' };
+  }
+
+  const started = performance.now();
+  trace.startSpan('chat.intent_route', {});
+  let intent: IntentName = 'clarify';
+  let reason = 'intent_unavailable';
+  let failed = false;
+  if (deps.mode === 'deepseek' && deps.handoffClassifier) {
+    try {
+      const result = normalizeIntent(
+        await deps.handoffClassifier.classify({
+          question,
+          flowState: context.flowState,
+          hasSession: context.hasSession
+        })
+      );
+      if (result) {
+        intent = result;
+        reason = 'intent_model';
+      } else {
+        failed = true;
+      }
+    } catch {
+      // 服务超时/异常与普通不确定分开：前者提示重试，后者才问主诉。
+      failed = true;
+    }
+  }
+  trace.addSpan(
+    'chat.intent_route',
+    {
+      decision: failed ? 'error' : intent,
+      intent,
+      routeSource: reason === 'intent_model' ? 'model' : 'none',
+      reason
+    },
+    performance.now() - started
+  );
+  return {
+    intent,
+    source: reason === 'intent_model' ? 'model' : 'none',
+    reason,
+    ...(multiIntent ? { message: MULTI_INTENT_CLARIFY_MESSAGE } : {}),
+    ...(failed ? { error: true } : {}),
+    ...(intent === 'exchange' || intent === 'address' ? { forcedFlow: intent } : {})
+  };
 }
 
 export async function handleChatRequest(
@@ -215,15 +358,170 @@ export async function handleChatRequest(
   const tokenHash = token ? hashSessionToken(token) : undefined;
   const currentTime = now();
 
+  const session = tokenHash ? deps.repository.findSession(tokenHash, currentTime) : null;
+  const flowState: FlowState =
+    session && deps.repository.findFlow(session.visitorId)
+      ? 'exchange'
+      : session && deps.addressStore?.findFlow(session.visitorId)
+        ? 'address'
+        : 'none';
+  let forcedFlow: 'exchange' | 'address' | undefined;
+  let routedSource: 'rule' | 'model' | undefined;
+  let forcedPolicy = false;
+
+  // 跨流程互斥只拦整句审核换货指令；复合句交给模型，模型选中换货后再走既有互斥。
+  if (
+    flowState === 'address' &&
+    parsed.data.question &&
+    parsed.data.action === undefined &&
+    isAuditedExchangeInstruction(parsed.data.question)
+  ) {
+    const conflict = {
+      status: 'address_flow' as const,
+      outcome: 'notice' as const,
+      message: '正在办理改地址，请先完成或回复「取消改地址」，再办理换货。'
+    };
+    startRoute('exchange', { outcome: 'cross_flow_block' });
+    routed('exchange', { outcome: 'cross_flow_block' });
+    onResult?.(reply.statusCode, conflict);
+    return conflict;
+  }
+
+  // 政策分支抽成一处：分类选中政策与常规政策问句共用同一用例和错误映射。
+  const runPolicy = async (): Promise<unknown> => {
+    startRoute('policy');
+    try {
+      const answer = await answerChatQuestion(parsed.data.question!, { ...deps, trace });
+      onResult?.(reply.statusCode, answer);
+      return answer;
+    } catch (error) {
+      if (error instanceof ChatUpstreamError) {
+        const body: ChatErrorResponse = {
+          status: 'upstream_error',
+          message: '生成服务暂时不可用，请稍后重试。'
+        };
+        onResult?.(502, body);
+        return reply.code(502).send(body);
+      }
+      throw error;
+    } finally {
+      routed('policy');
+    }
+  };
+
+  // 当前流程的步骤补答不是新的单轮意图：只有流程自身能明确解析的答案才走这条入口。
+  // 「质量问题可以换货吗？」虽然含步骤词，但属于政策插问，必须交给一次分类。
+  const inFlowStepAnswer =
+    flowState !== 'none' &&
+    !!parsed.data.question &&
+    (flowState === 'exchange'
+      ? isExchangeStepAnswer(parsed.data.question)
+      : isAddressStepAnswer(parsed.data.question)) &&
+    classifyHandoffByRule(parsed.data.question) === 'no_signal' &&
+    !isAuditedExchangeInstruction(parsed.data.question) &&
+    !hasSelectedAddressInstruction(parsed.data.question) &&
+    !isExplicitOrderRequest(parsed.data.question);
+
+  // 统一分流：明确请求零分类；其余自由文本一次模型分流，分类失败只澄清。
+  if (parsed.data.question && parsed.data.action === undefined && !inFlowStepAnswer) {
+    const decision = await resolveIntent(parsed.data.question, deps, trace, {
+      flowState,
+      hasSession: Boolean(session)
+    });
+    if (decision.source !== 'none') {
+      trace.setAttribute('routeSource', decision.source);
+    }
+    routedSource = decision.source === 'none' ? undefined : decision.source;
+    if (decision.error) {
+      startRoute('handoff', { outcome: 'error' });
+      routed('handoff', { outcome: 'error' });
+      const body: ChatErrorResponse = {
+        status: 'upstream_error',
+        message: CLASSIFY_RETRY_MESSAGE
+      };
+      onResult?.(502, body);
+      return reply.code(502).send(body);
+    }
+    if (decision.intent === 'handoff') {
+      trace.setAttribute('intent', 'handoff');
+      startRoute('handoff');
+      routed('handoff');
+      const response = { status: 'handoff' as const, message: HANDOFF_MESSAGE };
+      onResult?.(reply.statusCode, response);
+      return response;
+    }
+    if (decision.intent === 'clarify') {
+      trace.setAttribute('intent', 'clarify');
+      startRoute('handoff', { outcome: 'clarify' });
+      routed('handoff', { outcome: 'clarify' });
+      const response = {
+        status: 'insufficient_evidence' as const,
+        message: decision.message ?? clarifyMessageFor(flowState)
+      };
+      onResult?.(reply.statusCode, response);
+      return response;
+    }
+    if (decision.intent === 'policy') {
+      trace.setAttribute('intent', 'policy');
+      forcedPolicy = true;
+    }
+    // 分类选中当前正在办理的流程时不重启，保留原步骤与已收集信息。
+    if (decision.forcedFlow && decision.forcedFlow !== flowState) {
+      forcedFlow = decision.forcedFlow;
+    }
+  }
+
+  // 分类已判政策：不进入办理或查单认领，直接走政策用例。
+  if (forcedPolicy) {
+    return await runPolicy();
+  }
+
+  // 分类选中的办理入口用规范启动语句进入既有流程；参数、归属、确认仍由流程处理。
+  const flowQuestion =
+    forcedFlow === 'exchange'
+      ? '我要换货'
+      : forcedFlow === 'address'
+        ? '我要改收货地址'
+        : parsed.data.question;
+
+  // 换货办理中明确切换改地址：沿用跨流程互斥，先提示结束当前办理，保留原进度。
+  if (
+    flowState === 'exchange' &&
+    deps.addressStore &&
+    flowQuestion &&
+    hasExplicitStart(flowQuestion, 'address')
+  ) {
+    // 沿用既有互斥契约：仍由换货流程回 notice，避免改变前端既有渲染分支。
+    const conflict = {
+      status: 'exchange_flow' as const,
+      outcome: 'notice' as const,
+      message: '正在办理换货，请先完成或回复「取消换货」，再办理改地址。'
+    };
+    startRoute('address', { outcome: 'cross_flow_block' });
+    routed('address', { outcome: 'cross_flow_block' });
+    onResult?.(reply.statusCode, conflict);
+    return conflict;
+  }
+
+  // 改地址办理中带前缀的明确切换（「不改地址了，我要换货」）同样沿用互斥契约。
+  if (flowState === 'address' && flowQuestion && hasExplicitStart(flowQuestion, 'exchange')) {
+    const conflict = {
+      status: 'address_flow' as const,
+      outcome: 'notice' as const,
+      message: '正在办理改地址，请先完成或回复「取消改地址」，再办理换货。'
+    };
+    startRoute('exchange', { outcome: 'cross_flow_block' });
+    routed('exchange', { outcome: 'cross_flow_block' });
+    onResult?.(reply.statusCode, conflict);
+    return conflict;
+  }
+
   // 跨流程互斥：改地址办理中发起换货时先给出提示，避免同一访客双流程并存。
   if (deps.addressStore) {
-    const activeSession = tokenHash
-      ? deps.repository.findSession(tokenHash, currentTime)
-      : null;
     const crossFlowBlock = blockExchangeStart(
       deps.addressStore,
-      activeSession?.visitorId,
-      parsed.data.question
+      session?.visitorId,
+      flowQuestion
     );
     if (crossFlowBlock) {
       startRoute('address', { outcome: 'cross_flow_block' });
@@ -238,7 +536,7 @@ export async function handleChatRequest(
   // 追踪开启时先记下办理关联标识：本轮的「开始换货」会生成新标识，取消或提交后进度又被清掉。
   const exchangeFlowBefore = trace.enabled ? readFlowId(deps, tokenHash, currentTime) : undefined;
   const exchangeResult = handleExchangeFlow(
-    { question: parsed.data.question, action: parsed.data.action },
+    { question: flowQuestion, action: parsed.data.action },
     {
       repository: deps.repository,
       tokenHash,
@@ -248,16 +546,19 @@ export async function handleChatRequest(
   if (exchangeResult) {
     const flowId =
       (trace.enabled ? readFlowId(deps, tokenHash, currentTime) : undefined) ?? exchangeFlowBefore;
+    trace.setAttribute('intent', 'exchange');
     startRoute('exchange', {
       outcome: 'outcome' in exchangeResult ? exchangeResult.outcome : 'unknown',
       // 步骤名让轨迹能直接对上「原因 / 申报 / 摘要」，不必再猜 outcome=step 是哪一步。
       ...('step' in exchangeResult ? { step: exchangeResult.step } : {}),
-      ...(flowId ? { flowId } : {})
+      ...(flowId ? { flowId } : {}),
+      ...(routedSource ? { intent: 'exchange', routeSource: routedSource } : {})
     });
     routed('exchange', {
       outcome: 'outcome' in exchangeResult ? exchangeResult.outcome : 'unknown',
       ...('step' in exchangeResult ? { step: exchangeResult.step } : {}),
-      ...(flowId ? { flowId } : {})
+      ...(flowId ? { flowId } : {}),
+      ...(routedSource ? { intent: 'exchange', routeSource: routedSource } : {})
     });
     onResult?.(reply.statusCode, exchangeResult);
     return exchangeResult;
@@ -266,9 +567,8 @@ export async function handleChatRequest(
   // 改地址：与换货并列的第二条流程，共用运行器；全程不调用模型。
   // 只有配置了地址存储且本轮有会话或地址命令时才可能认领，否则继续分发。
   if (deps.addressStore) {
-    const session = tokenHash ? deps.repository.findSession(tokenHash, currentTime) : null;
     const addressResult = handleAddressFlow(
-      { question: parsed.data.question, action: parsed.data.action },
+      { question: flowQuestion, action: parsed.data.action },
       {
         store: deps.addressStore,
         visitorId: session?.visitorId,
@@ -277,11 +577,14 @@ export async function handleChatRequest(
       }
     );
     if (addressResult) {
+      trace.setAttribute('intent', 'address');
       startRoute('address', {
-        outcome: 'outcome' in addressResult ? addressResult.outcome : 'unknown'
+        outcome: 'outcome' in addressResult ? addressResult.outcome : 'unknown',
+        ...(routedSource ? { intent: 'address', routeSource: routedSource } : {})
       });
       routed('address', {
-        outcome: 'outcome' in addressResult ? addressResult.outcome : 'unknown'
+        outcome: 'outcome' in addressResult ? addressResult.outcome : 'unknown',
+        ...(routedSource ? { intent: 'address', routeSource: routedSource } : {})
       });
       onResult?.(reply.statusCode, addressResult);
       return addressResult;
@@ -334,26 +637,7 @@ export async function handleChatRequest(
     deps.repository.setPending(tokenHash, false, currentTime);
   }
 
-  startRoute('policy');
-  try {
-    // 问答：answerChatQuestion 编排政策回答——预置检索 / 模型生成 / 证据校验 / 降级澄清，
-    // 并在构造模型请求与展示正文时做个人信息脱敏。
-    const answer = await answerChatQuestion(parsed.data.question, { ...deps, trace });
-    onResult?.(reply.statusCode, answer);
-    return answer;
-  } catch (error) {
-    // 错误转换：只有上游故障转成受控错误文案；其它异常继续抛出，交给框架记录和处理。
-    if (error instanceof ChatUpstreamError) {
-      const body: ChatErrorResponse = {
-        status: 'upstream_error',
-        message: '生成服务暂时不可用，请稍后重试。'
-      };
-      onResult?.(502, body);
-    return reply.code(502).send(body);
-    }
-    throw error;
-  } finally {
-    // 能力路由的完成事件必须晚于开始事件，且在业务分支结束后才结算。
-    routed('policy');
-  }
+  // 问答：answerChatQuestion 编排政策回答——预置检索 / 模型生成 / 证据校验 / 降级澄清，
+  // 并在构造模型请求与展示正文时做个人信息脱敏。
+  return await runPolicy();
 }

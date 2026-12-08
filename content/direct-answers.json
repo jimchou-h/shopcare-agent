@@ -1,0 +1,16 @@
+{
+  "version": "2026-12-07.1",
+  "corpusVersion": "2026-12-02.1",
+  "entries": [
+    {
+      "question": "退货期限是多久？",
+      "sourceId": "faq-return-window",
+      "answer": "顾客自签收商品之日起 7 天内可以申请无理由退货。"
+    },
+    {
+      "question": "退货邮费谁承担？",
+      "sourceId": "faq-return-shipping",
+      "answer": "无理由退货由顾客承担寄回运费，质量问题退货由商家承担往返运费。"
+    }
+  ]
+}

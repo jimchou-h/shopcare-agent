@@ -152,6 +152,9 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
 const ALLOWED_KEYS = new Set([
   'decision',
   'guardrailReason',
+  'handoffRule',
+  'intent',
+  'routeSource',
   'capability',
   'outcome',
   'step',

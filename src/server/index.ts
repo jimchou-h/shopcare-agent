@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { buildApp } from './app.js';
-import { ConfigError, loadConfig, loadLocalEnv, type ServerConfig } from './config.js';
+import { ConfigError, loadDeploymentConfig, loadLocalEnv, type ServerConfig } from './config.js';
 import { injectCspNonce } from './http/csp.js';
 
 // 本地启动优先读取仓库根目录的 .env；容器或显式环境变量仍然优先。
@@ -19,8 +19,8 @@ const indexHtmlPath = join(webRoot, 'index.html');
 
 let config: ServerConfig;
 try {
-  // 从环境变量解析部署模式和密钥：预置模式直接放行，真实模式缺 Key 会抛错。
-  config = loadConfig();
+  // 公开部署缺省就是简化版 C；缺 Key 时直接报错，不退回预置答复。
+  config = loadDeploymentConfig();
   // 生产入口必须显式指向工具服务并提供两把独立密钥，禁止静默退化成本地直读。
   if (
     !config.orderMcpUrl ||

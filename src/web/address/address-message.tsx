@@ -35,6 +35,7 @@ async function readErrorMessage(response: Response): Promise<string> {
 export function AddressChangeReceipt({ change }: { change: AddressChange }) {
   return (
     <Alert
+      className="receipt-card"
       type="success"
       showIcon
       data-testid="address-receipt"
@@ -94,6 +95,7 @@ export function AddressSummaryCard({
   if (state.kind === 'notice' || state.kind === 'failed') {
     return (
       <Alert
+        className="notice-card"
         type="warning"
         showIcon
         data-testid="address-notice"
@@ -110,7 +112,7 @@ export function AddressSummaryCard({
   }
 
   return (
-    <Card size="small" title="待确认的地址变更" data-testid="address-summary">
+    <Card size="small" className="flow-card summary-card" title="待确认的地址变更" data-testid="address-summary">
       <Descriptions
         size="small"
         column={1}
@@ -155,7 +157,7 @@ export function AddressFlowMessage({
 }) {
   if (response.outcome === 'step') {
     return (
-      <Card size="small" data-testid="address-step">
+      <Card size="small" className="flow-card" data-testid="address-step">
         <Typography.Paragraph strong>{response.message}</Typography.Paragraph>
         <Typography.Text type="secondary" data-testid="address-order">
           订单 {response.order.orderId} · {response.order.productName} · {response.order.status}
@@ -184,6 +186,7 @@ export function AddressFlowMessage({
   return (
     <Flex vertical gap={8}>
       <Alert
+        className="notice-card"
         type={response.outcome === 'session_required' ? 'info' : 'warning'}
         showIcon
         data-testid="address-notice"

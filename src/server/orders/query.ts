@@ -72,6 +72,49 @@ export function containsOrderToken(question: string): boolean {
   return /\bSC-[A-Za-z0-9]*/i.test(question);
 }
 
+/** 只归一陈述句末标点；问号属于疑问语义，绝不剥离。 */
+const ORDER_COMMAND_TAIL = /[。！!~～\s]+$/u;
+const ORDER_NEGATION =
+  /(?:不用|不要|不需要|不必|无需|别|不|非|不是|我没|我没有|没有|用不着|犯不着)/u;
+const ORDER_POLITE_PREFIX =
+  /^(?:请帮我|麻烦帮我|请|麻烦你|麻烦|帮我|我想|我要)/u;
+
+/**
+ * 查单零分类快路径：只认整句审核短指令或明确单号。
+ *
+ * 「不用查订单，帮我转人工」这类否定、分隔或并列诉求不再抢先认领，交给一次分类
+ * 判断当前诉求。带单号的文本仍交给查单用例，由其自身的残余文本校验做互斥判断。
+ */
+export function isExplicitOrderRequest(question: string): boolean {
+  if (containsOrderToken(question)) {
+    return true;
+  }
+  const text = question.trim().replace(ORDER_COMMAND_TAIL, '');
+  if (!text || ORDER_NEGATION.test(text) || /[？?]/u.test(text)) {
+    return false;
+  }
+  // 无单号时只接受审核过的整句查单指令；复合句一律交给模型按整轮判断。
+  return isAuditedOrderClause(text);
+}
+
+function isAuditedOrderClause(text: string): boolean {
+  if (!text || ORDER_NEGATION.test(text) || /[？?]/u.test(text)) {
+    return false;
+  }
+  let normalized = text;
+  for (let index = 0; index < 3; index += 1) {
+    if (QUERY_PHRASES.includes(normalized)) {
+      return true;
+    }
+    const next = normalized.replace(ORDER_POLITE_PREFIX, '').trim();
+    if (next === normalized) {
+      break;
+    }
+    normalized = next;
+  }
+  return false;
+}
+
 /**
  * 识别并处理一轮查单意图。
  *

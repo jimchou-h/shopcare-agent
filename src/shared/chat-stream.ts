@@ -15,6 +15,8 @@ export const CHAT_STREAM_ACCEPT = 'text/event-stream';
 /** 阶段标识：与服务端 tracing 的阶段一一对应，页面据此本地化标签。 */
 export const chatStageSchema = z.enum([
   'chat.guardrail',
+  'chat.handoff',
+  'chat.intent_route',
   'chat.route',
   'retrieval.candidates',
   'retrieval.rerank',

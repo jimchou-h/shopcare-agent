@@ -185,6 +185,33 @@ function matchOption(segment: string): boolean | undefined {
   return stripped === segment ? undefined : DECLARATION_ANSWERS.get(stripped);
 }
 
+/** 商品状态选项词；用于识别选项的疑问变体，不据此推断顾客已选择。 */
+const DECLARATION_OPTION = /(?:不)?(?:齐全|完整|缺件)/u;
+
+/**
+ * 当前换货步骤能否明确接住这条消息；只读判断，不推进状态。
+ *
+ * 政策插问即使含「质量」等步骤词也不能算补答；选项本身的疑问变体
+ * （「齐全？」「这个算齐全吗」）仍由二选一步骤接住并重新提示。
+ */
+export function isStepAnswer(question: string): boolean {
+  const text = question.trim();
+  if (detectIntent(text) !== null) {
+    return true;
+  }
+  if (parseReason(text) !== null) {
+    return !isQuestionLike(text);
+  }
+  if (parseDeclaration(text) !== null) {
+    return true;
+  }
+  if (DECLARATION_OPTION.test(text) && !POLICY_TOPIC.test(text)) {
+    return true;
+  }
+  // 步骤中的非疑问回答尝试（即使无法解析）由流程继续补问，不当成新的单轮意图。
+  return !isQuestionLike(text) && !POLICY_TOPIC.test(text);
+}
+
 function parseDeclaration(question: string): ExchangeDeclaration | null {
   // 问号表示疑问，保留下来交给二选一提示，而不是当作已选择。
   if (/[？?]/.test(question)) {

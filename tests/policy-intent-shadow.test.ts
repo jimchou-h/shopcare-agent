@@ -69,7 +69,7 @@ describe('单诉求影子链路', () => {
     for (const question of [
       '运费怎么算？',
       '换货商品要保持什么状态？',
-      '改地址需要多少钱？',
+      '改地址的运费是多少？',
       '保修期限是多久？'
     ]) {
       const verdicts: ShadowVerdict[] = [];

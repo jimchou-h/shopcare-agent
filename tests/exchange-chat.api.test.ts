@@ -782,22 +782,30 @@ describe('换货办理的指令否定与按钮边界', () => {
     }
   );
 
-  it.each(['帮我换货', '帮我申请一下换货', '麻烦帮我换货', '请帮我申请换货'])(
-    '开始说法「%s」可以发起换货',
-    async (text) => {
-      await withHarness(async (harness) => {
-        const { cookie, orderId } = await harness.claim();
-
-        expect((await harness.ask(text, { cookie })).json()).toMatchObject({
+  it.each([
+    { text: '帮我换货', audited: false },
+    { text: '帮我申请一下换货', audited: false },
+    { text: '麻烦帮我换货', audited: false },
+    { text: '请帮我申请换货', audited: true }
+  ])('开始说法「$text」按整句审核指令决定是否零分类', async ({ text, audited }) => {
+    await withHarness(async (harness) => {
+      const { cookie, orderId } = await harness.claim();
+      const body = (await harness.ask(text, { cookie })).json();
+      if (audited) {
+        expect(body).toMatchObject({
           status: 'exchange_flow',
           outcome: 'step',
           step: 'reason',
           orderId
         });
         expect(harness.readAll('SELECT * FROM exchange_flows')).toHaveLength(1);
-      });
-    }
-  );
+        return;
+      }
+      // 非审核说法在无分类服务的预置模式只澄清，不自动启动流程。
+      expect(body.status).toBe('insufficient_evidence');
+      expect(harness.readAll('SELECT * FROM exchange_flows')).toHaveLength(0);
+    });
+  });
 
   it.each([
     '取消换货吧',

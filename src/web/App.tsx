@@ -36,11 +36,11 @@ function readCspNonce(): string | undefined {
   return document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content || undefined;
 }
 
-/** 页面必须让顾客看出本轮是预置、精排直答、模型生成还是降级答复。 */
+/** 页面必须让顾客看出本轮是预置、已审核问法直答、模型生成还是降级答复。 */
 function modeLabel(mode?: ChatMode): string {
-  // 直答：标注精排直答，让用户知道本轮没有调用模型。
+  // 直答：标注已审核问法，让用户知道本轮没有检索和模型调用。
   if (mode === 'direct') {
-    return '精排直答';
+    return '已审核问法直答';
   }
   // 生成：标注 DeepSeek 生成，让用户知道本轮来自模型。
   if (mode === 'generated') {
@@ -272,6 +272,20 @@ function AssistantMessage({
         title={
           <span data-testid="guardrail-message">{response.message}</span>
         }
+      />
+    );
+  }
+
+  // 转人工：当前部署没有交接能力，明确告知，不展示任何政策出处。
+  if (response.status === 'handoff') {
+    return (
+      <Alert
+        className="notice-card"
+        type="info"
+        showIcon
+        data-testid="handoff-message"
+        title="无法转接人工客服"
+        description={<span data-testid="handoff-text">{response.message}</span>}
       />
     );
   }

@@ -23,6 +23,8 @@ export type TraceRoute = 'chat' | 'exchange_confirm' | 'mcp_tool';
  */
 export type SpanName =
   | 'chat.guardrail'
+  | 'chat.handoff'
+  | 'chat.intent_route'
   | 'chat.route'
   | 'retrieval.candidates'
   | 'retrieval.rerank'

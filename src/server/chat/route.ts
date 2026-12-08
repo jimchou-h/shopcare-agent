@@ -247,6 +247,24 @@ async function resolveIntent(
   if (context.wantsMulti) {
     const started = performance.now();
     trace.startSpan('chat.policy_plan', {});
+    // 政策拆分不能替业务入口认领指令：查单、换货、改地址仍走既有路由或请顾客分开说明。
+    if (
+      isAuditedExchangeInstruction(question) ||
+      isExplicitOrderRequest(question) ||
+      hasMultipleBusinessIntents(question)
+    ) {
+      trace.addSpan(
+        'chat.policy_plan',
+        { planKind: 'rejected', planReason: 'ambiguous_split' },
+        performance.now() - started
+      );
+      return {
+        intent: 'policy',
+        source: 'none',
+        reason: 'business_intent_in_policy_request',
+        multiRejectReason: 'ambiguous_split'
+      };
+    }
     if (!deps.handoffClassifier?.classifyAndPlan) {
       trace.addSpan(
         'chat.policy_plan',
@@ -687,7 +705,7 @@ export async function handleChatRequest(
       routed('policy', { outcome: 'plan_rejected' });
       const response = {
         status: 'insufficient_evidence' as const,
-        message: '目前只能分别回答明确的问题，请分开说明你的政策问题。'
+        message: '目前只能分别处理明确的问题，请分开说明你的政策或办理诉求。'
       };
       onResult?.(reply.statusCode, response);
       return response;

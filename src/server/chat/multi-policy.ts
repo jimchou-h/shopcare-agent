@@ -5,7 +5,8 @@ import {
   type EvidenceCandidate,
   type MultiGeneration
 } from '../deepseek/client.js';
-import { FAQ_CORPUS, type FaqEntry } from '../faq/corpus.js';
+import { FAQ_CORPUS, POLICY_CAPABILITIES, type FaqEntry } from '../faq/corpus.js';
+import { entryAnswersQuestion } from '../faq/retrieve.js';
 import type { RequestTrace } from '../tracing/index.js';
 import type { AnswerChatDeps } from './answer-question.js';
 import { collectGenerationCandidates } from './answer-question.js';
@@ -96,6 +97,29 @@ function withConditions(item: PlannedItem, sharedConditions: readonly GroundedCo
   };
 }
 
+/**
+ * 本项可引用的条款：能力声明按事项限定，声明之外还允许能直接回答该项问题的条款。
+ * 这一步只约束引用归属，不用关键词单独否决候选或替模型判定政策质量。
+ */
+function relevantToItem(entry: FaqEntry, verified: VerifiedIntent, question: string): boolean {
+  const intent = verified.intent;
+  if (intent.state !== 'resolved') {
+    return true;
+  }
+  const declared = POLICY_CAPABILITIES.filter(
+    (capability) =>
+      capability.topic === intent.topic.value &&
+      capability.matter === intent.matter.value
+  );
+  if (declared.length === 0) {
+    return true;
+  }
+  if (declared.some((capability) => capability.clauseId === entry.id)) {
+    return true;
+  }
+  return entryAnswersQuestion(entry, question);
+}
+
 function evidenceCandidates(entries: readonly FaqEntry[]): EvidenceCandidate[] {
   return entries.map((entry) => ({
     faqId: entry.id,
@@ -159,7 +183,7 @@ function answerFromGeneration(
     );
     return insufficient(item.id, item.labels, reason);
   }
-  if (!item.candidateIds.includes(found.faqId)) {
+  if (!item.allowedEntryIds.includes(found.faqId)) {
     // 引用另一子项的候选（或语料外 ID）只否决本项，不牵连另一项。
     trace.addSpan(
       'evidence.decision',
@@ -230,7 +254,9 @@ export async function runMultiPolicy(
       try {
         const entries = await retrieveItem(text, { ...deps, corpus }, trace, timeoutMs);
         const allowedEntryIds = entries
-          .filter((entry) => confirmedConditionsAllow(entry, verified))
+          .filter((entry) =>
+            confirmedConditionsAllow(entry, verified) && relevantToItem(entry, verified, text)
+          )
           .map((entry) => entry.id);
         trace.addSpan(
           'evidence.selection',

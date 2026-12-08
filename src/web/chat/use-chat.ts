@@ -18,7 +18,7 @@ import {
 
 /** 一次请求要么是文本问题，要么是绑定当前步骤的结构化动作。 */
 export type ChatRequestPayload =
-  | { question: string }
+  | { question: string; policyResponseVersion?: 2 }
   | { action: ExchangeFlowAction };
 
 /** 会话区按消息顺序展示；失败消息保留原请求，便于只重试这一轮。 */
@@ -28,7 +28,9 @@ export type ChatMessage =
       id: number;
       role: 'assistant';
       question: string;
-      response: ChatResponse;
+      /** 终态到达前同一条消息先占位；只有已通过校验的响应才写入 response。 */
+      response?: ChatResponse;
+      pending?: boolean;
       process?: TurnProcess;
     }
   | {
@@ -58,6 +60,8 @@ export function useChat() {
   const [liveProcess, setLiveProcess] = useState<TurnProcess | null>(null);
   // 并发控制：activeRequest 保存当前请求的中止器，新请求开始前先取消上一轮。
   const activeRequest = useRef<AbortController | null>(null);
+  // 取消入口直接落库已到阶段，不依赖 fetch 替身是否立即拒绝 reader。
+  const cancelCurrent = useRef<(() => void) | null>(null);
   // 序号：nextId 统一分配消息 id，保证后追加的消息排在会话末尾。
   const nextId = useRef(0);
 
@@ -87,6 +91,13 @@ export function useChat() {
       const id = nextId.current;
       setMessages((current) => [...current, { id, role: 'user', text: submittedQuestion }]);
     }
+    // 本轮助手消息从提交起就占位：阶段事件更新这条消息，终态也写回同一位置。
+    nextId.current += 1;
+    const pendingId = nextId.current;
+    setMessages((current) => [
+      ...current,
+      { id: pendingId, role: 'assistant', question: submittedQuestion, pending: true }
+    ]);
     setStatus('pending');
 
     const sentAt = performance.now();
@@ -106,16 +117,21 @@ export function useChat() {
           endedStatus: 'cancelled'
         };
         process = cancelled;
-        nextId.current += 1;
-        const id = nextId.current;
-        setMessages((current) => [
-          ...current,
-          { id, role: 'cancelled', question: submittedQuestion, process: cancelled }
-        ]);
+        setMessages((current) =>
+          current.map((item) =>
+            item.id === pendingId
+              ? { id: pendingId, role: 'cancelled', question: submittedQuestion, process: cancelled }
+              : item
+          )
+        );
       }
       setStatus('idle');
       setLiveProcess(null);
+      // 先摘掉当前请求：迟到的 catch 再调用时也满足守卫，不会重复写消息。
+      activeRequest.current = null;
+      cancelCurrent.current = null;
     };
+    cancelCurrent.current = persistCancellation;
 
     try {
       // 走同源 SSE 入口；阶段事件先到，正文在终态事件中，已由服务端校验与脱敏。
@@ -135,11 +151,13 @@ export function useChat() {
       if (!response.body && response.ok && typeof response.json === 'function') {
         const parsedDirect = chatResponseSchema.parse(await response.json());
         if (!controller.signal.aborted) {
-          nextId.current += 1;
-          setMessages((current) => [
-            ...current,
-            { id: nextId.current, role: 'assistant', question: submittedQuestion, response: parsedDirect }
-          ]);
+          setMessages((current) =>
+            current.map((item) =>
+              item.id === pendingId && item.role === 'assistant'
+                ? { ...item, pending: false, response: parsedDirect }
+                : item
+            )
+          );
           setStatus('idle');
           setLiveProcess(null);
         }
@@ -169,11 +187,13 @@ export function useChat() {
         }
         const parsedFallback = chatResponseSchema.parse(await fallback.json());
         if (!controller.signal.aborted) {
-          nextId.current += 1;
-          setMessages((current) => [
-            ...current,
-            { id: nextId.current, role: 'assistant', question: submittedQuestion, response: parsedFallback }
-          ]);
+          setMessages((current) =>
+            current.map((item) =>
+              item.id === pendingId && item.role === 'assistant'
+                ? { ...item, pending: false, response: parsedFallback }
+                : item
+            )
+          );
           setStatus('idle');
           setLiveProcess(null);
         }
@@ -203,7 +223,16 @@ export function useChat() {
         const events: ChatStreamEvent[] = decodeStreamEvents(chunk);
         process = mergeTurnProcess(process, events, traceId);
         if (!controller.signal.aborted) {
-          setLiveProcess({ ...process, stages: [...process.stages] });
+          const currentProcess = { ...process, stages: [...process.stages] };
+          setLiveProcess(currentProcess);
+          // 阶段写回本轮助手消息，而不是等终态后另起一条消息。
+          setMessages((current) =>
+            current.map((item) =>
+              item.id === pendingId && item.role === 'assistant'
+                ? { ...item, process: currentProcess }
+                : item
+            )
+          );
         }
 
         for (const event of events) {
@@ -243,12 +272,13 @@ export function useChat() {
       process.firstTokenMs = firstTokenMs;
       process.endedStatus = 'completed';
       if (!controller.signal.aborted) {
-        nextId.current += 1;
-        const id = nextId.current;
-        setMessages((current) => [
-          ...current,
-          { id, role: 'assistant', question: submittedQuestion, response: parsed, process }
-        ]);
+        setMessages((current) =>
+          current.map((item) =>
+            item.id === pendingId && item.role === 'assistant'
+              ? { ...item, pending: false, response: parsed, process }
+              : item
+          )
+        );
         setStatus('idle');
         setLiveProcess(null);
       }
@@ -261,24 +291,28 @@ export function useChat() {
         if (process) {
           process.endedStatus = process.endedStatus ?? 'failed';
         }
-        nextId.current += 1;
-        const id = nextId.current;
-        setMessages((current) => [
-          ...current,
-          {
-            id,
-            role: 'failure',
-            question: submittedQuestion,
-            payload,
-            message: error instanceof ChatRequestError ? error.message : DEFAULT_FAILURE_MESSAGE,
-            ...(process ? { process } : {})
-          }
-        ]);
+        setMessages((current) =>
+          current.map((item) =>
+            item.id === pendingId
+              ? {
+                  id: pendingId,
+                  role: 'failure' as const,
+                  question: submittedQuestion,
+                  payload,
+                  message: error instanceof ChatRequestError ? error.message : DEFAULT_FAILURE_MESSAGE,
+                  ...(process ? { process } : {})
+                }
+              : item
+          )
+        );
         setStatus('idle');
       }
     } finally {
       if (activeRequest.current === controller) {
         activeRequest.current = null;
+      }
+      if (cancelCurrent.current === persistCancellation) {
+        cancelCurrent.current = null;
       }
     }
   }
@@ -305,8 +339,9 @@ export function useChat() {
     liveProcess,
     updateMessageProcess,
     cancel() {
-      // 取消当前请求：保留已收到的阶段由 catch 路径处理，输入区立刻恢复。
+      // 取消当前请求：已到阶段立即落到本轮消息，输入区同步恢复。
       activeRequest.current?.abort();
+      cancelCurrent.current?.();
       setStatus('idle');
     },
     // 提交：读取草稿，空值进入 invalid，否则以文本问题发起请求并追加用户气泡。
@@ -316,11 +351,11 @@ export function useChat() {
         setStatus('invalid');
         return;
       }
-      void ask({ question }, question, { appendUser: true });
+      void ask({ question, policyResponseVersion: 2 }, question, { appendUser: true });
     },
     /** 文本快捷回复直接作为下一轮问题提交，不覆盖输入框中的草稿。 */
     send(question: string) {
-      void ask({ question }, question, { appendUser: true });
+      void ask({ question, policyResponseVersion: 2 }, question, { appendUser: true });
     },
     /** 步骤按钮提交结构化动作；显示文本只用于会话记录。 */
     sendAction(action: ExchangeFlowAction, label: string) {

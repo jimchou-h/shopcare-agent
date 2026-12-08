@@ -199,7 +199,7 @@ describe('顾客在对话里办理换货', () => {
       .map(([, init]) => JSON.parse(String(init?.body)));
 
     // 文本输入仍走 question；步骤按钮只提交绑定标识的动作，不再发送选项文本。
-    expect(bodies[0]).toEqual({ question: '我想换货' });
+    expect(bodies[0]).toEqual({ question: '我想换货', policyResponseVersion: 2 });
     expect(bodies[1]).toEqual({
       action: {
         type: 'exchange_reason',

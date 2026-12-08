@@ -46,7 +46,7 @@ describe('顾客问答页面', () => {
       expect(screen.getByTestId('source-title')).toHaveTextContent('换货申请期限');
       expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
         '/api/chat/stream',
-        expect.objectContaining({ method: 'POST', body: '{"question":"换货期限是多久？"}' })
+        expect.objectContaining({ method: 'POST', body: JSON.stringify({ question: '换货期限是多久？', policyResponseVersion: 2 }) })
       );
     } finally {
       localStorage.removeItem(legacyKey);
@@ -74,7 +74,7 @@ describe('顾客问答页面', () => {
         '/api/chat/stream',
         expect.objectContaining({
           method: 'POST',
-          body: JSON.stringify({ question })
+          body: JSON.stringify({ question, policyResponseVersion: 2 })
         })
       );
     }
@@ -306,12 +306,12 @@ describe('顾客问答页面', () => {
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
       '/api/chat/stream',
-      expect.objectContaining({ body: JSON.stringify({ question: originalQuestion }) })
+      expect.objectContaining({ body: JSON.stringify({ question: originalQuestion, policyResponseVersion: 2 }) })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
       '/api/chat/stream',
-      expect.objectContaining({ body: JSON.stringify({ question: originalQuestion }) })
+      expect.objectContaining({ body: JSON.stringify({ question: originalQuestion, policyResponseVersion: 2 }) })
     );
   });
 });
@@ -377,7 +377,7 @@ describe('顾客在问答页查单', () => {
       '/api/chat/stream',
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ question: `查订单 ${demoOrder.orderId}` })
+        body: JSON.stringify({ question: `查订单 ${demoOrder.orderId}`, policyResponseVersion: 2 })
       })
     );
   });
@@ -455,7 +455,7 @@ describe('顾客在问答页查单', () => {
     expect(await screen.findByTestId('order-id')).toHaveTextContent(demoOrder.orderId);
     expect(fetchMock).toHaveBeenLastCalledWith(
       '/api/chat/stream',
-      expect.objectContaining({ body: JSON.stringify({ question: demoOrder.orderId }) })
+      expect.objectContaining({ body: JSON.stringify({ question: demoOrder.orderId, policyResponseVersion: 2 }) })
     );
   });
 

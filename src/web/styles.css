@@ -538,6 +538,37 @@ body {
   border-top: 1px dashed var(--sc-line);
 }
 
+/* 双诉求：每项在同一条消息内独立成节，出处默认收起以便先读结论。 */
+.multi-item + .multi-item {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--sc-line);
+}
+
+.multi-sources {
+  margin-top: 10px;
+  color: var(--sc-ink-soft);
+  font-size: 12px;
+}
+
+.multi-sources summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.multi-sources summary::before {
+  content: '▸ ';
+  font-family: var(--sc-mono);
+}
+
+.multi-sources[open] summary::before {
+  content: '▾ ';
+}
+
+.multi-sources .source-card {
+  margin-top: 10px;
+}
+
 .evidence-heading {
   display: flex;
   align-items: center;

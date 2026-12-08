@@ -193,6 +193,27 @@ function ExchangeFlowMessage({
   }
 }
 
+/** 终态前的助手消息占位：只显示真实已收到的阶段，不提前展示任何政策结论。 */
+function PendingAssistantMessage({
+  question,
+  process
+}: {
+  question: string;
+  process?: TurnProcess;
+}) {
+  const stage = process?.stages.at(-1)?.label ?? '正在核对政策依据';
+  return (
+    <Card size="small" className="answer-card" data-testid="assistant-pending">
+      <div className="answer-card__top">
+        <span className="answer-card__question" data-testid="answer-question">
+          你问：{question}
+        </span>
+      </div>
+      <p className="answer-card__text" data-testid="pending-stage">{stage}…</p>
+    </Card>
+  );
+}
+
 function AssistantMessage({
   question,
   response,
@@ -365,7 +386,10 @@ function AssistantMessage({
             {item.status === 'answered' ? (
               <>
                 <p className="answer-card__text" data-testid="answer-text">{item.answer}</p>
-                <SourceList sources={[item.source]} />
+                <details className="multi-sources" data-testid="multi-sources">
+                  <summary>政策依据：{item.source.title}</summary>
+                  <SourceList sources={[item.source]} />
+                </details>
               </>
             ) : (
               <Alert
@@ -450,13 +474,13 @@ export function App() {
   let lastAnswer: Extract<ChatResponse, { status: 'answered' }> | undefined;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    if (message?.role === 'assistant' && message.response.status === 'answered') {
+    if (message?.role === 'assistant' && message.response?.status === 'answered') {
       lastAnswer = message.response;
       break;
     }
   }
   const answeredCount = messages.filter(
-    (message) => message.role === 'assistant' && message.response.status === 'answered'
+    (message) => message.role === 'assistant' && message.response?.status === 'answered'
   ).length;
 
   useEffect(() => {
@@ -642,16 +666,23 @@ export function App() {
                       {/* 助手：AssistantMessage 按响应状态渲染答案、出处或换货引导。 */}
                       {message.role === 'assistant' && (
                         <>
-                          <AssistantMessage
-                            question={message.question}
-                            response={message.response}
-                            onSend={send}
-                            onAction={sendAction}
-                            onClaim={demoSession.claim}
-                            claimPending={claimPending}
-                            traceId={message.process?.traceId}
-                            onProcess={(updater) => updateMessageProcess(message.id, updater)}
-                          />
+                          {message.response ? (
+                            <AssistantMessage
+                              question={message.question}
+                              response={message.response}
+                              onSend={send}
+                              onAction={sendAction}
+                              onClaim={demoSession.claim}
+                              claimPending={claimPending}
+                              traceId={message.process?.traceId}
+                              onProcess={(updater) => updateMessageProcess(message.id, updater)}
+                            />
+                          ) : (
+                            <PendingAssistantMessage
+                              question={message.question}
+                              process={message.process}
+                            />
+                          )}
                           {message.process && <ProcessPanel process={message.process} />}
                         </>
                       )}
@@ -688,9 +719,14 @@ export function App() {
                       <i />
                     </span>
                     <span>
-                      {liveProcess?.stages.length
-                        ? `${liveProcess.stages.at(-1)?.label}…`
-                        : '正在核对政策依据…'}
+                      {/* 阶段已在同轮助手消息内展示，等待区只保留通用提示与取消入口。 */}
+                      {messages.some(
+                        (message) => message.role === 'assistant' && message.pending
+                      )
+                        ? '正在处理本轮问题…'
+                        : liveProcess?.stages.length
+                          ? `${liveProcess.stages.at(-1)?.label}…`
+                          : '正在核对政策依据…'}
                     </span>
                     <Button className="thinking__cancel" size="small" type="text" onClick={cancel}>
                       取消

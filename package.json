@@ -24,7 +24,8 @@
     "eval:direct-answer-compare": "tsx scripts/eval/direct-answer-compare.ts",
     "eval:release-holdout": "tsx scripts/eval/release-holdout.ts",
     "eval:three-way": "tsx scripts/eval/three-way.ts",
-    "eval:three-way-release": "tsx scripts/eval/three-way-release.ts"
+    "eval:three-way-release": "tsx scripts/eval/three-way-release.ts",
+    "eval:multi-policy": "tsx scripts/eval/multi-policy.ts"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

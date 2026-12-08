@@ -135,7 +135,7 @@ async function retrieveItem(
   deps: AnswerChatDeps,
   trace: RequestTrace,
   timeoutMs: number
-): Promise<FaqEntry[]> {
+): Promise<{ entries: FaqEntry[]; candidateIds: string[] }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const collected = await Promise.race([
@@ -148,7 +148,7 @@ async function retrieveItem(
         timer = setTimeout(() => reject(new Error('retrieval_timeout')), timeoutMs);
       })
     ]);
-    return collected.entries;
+    return { entries: collected.entries, candidateIds: collected.route.candidates };
   } finally {
     if (timer) {
       clearTimeout(timer);
@@ -252,7 +252,17 @@ export async function runMultiPolicy(
         candidateIds: []
       };
       try {
-        const entries = await retrieveItem(text, { ...deps, corpus }, trace, timeoutMs);
+        const retrieved = await retrieveItem(text, { ...deps, corpus }, trace, timeoutMs);
+        const entries = retrieved.entries;
+        trace.addSpan(
+          'retrieval.candidates',
+          {
+            itemId: item.id,
+            candidateIds: retrieved.candidateIds,
+            candidateCount: retrieved.candidateIds.length
+          },
+          0
+        );
         const allowedEntryIds = entries
           .filter((entry) =>
             confirmedConditionsAllow(entry, verified) && relevantToItem(entry, verified, text)

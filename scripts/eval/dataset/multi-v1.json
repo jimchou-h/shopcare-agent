@@ -1,0 +1,161 @@
+{
+  "version": "multi-v1",
+  "cases": [
+    {
+      "id": "multi-refund-timing-01",
+      "subset": "dev",
+      "question": "退货验收无误后，多久发起退款？退款发起后多久到账？",
+      "sharedConditions": [
+        {
+          "key": "inspection",
+          "value": "passed",
+          "quote": "验收无误后"
+        }
+      ],
+      "items": [
+        {
+          "id": "q1",
+          "questionQuote": "多久发起退款",
+          "topicQuote": "退款",
+          "matterQuote": "发起退款",
+          "matter": "refund_initiation",
+          "backgroundQuotes": [
+            "退货"
+          ],
+          "from": 0,
+          "expectation": "answered",
+          "evidenceIds": [
+            "faq-return-refund"
+          ],
+          "keyFacts": [
+            "3 个工作日",
+            "验收无误"
+          ],
+          "evidenceQuote": "验收无误后 3 个工作日内发起退款",
+          "answer": "商家签收并验收无误后 3 个工作日内发起退款。"
+        },
+        {
+          "id": "q2",
+          "questionQuote": "退款发起后多久到账",
+          "topicQuote": "退款",
+          "matterQuote": "到账",
+          "matter": "refund_arrival",
+          "backgroundQuotes": [
+            "退货"
+          ],
+          "from": 15,
+          "expectation": "answered",
+          "evidenceIds": [
+            "faq-refund-timeline"
+          ],
+          "keyFacts": [
+            "1–7 个工作日"
+          ],
+          "evidenceQuote": "原支付渠道通常在 1–7 个工作日内退回",
+          "answer": "退款发起后，原支付渠道通常在 1–7 个工作日内退回。"
+        }
+      ],
+      "baselineQuestions": [
+        "退货验收无误后多久发起退款？",
+        "退款发起后多久到账？"
+      ]
+    },
+    {
+      "id": "multi-refund-destination-02",
+      "subset": "holdout",
+      "question": "退货后退款多久到账，退款会退到哪里？",
+      "sharedConditions": [],
+      "items": [
+        {
+          "id": "q1",
+          "questionQuote": "退款多久到账",
+          "topicQuote": "退款",
+          "matterQuote": "到账",
+          "matter": "refund_arrival",
+          "backgroundQuotes": [
+            "退货后"
+          ],
+          "expectation": "answered",
+          "evidenceIds": [
+            "faq-refund-timeline"
+          ],
+          "keyFacts": [
+            "1–7 个工作日"
+          ],
+          "evidenceQuote": "原支付渠道通常在 1–7 个工作日内退回",
+          "answer": "退款发起后，原支付渠道通常在 1–7 个工作日内退回。"
+        },
+        {
+          "id": "q2",
+          "questionQuote": "退款会退到哪里",
+          "topicQuote": "退款",
+          "matterQuote": "退到哪里",
+          "matter": "refund_destination",
+          "backgroundQuotes": [
+            "退货后"
+          ],
+          "expectation": "answered",
+          "evidenceIds": [
+            "faq-refund-route"
+          ],
+          "keyFacts": [
+            "原路退回",
+            "原支付账户"
+          ],
+          "evidenceQuote": "退款默认原路退回原支付账户",
+          "answer": "退款默认原路退回原支付账户，不支持更换收款账户。",
+          "from": 10
+        }
+      ],
+      "baselineQuestions": [
+        "退款多久到账？",
+        "退款会退到哪里？"
+      ]
+    },
+    {
+      "id": "multi-refund-no-answer-03",
+      "subset": "dev",
+      "question": "退货后多久发起退款，退款需要支付多少手续费？",
+      "sharedConditions": [],
+      "items": [
+        {
+          "id": "q1",
+          "questionQuote": "多久发起退款",
+          "topicQuote": "退款",
+          "matterQuote": "发起退款",
+          "matter": "refund_initiation",
+          "backgroundQuotes": [
+            "退货后"
+          ],
+          "expectation": "answered",
+          "evidenceIds": [
+            "faq-return-refund"
+          ],
+          "keyFacts": [
+            "3 个工作日"
+          ],
+          "evidenceQuote": "验收无误后 3 个工作日内发起退款",
+          "answer": "商家签收并验收无误后 3 个工作日内发起退款。"
+        },
+        {
+          "id": "q2",
+          "questionQuote": "退款需要支付多少手续费",
+          "topicQuote": "退款",
+          "matterQuote": "手续费",
+          "matter": "refund_fee",
+          "backgroundQuotes": [
+            "退货后"
+          ],
+          "expectation": "no_answer",
+          "evidenceIds": [],
+          "keyFacts": [],
+          "from": 10
+        }
+      ],
+      "baselineQuestions": [
+        "退货后多久发起退款？",
+        "退款需要支付多少手续费？"
+      ]
+    }
+  ]
+}

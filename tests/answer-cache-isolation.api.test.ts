@@ -113,7 +113,7 @@ describe('缓存隔离与自动失效（#55）', () => {
     }
     const app2 = appWith({ store, generate: second });
     try {
-      await ask(app2, '退货期限是三十天吗？');
+      await ask(app2, '退货期限是多久呢？');
       expect(second.generate).toHaveBeenCalledTimes(1);
       expect(store.get).toHaveBeenCalledTimes(2);
       // 不同问法各查一次键，互不复用上一条正文。
@@ -199,6 +199,104 @@ describe('缓存隔离与自动失效（#55）', () => {
     } finally {
       await app.close();
     }
+  });
+
+  it('手机号前缀、分隔格式与上下文指代绕过缓存', async () => {
+    const { store } = memoryStore();
+    const gen = generator(returnWindow.answer);
+    const app = appWith({ store, generate: gen });
+    try {
+      await ask(app, '+8613812345678 退货期限是多久？');
+      await ask(app, 'Tel13812345678 退货期限是多久？');
+      await ask(app, '+86 138 1234 5678 退货期限是多久？');
+      await ask(app, '退货政策和之前说的有什么区别？');
+      await ask(app, '按上面说的退货期限是多久？');
+      await ask(app, '七天内退货怎么申请？');
+    } finally {
+      await app.close();
+    }
+    expect(store.get).not.toHaveBeenCalled();
+    expect(store.set).not.toHaveBeenCalled();
+  });
+
+  it('句中弱指示词不误伤正常政策单问，仍可命中缓存', async () => {
+    const { store } = memoryStore();
+    const gen = generator(returnWindow.answer);
+    const app = appWith({ store, generate: gen });
+    try {
+      const first = await ask(app, '退货期限这个怎么算？');
+      const second = await ask(app, '退货期限这个怎么算？');
+      expect(second).toEqual(first);
+      expect(store.set).toHaveBeenCalledTimes(1);
+      expect(gen.generate).toHaveBeenCalledTimes(1);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('读超时与读故障分别记录，避免把缓存故障算成未命中', async () => {
+    const slowStore: AnswerCacheStore = {
+      get: vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        return undefined;
+      }),
+      set: vi.fn(async () => undefined)
+    };
+    const { records, tracer } = recording();
+    const app = appWith({
+      store: slowStore,
+      generate: generator(returnWindow.answer),
+      tracer,
+      cacheConfig: { ...config, timeoutMs: 20 }
+    });
+    try {
+      const answer = await ask(app, '退货期限是多久？');
+      expect(answer.status).toBe('answered');
+    } finally {
+      await app.close();
+    }
+    const reasons = records[0]?.spans
+      .filter((s) => s.name === 'cache.lookup')
+      .map((s) => s.attributes.reason);
+    expect(reasons).toContain('cache_read_timeout');
+    expect(reasons).not.toContain('cache_miss');
+
+    const failingStore: AnswerCacheStore = {
+      get: vi.fn(async () => {
+        throw new Error('redis down');
+      }),
+      set: vi.fn(async () => undefined)
+    };
+    const fault = recording();
+    const app2 = appWith({ store: failingStore, generate: generator(returnWindow.answer), tracer: fault.tracer });
+    try {
+      expect((await ask(app2, '退货期限是多久？')).status).toBe('answered');
+    } finally {
+      await app2.close();
+    }
+    expect(fault.records[0]?.spans.some((s) => s.attributes.reason === 'cache_read_failed')).toBe(true);
+  });
+
+  it('写超时单独记录，不谎报已存储', async () => {
+    const slowStore: AnswerCacheStore = {
+      get: vi.fn(async () => undefined),
+      set: vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+      })
+    };
+    const { records, tracer } = recording();
+    const app = appWith({
+      store: slowStore,
+      generate: generator(returnWindow.answer),
+      tracer,
+      cacheConfig: { ...config, timeoutMs: 20 }
+    });
+    try {
+      expect((await ask(app, '退货期限是多久？')).status).toBe('answered');
+    } finally {
+      await app.close();
+    }
+    expect(records[0]?.spans.some((s) => s.attributes.reason === 'cache_write_timeout')).toBe(true);
   });
 
   it('无效载荷按未命中处理且追踪不出现问句、键、值或连接地址', async () => {

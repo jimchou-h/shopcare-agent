@@ -177,7 +177,18 @@ describe('重复政策单问复用近期答复（#54）', () => {
     });
     try {
       const cold = await ask(app, cachedQuestion, '/api/chat/stream');
+      // 替身是模块级共享对象：暖请求前取快照，只断言增量而不是累计值。
+      const beforeWarm = {
+        generate: (generate.generate as ReturnType<typeof vi.fn>).mock.calls.length,
+        embed: (embeddingClient.embed as ReturnType<typeof vi.fn>).mock.calls.length,
+        rank: (rerankClient.rank as ReturnType<typeof vi.fn>).mock.calls.length,
+        classify: (classifier.classify as ReturnType<typeof vi.fn>).mock.calls.length
+      };
       const warm = await ask(app, cachedQuestion, '/api/chat/stream');
+      expect(generate.generate).toHaveBeenCalledTimes(beforeWarm.generate);
+      expect(embeddingClient.embed).toHaveBeenCalledTimes(beforeWarm.embed);
+      expect(rerankClient.rank).toHaveBeenCalledTimes(beforeWarm.rank);
+      expect(classifier.classify).toHaveBeenCalledTimes(beforeWarm.classify);
       const coldEvents = parseSse(cold.raw);
       const warmEvents = parseSse(warm.raw);
       expect(coldEvents.some((e) => e.stage === 'cache.lookup' && e.attributes.decision === 'miss')).toBe(true);

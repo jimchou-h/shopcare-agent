@@ -59,6 +59,92 @@ async function ask(app: Awaited<ReturnType<typeof buildApp>>, q = question) {
 }
 
 describeRedis('真实 Redis 缓存对照', () => {
+  it('真实 Redis 冷/暖对照记录命中率、耗时与模型调用数，断开后恢复仍可命中', async () => {
+    const store = createRedisAnswerCacheStore(redisUrl!);
+    const gen = generator();
+    const namespace = `integration-${Date.now()}`;
+    const observed: Array<{ label: string; totalMs: number; modelCalls: number; cacheHit: boolean }> = [];
+    const modelCalls = () => (gen.generate as ReturnType<typeof vi.fn>).mock.calls.length;
+    const build = (answerCacheStore: ReturnType<typeof createRedisAnswerCacheStore>) =>
+      buildApp({
+        config: {
+          chatMode: 'deepseek',
+          deepseekApiKey: 'sk-test',
+          retrievalStrategy: 'rrf-rerank',
+          policyAnswerChain: 'simplified',
+          rerankEnabled: true,
+          databasePath: ':memory:',
+          answerCache: {
+            enabled: true,
+            url: redisUrl!,
+            ttlMs: 600_000,
+            timeoutMs: 100,
+            namespace
+          }
+        },
+        generate: gen,
+        embeddingClient,
+        rerankClient,
+        handoffClassifier: classifier,
+        answerCacheStore
+      });
+    const measure = async (label: string, app: Awaited<ReturnType<typeof build>>, expectedCalls: number) => {
+      const before = modelCalls();
+      const started = performance.now();
+      const response = await ask(app);
+      const totalMs = performance.now() - started;
+      const calls = modelCalls() - before;
+      // 命中与否以实际模型调用数判定，与断言和汇总共用同一份计数。
+      observed.push({ label, totalMs, modelCalls: calls, cacheHit: calls === 0 });
+      expect(response.status).toBe('answered');
+      expect(calls).toBe(expectedCalls);
+      return response;
+    };
+
+    const app = build(store);
+    try {
+      expect(await store.ready()).toBe(true);
+      const cold = await measure('cold', app, 1);
+      const warm = await measure('warm', app, 0);
+      expect(warm).toEqual(cold);
+
+      // 断连：读未就绪按未命中走 C，答复仍有效。
+      await store.close();
+      await measure('disconnected', app, 1);
+
+      // 恢复：新连接连上同一实例与命名空间，已写入的条目重新命中。
+      const recovered = createRedisAnswerCacheStore(redisUrl!);
+      expect(await recovered.ready()).toBe(true);
+      const app2 = build(recovered);
+      try {
+        const afterRecovery = await measure('recovered', app2, 0);
+        expect(afterRecovery).toEqual(cold);
+      } finally {
+        await app2.close();
+        await recovered.close().catch(() => undefined);
+      }
+
+      // 命中率由实测调用数计算；受控输出只含汇总，不含问句、答复正文或连接地址。
+      const warmRequests = observed.filter((row) => row.label === 'warm' || row.label === 'recovered');
+      const hits = warmRequests.filter((row) => row.cacheHit).length;
+      console.log(
+        JSON.stringify({
+          namespace,
+          hitRate: `${hits}/${warmRequests.length}`,
+          observations: observed.map((row) => ({
+            label: row.label,
+            totalMs: Number(row.totalMs.toFixed(3)),
+            modelCalls: row.modelCalls,
+            cacheHit: row.cacheHit
+          }))
+        })
+      );
+    } finally {
+      await app.close();
+      await store.close().catch(() => undefined);
+    }
+  });
+
   it('冷请求生成、暖请求命中，断开与恢复都不影响正常答复', async () => {
     const store = createRedisAnswerCacheStore(redisUrl!);
     const gen = generator();

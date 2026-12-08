@@ -203,8 +203,28 @@ describe('loadLocalEnv', () => {
       url: 'redis://cache.local:6379/0',
       ttlMs: 600_000,
       timeoutMs: 50,
-      namespace: 'local'
+      namespace: 'local',
+      serviceVersion: expect.any(String)
     });
+  });
+
+  it('追踪关闭时发布版本仍进入缓存指纹', () => {
+    const first = loadConfig({
+      CHAT_MODE: 'deepseek',
+      DEEPSEEK_API_KEY: 'sk-test',
+      REDIS_URL: 'redis://localhost:6379',
+      SERVICE_VERSION: 'v1.0.0'
+    });
+    const second = loadConfig({
+      CHAT_MODE: 'deepseek',
+      DEEPSEEK_API_KEY: 'sk-test',
+      REDIS_URL: 'redis://localhost:6379',
+      SERVICE_VERSION: 'v2.0.0'
+    });
+    expect(first.answerCache?.serviceVersion).toBe('v1.0.0');
+    expect(second.answerCache?.serviceVersion).toBe('v2.0.0');
+    expect(first.serviceVersion).toBeUndefined();
+    expect(second.serviceVersion).toBeUndefined();
   });
 
   it.each([

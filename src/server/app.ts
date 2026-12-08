@@ -148,7 +148,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           rerankEnabled: config.rerankEnabled,
           embeddingModel: config.embeddingModel,
           rerankModel: config.rerankModel,
-          serviceVersion: config.serviceVersion
+          serviceVersion: config.answerCache.serviceVersion ?? config.serviceVersion
         }),
         corpusVersion: FAQ_CORPUS_VERSION,
         corpus: FAQ_CORPUS

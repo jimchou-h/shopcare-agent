@@ -37,14 +37,11 @@ export function createRedisAnswerCacheStore(url: string): AnswerCacheStore & {
       });
     },
     async get(key: string): Promise<string | undefined> {
+      // 未连接按未命中跳过；真正的读异常向上抛，让上层追踪能与未命中区分。
       if (!client.isReady) {
         return undefined;
       }
-      try {
-        return (await client.get(key)) ?? undefined;
-      } catch {
-        return undefined;
-      }
+      return (await client.get(key)) ?? undefined;
     },
     async set(key: string, value: string, ttlMs: number): Promise<void> {
       if (!client.isReady) {

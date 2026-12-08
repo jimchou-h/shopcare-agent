@@ -58,6 +58,8 @@ export interface AnswerCacheConfig {
   ttlMs: number;
   timeoutMs: number;
   namespace: string;
+  /** 发布版本；即使追踪关闭也参与缓存指纹，避免版本升级后误用旧答复。 */
+  serviceVersion?: string;
 }
 
 export interface ServerConfig {
@@ -268,7 +270,20 @@ export function parseAnswerCacheConfig(
   if (!CACHE_NAMESPACE_PATTERN.test(namespace)) {
     throw new ConfigError('ANSWER_CACHE_NAMESPACE 只支持小写字母开头的标识符，最多 32 字符。');
   }
-  return { enabled: true, url, ttlMs, timeoutMs, namespace };
+  // 发布版本只影响缓存键：追踪关闭时也解析，校验失败仍只报变量名。
+  const rawVersion = env.SERVICE_VERSION?.trim() || env.GIT_SHA?.trim() || readPackageVersion();
+  if (rawVersion && !SERVICE_VERSION_PATTERN.test(rawVersion)) {
+    // 值可能来自任一变量；错误只提变量名，不回显具体值。
+    throw new ConfigError('SERVICE_VERSION / GIT_SHA 只支持字母、数字、点、下划线、加号和连字符，最多 64 字符。');
+  }
+  return {
+    enabled: true,
+    url,
+    ttlMs,
+    timeoutMs,
+    namespace,
+    ...(rawVersion ? { serviceVersion: rawVersion } : {})
+  };
 }
 
 /**

@@ -88,10 +88,21 @@ const cachedPayloadSchema = z.object({
 
 export type CachedPayload = z.infer<typeof cachedPayloadSchema>;
 
-/** 需要逐条复核的日期表达；带明确日期的问题不走缓存，避免跨版本政策误用。 */
-const DATE_DEPENDENT = /\d{4}[-年/]\d{1,2}|\d{1,2}月\d{1,2}日|\d+\s*天(?:内|后)?/u;
-/** 指向上一轮的指代问法依赖会话上下文，不复用公共答复。 */
-const DEICTIC_START = /^(?:它|他|她|刚才|上面|前面|之前|这个|那个|这|那)/u;
+/** 需要逐条复核的日期表达；阿拉伯数字与中文数字同口径，避免 Policy 问法跨版本误用。 */
+const DATE_DEPENDENT =
+  /\d{4}[-年/]\d{1,2}|\d{1,2}月\d{1,2}日|\d+\s*[天日周](?:内|后)?|[一二三四五六七八九十〇零两]{1,4}年|[一二三四五六七八九十〇零两]{1,3}月|[一二三四五六七八九十〇零两]{1,3}\s*[天日周](?:内|后)?/u;
+/**
+ * 强回指依赖会话上下文，出现在句中也要排除：「退货政策和之前说的有什么区别？」。
+ * 「这个/那个/它」在句中常是普通指示词（「换货运费这个谁承担？」），只在句首才排除，
+ * 避免一揽子误伤正常政策单问。
+ */
+const STRONG_DEICTIC = /(?:刚才|上面|前面|之前|前述|先前)/u;
+const WEAK_DEICTIC_START = /^(?:这个|那个|它|这|那)/u;
+/**
+ * 独立的个人信息检测，不依赖脱敏是否改动文本。
+ * redactPii 的手机号规则对 `+86` 前缀、紧贴字母的前缀与分隔格式不生效，不能拿它当门禁。
+ */
+const PERSONAL_INFO = /(?:\+86[- ]?)?1[3-9]\d{9}(?!\d)|(?<![0-9])[0-9]{17}[0-9Xx](?![0-9Xx])|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/u;
 
 /** 独立公开政策单问的排除信号；任一项命中就沿用原路由，不读写公共缓存。 */
 export interface CacheEligibilityContext {
@@ -109,7 +120,12 @@ export interface CacheEligibilityContext {
  */
 export function isCacheEligible(question: string, context: CacheEligibilityContext): boolean {
   const trimmed = question.trim();
-  if (!trimmed || DATE_DEPENDENT.test(trimmed) || DEICTIC_START.test(trimmed)) {
+  if (
+    !trimmed ||
+    DATE_DEPENDENT.test(trimmed) ||
+    STRONG_DEICTIC.test(trimmed) ||
+    WEAK_DEICTIC_START.test(trimmed)
+  ) {
     return false;
   }
   if (context.flowState !== 'none' || context.pendingOrderQuery) {
@@ -128,7 +144,13 @@ export function isCacheEligible(question: string, context: CacheEligibilityConte
   if (context.directAnswerEnabled && isAuditedDirectAnswer(trimmed)) {
     return false;
   }
-  return redactPii(trimmed) === trimmed && redactAddressInfo(trimmed) === trimmed;
+  return (
+    // 去掉空隙后复核分隔格式的手机号（+86 138 1234 5678 之类）。
+    !PERSONAL_INFO.test(trimmed) &&
+    !PERSONAL_INFO.test(trimmed.replace(/[\s-]/gu, '')) &&
+    redactPii(trimmed) === trimmed &&
+    redactAddressInfo(trimmed) === trimmed
+  );
 }
 
 /** 键由环境命名空间与摘要组成；摘要覆盖完整问法、语料与回答版本。 */
@@ -150,16 +172,23 @@ export function cacheKey(
   return `shopcare:answer:${config.namespace}:${digest}`;
 }
 
-/** 带预算的等待；到点后收敛为兜底值并清掉计时器，避免请求后残留定时器。 */
-async function withBudget<T>(work: Promise<T>, budgetMs: number, fallback: T): Promise<T> {
+/** 带预算的等待结果；超时单独标记，便于追踪区分「未命中」与「缓存故障」。 */
+interface BudgetResult<T> {
+  value: T;
+  timedOut: boolean;
+}
+
+/** 到点后收敛为兜底值并清掉计时器，避免请求后残留定时器。 */
+async function withBudget<T>(work: Promise<T>, budgetMs: number, fallback: T): Promise<BudgetResult<T>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([
-      work,
-      new Promise<T>((resolve) => {
-        timer = setTimeout(() => resolve(fallback), budgetMs);
+    const value = await Promise.race([
+      work.then((result) => ({ value: result, timedOut: false })),
+      new Promise<BudgetResult<T>>((resolve) => {
+        timer = setTimeout(() => resolve({ value: fallback, timedOut: true }), budgetMs);
       })
     ]);
+    return value;
   } finally {
     if (timer) {
       clearTimeout(timer);
@@ -186,15 +215,19 @@ export async function readCachedAnswer(
   now: Date
 ): Promise<CacheReadResult> {
   const key = cacheKey(question, config, corpusVersion, fingerprint);
-  let raw: string | undefined;
+  let result: BudgetResult<string | undefined>;
   try {
-    raw = await withBudget(store.get(key), config.timeoutMs, undefined);
+    result = await withBudget(store.get(key), config.timeoutMs, undefined);
   } catch {
     return { status: 'error', reason: 'cache_read_failed' };
   }
-  if (raw === undefined) {
+  if (result.timedOut) {
+    return { status: 'error', reason: 'cache_read_timeout' };
+  }
+  if (result.value === undefined) {
     return { status: 'miss', reason: 'cache_miss' };
   }
+  const raw = result.value;
 
   let parsed: unknown;
   try {
@@ -296,7 +329,14 @@ export async function writeCachedAnswer(
       config.timeoutMs,
       false
     );
-    return wrote ? { status: 'stored', reason: 'cache_stored' } : { status: 'error', reason: 'cache_write_failed' };
+    if (wrote.value && !wrote.timedOut) {
+      return { status: 'stored', reason: 'cache_stored' };
+    }
+    return {
+      status: 'error',
+      // 超时后底层 SET 可能最终成功；这里只记实际等待预算内的结果，不谎报成功。
+      reason: wrote.timedOut ? 'cache_write_timeout' : 'cache_write_failed'
+    };
   } catch {
     return { status: 'error', reason: 'cache_write_failed' };
   }

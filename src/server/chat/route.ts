@@ -438,7 +438,11 @@ export async function handleChatRequest(
       }
       trace.addSpan(
         'cache.lookup',
-        { decision: 'miss', reason: looked.reason },
+        {
+          // 故障与正常未命中用 decision 区分，reason 再给出稳定原因码。
+          decision: looked.status === 'error' ? 'error' : 'miss',
+          reason: looked.reason
+        },
         performance.now() - lookupStarted
       );
     }

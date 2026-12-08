@@ -5,21 +5,19 @@ import {
   type EvidenceCandidate,
   type MultiGeneration
 } from '../deepseek/client.js';
-import { FAQ_CORPUS, POLICY_CAPABILITIES, type FaqEntry } from '../faq/corpus.js';
-import { entryAnswersQuestion } from '../faq/retrieve.js';
+import { FAQ_CORPUS, type FaqEntry } from '../faq/corpus.js';
 import { redactPii } from '../guardrails/redact.js';
 import type { RequestTrace } from '../tracing/index.js';
 import type { AnswerChatDeps } from './answer-question.js';
 import { collectGenerationCandidates } from './answer-question.js';
-import { confirmedConditionsAllow } from './candidate-evidence.js';
 import { validateGeneration } from './validate-generation.js';
 import {
   itemQuestionText,
   labelForItem,
+  mergeItemConditions,
   type GroundedCondition,
   type PlannedItem
 } from '../policy-intent/multi-plan.js';
-import type { VerifiedIntent } from '../policy-intent/types.js';
 
 /**
  * 同轮双诉求编排。
@@ -45,11 +43,55 @@ interface ItemEvidence {
   item: PlannedItem;
   labels: string;
   question: string;
-  verified: VerifiedIntent;
+  /** 本项实际送入共享生成的候选，也就是引用校验的合法范围。 */
   entries: FaqEntry[];
   allowedEntryIds: string[];
   candidateIds: string[];
   failed?: Extract<PolicyItem, { status: 'unavailable' }>;
+}
+
+/** 检索用例返回的重排执行情况；未申请重排时不填。 */
+type ItemRerank = NonNullable<Awaited<ReturnType<typeof collectGenerationCandidates>>['rerank']>;
+
+/** 单项检索结果与实测耗时；耗时直接取自检索用例，不在编排层重新估算。 */
+interface ItemRetrieval {
+  entries: FaqEntry[];
+  candidateIds: string[];
+  retrievalMs: number;
+  retrievalEndedAt?: number;
+  gateMs: number;
+  rerank?: ItemRerank;
+}
+
+/** 重排开始事件是否已发布；编排层据此在失败时也补齐终态，不让阶段停在「进行中」。 */
+interface RerankWatch {
+  startedAt?: number;
+}
+
+/**
+ * 子项检索用的追踪视图：给检索内部发布的阶段补上子项标识。
+ *
+ * 检索用例只发布重排的开始事件，终态与耗时由编排层补齐。
+ */
+function itemScopedTrace(
+  trace: RequestTrace,
+  itemId: PolicyItemId,
+  watch: RerankWatch
+): RequestTrace {
+  return {
+    traceId: trace.traceId,
+    enabled: trace.enabled,
+    addSpan: (name, attributes, durationMs, endedAt, status) =>
+      trace.addSpan(name, { ...attributes, itemId }, durationMs, endedAt, status),
+    startSpan: (name, attributes) => {
+      if (name === 'retrieval.rerank') {
+        watch.startedAt = performance.now();
+      }
+      trace.startSpan(name, { ...attributes, itemId });
+    },
+    setAttribute: (name, value) => trace.setAttribute(name, value),
+    end: () => trace.end()
+  };
 }
 
 const MESSAGES = {
@@ -77,49 +119,6 @@ function insufficient(
   return { id, label, status: 'insufficient_evidence', reason, message: MESSAGES[reason] };
 }
 
-function withConditions(item: PlannedItem, sharedConditions: readonly GroundedCondition[]): VerifiedIntent {
-  const base = item.verified;
-  if (base.intent.state !== 'resolved' || sharedConditions.length === 0) {
-    return base;
-  }
-  // 明示的局部条件优先：同 key 的共享条件不覆盖子项自己的取值。
-  const localKeys = new Set(base.intent.conditions.map((condition) => condition.value.key));
-  const added = sharedConditions.filter((condition) => !localKeys.has(condition.value.key));
-  if (added.length === 0) {
-    return base;
-  }
-  return {
-    ...base,
-    intent: {
-      ...base.intent,
-      conditions: [...base.intent.conditions, ...added]
-    }
-  };
-}
-
-/**
- * 本项可引用的条款：能力声明按事项限定，声明之外还允许能直接回答该项问题的条款。
- * 这一步只约束引用归属，不用关键词单独否决候选或替模型判定政策质量。
- */
-function relevantToItem(entry: FaqEntry, verified: VerifiedIntent, question: string): boolean {
-  const intent = verified.intent;
-  if (intent.state !== 'resolved') {
-    return true;
-  }
-  const declared = POLICY_CAPABILITIES.filter(
-    (capability) =>
-      capability.topic === intent.topic.value &&
-      capability.matter === intent.matter.value
-  );
-  if (declared.length === 0) {
-    return true;
-  }
-  if (declared.some((capability) => capability.clauseId === entry.id)) {
-    return true;
-  }
-  return entryAnswersQuestion(entry, question);
-}
-
 function evidenceCandidates(entries: readonly FaqEntry[]): EvidenceCandidate[] {
   return entries.map((entry) => ({
     faqId: entry.id,
@@ -129,31 +128,60 @@ function evidenceCandidates(entries: readonly FaqEntry[]): EvidenceCandidate[] {
   }));
 }
 
+/**
+ * 子项检索沿用 C 的硬过滤候选预算。
+ *
+ * `entries` 会被软范围规则裁剪，可能为空；这里改取只经权限、版本、日期和索引
+ * 一致性硬过滤的名单，把「模型能否据此作答」留给共享生成判断。
+ */
+function resolveHardFilteredEntries(
+  collected: Awaited<ReturnType<typeof collectGenerationCandidates>>,
+  corpus: readonly FaqEntry[]
+): FaqEntry[] {
+  const budgetIds =
+    collected.hardFilteredCandidateIds ??
+    collected.protectedCandidateIds ??
+    collected.entries.map((entry) => entry.id);
+  return budgetIds
+    .map((id) => corpus.find((entry) => entry.id === id))
+    .filter((entry): entry is FaqEntry => !!entry);
+}
+
 /** 超时只让该子项失败；迟到的检索结果不会再改写已导出的答复。 */
 async function retrieveItem(
   text: string,
   deps: AnswerChatDeps,
+  timeoutMs: number,
   trace: RequestTrace,
-  timeoutMs: number
-): Promise<{ entries: FaqEntry[]; candidateIds: string[] }> {
+  itemId: PolicyItemId,
+  watch: RerankWatch
+): Promise<ItemRetrieval> {
+  // 检索用例把召回与候选择优的实测耗时回填到这里，Trace 与页面阶段直接取用。
+  const timings = { retrievalMs: 0, retrievalEndedAt: 0, gateMs: 0 };
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const collected = await Promise.race([
-      collectGenerationCandidates(text, deps.corpus ?? [], deps, {
-        retrievalMs: 0,
-        retrievalEndedAt: 0,
-        gateMs: 0
-      }),
+      collectGenerationCandidates(text, deps.corpus ?? [], {
+        ...deps,
+        trace: itemScopedTrace(trace, itemId, watch)
+      }, timings),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => reject(new Error('retrieval_timeout')), timeoutMs);
       })
     ]);
-    return { entries: collected.entries, candidateIds: collected.route.candidates };
+    const entries = resolveHardFilteredEntries(collected, deps.corpus ?? FAQ_CORPUS);
+    return {
+      entries,
+      candidateIds: entries.map((entry) => entry.id),
+      retrievalMs: timings.retrievalMs,
+      ...(timings.retrievalEndedAt > 0 ? { retrievalEndedAt: timings.retrievalEndedAt } : {}),
+      gateMs: timings.gateMs,
+      ...(collected.rerank ? { rerank: collected.rerank } : {})
+    };
   } finally {
     if (timer) {
       clearTimeout(timer);
     }
-    void trace;
   }
 }
 
@@ -166,10 +194,8 @@ function validateOne(item: ItemEvidence, found: MultiGeneration['items'][number]
     const reason = found.reason === 'policy_detail_not_specified' ? 'missing_context' : 'no_evidence';
     return insufficient(item.id, item.labels, reason);
   }
-  // 引用另一子项的候选（或语料外 ID）只否决这一个结果，不牵连另一项。
-  if (!item.allowedEntryIds.includes(found.faqId)) {
-    return insufficient(item.id, item.labels, 'invalid_evidence');
-  }
+  // 引用另一子项独有的候选、伪造引文或语料外 ID 只否决这一个结果。
+  // 同一份候选若本项也实际看到，可以正常引用。
   const validation = validateGeneration(
     found as DeepSeekGeneration,
     item.entries,
@@ -204,6 +230,7 @@ function answerFromGeneration(
   if (matches.length === 0) {
     return unavailable(item.id, item.labels, 'invalid_item');
   }
+  const decidedAt = performance.now();
   // 重复 ID 时保留第一条通过核验的结果；只有重复项本身被丢弃。
   let firstInvalid: PolicyItem | undefined;
   for (const found of matches) {
@@ -217,7 +244,7 @@ function answerFromGeneration(
         result.status === 'answered'
           ? { itemId: item.id, decision: 'accepted', evidenceId: result.source.id }
           : { itemId: item.id, decision: 'clarify', itemReason: result.reason },
-        0
+        performance.now() - decidedAt
       );
       return result;
     }
@@ -242,20 +269,30 @@ export async function runMultiPolicy(
   const timeoutMs = runtime.retrievalTimeoutMs ?? 5_000;
   const items: ItemEvidence[] = await Promise.all(
     context.items.map(async (item) => {
-      const text = itemQuestionText(item, context.sharedConditions);
-      const verified = withConditions(item, context.sharedConditions);
+      // 条件只合并一次：检索问句、生成与引用校验都用这一份原文。
+      const conditions = mergeItemConditions(item, context.sharedConditions);
+      const text = itemQuestionText(item, conditions);
       const base: ItemEvidence = {
         id: item.id,
         item,
         labels: labelForItem(item),
         question: text,
-        verified,
         entries: [],
         allowedEntryIds: [],
         candidateIds: []
       };
+      const retrievalStarted = performance.now();
+      const rerankWatch: RerankWatch = {};
+      trace.startSpan('retrieval.candidates', { itemId: item.id });
       try {
-        const retrieved = await retrieveItem(text, { ...deps, corpus }, trace, timeoutMs);
+        const retrieved = await retrieveItem(
+          text,
+          { ...deps, corpus },
+          timeoutMs,
+          trace,
+          item.id,
+          rerankWatch
+        );
         const entries = retrieved.entries;
         trace.addSpan(
           'retrieval.candidates',
@@ -264,14 +301,19 @@ export async function runMultiPolicy(
             candidateIds: retrieved.candidateIds,
             candidateCount: retrieved.candidateIds.length
           },
-          0
+          retrieved.retrievalMs,
+          retrieved.retrievalEndedAt
         );
-        const allowedEntryIds = entries
-          .filter((entry) =>
-            confirmedConditionsAllow(entry, verified) && relevantToItem(entry, verified, text)
-          )
-          .map((entry) => entry.id);
-        const candidateIds = entries.map((entry) => entry.id);
+        if (retrieved.rerank) {
+          // 检索用例只发布重排开始事件；终态与实测耗时在这里按子项补齐。
+          const { durationMs, scoresById: _scoresById, ...rerankAttributes } = retrieved.rerank;
+          trace.addSpan('retrieval.rerank', { ...rerankAttributes, itemId: item.id }, durationMs);
+        }
+        const selectionStarted = performance.now();
+        // 硬过滤名单就是本项实际送入生成的候选，也是引用校验的合法范围。
+        // 关键词、正则和模型标签不再在生成前单独否决候选。
+        const allowedEntryIds = entries.map((entry) => entry.id);
+        const candidateIds = [...allowedEntryIds];
         trace.addSpan(
           'evidence.selection',
           {
@@ -281,13 +323,33 @@ export async function runMultiPolicy(
             // 真正发给模型的是本项全部候选，评测据此核算入模证据保留率。
             modelInputCandidateIds: candidateIds
           },
-          0
+          retrieved.gateMs + (performance.now() - selectionStarted)
         );
         return { ...base, entries, allowedEntryIds, candidateIds };
       } catch (error) {
         const reason = error instanceof Error && error.message === 'retrieval_timeout'
           ? 'retrieval_timeout'
           : 'retrieval_unavailable';
+        trace.addSpan(
+          'retrieval.candidates',
+          { itemId: item.id, candidateCount: 0 },
+          performance.now() - retrievalStarted,
+          undefined,
+          'failed'
+        );
+        // 重排已经开始却没等到结果：同样补上终态，页面阶段不会停在「进行中」。
+        if (rerankWatch.startedAt !== undefined) {
+          trace.addSpan(
+            'retrieval.rerank',
+            {
+              itemId: item.id,
+              reason: reason === 'retrieval_timeout' ? 'timeout' : 'unavailable'
+            },
+            performance.now() - rerankWatch.startedAt,
+            undefined,
+            'failed'
+          );
+        }
         trace.addSpan('evidence.selection', { itemId: item.id, itemReason: reason }, 0);
         return { ...base, failed: unavailable(item.id, base.labels, reason) };
       }

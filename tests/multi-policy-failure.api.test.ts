@@ -12,40 +12,26 @@ import { chatStreamEventSchema, type ChatStreamEvent } from '../src/shared/chat-
 
 const QUESTION = '退货验收无误后，多久发起退款？退款发起后多久到账？';
 
-function span(quote: string, from = 0) {
-  const start = QUESTION.indexOf(quote, from);
-  return { start, end: start + quote.length, quote };
-}
-function grounded<T>(value: T, quote: string, from = 0) {
-  return { value, source: span(quote, from) };
-}
-function intent(quote: string, matter: string, matterQuote: string, topicQuote: string, from = 0) {
-  return {
-    question: span(quote, from),
-    conditions: [],
-    background: [span('退货')],
-    negatedMatters: [],
-    state: 'resolved',
-    topic: grounded('refund', topicQuote, from),
-    matter: grounded(matter, matterQuote, from),
-    objects: [grounded('refund', topicQuote, from)]
-  };
-}
 function plan() {
   return {
     kind: 'multiple',
     items: [
-      { id: 'q1', verified: { basis: 'rule_verified', intent: intent('多久发起退款', 'refund_initiation', '发起退款', '退款') } },
-      { id: 'q2', verified: { basis: 'rule_verified', intent: intent('退款发起后多久到账', 'refund_arrival', '到账', '退款', 15) } }
+      { fragment: '多久发起退款', topic: 'refund', matter: 'refund_initiation', objects: ['refund'] },
+      {
+        fragment: '退款发起后多久到账',
+        topic: 'refund',
+        matter: 'refund_arrival',
+        objects: ['refund']
+      }
     ],
-    sharedConditions: [grounded({ key: 'inspection', value: 'passed' }, '验收无误后')]
+    sharedConditions: [{ fragment: '验收无误后' }]
   };
 }
 
-function classifier(): IntentClassifier {
+function classifier(envelope?: unknown): IntentClassifier {
   return {
     classify: vi.fn(async () => 'policy' as const),
-    classifyAndPlan: vi.fn(async () => ({ intent: 'policy', policyPlan: plan() }))
+    classifyAndPlan: vi.fn(async () => envelope ?? { intent: 'policy', policyPlan: plan() })
   };
 }
 
@@ -84,6 +70,7 @@ async function ask(options: {
   rerankClient?: RerankClient;
   question?: string;
   timeoutMs?: number;
+  envelope?: unknown;
 }) {
   const app = buildApp({
     config: {
@@ -97,7 +84,7 @@ async function ask(options: {
         ...(options.timeoutMs ? { retrievalTimeoutMs: options.timeoutMs } : {})
       }
     },
-    handoffClassifier: classifier(),
+    handoffClassifier: classifier(options.envelope),
     generate: generator(options.items),
     ...(options.rerankClient ? { rerankClient: options.rerankClient } : {}),
     rateLimit: { limit: 100_000, windowMs: 60_000 }
@@ -133,7 +120,17 @@ describe('POST /api/chat 双诉求部分成功（#58）', () => {
   });
 
   it('跨项引用只否决对应子项，另一项仍保留', async () => {
+    // 第一项「退货条件」的实际入模候选里没有退款到账条款，引用它属于真正的跨项引用。
     const body = await ask({
+      question: '退货条件是什么？退款到账要多久？',
+      envelope: {
+        intent: 'policy',
+        policyPlan: {
+          kind: 'multiple',
+          items: [{ fragment: '退货条件是什么' }, { fragment: '退款到账要多久' }],
+          sharedConditions: []
+        }
+      },
       items: [
         {
           id: 'q1',
@@ -188,10 +185,13 @@ describe('POST /api/chat 双诉求部分成功（#58）', () => {
     expect(body.items[0]).toMatchObject({ reason: 'generation_unavailable' });
   });
 
-  it('政策问题夹带办理指令时引导分开说明，不进入政策拆分与写入', async () => {
-    const body = await ask({ items: [answered('q1'), answered('q2')], question: '退款多久到账？我要换货' });
-    expect(body).toMatchObject({ status: 'insufficient_evidence' });
-    expect((body as { message?: string }).message ?? '').toContain('分开');
+  it('模型判办理时走既有换货入口，不进入政策拆分与写入', async () => {
+    const body = await ask({
+      items: [answered('q1'), answered('q2')],
+      question: '退款多久到账？我要换货',
+      envelope: { intent: 'exchange' }
+    });
+    expect(body).toMatchObject({ status: 'exchange_flow' });
   });
 
   it('SSE 终态携带 multi_policy，阶段包含拆分与生成', async () => {

@@ -19,57 +19,19 @@ const config = {
 
 const QUESTION = '退货验收无误后，多久发起退款？退款发起后多久到账？';
 
-function span(quote: string, from = 0) {
-  const start = QUESTION.indexOf(quote, from);
-  if (start < 0) {
-    throw new Error(`测试问句缺少片段：${quote}`);
-  }
-  return { start, end: start + quote.length, quote };
-}
-
-function grounded<T>(value: T, quote: string, from = 0) {
-  return { value, source: span(quote, from) };
-}
-
-function itemIntent(
-  quote: string,
-  matter: string,
-  matterQuote: string,
-  topicQuote: string,
-  from = 0
-) {
-  return {
-    question: span(quote, from),
-    conditions: [],
-    background: [span('退货')],
-    negatedMatters: [],
-    state: 'resolved',
-    topic: grounded('refund', topicQuote, from),
-    matter: grounded(matter, matterQuote, from),
-    objects: [grounded('refund', topicQuote, from)]
-  };
-}
-
 function twoItemPlan() {
   return {
     kind: 'multiple',
     items: [
+      { fragment: '多久发起退款', topic: 'refund', matter: 'refund_initiation', objects: ['refund'] },
       {
-        id: 'q1',
-        verified: {
-          basis: 'rule_verified',
-          intent: itemIntent('多久发起退款', 'refund_initiation', '发起退款', '退款')
-        }
-      },
-      {
-        id: 'q2',
-        verified: {
-          basis: 'rule_verified',
-          intent: itemIntent('退款发起后多久到账', 'refund_arrival', '到账', '退款', 15)
-        }
+        fragment: '退款发起后多久到账',
+        topic: 'refund',
+        matter: 'refund_arrival',
+        objects: ['refund']
       }
     ],
-    sharedConditions: [grounded({ key: 'inspection', value: 'passed' }, '验收无误后')]
+    sharedConditions: [{ fragment: '验收无误后' }]
   };
 }
 
@@ -196,35 +158,10 @@ describe('POST /api/chat 双诉求政策问答（#57）', () => {
 
   it('计划判定为单诉求时沿用既有单问响应', async () => {
     const singleQuestion = '退货验收无误后多久发起退款？';
-    const spanOfSingle = (quote: string) => {
-      const start = singleQuestion.indexOf(quote);
-      return { start, end: start + quote.length, quote };
-    };
-    const plan = {
-      kind: 'single',
-      items: [
-        {
-          id: 'q1',
-          verified: {
-            basis: 'rule_verified',
-            intent: {
-              question: { start: 0, end: singleQuestion.length, quote: singleQuestion },
-              conditions: [],
-              background: [],
-              negatedMatters: [],
-              state: 'resolved',
-              topic: { value: 'refund', source: spanOfSingle('退款') },
-              matter: { value: 'refund_initiation', source: spanOfSingle('发起退款') },
-              objects: [{ value: 'refund', source: spanOfSingle('退款') }]
-            }
-          }
-        }
-      ]
-    };
     const generate = generatorReturning(answeredItems());
     const app = buildApp({
       config,
-      handoffClassifier: classifierReturning('policy', plan),
+      handoffClassifier: classifierReturning('policy', { kind: 'single' }),
       generate
     });
     try {
@@ -237,6 +174,7 @@ describe('POST /api/chat 双诉求政策问答（#57）', () => {
       expect(response.json()).toMatchObject({ status: 'answered' });
       expect(response.json()).not.toHaveProperty('items');
       expect(vi.mocked(generate.generateMulti!)).not.toHaveBeenCalled();
+      expect(vi.mocked(generate.generate)).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();
     }
@@ -252,16 +190,19 @@ describe('POST /api/chat 双诉求政策问答（#57）', () => {
     expect((body as { message?: string }).message ?? '').toContain('分开');
   });
 
-  it('原文范围无法可靠校验时回退澄清并记录稳定原因', async () => {
+  it('原文片段无法定位时回退澄清并记录稳定原因', async () => {
     const records: TraceRecord[] = [];
     const invalid = twoItemPlan();
-    invalid.items[1]!.verified.intent.question = span('多久发起退款');
+    invalid.items[1]!.fragment = '原句里没有的片段';
     const { body } = await ask({ plan: invalid, negotiation: 2, records });
     expect(body).toMatchObject({ status: 'insufficient_evidence' });
     expect(
       records.some((record) =>
         record.spans.some(
-          (item) => item.name === 'chat.policy_plan' && item.attributes.planReason === 'invalid_plan'
+          (item) =>
+            item.name === 'chat.policy_plan' &&
+            item.attributes.planReason === 'invalid_plan' &&
+            item.attributes.planDetail === 'fragment_missing'
         )
       )
     ).toBe(true);

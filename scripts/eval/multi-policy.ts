@@ -14,7 +14,7 @@ import {
   type SupportTracer,
   type TraceRecord
 } from '../../src/server/tracing/index.js';
-import type { ChatResponse } from '../../src/shared/chat.js';
+import type { ChatResponse, PolicyItem } from '../../src/shared/chat.js';
 import { keyFactsMatched } from './key-facts.js';
 import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
 
@@ -99,78 +99,22 @@ export function readMultiDataset(path: string): MultiDataset {
   return parsed.data;
 }
 
-function located(question: string, quote: string, from = 0) {
-  const start = question.indexOf(quote, from);
-  if (start < 0) {
-    throw new Error(`评测问句 ${question} 缺少标注片段 ${quote}`);
-  }
-  return { start, end: start + quote.length, quote };
-}
-
-function grounded(question: string, value: unknown, quote: string, from = 0) {
-  return { value, source: located(question, quote, from) };
-}
-
-/** 按标注构造严格计划；范围与共享条件仍由服务端 `verifyPolicyPlan` 复核。 */
+/** 按标注构造简化计划：模型只给原文片段与条件归属，位置由服务端重新定位。 */
 export function buildPlan(testCase: MultiCase) {
   return {
     kind: 'multiple' as const,
-    items: testCase.items.map((item) => {
-      const from = item.from ?? 0;
-      return {
-        id: item.id,
-        verified: {
-          basis: 'rule_verified' as const,
-          intent: {
-            question: located(testCase.question, item.questionQuote, from),
-            conditions: [],
-            background: item.backgroundQuotes.map((quote) => located(testCase.question, quote)),
-            negatedMatters: [],
-            state: 'resolved' as const,
-            topic: grounded(testCase.question, item.topic ?? 'refund', item.topicQuote, from),
-            matter: grounded(testCase.question, item.matter, item.matterQuote, from),
-            objects: [grounded(testCase.question, item.topic === 'return' ? 'item' : 'refund', item.topicQuote, from)]
-          }
-        }
-      };
-    }),
-    sharedConditions: testCase.sharedConditions.map((condition) =>
-      grounded(
-        testCase.question,
-        { key: condition.key, value: condition.value },
-        condition.quote
-      )
-    )
+    items: testCase.items.map((item) => ({
+      fragment: item.questionQuote
+    })),
+    sharedConditions: testCase.sharedConditions.map((condition) => ({
+      fragment: condition.quote
+    }))
   };
 }
 
-function buildSinglePlan(testCase: MultiCase, item: MultiItemAnnotation, question: string) {
-  const from = question.indexOf(item.questionQuote);
-  return {
-    kind: 'single' as const,
-    items: [
-      {
-        id: 'q1' as const,
-        verified: {
-          basis: 'rule_verified' as const,
-          intent: {
-            question: {
-              start: 0,
-              end: question.length,
-              quote: question
-            },
-            conditions: [],
-            background: item.backgroundQuotes.map((quote) => located(question, quote)),
-            negatedMatters: [],
-            state: 'resolved' as const,
-            topic: grounded(question, item.topic ?? 'refund', item.topicQuote, Math.max(0, from)),
-            matter: grounded(question, item.matter, item.matterQuote, Math.max(0, from)),
-            objects: [grounded(question, item.topic === 'return' ? 'item' : 'refund', item.topicQuote, Math.max(0, from))]
-          }
-        }
-      }
-    ]
-  };
+function buildSinglePlan(): { kind: 'single' } {
+  // 单问只需要标记：路由用原问走既有 C，不读取任何拆分内容。
+  return { kind: 'single' };
 }
 
 function generationFor(item: MultiItemAnnotation): MultiGenerationItem {
@@ -288,6 +232,26 @@ function traceIdOf(headers: Record<string, unknown>): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+/**
+ * 子项判分。
+ *
+ * 有答案项须通过引用与关键事实；无答案项只有明确澄清或说明证据不足才算通过，
+ * 缺项、超时与可重试的失败原因都记失败，不能因为「没答」就算答对。
+ */
+export function itemPassed(
+  item: MultiItemAnnotation,
+  found: PolicyItem | undefined
+): boolean {
+  if (item.expectation === 'answered') {
+    return (
+      found?.status === 'answered' &&
+      item.evidenceIds.includes(found.source.id) &&
+      keyFactsMatched(item.keyFacts, found.answer)
+    );
+  }
+  return found?.status === 'insufficient_evidence';
+}
+
 /** 在固定样例和替身上跑一轮复评；返回可直接落盘的结构化报告。 */
 export async function runMultiEvaluation(
   dataset: MultiDataset,
@@ -323,7 +287,7 @@ export async function runMultiEvaluation(
         calls.singlePlanCalls += 1;
         return {
           intent: 'policy',
-          policyPlan: buildSinglePlan(currentCase!, currentSingle.item, currentSingle.question)
+          policyPlan: buildSinglePlan()
         };
       }
       calls.multiPlanCalls += 1;
@@ -390,12 +354,7 @@ export async function runMultiEvaluation(
           body.status === 'multi_policy'
             ? body.items.find((result) => result.id === item.id)
             : undefined;
-        const answerPass =
-          item.expectation === 'answered'
-            ? found?.status === 'answered' &&
-              item.evidenceIds.includes(found.source.id) &&
-              keyFactsMatched(item.keyFacts, found.answer)
-            : found?.status !== 'answered';
+        const answerPass = itemPassed(item, found);
         const evidenceId = found?.status === 'answered' ? found.source.id : undefined;
         const itemSpans = spansFor(records, traceId, 'evidence.selection').filter(
           (span) => span.attributes.itemId === item.id
@@ -522,6 +481,7 @@ export function formatMultiReport(report: MultiEvaluationReport): string {
     `- 模式：${report.mode}（固定样例 + 模型替身，不代表真实模型质量）`,
     `- 子集：${report.subset}；用例数：${report.cases}`,
     `- 配置：${report.config.answerChain} / ${report.config.strategy} / 多诉求开启`,
+    '- 留出集同样由固定替身按标注作答；独立真实模型评测未完成，本报告不能作为发布签字依据。',
     '',
     '| 指标 | 分子/分母 | 结果 |',
     '| --- | --- | --- |',

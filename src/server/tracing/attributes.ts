@@ -69,6 +69,7 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'itemCount',
   'sharedConditionCount',
   'planReason',
+  'planDetail',
   'itemReason',
   // 工具调用：只记录稳定工具名与结果码，不记录参数、委托或订单详情。
   'toolName',
@@ -248,6 +249,14 @@ const PLAN_REASON_CODES: ReadonlySet<string> = new Set([
   'too_many_items',
   'planner_unavailable'
 ]);
+/** 计划被拒的细分校验步骤；只用于定位失败位置，不含问句、引文或位置。 */
+const PLAN_DETAIL_CODES: ReadonlySet<string> = new Set([
+  'schema',
+  'model_declared',
+  'fragment_missing',
+  'fragment_ambiguous',
+  'overlap'
+]);
 const ITEM_REASON_CODES: ReadonlySet<string> = new Set([
   'no_evidence',
   'capability_missing',
@@ -292,6 +301,9 @@ function restrictedString(key: string, value: string): string | undefined | null
   }
   if (key === 'planReason') {
     return PLAN_REASON_CODES.has(value) ? value : undefined;
+  }
+  if (key === 'planDetail') {
+    return PLAN_DETAIL_CODES.has(value) ? value : undefined;
   }
   if (key === 'itemReason') {
     return ITEM_REASON_CODES.has(value) ? value : undefined;

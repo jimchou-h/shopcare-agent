@@ -39,17 +39,19 @@ const SYSTEM_PROMPT = [
 /**
  * 协商 v2 时的合并提示词：一次调用同时给意图与政策计划。
  *
- * 计划字段仍是外部输入，服务端按 `policyQuestionPlanSchema` 和原文位置重新校验；
- * 这里只约束输出形状，不把模型的标签当成业务资格或引用依据。
+ * 模型只给原文片段与条件归属，不输出位置数字；片段定位、q1/q2 分配与范围
+ * 校验都由服务端完成。这里只约束输出形状，不把模型的标签当成业务资格或引用依据。
  */
 const COMBINED_SYSTEM_PROMPT = [
   SYSTEM_PROMPT,
-  '当 intent 为 policy 时还要输出 policyPlan，形如 {"kind":"single","items":[{"id":"q1","verified":{"basis":"model_proposed","intent":{...}}}]}；',
-  '两个政策诉求时用 {"kind":"multiple","items":[{"id":"q1","verified":{...}},{"id":"q2","verified":{...}}],"sharedConditions":[{"value":{"key":"inspection","value":"passed"},"source":{"start":0,"end":4,"quote":"验收无误"}}]}；',
-  '超过两个诉求输出 {"kind":"too_many","reason":"too_many_items"}；拆不准输出 {"kind":"ambiguous","reason":"ambiguous_split"}。',
-  '每个 intent 的 question 是 {"start":数字,"end":数字,"quote":"原文片段"}，start/end 是给定 question 的 UTF-16 半开区间，quote 必须逐字等于该区间；topic/matter/objects/conditions/background/negatedMatters 的 source 同样按原文定位。',
-  'intent 的 state 取 resolved 时给 topic（return/refund）、matter（return_condition/refund_initiation/refund_arrival/refund_destination/partial_refund/refund_fee）、objects（item/packaging/accessory/gift/refund/payment_account/fee）；拿不准用 unknown 或 ambiguous。',
-  'q1、q2 必须按原文顺序，范围不重叠且覆盖全部政策诉求；sharedConditions 只放明确修饰两项且不在子项范围内的条件，否定或例外只能留在所属子项。',
+  '当 intent 为 policy 时还要输出 policyPlan：',
+  '只有一个政策诉求时输出 {"kind":"single"}。',
+  '两个政策诉求时输出 {"kind":"multiple","items":[{"fragment":"第一段原文"},{"fragment":"第二段原文"}]}。fragment 必须从给定 question 中逐字复制，挑出能独立表达该诉求的连续原文片段，两段不要重叠；服务端负责定位和排序，不要输出 start、end 等位置字段，也不要输出 topic、matter、objects 等归类标签。',
+  '条件按归属输出：只修饰一个子项的条件放进该项的 conditions；只有不在任何 fragment 内、同时修饰两项的同一短语才放进 sharedConditions。每项形如 {"fragment":"原文片段"}；fragment 逐字取自 question 且全句只出现一次，不要输出 key、value 或其它枚举。',
+  '共享条件正例：question 为「退货验收无误后，多久发起退款？退款发起后多久到账？」时输出 {"intent":"policy","policyPlan":{"kind":"multiple","items":[{"fragment":"多久发起退款"},{"fragment":"退款发起后多久到账"}],"sharedConditions":[{"fragment":"验收无误后"}]}}。',
+  '局部条件正例：question 为「验收通过后多久发起退款？还没验收，退款多久到账？」时输出 {"intent":"policy","policyPlan":{"kind":"multiple","items":[{"fragment":"验收通过后多久发起退款"},{"fragment":"退款多久到账","conditions":[{"fragment":"还没验收"}]}]}}。',
+  '局部条件反例：上面这句若再把「验收通过后」放进 sharedConditions 就错了——它已在第一项 fragment 内，服务端会暂缓这条共享条件。两项条件不同或相反时，条件落在谁的原文里就留给谁，不要提升为共享；共享只用于两段 fragment 之外、确实同时修饰两项的同一短语。',
+  '超过两个诉求输出 {"kind":"too_many"}；拆不准输出 {"kind":"ambiguous"}。',
   'intent 不是 policy 时不要输出 policyPlan。不要输出其它文字或字段。'
 ].join('');
 
@@ -253,10 +255,8 @@ export function createHandoffClassifier(options: HandoffClassifierOptions): Inte
         if (intent !== 'policy') {
           return { intent };
         }
-        if (!parsed.data.policyPlan) {
-          throw new DeepSeekError('invalid_response');
-        }
-        // 只把意图与待校验计划交给路由；计划里的每个范围仍由服务端核对原文。
+        // 计划缺失交给服务端校验记为 schema，不在这里伪装成规划调用失败。
+        // 只把意图与待校验计划交给路由；片段定位与范围校验仍由服务端完成。
         return { intent, policyPlan: parsed.data.policyPlan };
       } catch (error) {
         if (error instanceof DeepSeekError) {

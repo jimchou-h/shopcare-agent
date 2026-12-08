@@ -51,4 +51,13 @@ describe('生成校验的诉求白名单', () => {
     const result = validateGeneration(generation, [window, process]);
     expect(result.ok).toBe(true);
   });
+
+  it('只有标点的引文规范化后为空，不能匹配任意摘录', () => {
+    for (const evidenceQuote of ['？', ' ，。 ', '!!!']) {
+      expect(validateGeneration({ ...generation, evidenceQuote }, [window])).toEqual({
+        ok: false,
+        problem: 'quote_mismatch'
+      });
+    }
+  });
 });

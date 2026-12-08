@@ -13,7 +13,8 @@ import {
   createTraceId,
   TRACE_HEADER,
   type SpanListener,
-  type SpanName
+  type SpanName,
+  type TraceAttributes
 } from '../tracing/index.js';
 
 /**
@@ -35,19 +36,27 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
 
     let nextSequence = 0;
     // 同一阶段实例的 running 与终态共用编号；完成事件更新原行而不是新增一行。
-    const pendingSequences = new Map<SpanName, number[]>();
-    const allocateSequence = (name: SpanName, status: string): number => {
+    // 并行子项按 stage + itemId 各自排队：只按阶段名排队时，先完成的子项会领走
+    // 另一项的开始编号，页面把耗时记到错误的子项上。
+    const pendingSequences = new Map<string, number[]>();
+    const allocateSequence = (
+      name: SpanName,
+      status: string,
+      attributes: TraceAttributes
+    ): number => {
+      const itemId = attributes.itemId;
+      const key = typeof itemId === 'string' ? `${name}#${itemId}` : name;
       if (status === 'running') {
         const value = nextSequence++;
-        const queue = pendingSequences.get(name) ?? [];
+        const queue = pendingSequences.get(key) ?? [];
         queue.push(value);
-        pendingSequences.set(name, queue);
+        pendingSequences.set(key, queue);
         return value;
       }
-      const queue = pendingSequences.get(name);
+      const queue = pendingSequences.get(key);
       const existing = queue?.shift();
       if (queue?.length === 0) {
-        pendingSequences.delete(name);
+        pendingSequences.delete(key);
       }
       return existing ?? nextSequence++;
     };
@@ -66,7 +75,7 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
     const onSpan: SpanListener = (name, attributes, durationMs, status) => {
       const parsed = chatStageEventSchema.safeParse({
         type: 'stage',
-        sequence: allocateSequence(name, status),
+        sequence: allocateSequence(name, status, attributes),
         stage: name,
         status,
         traceId,
@@ -161,6 +170,7 @@ const ALLOWED_KEYS = new Set([
   'itemCount',
   'sharedConditionCount',
   'planReason',
+  'planDetail',
   'itemReason',
   'capability',
   'outcome',

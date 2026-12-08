@@ -143,9 +143,11 @@ export function validateGeneration(
     diagnostics.push('topic_mismatch');
   }
 
-  // normalizeQuestion 抹平大小写与标点差异后，引文仍须是原文摘录的连续子串。
+  // normalizeQuestion 抹平大小写与标点差异后，引文仍须是非空且连续的原文子串。
+  // 只含标点的引文会被规范化成空串，不能让它匹配任意条款。
   const quote = generation.evidenceQuote.trim();
-  if (!quote || !normalizeQuestion(entry.excerpt).includes(normalizeQuestion(quote))) {
+  const normalizedQuote = normalizeQuestion(quote);
+  if (!normalizedQuote || !normalizeQuestion(entry.excerpt).includes(normalizedQuote)) {
     return { ok: false, problem: 'quote_mismatch' };
   }
 

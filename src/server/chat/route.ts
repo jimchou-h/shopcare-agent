@@ -186,13 +186,6 @@ interface IntentResolution {
 }
 
 /** 分类器与计划共用一次调用；这里只拆开外层信封，计划本体仍由服务端核验。 */
-/**
- * 问号或逗号分隔的办理指令：整句审核规则看不到它们，但政策拆分不能吞掉办理请求。
- * 只匹配明确的命令形式，政策问法里提到「换货期限」不会被误伤。
- */
-const BUSINESS_COMMAND_PATTERN =
-  /(?:我要|我想|帮我|请帮我|申请|办理|开始)(?:换货|改收货地址|修改收货地址|改地址|查订单|查询订单)|(?:查询订单号|订单号\s*[A-Za-z0-9])/u;
-
 const combinedResultSchema = z
   .object({
     intent: z.enum(['policy', 'exchange', 'address', 'handoff', 'clarify']),
@@ -250,29 +243,11 @@ async function resolveIntent(
   }
 
   // 显式协商 v2 且服务端启用时，意图与政策拆分共用一次模型调用。
-  // 计划里的位置范围以脱敏文本为唯一坐标；任何结构或范围问题在这里收敛为澄清。
+  // 模型只给原文片段与条件归属；片段定位、q1/q2 分配和范围校验都在服务端完成，
+  // 任何结构、定位或归属问题在这里收敛为澄清。单问只读标记，直接用原问走既有 C。
   if (context.wantsMulti) {
     const started = performance.now();
     trace.startSpan('chat.policy_plan', {});
-    // 政策拆分不能替业务入口认领指令：查单、换货、改地址仍走既有路由或请顾客分开说明。
-    if (
-      isAuditedExchangeInstruction(question) ||
-      isExplicitOrderRequest(question) ||
-      hasMultipleBusinessIntents(question) ||
-      BUSINESS_COMMAND_PATTERN.test(question)
-    ) {
-      trace.addSpan(
-        'chat.policy_plan',
-        { planKind: 'rejected', planReason: 'ambiguous_split' },
-        performance.now() - started
-      );
-      return {
-        intent: 'policy',
-        source: 'none',
-        reason: 'business_intent_in_policy_request',
-        multiRejectReason: 'ambiguous_split'
-      };
-    }
     if (!deps.handoffClassifier?.classifyAndPlan) {
       trace.addSpan(
         'chat.policy_plan',
@@ -302,7 +277,7 @@ async function resolveIntent(
       if (!intent) {
         throw new Error('invalid planner intent');
       }
-      // 模型先判意图：转人工与办理不能被一个合法计划劫持成政策答复。
+      // 模型先判意图：转人工与办理优先于同句的政策诉求，不能被一个合法计划劫持成政策答复。
       if (intent !== 'policy') {
         trace.addSpan(
           'chat.policy_plan',
@@ -313,9 +288,12 @@ async function resolveIntent(
           intent,
           source: 'model',
           reason: 'intent_model',
+          ...(hasMultipleBusinessIntents(question) ? { message: MULTI_INTENT_CLARIFY_MESSAGE } : {}),
           ...(intent === 'exchange' || intent === 'address' ? { forcedFlow: intent } : {})
         };
       }
+      // 政策还是办理由模型这一轮的分类结果决定：判政策就按计划作答，
+      // 判办理或转人工就在上面的分支走既有入口与确认流程，规则不再用子串推翻模型。
       const verified = verifyPolicyPlan(envelope.data.policyPlan, context.policyText);
       trace.addSpan(
         'chat.policy_plan',
@@ -325,7 +303,9 @@ async function resolveIntent(
             ? { itemCount: 2, sharedConditionCount: verified.sharedConditions.length }
             : {}),
           ...(verified.kind === 'single' ? { itemCount: 1 } : {}),
-          ...(verified.kind === 'rejected' ? { planReason: verified.reason } : {})
+          ...(verified.kind === 'rejected'
+            ? { planReason: verified.reason, planDetail: verified.detail }
+            : {})
         },
         performance.now() - started
       );

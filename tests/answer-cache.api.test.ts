@@ -1,0 +1,227 @@
+import { describe, expect, it, vi } from 'vitest';
+import { buildApp } from '../src/server/app';
+import type { AnswerCacheStore } from '../src/server/chat/answer-cache';
+import type {
+  DeepSeekGeneration,
+  DeepSeekGenerator,
+  EvidenceCandidate
+} from '../src/server/deepseek/client';
+import type { IntentClassifier } from '../src/server/chat/handoff';
+import { FAQ_CORPUS } from '../src/server/faq/corpus';
+import type { EmbeddingClient } from '../src/server/faq/vector';
+import type { RerankClient, RerankResult } from '../src/server/faq/hybrid';
+import {
+  createRecordingTracer,
+  type SupportTracer,
+  type TraceRecord
+} from '../src/server/tracing';
+import type { ChatResponse } from '../src/shared/chat';
+
+const returnWindow = FAQ_CORPUS.find((entry) => entry.id === 'faq-return-window')!;
+const cachedQuestion = '退货期限是多久？';
+
+const validGeneration: DeepSeekGeneration = {
+  status: 'answered',
+  faqId: returnWindow.id,
+  evidenceQuote: returnWindow.excerpt,
+  answer: returnWindow.answer
+};
+
+function memoryStore() {
+  const map = new Map<string, string>();
+  const store: AnswerCacheStore = {
+    get: vi.fn(async (key: string) => map.get(key)),
+    set: vi.fn(async (key: string, value: string, _ttlMs: number) => {
+      map.set(key, value);
+    })
+  };
+  return { store, map };
+}
+
+function generator(): DeepSeekGenerator {
+  return {
+    generate: vi.fn(async (_input: { question: string; candidates: readonly EvidenceCandidate[] }) => validGeneration)
+  };
+}
+
+const embeddingClient: EmbeddingClient = {
+  model: 'test-embedding',
+  dimensions: 4,
+  embed: vi.fn(async (inputs) => inputs.map(() => [1, 0, 0, 0]))
+};
+
+const rerankClient: RerankClient = {
+  model: 'test-reranker',
+  rank: vi.fn(async (_query: string, documents: readonly string[]) =>
+    documents.map((document: string, index: number): RerankResult => ({ index, relevance: 0.9 }))
+  )
+};
+
+const classifier: IntentClassifier = {
+  classify: vi.fn(async () => 'policy' as const)
+};
+
+function recording() {
+  const records: TraceRecord[] = [];
+  return { records, tracer: createRecordingTracer({ sink: { record: (r) => records.push(r) } }) };
+}
+
+function parseSse(body: string) {
+  return body
+    .split('\n\n')
+    .map((block) =>
+      block
+        .split('\n')
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).trimStart())
+        .join('\n')
+        .trim()
+    )
+    .filter(Boolean)
+    .map((data) => JSON.parse(data));
+}
+
+async function ask(
+  app: Awaited<ReturnType<typeof buildApp>>,
+  question: string,
+  url = '/api/chat'
+) {
+  const response = await app.inject({ method: 'POST', url, payload: { question } });
+  return {
+    statusCode: response.statusCode,
+    body: url.endsWith('/stream') ? (undefined as unknown as ChatResponse) : (response.json() as ChatResponse),
+    raw: response.body
+  };
+}
+
+describe('重复政策单问复用近期答复（#54）', () => {
+  it('HTTP 首次生成后同一问法命中缓存，分类/召回/精排/生成调用为零', async () => {
+    const { store } = memoryStore();
+    const generate = generator();
+    const { records, tracer } = recording();
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek',
+        deepseekApiKey: 'sk-test',
+        retrievalStrategy: 'rrf-rerank',
+        policyAnswerChain: 'simplified',
+        rerankEnabled: true,
+        databasePath: ':memory:',
+        answerCache: { enabled: true, url: 'redis://test', ttlMs: 600000, timeoutMs: 50, namespace: 'test' }
+      },
+      generate,
+      embeddingClient,
+      rerankClient,
+      handoffClassifier: classifier,
+      answerCacheStore: store,
+      tracer
+    });
+    try {
+      const cold = await ask(app, cachedQuestion);
+      expect(cold.statusCode).toBe(200);
+      expect(cold.body.status).toBe('answered');
+      expect(generate.generate).toHaveBeenCalledTimes(1);
+      expect(store.set).toHaveBeenCalledTimes(1);
+      expect(embeddingClient.embed).toHaveBeenCalled();
+      expect(rerankClient.rank).toHaveBeenCalled();
+      expect(classifier.classify).toHaveBeenCalled();
+
+      const callsAfterCold = {
+        generate: (generate.generate as ReturnType<typeof vi.fn>).mock.calls.length,
+        embed: (embeddingClient.embed as ReturnType<typeof vi.fn>).mock.calls.length,
+        rank: (rerankClient.rank as ReturnType<typeof vi.fn>).mock.calls.length,
+        classify: (classifier.classify as ReturnType<typeof vi.fn>).mock.calls.length
+      };
+      const warm = await ask(app, cachedQuestion);
+      expect(warm.statusCode).toBe(200);
+      expect(warm.body).toEqual(cold.body);
+      expect(generate.generate).toHaveBeenCalledTimes(callsAfterCold.generate);
+      expect(embeddingClient.embed).toHaveBeenCalledTimes(callsAfterCold.embed);
+      expect(rerankClient.rank).toHaveBeenCalledTimes(callsAfterCold.rank);
+      expect(classifier.classify).toHaveBeenCalledTimes(callsAfterCold.classify);
+
+      expect(records).toHaveLength(2);
+      const [coldTrace, warmTrace] = records;
+      expect(coldTrace?.traceId).not.toBe(warmTrace?.traceId);
+      expect(coldTrace?.spans.some((s) => s.name === 'cache.lookup')).toBe(true);
+      const hitSpan = warmTrace?.spans.find((s) => s.name === 'cache.lookup');
+      expect(hitSpan?.attributes.decision).toBe('hit');
+      expect(warmTrace?.spans.some((s) => s.name === 'generation.answer')).toBe(false);
+      expect(warmTrace?.spans.some((s) => s.name === 'retrieval.candidates')).toBe(false);
+      expect(warmTrace?.spans.some((s) => s.name === 'chat.intent_route')).toBe(false);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('SSE 首次生成后跨入口命中缓存，阶段显示缓存命中且无生成阶段', async () => {
+    const { store } = memoryStore();
+    const generate = generator();
+    const { tracer } = recording();
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek',
+        deepseekApiKey: 'sk-test',
+        retrievalStrategy: 'rrf-rerank',
+        policyAnswerChain: 'simplified',
+        rerankEnabled: true,
+        databasePath: ':memory:',
+        answerCache: { enabled: true, url: 'redis://test', ttlMs: 600000, timeoutMs: 50, namespace: 'test' }
+      },
+      generate,
+      embeddingClient,
+      rerankClient,
+      handoffClassifier: classifier,
+      answerCacheStore: store,
+      tracer
+    });
+    try {
+      const cold = await ask(app, cachedQuestion, '/api/chat/stream');
+      const warm = await ask(app, cachedQuestion, '/api/chat/stream');
+      const coldEvents = parseSse(cold.raw);
+      const warmEvents = parseSse(warm.raw);
+      expect(coldEvents.some((e) => e.stage === 'cache.lookup' && e.attributes.decision === 'miss')).toBe(true);
+      expect(warmEvents.some((e) => e.stage === 'cache.lookup' && e.attributes.decision === 'hit')).toBe(true);
+      expect(warmEvents.some((e) => e.stage === 'generation.answer')).toBe(false);
+      const coldFinal = coldEvents.find((e) => e.type === 'final');
+      const warmFinal = warmEvents.find((e) => e.type === 'final');
+      expect(warmFinal?.response).toEqual(coldFinal?.response);
+      expect(generate.generate).toHaveBeenCalledTimes(1);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('已审核直答优先：命中直答时零缓存读写', async () => {
+    const { store } = memoryStore();
+    const generate = generator();
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek',
+        deepseekApiKey: 'sk-test',
+        retrievalStrategy: 'rrf-rerank',
+        policyAnswerChain: 'simplified',
+        rerankEnabled: true,
+        directAnswer: { enabled: true },
+        databasePath: ':memory:',
+        answerCache: { enabled: true, url: 'redis://test', ttlMs: 600000, timeoutMs: 50, namespace: 'test' }
+      },
+      generate,
+      embeddingClient,
+      rerankClient,
+      handoffClassifier: classifier,
+      answerCacheStore: store
+    });
+    try {
+      const first = await ask(app, '退货期限是多久？');
+      const second = await ask(app, '退货期限是多久？');
+      expect(first.body.status).toBe('answered');
+      expect(second.body.status).toBe('answered');
+      expect(store.get).not.toHaveBeenCalled();
+      expect(store.set).not.toHaveBeenCalled();
+      expect(generate.generate).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+});

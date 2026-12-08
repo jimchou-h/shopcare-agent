@@ -30,6 +30,13 @@ import {
 } from '../exchange/flow.js';
 import { handleOrderQuestion, isExplicitOrderRequest } from '../orders/query.js';
 import { ChatUpstreamError, answerChatQuestion } from './answer-question.js';
+import {
+  cachedResponse,
+  isCacheEligible,
+  readCachedAnswer,
+  writeCachedAnswer
+} from './answer-cache.js';
+import type { FaqEntry } from '../faq/corpus.js';
 import { registerChatStreamRoute } from './stream-route.js';
 import { classifyInputGuardrail } from './input-guardrail.js';
 import {
@@ -58,6 +65,15 @@ import {
   type SupportTracer
 } from '../tracing/index.js';
 
+/** 缓存运行时配置：由装配层按服务端配置构造，HTTP 与 SSE 共用同一份。 */
+export interface AnswerCacheRuntime {
+  config: import('./answer-cache.js').AnswerCacheConfig;
+  store: import('./answer-cache.js').AnswerCacheStore;
+  fingerprint: string;
+  corpusVersion: string;
+  corpus: readonly FaqEntry[];
+}
+
 export interface ChatRouteDeps {
   mode: DeploymentMode;
   /** 政策检索策略；缺省按规则基线，与公开演示默认一致。 */
@@ -71,6 +87,8 @@ export interface ChatRouteDeps {
   rerankClient?: RerankClient;
   /** 已审核问法直答开关；缺省关闭，HTTP 与 SSE 共用同一份配置。 */
   directAnswer?: DirectAnswerConfig;
+  /** 答案缓存运行时；缺省关闭，开启后 HTTP 与 SSE 共用同一份存储。 */
+  answerCache?: AnswerCacheRuntime;
   observeRoute?: RouteObserver;
   /** 受控评测开关；默认关闭，普通请求不调用影子模型。 */
   shadowIntent?: ShadowIntentOptions;
@@ -369,6 +387,63 @@ export async function handleChatRequest(
   let routedSource: 'rule' | 'model' | undefined;
   let forcedPolicy = false;
 
+  // 缓存只在服务端显式启用时进入本轮：未命中或资格不足都沿用原分流。
+  // 资格判断放在模型分类之前，命中时才能真正省掉分类、召回、精排和生成调用。
+  const cacheRuntime = deps.answerCache;
+  const cacheQuestion = parsed.data.question;
+  const cacheNow = new Date(now());
+  const cacheAllowed =
+    !!cacheRuntime &&
+    !!cacheQuestion &&
+    parsed.data.action === undefined &&
+    isCacheEligible(cacheQuestion, {
+      flowState,
+      pendingOrderQuery: Boolean(session?.pendingOrderQuery),
+      directAnswerEnabled: Boolean(deps.directAnswer?.enabled),
+      now: cacheNow
+    });
+
+  if (cacheRuntime && cacheQuestion) {
+    const lookupStarted = performance.now();
+    trace.startSpan('cache.lookup', {});
+    if (!cacheAllowed) {
+      trace.addSpan(
+        'cache.lookup',
+        { decision: 'skip', reason: 'cache_ineligible' },
+        performance.now() - lookupStarted
+      );
+    } else {
+      const looked = await readCachedAnswer(
+        cacheQuestion,
+        cacheRuntime.store,
+        cacheRuntime.config,
+        cacheRuntime.corpusVersion,
+        cacheRuntime.fingerprint,
+        cacheRuntime.corpus,
+        cacheNow
+      );
+      if (looked.status === 'hit') {
+        // 命中轮只记缓存阶段与最终能力，不伪造检索、分类或生成阶段。
+        trace.addSpan(
+          'cache.lookup',
+          { decision: 'hit', reason: 'cache_hit' },
+          performance.now() - lookupStarted
+        );
+        trace.setAttribute('mode', 'generated');
+        startRoute('policy');
+        routed('policy');
+        const response = cachedResponse(looked.payload);
+        onResult?.(reply.statusCode, response);
+        return response;
+      }
+      trace.addSpan(
+        'cache.lookup',
+        { decision: 'miss', reason: looked.reason },
+        performance.now() - lookupStarted
+      );
+    }
+  }
+
   // 跨流程互斥只拦整句审核换货指令；复合句交给模型，模型选中换货后再走既有互斥。
   if (
     flowState === 'address' &&
@@ -392,6 +467,26 @@ export async function handleChatRequest(
     startRoute('policy');
     try {
       const answer = await answerChatQuestion(parsed.data.question!, { ...deps, trace });
+      // 只有本轮通过了缓存资格、且答复是 C 校验通过的生成结果时才写入。
+      // 写失败不改变已生成的答复，原因由缓存阶段单独记录。
+      if (cacheRuntime && cacheAllowed && cacheQuestion) {
+        const writeStarted = performance.now();
+        const written = await writeCachedAnswer(
+          cacheQuestion,
+          answer,
+          cacheRuntime.store,
+          cacheRuntime.config,
+          cacheRuntime.corpusVersion,
+          cacheRuntime.fingerprint,
+          cacheRuntime.corpus,
+          cacheNow
+        );
+        trace.addSpan(
+          'cache.lookup',
+          { decision: written.status === 'stored' ? 'write' : 'skip', reason: written.reason },
+          performance.now() - writeStarted
+        );
+      }
       onResult?.(reply.statusCode, answer);
       return answer;
     } catch (error) {

@@ -186,4 +186,63 @@ describe('loadLocalEnv', () => {
     });
     expect(config.directAnswer).toBeUndefined();
   });
+
+  it('答案缓存默认关闭，未提供 REDIS_URL 时不改变配置', () => {
+    const config = loadConfig({ CHAT_MODE: 'deepseek', DEEPSEEK_API_KEY: 'sk-test' });
+    expect(config.answerCache).toBeUndefined();
+  });
+
+  it('显式 REDIS_URL 启用缓存并给出默认预算与命名空间', () => {
+    const config = loadConfig({
+      CHAT_MODE: 'deepseek',
+      DEEPSEEK_API_KEY: 'sk-test',
+      REDIS_URL: '  redis://cache.local:6379/0  '
+    });
+    expect(config.answerCache).toEqual({
+      enabled: true,
+      url: 'redis://cache.local:6379/0',
+      ttlMs: 600_000,
+      timeoutMs: 50,
+      namespace: 'local'
+    });
+  });
+
+  it.each([
+    { label: '非 Redis 协议', env: { REDIS_URL: 'https://cache.local' }, message: /REDIS_URL/ },
+    { label: '非法地址', env: { REDIS_URL: 'not-a-url' }, message: /REDIS_URL/ },
+    {
+      label: '超范围 TTL',
+      env: { REDIS_URL: 'redis://localhost:6379', ANSWER_CACHE_TTL_MS: '12' },
+      message: /ANSWER_CACHE_TTL_MS/
+    },
+    {
+      label: '超范围超时',
+      env: { REDIS_URL: 'redis://localhost:6379', ANSWER_CACHE_TIMEOUT_MS: '9000' },
+      message: /ANSWER_CACHE_TIMEOUT_MS/
+    },
+    {
+      label: '非法命名空间',
+      env: { REDIS_URL: 'redis://localhost:6379', ANSWER_CACHE_NAMESPACE: 'Bad Name' },
+      message: /ANSWER_CACHE_NAMESPACE/
+    }
+  ])('$label 时只报告变量名：$label', ({ env, message }) => {
+    expect(() =>
+      loadConfig({ CHAT_MODE: 'deepseek', DEEPSEEK_API_KEY: 'sk-test', ...env })
+    ).toThrowError(message);
+  });
+
+  it('错误信息不回显连接地址', () => {
+    const secret = 'redis://user:secret@cache.local:6379';
+    try {
+      loadConfig({ CHAT_MODE: 'deepseek', DEEPSEEK_API_KEY: 'sk-test', REDIS_URL: secret, ANSWER_CACHE_TTL_MS: '1' });
+      throw new Error('应当抛出配置错误');
+    } catch (error) {
+      expect((error as Error).message).not.toContain('secret');
+      expect((error as Error).message).not.toContain('cache.local');
+    }
+  });
+
+  it('预置演示模式不接受缓存开关', () => {
+    expect(loadConfig({ CHAT_MODE: 'preset', REDIS_URL: 'redis://localhost:6379' }).answerCache).toBeUndefined();
+  });
 });

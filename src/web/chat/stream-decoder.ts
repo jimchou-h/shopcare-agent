@@ -39,6 +39,7 @@ const STAGE_LABELS: Record<ChatStage, string> = {
   'evidence.selection': '证据筛选',
   'evidence.decision': '证据核验',
   'direct.answer': '已审核问法直答',
+  'cache.lookup': '答案缓存',
   'generation.answer': '生成答复',
   'business.order_query': '订单查询',
   'business.exchange_confirm': '换货提交',

@@ -157,7 +157,7 @@ function isAuditedWholeCommand(question: string, audited: ReadonlySet<string>): 
   return false;
 }
 
-function isAuditedDirectAnswer(question: string): boolean {
+export function isAuditedDirectAnswer(question: string): boolean {
   return matchDirectAnswer(question, FAQ_CORPUS, DIRECT_ANSWER_SET, {
     corpusVersion: FAQ_CORPUS_VERSION
   }).matched;

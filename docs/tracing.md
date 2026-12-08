@@ -67,6 +67,7 @@ grep '<trace-id>' trace.log | jq .
 | `retrieval.rerank` | `applied`、`reason`、`beforeIds`、`afterIds` | 重排是否生效，以及前后的名次变化 |
 | `evidence.decision` | `decision`、`evidenceId`、`reasonCode` | 采纳了哪条依据，或为什么澄清 |
 | `direct.answer` | `decision`、`reason` | 已审核问法是否直答，以及未命中时的具体原因 |
+| `cache.lookup` | `decision`、`reason` | 公开政策单问缓存的命中、未命中、绕过、写入与失效原因；不含问句、键、值或连接地址 |
 | `generation.answer` | `status`、`modelInputCandidateIds`、`generationReasonCode`、`validationProblem`、`validationDiagnostics`、`evidenceId`、`model`、`inputTokens`、`outputTokens` | 实际入模的条款名单与顺序、生成阶段原因码、硬校验问题与诊断信号，以及本次调用的模型与 token 用量 |
 | `business.order_query` | `outcome` | 查单结果 |
 | `business.exchange_confirm` | `outcome`、`firstWrite`、`flowId` | 确认是否真正写入，还是幂等回执 |
@@ -78,6 +79,8 @@ grep '<trace-id>' trace.log | jq .
 生成阶段另有独立原因码 `generationReasonCode`，只出现在 `generation.answer`：`model_insufficient_evidence`（模型主动报证据不足）、`policy_detail_not_specified`（政策未说明所问细节）、`citation_validation_failed`（服务端引用或事实校验未通过）、`upstream_error`（模型上游异常）。当原因码是 `citation_validation_failed` 时，`validationProblem` 记录 `validateGeneration()` 已有的固定问题枚举：`unknown_candidate`、`quote_mismatch`、`answer_invalid`、`fact_mismatch`、`topic_mismatch`；校验通过时不写该字段。词面事实与规则意图冲突已降为诊断，通过校验时以 `validationDiagnostics` 数组记录 `fact_mismatch` 或 `topic_mismatch`，不再否决答复。`modelInputCandidateIds` 直接来自本次 `generate()` 收到的 `candidates[].faqId`，保留顺序；没有发起模型调用时不写该属性。`retrieval.candidates.candidateIds` 与 `evidence.selection.candidateIds` 仍分别记录各自阶段的候选，三者不要互相替代。
 
 开启直答时，`direct.answer.reason` 使用固定枚举：`direct_selected`、`direct_disabled`、`direct_not_matched`、`direct_clause_unavailable`、`direct_not_covered`；`decision=direct` 表示该轮在检索前命中冻结问法，没有调用检索、精排和模型。
+
+开启答案缓存时，`cache.lookup` 的 `decision` 为 `hit`（命中）、`miss`（未命中）、`skip`（资格不足或未生成）、`write`（已写入）或 `error`（读取故障）；`reason` 只使用固定枚举：`cache_hit`、`cache_miss`、`cache_ineligible`、`cache_read_failed`、`cache_invalid_payload`、`cache_stale`、`cache_expired`、`cache_clause_unavailable`、`cache_clause_expired`、`cache_content_changed`、`cache_stored`、`cache_not_generated`、`cache_write_failed`。命中轮在分类之前短路，因此没有检索、分类与生成阶段；该阶段不记录问句、完整键、缓存值或 Redis 地址。
 
 ## 案例一：重排把期限条款挤下去
 

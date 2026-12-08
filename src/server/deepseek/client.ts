@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 /** DeepSeek 官方 Chat Completions 端点；部署 Key 只会出现在这里的鉴权头。 */
@@ -158,6 +159,15 @@ const SYSTEM_PROMPT = [
   '有直接依据时输出：{"status":"answered","faqId":"候选的 faqId","evidenceQuote":"从该候选 excerpt 中逐字摘录的连续原文，能支持结论及其条件","answer":"用简体中文复述的政策结论"}。',
   '不得编造候选以外的政策、期限、起算点、费用承担或商品条件；数字和承担方必须与 excerpt 一致。'
 ].join('');
+
+/**
+ * 回答配置指纹：覆盖提示词与默认模型，供答案缓存判定配置是否变化。
+ * 提示词改动后此值随之变化，旧条目不会在新配置下命中。
+ */
+export const ANSWER_PROMPT_FINGERPRINT = createHash('sha256')
+  .update(SYSTEM_PROMPT)
+  .digest('hex')
+  .slice(0, 16);
 
 /** 只把公开候选描述发给模型，不发送内部关键词、访客凭证或持久化数据。 */
 function buildUserPrompt(

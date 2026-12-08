@@ -1,4 +1,10 @@
 services:
+  # 答案缓存：仅供服务端访问，不映射宿主机端口；不配置 REDIS_URL 时不参与问答。
+  answer-cache:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+
   # 只读订单工具进程：只在 Compose 内网暴露，端口不映射到宿主机。
   orders-mcp:
     build:
@@ -52,6 +58,10 @@ services:
       RERANK_ENABLED: "${RERANK_ENABLED:-true}"
       RERANK_MODEL: "${RERANK_MODEL:-}"
       DIRECT_ANSWER_ENABLED: "${DIRECT_ANSWER_ENABLED:-false}"
+      REDIS_URL: "${REDIS_URL:-}"
+      ANSWER_CACHE_TTL_MS: "${ANSWER_CACHE_TTL_MS:-600000}"
+      ANSWER_CACHE_TIMEOUT_MS: "${ANSWER_CACHE_TIMEOUT_MS:-50}"
+      ANSWER_CACHE_NAMESPACE: "${ANSWER_CACHE_NAMESPACE:-local}"
       DATABASE_PATH: "/app/data/shopcare.sqlite"
       ORDER_MCP_URL: "http://orders-mcp:3100/mcp"
       MCP_INTERNAL_TOKEN: "${MCP_INTERNAL_TOKEN:-shopcare-local-dev-token}"
@@ -68,6 +78,8 @@ services:
     depends_on:
       orders-mcp:
         condition: service_healthy
+      answer-cache:
+        condition: service_started
     healthcheck:
       test:
         - CMD

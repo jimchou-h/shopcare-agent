@@ -47,6 +47,19 @@ export interface DirectAnswerConfig {
   enabled: boolean;
 }
 
+/**
+ * 服务端答案缓存开关；只在显式提供 `REDIS_URL` 时启用。
+ *
+ * `url` 只存在于服务端配置，不进入对外响应与轨迹；浏览器提交的字段无法覆盖。
+ */
+export interface AnswerCacheConfig {
+  enabled: boolean;
+  url: string;
+  ttlMs: number;
+  timeoutMs: number;
+  namespace: string;
+}
+
 export interface ServerConfig {
   chatMode: DeploymentMode;
   /** 只在真实模式下存在，仅用于服务端直达 DeepSeek 官方端点。 */
@@ -67,6 +80,8 @@ export interface ServerConfig {
   rerankModel?: string;
   /** 已审核问法直答开关；缺省关闭，用于对照评测。 */
   directAnswer?: DirectAnswerConfig;
+  /** 公开政策单问答案缓存；缺省关闭，不影响现有 C 路径。 */
+  answerCache?: AnswerCacheConfig;
   /** 追踪模式；缺省关闭，公开演示不产生轨迹。 */
   traceMode?: TraceMode;
   /** Langfuse 公钥；只在 traceMode=langfuse 时需要。 */
@@ -214,6 +229,48 @@ export function parseDirectAnswerConfig(
   return { enabled: true };
 }
 
+/** 缓存默认值：10 分钟条目与 50 ms 读写预算，避免慢依赖拖慢公开问答。 */
+const DEFAULT_CACHE_TTL_MS = 600_000;
+const DEFAULT_CACHE_TIMEOUT_MS = 50;
+const CACHE_NAMESPACE_PATTERN = /^[a-z][a-z0-9._-]{0,31}$/;
+
+/**
+ * 解析缓存配置。只有显式配置 `REDIS_URL` 才启用；错误只提变量名与取值形式，
+ * 不回显连接地址，避免凭证或内网地址进入日志。
+ */
+export function parseAnswerCacheConfig(
+  env: NodeJS.ProcessEnv = process.env
+): AnswerCacheConfig | undefined {
+  const url = env.REDIS_URL?.trim();
+  if (!url) {
+    return undefined;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new ConfigError('REDIS_URL 必须是合法的 redis:// 或 rediss:// 连接地址。');
+  }
+  if (parsed.protocol !== 'redis:' && parsed.protocol !== 'rediss:') {
+    throw new ConfigError('REDIS_URL 只支持 redis:// 或 rediss://。');
+  }
+  const rawTtl = env.ANSWER_CACHE_TTL_MS?.trim();
+  const ttlMs = rawTtl ? Number(rawTtl) : DEFAULT_CACHE_TTL_MS;
+  if (!Number.isSafeInteger(ttlMs) || ttlMs < 1000 || ttlMs > 86_400_000) {
+    throw new ConfigError('ANSWER_CACHE_TTL_MS 只接受 1000 到 86400000 之间的整数毫秒。');
+  }
+  const rawTimeout = env.ANSWER_CACHE_TIMEOUT_MS?.trim();
+  const timeoutMs = rawTimeout ? Number(rawTimeout) : DEFAULT_CACHE_TIMEOUT_MS;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 5000) {
+    throw new ConfigError('ANSWER_CACHE_TIMEOUT_MS 只接受 1 到 5000 之间的整数毫秒。');
+  }
+  const namespace = env.ANSWER_CACHE_NAMESPACE?.trim() || 'local';
+  if (!CACHE_NAMESPACE_PATTERN.test(namespace)) {
+    throw new ConfigError('ANSWER_CACHE_NAMESPACE 只支持小写字母开头的标识符，最多 32 字符。');
+  }
+  return { enabled: true, url, ttlMs, timeoutMs, namespace };
+}
+
 /**
  * 公开部署入口的默认值：服务端配置凭证的简化版 C。
  *
@@ -290,6 +347,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const rerankEnabled = env.RERANK_ENABLED?.trim().toLowerCase() === 'true';
   const rerankModel = env.RERANK_MODEL?.trim() || undefined;
   const directAnswer = rawMode === 'deepseek' ? parseDirectAnswerConfig(env) : undefined;
+  // 缓存属于公开政策答复路径，与直答一样只在真实模式启用；预置演示不引入 Redis 依赖。
+  const answerCache = rawMode === 'deepseek' ? parseAnswerCacheConfig(env) : undefined;
   // 追踪默认关闭：只有显式配置时才把模式写进返回值，未启用时配置对象保持原样。
   const tracing = parseTraceMode(env.TRACE_MODE, env);
   const traceConfig = tracing.traceMode === 'off' ? {} : tracing;
@@ -327,6 +386,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(rerankEnabled ? { rerankEnabled } : {}),
     ...(rerankModel ? { rerankModel } : {}),
     ...(directAnswer ? { directAnswer } : {}),
+    ...(answerCache ? { answerCache } : {}),
     ...traceConfig,
     ...resourceIdentity,
     ...parseOrderToolConfig(env)

@@ -5,6 +5,11 @@ import { openDatabase } from './db/database.js';
 import { registerChatRoute } from './chat/route.js';
 import { createHandoffClassifier } from './chat/handoff-classifier.js';
 import {
+  answerFingerprint,
+  type AnswerCacheStore
+} from './chat/answer-cache.js';
+import { createRedisAnswerCacheStore } from './chat/redis-answer-cache.js';
+import {
   DEFAULT_DATABASE_PATH,
   ConfigError,
   parsePolicyAnswerChain,
@@ -65,6 +70,8 @@ export interface BuildAppOptions {
   handoffClassifier?: import('./chat/handoff.js').HandoffClassifier;
   /** 订单工具客户端替身；未提供时按配置构造真实 MCP 客户端。 */
   orderToolClient?: OrderToolClient;
+  /** 缓存存储替身；未提供且配置启用时构造单一 Redis 连接。 */
+  answerCacheStore?: AnswerCacheStore;
   /** 生产部署标记；开启后强制校验订单工具端点与两把独立密钥。 */
   production?: boolean;
 }
@@ -119,6 +126,34 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   app.addHook('onClose', async () => {
     await tracing.shutdown();
   });
+
+  // 缓存连接只在配置启用时创建；替身优先，连接故障不影响服务启动。
+  const answerCacheStore =
+    options.answerCacheStore ??
+    (config.answerCache?.enabled && config.answerCache.url
+      ? createRedisAnswerCacheStore(config.answerCache.url)
+      : undefined);
+  if (answerCacheStore && 'close' in answerCacheStore && !options.answerCacheStore) {
+    app.addHook('onClose', async () => {
+      await (answerCacheStore as { close(): Promise<void> }).close();
+    });
+  }
+  const answerCacheRuntime = config.answerCache?.enabled && answerCacheStore
+    ? {
+        config: config.answerCache,
+        store: answerCacheStore,
+        fingerprint: answerFingerprint({
+          strategy: config.retrievalStrategy,
+          answerChain: config.policyAnswerChain,
+          rerankEnabled: config.rerankEnabled,
+          embeddingModel: config.embeddingModel,
+          rerankModel: config.rerankModel,
+          serviceVersion: config.serviceVersion
+        }),
+        corpusVersion: FAQ_CORPUS_VERSION,
+        corpus: FAQ_CORPUS
+      }
+    : undefined;
 
   let generate = options.generate;
   // 只有真实模式且外部没注入替身时才准备官方客户端；预置模式不触碰密钥。
@@ -238,6 +273,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     rerankEnabled: config.rerankEnabled,
     rerankClient,
     directAnswer: config.directAnswer,
+    answerCache: answerCacheRuntime,
     observeRoute: options.observeRoute,
     shadowIntent: options.shadowIntent,
     candidateSelectionProfile: options.candidateSelectionProfile,

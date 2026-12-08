@@ -25,6 +25,7 @@ export type SpanName =
   | 'chat.guardrail'
   | 'chat.handoff'
   | 'chat.intent_route'
+  | 'chat.policy_plan'
   | 'chat.route'
   | 'retrieval.candidates'
   | 'retrieval.rerank'

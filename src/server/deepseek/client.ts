@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import type { PolicyItemId } from '../../shared/chat.js';
 
 /** DeepSeek 官方 Chat Completions 端点；部署 Key 只会出现在这里的鉴权头。 */
 export const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
@@ -135,11 +136,69 @@ export class DeepSeekError extends Error {
   }
 }
 
+/** 一次共享回答调用中的单个子项：ID 必须是服务端已分配的值。 */
+export type MultiGenerationItem =
+  | {
+      id: PolicyItemId;
+      status: 'answered';
+      faqId: string;
+      evidenceQuote: string;
+      answer: string;
+    }
+  | {
+      id: PolicyItemId;
+      status: 'insufficient_evidence';
+      reason?: 'policy_detail_not_specified';
+    };
+
+export interface MultiGeneration {
+  items: MultiGenerationItem[];
+  telemetry?: GenerationTelemetry;
+}
+
+export interface MultiGenerationInput {
+  items: readonly {
+    id: PolicyItemId;
+    question: string;
+    candidates: readonly EvidenceCandidate[];
+  }[];
+}
+
+/** 顶层只接受 items 数组；子项再逐条校验，坏项不牵连另一项。 */
+export const multiGenerationSchema = z
+  .object({
+    items: z
+      .array(
+        z.discriminatedUnion('status', [
+          z
+            .object({
+              id: z.enum(['q1', 'q2']),
+              status: z.literal('answered'),
+              faqId: z.string().min(1),
+              evidenceQuote: z.string().min(1),
+              answer: z.string().min(1)
+            })
+            .strict(),
+          z
+            .object({
+              id: z.enum(['q1', 'q2']),
+              status: z.literal('insufficient_evidence'),
+              reason: z.literal('policy_detail_not_specified').optional()
+            })
+            .strict()
+        ])
+      )
+      .max(2)
+  })
+  .strict();
+
 export interface DeepSeekGenerator {
   generate(input: {
     question: string;
     candidates: readonly EvidenceCandidate[];
   }): Promise<DeepSeekGeneration>;
+  /** 双诉求共享回答调用；未实现的客户端不会对 v2 请求开放多诉求。 */
+  generateMulti?(input: MultiGenerationInput): Promise<MultiGeneration>;
 }
 
 export interface DeepSeekClientOptions {
@@ -184,6 +243,15 @@ function buildUserPrompt(
     }))
   });
 }
+
+const MULTI_SYSTEM_PROMPT = [
+  '你是售后政策助手，本轮顾客有两个政策诉求。只依据每个子项自己的候选证据回答。',
+  '必须只输出 JSON，形如 {"items":[{"id":"服务端给定的子项ID","status":"answered","faqId":"该项候选的 faqId","evidenceQuote":"从该项 excerpt 逐字摘录的连续原文","answer":"简体中文结论"},{"id":"另一个子项ID","status":"insufficient_evidence","reason":"policy_detail_not_specified"}]}。',
+  '每个子项只输出一次，id 必须原样使用服务端给定值，不能改名、重复或遗漏。',
+  '严禁引用另一子项的候选，也不能把一项的条件、数字或承担方写到另一项。',
+  '没有直接依据、原文只说明相邻事项或具体问题未被说明时，该子项输出 insufficient_evidence；通用要求不能当作具体判定标准。',
+  '不得编造候选以外的政策、期限、起算点、费用承担或商品条件；数字和承担方必须与该项 excerpt 一致。'
+].join('');
 
 /**
  * 创建服务端 DeepSeek 客户端。
@@ -293,6 +361,93 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
         return telemetry ? { ...generation.data, telemetry } : generation.data;
       } catch (error) {
         // 已归类的受控错误原样上抛；网络中断等未归类异常按是否超时收敛成稳定原因。
+        if (error instanceof DeepSeekError) {
+          throw error;
+        }
+        throw new DeepSeekError(timedOut ? 'timeout' : 'unavailable');
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    async generateMulti(input) {
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
+      try {
+        const response = await fetchImpl(endpoint, {
+          method: 'POST',
+          redirect: 'error',
+          signal: controller.signal,
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${options.apiKey}`
+          },
+          body: JSON.stringify({
+            model,
+            stream: false,
+            thinking: { type: 'disabled' },
+            temperature: 0,
+            max_tokens: 768,
+            response_format: { type: 'json_object' },
+            messages: [
+              { role: 'system', content: MULTI_SYSTEM_PROMPT },
+              {
+                role: 'user',
+                content: JSON.stringify({
+                  items: input.items.map((item) => ({
+                    id: item.id,
+                    question: item.question,
+                    candidates: item.candidates.map((candidate) => ({
+                      faqId: candidate.faqId,
+                      title: candidate.title,
+                      questionExamples: candidate.questionExamples,
+                      excerpt: candidate.excerpt
+                    }))
+                  }))
+                })
+              }
+            ]
+          })
+        });
+        if (response.status === 401 || response.status === 403) {
+          throw new DeepSeekError('auth');
+        }
+        if (response.status === 402 || response.status === 429) {
+          throw new DeepSeekError('quota');
+        }
+        if (!response.ok) {
+          throw new DeepSeekError('unavailable');
+        }
+        let payload: unknown;
+        try {
+          payload = await response.json();
+        } catch {
+          throw new DeepSeekError(timedOut ? 'timeout' : 'invalid_response');
+        }
+        const completion = completionSchema.safeParse(payload);
+        if (!completion.success) {
+          throw new DeepSeekError('invalid_response');
+        }
+        const content = completion.data.choices[0]?.message.content;
+        if (!content) {
+          throw new DeepSeekError('invalid_response');
+        }
+        let raw: unknown;
+        try {
+          raw = JSON.parse(content);
+        } catch {
+          throw new DeepSeekError('invalid_response');
+        }
+        const parsed = multiGenerationSchema.safeParse(raw);
+        if (!parsed.success) {
+          throw new DeepSeekError('invalid_response');
+        }
+        const telemetry = parseTelemetry(completion.data);
+        return telemetry ? { items: parsed.data.items, telemetry } : { items: parsed.data.items };
+      } catch (error) {
         if (error instanceof DeepSeekError) {
           throw error;
         }

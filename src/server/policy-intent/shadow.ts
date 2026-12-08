@@ -119,7 +119,8 @@ function spanOf(text: string, quote: string): SourceSpan | undefined {
   return { start, end: start + quote.length, quote };
 }
 
-function validSpan(span: SourceSpan, text: string): boolean {
+/** 校验 UTF-16 半开区间确实落在给定文本上；供同轮多诉求计划复用。 */
+export function validSpan(span: SourceSpan, text: string): boolean {
   if (!Number.isSafeInteger(span.start) || !Number.isSafeInteger(span.end)) {
     return false;
   }

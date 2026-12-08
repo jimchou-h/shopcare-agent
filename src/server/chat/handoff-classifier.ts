@@ -44,6 +44,31 @@ const SYSTEM_PROMPT = [
   '当前正在办理的流程只用于理解上下文，不代表顾客本轮一定继续该流程。不要输出其它文字。'
 ].join('');
 
+/**
+ * 协商 v2 时的合并提示词：一次调用同时给意图与政策计划。
+ *
+ * 计划字段仍是外部输入，服务端按 `policyQuestionPlanSchema` 和原文位置重新校验；
+ * 这里只约束输出形状，不把模型的标签当成业务资格或引用依据。
+ */
+const COMBINED_SYSTEM_PROMPT = [
+  SYSTEM_PROMPT,
+  '当 intent 为 policy 时还要输出 policyPlan，形如 {"kind":"single","items":[{"id":"q1","verified":{"basis":"model_proposed","intent":{...}}}]}；',
+  '两个政策诉求时用 {"kind":"multiple","items":[{"id":"q1","verified":{...}},{"id":"q2","verified":{...}}],"sharedConditions":[{"value":{"key":"inspection","value":"passed"},"source":{"start":0,"end":4,"quote":"验收无误"}}]}；',
+  '超过两个诉求输出 {"kind":"too_many","reason":"too_many_items"}；拆不准输出 {"kind":"ambiguous","reason":"ambiguous_split"}。',
+  '每个 intent 的 question 是 {"start":数字,"end":数字,"quote":"原文片段"}，start/end 是给定 question 的 UTF-16 半开区间，quote 必须逐字等于该区间；topic/matter/objects/conditions/background/negatedMatters 的 source 同样按原文定位。',
+  'intent 的 state 取 resolved 时给 topic（return/refund）、matter（return_condition/refund_initiation/refund_arrival/refund_destination/partial_refund/refund_fee）、objects（item/packaging/accessory/gift/refund/payment_account/fee）；拿不准用 unknown 或 ambiguous。',
+  'q1、q2 必须按原文顺序，范围不重叠且覆盖全部政策诉求；sharedConditions 只放明确修饰两项且不在子项范围内的条件，否定或例外只能留在所属子项。',
+  'intent 不是 policy 时不要输出 policyPlan。不要输出其它文字或字段。'
+].join('');
+
+const combinedSchema = z
+  .object({
+    intent: z.enum(['policy', 'exchange', 'address', 'handoff', 'clarify']),
+    decision: z.enum(['handoff', 'continue_route', 'clarify']).optional(),
+    policyPlan: z.unknown().optional()
+  })
+  .strict();
+
 export interface HandoffClassifierOptions {
   apiKey: string;
   fetchImpl?: typeof fetch;
@@ -146,6 +171,98 @@ export function createHandoffClassifier(options: HandoffClassifierOptions): Inte
           throw new DeepSeekError('invalid_response');
         }
         return intent;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    async classifyAndPlan(input: IntentClassifierInput): Promise<unknown> {
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
+      try {
+        const response = await fetchImpl(endpoint, {
+          method: 'POST',
+          redirect: 'error',
+          signal: controller.signal,
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${options.apiKey}`
+          },
+          body: JSON.stringify({
+            model,
+            stream: false,
+            thinking: { type: 'disabled' },
+            temperature: 0,
+            max_tokens: 1024,
+            response_format: { type: 'json_object' },
+            messages: [
+              { role: 'system', content: COMBINED_SYSTEM_PROMPT },
+              {
+                role: 'user',
+                content: JSON.stringify({
+                  question: redactClassifierInput(input.question),
+                  flowState: input.flowState,
+                  hasSession: input.hasSession
+                })
+              }
+            ]
+          })
+        });
+        if (response.status === 401 || response.status === 403) {
+          throw new DeepSeekError('auth');
+        }
+        if (response.status === 402 || response.status === 429) {
+          throw new DeepSeekError('quota');
+        }
+        if (!response.ok) {
+          throw new DeepSeekError('unavailable');
+        }
+        let payload: unknown;
+        try {
+          payload = await response.json();
+        } catch {
+          throw new DeepSeekError(timedOut ? 'timeout' : 'invalid_response');
+        }
+        const completion = completionSchema.safeParse(payload);
+        if (!completion.success) {
+          throw new DeepSeekError('invalid_response');
+        }
+        const content = completion.data.choices[0]?.message.content;
+        if (!content) {
+          throw new DeepSeekError('invalid_response');
+        }
+        let raw: unknown;
+        try {
+          raw = JSON.parse(content);
+        } catch {
+          throw new DeepSeekError('invalid_response');
+        }
+        const parsed = combinedSchema.safeParse(raw);
+        if (!parsed.success) {
+          throw new DeepSeekError('invalid_response');
+        }
+        const intent: IntentName | undefined =
+          parsed.data.intent ??
+          (parsed.data.decision === 'handoff'
+            ? 'handoff'
+            : parsed.data.decision === 'continue_route'
+              ? 'policy'
+              : parsed.data.decision === 'clarify'
+                ? 'clarify'
+                : undefined);
+        if (!intent || !parsed.data.policyPlan) {
+          throw new DeepSeekError('invalid_response');
+        }
+        // 只把意图与待校验计划交给路由；计划里的每个范围仍由服务端核对原文。
+        return { intent, policyPlan: parsed.data.policyPlan };
+      } catch (error) {
+        if (error instanceof DeepSeekError) {
+          throw error;
+        }
+        throw new DeepSeekError(timedOut ? 'timeout' : 'unavailable');
       } finally {
         clearTimeout(timer);
       }

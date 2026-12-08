@@ -62,6 +62,14 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   // 统一路由只记录固定意图与来源，不记录问句或会话细节。
   'intent',
   'routeSource',
+  // 双诉求只记录服务端分配的子项 ID 与固定计划结果，不记录问句、范围或条件原文。
+  'itemId',
+  'itemIds',
+  'planKind',
+  'itemCount',
+  'sharedConditionCount',
+  'planReason',
+  'itemReason',
   // 工具调用：只记录稳定工具名与结果码，不记录参数、委托或订单详情。
   'toolName',
   'resultCode'
@@ -232,6 +240,26 @@ const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 const TOKEN_KEYS: ReadonlySet<string> = new Set(['inputTokens', 'outputTokens']);
 
 const EVIDENCE_REASON_CODE_SET: ReadonlySet<string> = new Set(EVIDENCE_REASON_CODES);
+
+/** 双诉求计划与子项的稳定原因码；问句和自由文案不进入轨迹。 */
+const PLAN_REASON_CODES: ReadonlySet<string> = new Set([
+  'ambiguous_split',
+  'invalid_plan',
+  'too_many_items',
+  'planner_unavailable'
+]);
+const ITEM_REASON_CODES: ReadonlySet<string> = new Set([
+  'no_evidence',
+  'capability_missing',
+  'missing_context',
+  'invalid_evidence',
+  'retrieval_timeout',
+  'retrieval_unavailable',
+  'generation_timeout',
+  'generation_unavailable',
+  'invalid_generation',
+  'invalid_item'
+]);
 const GENERATION_REASON_CODE_SET: ReadonlySet<string> = new Set(GENERATION_REASON_CODES);
 const VALIDATION_PROBLEM_SET: ReadonlySet<string> = new Set(VALIDATION_PROBLEMS);
 
@@ -261,6 +289,12 @@ function restrictedString(key: string, value: string): string | undefined | null
   }
   if (key === 'reasonCode') {
     return EVIDENCE_REASON_CODE_SET.has(value) ? value : undefined;
+  }
+  if (key === 'planReason') {
+    return PLAN_REASON_CODES.has(value) ? value : undefined;
+  }
+  if (key === 'itemReason') {
+    return ITEM_REASON_CODES.has(value) ? value : undefined;
   }
   if (key === 'generationReasonCode') {
     return GENERATION_REASON_CODE_SET.has(value) ? value : undefined;

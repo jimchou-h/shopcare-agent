@@ -350,6 +350,37 @@ function AssistantMessage({
     );
   }
 
+  // 双诉求：同一条助手消息按原问顺序展示两个独立结果，各自绑定出处或提示。
+  if (response.status === 'multi_policy') {
+    return (
+      <Card size="small" className="answer-card" data-testid="multi-policy">
+        <div className="answer-card__top">
+          <span className="answer-card__question" data-testid="answer-question">
+            你问：{question}
+          </span>
+        </div>
+        {response.items.map((item) => (
+          <div className="multi-item" key={item.id} data-testid={`multi-item-${item.id}`}>
+            <Typography.Text strong data-testid="multi-item-label">{item.label}</Typography.Text>
+            {item.status === 'answered' ? (
+              <>
+                <p className="answer-card__text" data-testid="answer-text">{item.answer}</p>
+                <SourceList sources={[item.source]} />
+              </>
+            ) : (
+              <Alert
+                className="notice-card"
+                type="warning"
+                showIcon
+                description={<span data-testid="multi-item-message">{item.message}</span>}
+              />
+            )}
+          </div>
+        ))}
+      </Card>
+    );
+  }
+
   // 改地址：交给 AddressFlowMessage 按办理结果渲染。
   if (response.status === 'address_flow') {
     return (

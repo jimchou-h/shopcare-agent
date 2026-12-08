@@ -597,7 +597,8 @@ interface CandidateTimings {
   gateMs: number;
 }
 
-async function collectGenerationCandidates(
+/** 供同轮多诉求复用同一套召回、硬过滤与候选择优；单问链路行为不变。 */
+export async function collectGenerationCandidates(
   question: string,
   corpus: readonly FaqEntry[],
   deps: AnswerChatDeps,

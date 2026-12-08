@@ -45,6 +45,17 @@ export const addressFlowActionSchema = z.object({
 
 export type AddressFlowAction = z.infer<typeof addressFlowActionSchema>;
 
+/**
+ * 双诉求响应版本。浏览器只能显式请求 v2，服务端开关关闭时仍然返回既有结构。
+ * 结构化办理动作不能协商该版本，避免把政策拆分带进写入流程。
+ */
+export const policyResponseVersionSchema = z.literal(2);
+export type PolicyResponseVersion = z.infer<typeof policyResponseVersionSchema>;
+
+/** 服务端分配的政策子项标识；模型不得自行生成页面标签或 ID。 */
+export const policyItemIdSchema = z.enum(['q1', 'q2']);
+export type PolicyItemId = z.infer<typeof policyItemIdSchema>;
+
 /** 问答接口的请求体：文本问题或结构化换货动作，至少提供一项。 */
 export const chatRequestSchema = z
   .object({
@@ -53,12 +64,17 @@ export const chatRequestSchema = z
       .trim()
       .min(1, { message: '请输入售后问题。' })
       .optional(),
-    action: z.union([exchangeFlowActionSchema, addressFlowActionSchema]).optional()
+    action: z.union([exchangeFlowActionSchema, addressFlowActionSchema]).optional(),
+    policyResponseVersion: policyResponseVersionSchema.optional()
   })
   // 至少提供一项：纯动作（换货按钮）或纯文本都合法，但两者皆空必须拒绝，
   // 否则请求既无法进入换货状态机，也无法进入问答，页面会拿到无意义的响应。
   .refine((value) => value.question !== undefined || value.action !== undefined, {
     message: '请输入售后问题。'
+  })
+  // v2 只描述政策文本的响应结构；动作请求带上它属于无效请求。
+  .refine((value) => value.policyResponseVersion === undefined || value.action === undefined, {
+    message: '办理动作不支持多诉求响应。'
   });
 
 /** 请求无法处理、生成服务不可用或来源不受信任时返回的稳定错误码，与业务结果区分。 */
@@ -273,6 +289,58 @@ export const addressFlowResponseSchema = z.discriminatedUnion('outcome', [
 export type AddressFlowResponse = z.infer<typeof addressFlowResponseSchema>;
 
 /**
+ * 双诉求响应中的单个政策结果。
+ *
+ * 状态与原因码都是服务端固定枚举；页面只按它们选择文案，不解析模型自由文本。
+ * answered 带已校验正文与出处；insufficient/unavailable 只带稳定原因，不给政策结论。
+ */
+export const policyItemSchema = z.discriminatedUnion('status', [
+  z.object({
+    id: policyItemIdSchema,
+    label: z.string(),
+    status: z.literal('answered'),
+    answer: z.string(),
+    source: faqSourceSchema,
+    mode: z.literal('generated')
+  }),
+  z.object({
+    id: policyItemIdSchema,
+    label: z.string(),
+    status: z.literal('insufficient_evidence'),
+    message: z.string(),
+    reason: z.enum(['no_evidence', 'capability_missing', 'missing_context', 'invalid_evidence'])
+  }),
+  z.object({
+    id: policyItemIdSchema,
+    label: z.string(),
+    status: z.literal('unavailable'),
+    message: z.string(),
+    reason: z.enum([
+      'retrieval_timeout',
+      'retrieval_unavailable',
+      'generation_timeout',
+      'generation_unavailable',
+      'invalid_generation',
+      'invalid_item'
+    ])
+  })
+]);
+
+export type PolicyItem = z.infer<typeof policyItemSchema>;
+
+/**
+ * 仅在服务端启用且客户端显式协商时出现的双子项响应。
+ * 两项都存在，即使同时失败也用本结构，让页面能按原问顺序展示。
+ */
+export const multiPolicyResponseSchema = z.object({
+  status: z.literal('multi_policy'),
+  schemaVersion: z.literal(2),
+  items: z.tuple([policyItemSchema, policyItemSchema])
+});
+
+export type MultiPolicyResponse = z.infer<typeof multiPolicyResponseSchema>;
+
+/**
  * 问答接口的响应契约，页面也用它在渲染前校验外部输入。
  * 只有结构完整时才进入对应渲染分支，避免异常响应在渲染出处或订单时崩溃。
  * 查单结果本身按 `outcome` 判别，这里用普通联合承载它与政策回答。
@@ -284,7 +352,8 @@ export const chatResponseSchema = z.union([
   exchangeFlowResponseSchema,
   addressFlowResponseSchema,
   chatBlockedResponseSchema,
-  handoffResponseSchema
+  handoffResponseSchema,
+  multiPolicyResponseSchema
 ]);
 
 export type ChatResponse = z.infer<typeof chatResponseSchema>;

@@ -41,9 +41,15 @@ export interface IntentClassifierInput {
   hasSession: boolean;
 }
 
-/** 新替身返回统一意图；旧替身返回三分类时由路由层映射，测试无需一次性迁移。 */
+/**
+ * 分类与双诉求拆分共用的模型出口。
+ *
+ * `classifyAndPlan` 是可选能力：只有显式协商 v2 且服务端启用时才会调用，
+ * 输出经 zod 校验后才进入检索；普通单问继续走 `classify`，不受影响。
+ */
 export interface IntentClassifier {
   classify(input: IntentClassifierInput | string): Promise<IntentName | HandoffClassification>;
+  classifyAndPlan?(input: IntentClassifierInput): Promise<unknown>;
 }
 
 /** 兼容 1.4 的注入名称。 */

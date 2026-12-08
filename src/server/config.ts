@@ -62,6 +62,15 @@ export interface AnswerCacheConfig {
   serviceVersion?: string;
 }
 
+/**
+ * 双诉求政策问答开关。只能在服务端启用；浏览器无法用请求字段打开它。
+ * 检索超时按子项隔离，避免一项慢检索拖住另一项。
+ */
+export interface MultiPolicyConfig {
+  enabled: boolean;
+  retrievalTimeoutMs?: number;
+}
+
 export interface ServerConfig {
   chatMode: DeploymentMode;
   /** 只在真实模式下存在，仅用于服务端直达 DeepSeek 官方端点。 */
@@ -84,6 +93,8 @@ export interface ServerConfig {
   directAnswer?: DirectAnswerConfig;
   /** 公开政策单问答案缓存；缺省关闭，不影响现有 C 路径。 */
   answerCache?: AnswerCacheConfig;
+  /** 同轮双诉求政策问答；缺省关闭，只有显式协商 v2 的请求才可能启用。 */
+  multiPolicy?: MultiPolicyConfig;
   /** 追踪模式；缺省关闭，公开演示不产生轨迹。 */
   traceMode?: TraceMode;
   /** Langfuse 公钥；只在 traceMode=langfuse 时需要。 */
@@ -286,6 +297,25 @@ export function parseAnswerCacheConfig(
   };
 }
 
+/** 双诉求开关只在真实模式解析；取值错误只报告变量名。 */
+function parseMultiPolicyConfig(env: NodeJS.ProcessEnv): MultiPolicyConfig | undefined {
+  if (env.MULTI_POLICY_ENABLED?.trim().toLowerCase() !== 'true') {
+    return undefined;
+  }
+  const rawTimeout = env.MULTI_POLICY_RETRIEVAL_TIMEOUT_MS?.trim();
+  const retrievalTimeoutMs = rawTimeout ? Number(rawTimeout) : undefined;
+  if (
+    retrievalTimeoutMs !== undefined &&
+    (!Number.isSafeInteger(retrievalTimeoutMs) || retrievalTimeoutMs < 100 || retrievalTimeoutMs > 30_000)
+  ) {
+    throw new ConfigError('MULTI_POLICY_RETRIEVAL_TIMEOUT_MS 只接受 100 到 30000 之间的整数毫秒。');
+  }
+  return {
+    enabled: true,
+    ...(retrievalTimeoutMs !== undefined ? { retrievalTimeoutMs } : {})
+  };
+}
+
 /**
  * 公开部署入口的默认值：服务端配置凭证的简化版 C。
  *
@@ -364,6 +394,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const directAnswer = rawMode === 'deepseek' ? parseDirectAnswerConfig(env) : undefined;
   // 缓存属于公开政策答复路径，与直答一样只在真实模式启用；预置演示不引入 Redis 依赖。
   const answerCache = rawMode === 'deepseek' ? parseAnswerCacheConfig(env) : undefined;
+  const multiPolicy = rawMode === 'deepseek' ? parseMultiPolicyConfig(env) : undefined;
   // 追踪默认关闭：只有显式配置时才把模式写进返回值，未启用时配置对象保持原样。
   const tracing = parseTraceMode(env.TRACE_MODE, env);
   const traceConfig = tracing.traceMode === 'off' ? {} : tracing;
@@ -402,6 +433,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(rerankModel ? { rerankModel } : {}),
     ...(directAnswer ? { directAnswer } : {}),
     ...(answerCache ? { answerCache } : {}),
+    ...(multiPolicy ? { multiPolicy } : {}),
     ...traceConfig,
     ...resourceIdentity,
     ...parseOrderToolConfig(env)

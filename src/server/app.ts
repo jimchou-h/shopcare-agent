@@ -72,6 +72,8 @@ export interface BuildAppOptions {
   orderToolClient?: OrderToolClient;
   /** 缓存存储替身；未提供且配置启用时构造单一 Redis 连接。 */
   answerCacheStore?: AnswerCacheStore;
+  /** 双诉求开关替身；未提供时按服务端配置，浏览器请求无法覆盖。 */
+  multiPolicy?: import('./config.js').MultiPolicyConfig;
   /** 生产部署标记；开启后强制校验订单工具端点与两把独立密钥。 */
   production?: boolean;
 }
@@ -274,6 +276,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     rerankClient,
     directAnswer: config.directAnswer,
     answerCache: answerCacheRuntime,
+    multiPolicy: options.multiPolicy ?? config.multiPolicy,
     observeRoute: options.observeRoute,
     shadowIntent: options.shadowIntent,
     candidateSelectionProfile: options.candidateSelectionProfile,

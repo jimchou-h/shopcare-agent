@@ -32,6 +32,7 @@ const STAGE_LABELS: Record<ChatStage, string> = {
   'chat.guardrail': '输入检查',
   'chat.handoff': '转人工识别',
   'chat.intent_route': '意图分流',
+  'chat.policy_plan': '拆分政策问题',
   'chat.route': '能力路由',
   'retrieval.candidates': '政策召回',
   'retrieval.rerank': '候选重排',

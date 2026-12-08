@@ -19,6 +19,10 @@ export function createRedisAnswerCacheStore(url: string): AnswerCacheStore & {
   void client.connect().catch(() => undefined);
 
   return {
+    /** 供读路径区分「未连接」与「真正未命中」。 */
+    isReady(): boolean {
+      return client.isReady;
+    },
     /** 等待连接就绪；受控测试据此对齐冷请求起点，超时按未就绪处理。 */
     async ready(budgetMs = 5000): Promise<boolean> {
       if (client.isReady) {
@@ -37,9 +41,10 @@ export function createRedisAnswerCacheStore(url: string): AnswerCacheStore & {
       });
     },
     async get(key: string): Promise<string | undefined> {
-      // 未连接按未命中跳过；真正的读异常向上抛，让上层追踪能与未命中区分。
+      // 未连接在 readCachedAnswer 里由 isReady() 单独记为 cache_unavailable。
+      // 这里仍需兜底：连接恰好在检查后断开时不返回伪未命中，而是抛出读异常。
       if (!client.isReady) {
-        return undefined;
+        throw new Error('answer cache unavailable');
       }
       return (await client.get(key)) ?? undefined;
     },

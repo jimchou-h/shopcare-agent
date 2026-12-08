@@ -400,7 +400,8 @@ export async function handleChatRequest(
       flowState,
       pendingOrderQuery: Boolean(session?.pendingOrderQuery),
       directAnswerEnabled: Boolean(deps.directAnswer?.enabled),
-      now: cacheNow
+      now: cacheNow,
+      corpus: cacheRuntime?.corpus ?? []
     });
 
   if (cacheRuntime && cacheQuestion) {

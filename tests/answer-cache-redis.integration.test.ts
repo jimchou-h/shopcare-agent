@@ -11,6 +11,7 @@ import { FAQ_CORPUS } from '../src/server/faq/corpus';
 import type { EmbeddingClient } from '../src/server/faq/vector';
 import type { RerankClient, RerankResult } from '../src/server/faq/hybrid';
 import type { ChatResponse } from '../src/shared/chat';
+import { createRecordingTracer, type SupportTracer, type TraceRecord } from '../src/server/tracing';
 
 /**
  * 真实 Redis 对照：只在显式提供 `ANSWER_CACHE_TEST_URL` 时运行。
@@ -64,6 +65,8 @@ describeRedis('真实 Redis 缓存对照', () => {
     const gen = generator();
     const namespace = `integration-${Date.now()}`;
     const observed: Array<{ label: string; totalMs: number; modelCalls: number; cacheHit: boolean }> = [];
+    const records: TraceRecord[] = [];
+    const tracer: SupportTracer = createRecordingTracer({ sink: { record: (row) => records.push(row) } });
     const modelCalls = () => (gen.generate as ReturnType<typeof vi.fn>).mock.calls.length;
     const build = (answerCacheStore: ReturnType<typeof createRedisAnswerCacheStore>) =>
       buildApp({
@@ -86,7 +89,8 @@ describeRedis('真实 Redis 缓存对照', () => {
         embeddingClient,
         rerankClient,
         handoffClassifier: classifier,
-        answerCacheStore
+        answerCacheStore,
+        tracer
       });
     const measure = async (label: string, app: Awaited<ReturnType<typeof build>>, expectedCalls: number) => {
       const before = modelCalls();
@@ -110,7 +114,14 @@ describeRedis('真实 Redis 缓存对照', () => {
 
       // 断连：读未就绪按未命中走 C，答复仍有效。
       await store.close();
+      const before = records.length;
       await measure('disconnected', app, 1);
+      const disconnectedReasons = records
+        .slice(before)
+        .flatMap((row) => row.spans.filter((span) => span.name === 'cache.lookup').map((span) => span.attributes.reason));
+      // 断连要记缓存不可用，不能混进普通未命中。
+      expect(disconnectedReasons).toContain('cache_unavailable');
+      expect(disconnectedReasons).not.toContain('cache_miss');
 
       // 恢复：新连接连上同一实例与命名空间，已写入的条目重新命中。
       const recovered = createRedisAnswerCacheStore(redisUrl!);

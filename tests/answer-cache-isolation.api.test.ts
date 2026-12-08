@@ -100,28 +100,31 @@ function recording() {
 }
 
 describe('缓存隔离与自动失效（#55）', () => {
-  it('相邻问法互不命中，数字、否定与附加条件改变键', async () => {
+  it('不同登记问法互不命中，键按完整问法区分', async () => {
     const { store } = memoryStore();
-    const first = generator(returnWindow.answer);
-    const second = generator('顾客自签收商品之日起 30 天内可以申请无理由退货。');
-    const app = appWith({ store, generate: first });
+    const gen = generator(returnWindow.answer);
+    const app = appWith({ store, generate: gen });
     try {
-      await ask(app, '退货期限是多久？');
-      expect(first.generate).toHaveBeenCalledTimes(1);
+      const first = await ask(app, '退货期限是多久？');
+      const second = await ask(app, '退货邮费谁承担？');
+      expect(first.status).toBe('answered');
+      // 第二条虽是登记问法，但键不同，不能复用第一条正文。
+      expect(gen.generate).toHaveBeenCalledTimes(2);
+      // 替身固定返回退货期限条款，运费问题按当前证据流程给结果；这里只关心键隔离。
+      const keys = (store.get as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[0]);
+      expect(keys).toHaveLength(2);
+      expect(keys[0]).not.toBe(keys[1]);
     } finally {
       await app.close();
     }
-    const app2 = appWith({ store, generate: second });
-    try {
-      await ask(app2, '退货期限是多久呢？');
-      expect(second.generate).toHaveBeenCalledTimes(1);
-      expect(store.get).toHaveBeenCalledTimes(2);
-      // 不同问法各查一次键，互不复用上一条正文。
-      const keys = (store.get as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[0]);
-      expect(keys[0]).not.toBe(keys[1]);
-    } finally {
-      await app2.close();
-    }
+  });
+
+  it('数字、否定与条件的改写问法不复用登记问法的缓存', () => {
+    // 改写问法没有登记项时由正向确认直接绕过；键函数本身也保留完整问法差异。
+    const variants = ['退货期限是三十天吗？', '退货期限不是七天吗？', '签收后退货期限是多久？'];
+    const keys = variants.map((question) => cacheKey(question, config, FAQ_CORPUS_VERSION, fingerprint));
+    expect(new Set(keys).size).toBe(variants.length);
+    expect(keys).not.toContain(cacheKey('退货期限是多久？', config, FAQ_CORPUS_VERSION, fingerprint));
   });
 
   it('语料版本、回答配置与 TTL 变化后按当前链路重新生成', async () => {
@@ -201,6 +204,39 @@ describe('缓存隔离与自动失效（#55）', () => {
     }
   });
 
+  it('个案描述不因语义相近进入公共缓存，跨会话也不命中', async () => {
+    const { store } = memoryStore();
+    const gen = generator(returnWindow.answer);
+    const caseQuestion = '我的商品已经拆封了，还能申请换货吗？';
+    const app = appWith({ store, generate: gen });
+    try {
+      const first = await ask(app, caseQuestion);
+      const second = await ask(app, caseQuestion);
+      // 个案问法没有登记项：两次都走 C，公共缓存既不读也不写。
+      expect(second).toEqual(first);
+      expect(store.get).not.toHaveBeenCalled();
+      expect(store.set).not.toHaveBeenCalled();
+      expect(gen.generate).toHaveBeenCalledTimes(2);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('语料登记的完整公开问法仍可缓存，正向确认不误伤', async () => {
+    const { store } = memoryStore();
+    const gen = generator(returnWindow.answer);
+    const app = appWith({ store, generate: gen });
+    try {
+      const first = await ask(app, '退货期限是多久？');
+      const second = await ask(app, '退货期限是多久？');
+      expect(second).toEqual(first);
+      expect(store.set).toHaveBeenCalledTimes(1);
+      expect(gen.generate).toHaveBeenCalledTimes(1);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('手机号前缀、分隔格式与上下文指代绕过缓存', async () => {
     const { store } = memoryStore();
     const gen = generator(returnWindow.answer);
@@ -219,19 +255,38 @@ describe('缓存隔离与自动失效（#55）', () => {
     expect(store.set).not.toHaveBeenCalled();
   });
 
-  it('句中弱指示词不误伤正常政策单问，仍可命中缓存', async () => {
+  it('未登记的改写问法绕过缓存，不会因为语义相近复用正文', async () => {
     const { store } = memoryStore();
     const gen = generator(returnWindow.answer);
     const app = appWith({ store, generate: gen });
     try {
-      const first = await ask(app, '退货期限这个怎么算？');
-      const second = await ask(app, '退货期限这个怎么算？');
-      expect(second).toEqual(first);
+      await ask(app, '退货期限是多久？');
+      await ask(app, '退货期限这个怎么算？');
+      expect(gen.generate).toHaveBeenCalledTimes(2);
+      expect(store.get).toHaveBeenCalledTimes(1);
       expect(store.set).toHaveBeenCalledTimes(1);
-      expect(gen.generate).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();
     }
+  });
+
+  it('缓存未连接记为 cache_unavailable，不算普通未命中', async () => {
+    const disconnected: AnswerCacheStore = {
+      isReady: () => false,
+      get: vi.fn(async () => undefined),
+      set: vi.fn(async () => undefined)
+    };
+    const { records, tracer } = recording();
+    const app = appWith({ store: disconnected, generate: generator(returnWindow.answer), tracer });
+    try {
+      expect((await ask(app, '退货期限是多久？')).status).toBe('answered');
+    } finally {
+      await app.close();
+    }
+    const lookup = records[0]?.spans.find((s) => s.name === 'cache.lookup');
+    expect(lookup?.attributes.decision).toBe('error');
+    expect(lookup?.attributes.reason).toBe('cache_unavailable');
+    expect(disconnected.get).not.toHaveBeenCalled();
   });
 
   it('读超时与读故障分别记录，避免把缓存故障算成未命中', async () => {

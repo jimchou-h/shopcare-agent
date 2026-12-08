@@ -1,9 +1,11 @@
 services:
-  # 答案缓存：仅供服务端访问，不映射宿主机端口；不配置 REDIS_URL 时不参与问答。
+  # 可选答案缓存：仅在 cache profile 下启动，仅供服务端访问，不映射宿主机端口。
+  # 关闭缓存（REDIS_URL 为空）时默认 compose up 不启动它，应用也不依赖它。
   answer-cache:
     image: redis:7-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     restart: unless-stopped
+    profiles: ["cache"]
 
   # 只读订单工具进程：只在 Compose 内网暴露，端口不映射到宿主机。
   orders-mcp:
@@ -78,8 +80,10 @@ services:
     depends_on:
       orders-mcp:
         condition: service_healthy
+      # 可选依赖：cache profile 未启用或 REDIS_URL 为空时不等待 Redis。
       answer-cache:
         condition: service_started
+        required: false
     healthcheck:
       test:
         - CMD

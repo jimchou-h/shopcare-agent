@@ -158,6 +158,7 @@ const STABLE_REASONS: ReadonlySet<string> = new Set([
   'cache_miss',
   'cache_ineligible',
   'cache_read_failed',
+  'cache_unavailable',
   'cache_read_timeout',
   'cache_write_timeout',
   'cache_clause_inapplicable',

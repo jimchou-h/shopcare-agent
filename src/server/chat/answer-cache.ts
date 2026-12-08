@@ -4,6 +4,7 @@ import type { ChatResponse } from '../../shared/chat.js';
 import { faqSourceSchema } from '../../shared/faq.js';
 import { ANSWER_PROMPT_FINGERPRINT, DEFAULT_MODEL } from '../deepseek/client.js';
 import { type FaqEntry } from '../faq/corpus.js';
+import { normalizeDirectQuestion } from '../faq/direct-answers.js';
 import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
 import { isExplicitOrderRequest } from '../orders/query.js';
 import {
@@ -39,6 +40,11 @@ export interface AnswerCacheConfig {
 export interface AnswerCacheStore {
   get(key: string): Promise<string | undefined>;
   set(key: string, value: string, ttlMs: number): Promise<void>;
+  /**
+   * 连接是否就绪；缺省视为就绪。
+   * 未连接与真正未命中是两回事，追踪必须能区分，避免把缓存故障算进正常未命中。
+   */
+  isReady?(): boolean;
 }
 
 /** 回答版本指纹的输入：提示词、模型、检索策略、回答链路与缓存结构都纳入。 */
@@ -104,24 +110,49 @@ const WEAK_DEICTIC_START = /^(?:这个|那个|它|这|那)/u;
  */
 const PERSONAL_INFO = /(?:\+86[- ]?)?1[3-9]\d{9}(?!\d)|(?<![0-9])[0-9]{17}[0-9Xx](?![0-9Xx])|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/u;
 
-/** 独立公开政策单问的排除信号；任一项命中就沿用原路由，不读写公共缓存。 */
+/** 独立公开政策单问的判定上下文；正向确认加排除信号共同决定能否进入公共缓存。 */
 export interface CacheEligibilityContext {
   flowState: FlowState;
   pendingOrderQuery: boolean;
   directAnswerEnabled: boolean;
   now: Date;
+  /** 当前语料的登记问法；只有明确登记为公开问法的问句才进入缓存。 */
+  corpus: readonly FaqEntry[];
+}
+
+/**
+ * 语料登记的公开问法集合。
+ *
+ * 这是可独立核验的正向信号：个案描述、改写句、复合诉求都没有对应登记项，
+ * 不能仅凭「排除了已知业务信号」就当作独立公开政策单问。
+ */
+export function publicPolicyQuestions(corpus: readonly FaqEntry[]): ReadonlySet<string> {
+  const registered = new Set<string>();
+  for (const entry of corpus) {
+    for (const question of entry.questions) {
+      registered.add(normalizeDirectQuestion(question));
+    }
+  }
+  return registered;
 }
 
 /**
  * 判断本轮能否读写公共缓存。
  *
- * 这里只做排除：查单、办理、转人工、个人信息、会话依赖、明确日期或已有直答的问句
- * 一律绕过；正则只用于格式明确的日期与指代，不参与政策证据的取舍。
+ * 先由语料登记问法正向确认是公开政策单问，再做排除：查单、办理、转人工、个人信息、
+ * 会话依赖、明确日期或已有直答的问句一律绕过。个案描述即使语义相近也不登记，
+ * 不会进入公共缓存；正则只用于格式明确的日期与指代，不参与政策证据的取舍。
  */
 export function isCacheEligible(question: string, context: CacheEligibilityContext): boolean {
   const trimmed = question.trim();
+  if (!trimmed) {
+    return false;
+  }
+  // 正向确认：只有语料明确登记为公开问法的完整问句才进入公共缓存。
+  if (!publicPolicyQuestions(context.corpus).has(normalizeDirectQuestion(trimmed))) {
+    return false;
+  }
   if (
-    !trimmed ||
     DATE_DEPENDENT.test(trimmed) ||
     STRONG_DEICTIC.test(trimmed) ||
     WEAK_DEICTIC_START.test(trimmed)
@@ -214,6 +245,10 @@ export async function readCachedAnswer(
   corpus: readonly FaqEntry[],
   now: Date
 ): Promise<CacheReadResult> {
+  // 未连接单独记故障，不能用 undefined 冒充未命中。
+  if (store.isReady && !store.isReady()) {
+    return { status: 'error', reason: 'cache_unavailable' };
+  }
   const key = cacheKey(question, config, corpusVersion, fingerprint);
   let result: BudgetResult<string | undefined>;
   try {

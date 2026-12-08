@@ -80,7 +80,7 @@ grep '<trace-id>' trace.log | jq .
 
 开启直答时，`direct.answer.reason` 使用固定枚举：`direct_selected`、`direct_disabled`、`direct_not_matched`、`direct_clause_unavailable`、`direct_not_covered`；`decision=direct` 表示该轮在检索前命中冻结问法，没有调用检索、精排和模型。
 
-开启答案缓存时，`cache.lookup` 的 `decision` 为 `hit`（命中）、`miss`（未命中）、`skip`（资格不足或未生成）、`write`（已写入）或 `error`（读取故障）；`reason` 只使用固定枚举：`cache_hit`、`cache_miss`、`cache_ineligible`、`cache_read_failed`、`cache_read_timeout`、`cache_invalid_payload`、`cache_stale`、`cache_expired`、`cache_clause_unavailable`、`cache_clause_inapplicable`、`cache_clause_expired`、`cache_content_changed`、`cache_stored`、`cache_not_generated`、`cache_write_failed`、`cache_write_timeout`。其中 `cache_read_timeout` / `cache_write_timeout` 表示等待预算耗尽（底层写入可能最终生效），`cache_read_failed` 表示存储异常。命中轮在分类之前短路，因此没有检索、分类与生成阶段；该阶段不记录问句、完整键、缓存值或 Redis 地址。
+开启答案缓存时，`cache.lookup` 的 `decision` 为 `hit`（命中）、`miss`（未命中）、`skip`（资格不足或未生成）、`write`（已写入）或 `error`（读取故障）；`reason` 只使用固定枚举：`cache_hit`、`cache_miss`、`cache_ineligible`、`cache_unavailable`、`cache_read_failed`、`cache_read_timeout`、`cache_invalid_payload`、`cache_stale`、`cache_expired`、`cache_clause_unavailable`、`cache_clause_inapplicable`、`cache_clause_expired`、`cache_content_changed`、`cache_stored`、`cache_not_generated`、`cache_write_failed`、`cache_write_timeout`。其中 `cache_read_timeout` / `cache_write_timeout` 表示等待预算耗尽（底层写入可能最终生效），`cache_unavailable` 表示缓存未连接或已断开，不按普通未命中统计；`cache_read_failed` 表示存储异常。命中轮在分类之前短路，因此没有检索、分类与生成阶段；该阶段不记录问句、完整键、缓存值或 Redis 地址。
 
 ## 案例一：重排把期限条款挤下去
 

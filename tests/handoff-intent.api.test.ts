@@ -1,13 +1,13 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import type { DeepSeekGeneration, DeepSeekGenerator } from '../src/server/deepseek/client';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
 import {
-  HANDOFF_MESSAGE,
   type HandoffClassification,
   type HandoffClassifier
 } from '../src/server/chat/handoff';
@@ -45,17 +45,20 @@ interface Harness {
 
 function makeHarness(options: {
   config: Record<string, unknown>;
+  databasePath?: string;
+  now?: () => number;
   classifier?: HandoffClassifier;
   generate?: DeepSeekGenerator;
 }): Harness {
   const directory = mkdtempSync(join(tmpdir(), 'shopcare-handoff-'));
-  const databasePath = join(directory, 'shopcare.sqlite');
+  const databasePath = options.databasePath ?? join(directory, 'shopcare.sqlite');
   const headers = (extra: Record<string, string> = {}) => ({
     host: HOST,
     origin: ORIGIN,
     ...extra
   });
   const app = buildApp({
+    now: options.now,
     config: {
       retrievalStrategy: 'rule',
       policyAnswerChain: 'simplified',
@@ -144,6 +147,81 @@ async function withHarness<T>(
 }
 
 describe('转人工意图收紧', () => {
+  it('有效会话建立工单，重复请求与读取返回同一回执', async () => {
+    await withHarness({ config: { chatMode: 'preset' } }, async (harness) => {
+      const { cookie } = await harness.claim();
+      const first = json(await harness.ask('帮我转人工', { cookie }));
+      expect(first).toMatchObject({ status: 'handoff', outcome: 'ticket', ticket: { state: 'waiting' } });
+      const ticket = first.ticket as { ticketId: string };
+      const again = json(await harness.ask('转人工', { cookie }));
+      expect(again).toMatchObject({ outcome: 'ticket', ticket: { ticketId: ticket.ticketId } });
+      const current = await harness.app.inject({ method: 'GET', url: '/api/handoff/current', headers: { host: HOST, cookie } });
+      expect(current.statusCode).toBe(200);
+      expect(current.json()).toMatchObject({ ticket: { ticketId: ticket.ticketId } });
+    });
+  });
+  it('HTTP 与 SSE 并发复用工单，并隔离其他会话与无效会话', async () => {
+    await withHarness({ config: { chatMode: 'preset' } }, async (harness) => {
+      const { cookie } = await harness.claim();
+      const [first, events] = await Promise.all([harness.ask('转人工', { cookie }), harness.askSse('帮我转人工', { cookie })]);
+      const ticket = json(first).ticket as { ticketId: string };
+      expect(events.find((event) => event.type === 'final')?.response).toMatchObject({ outcome: 'ticket', ticket: { ticketId: ticket.ticketId } });
+      const other = await harness.claim();
+      for (const id of [ticket.ticketId, 'unknown']) {
+        const response = await harness.app.inject({ method: 'GET', url: `/api/handoff/${id}`, headers: { host: HOST, cookie: other.cookie } });
+        expect(response.statusCode).toBe(404);
+      }
+      const unauthenticated = await harness.app.inject({ method: 'GET', url: '/api/handoff/current', headers: { host: HOST } });
+      expect(unauthenticated.statusCode).toBe(401);
+      const current = await harness.app.inject({ method: 'GET', url: '/api/handoff/current', headers: { host: HOST, cookie } });
+      expect(current.headers['cache-control']).toBe('no-store');
+      expect(Object.keys(current.json().ticket).sort()).toEqual(['claimedAt', 'closeReason', 'closedAt', 'createdAt', 'flowKind', 'flowStep', 'state', 'ticketId'].sort());
+    });
+  });
+  it('服务重启后仍可读取先前工单', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-handoff-restart-'));
+    const databasePath = join(directory, 'demo.sqlite');
+    const first = makeHarness({ config: { chatMode: 'preset' }, databasePath });
+    const { cookie } = await first.claim();
+    const ticket = json(await first.ask('转人工', { cookie })).ticket as { ticketId: string };
+    await first.app.close();
+    const second = makeHarness({ config: { chatMode: 'preset' }, databasePath });
+    try {
+      const response = await second.app.inject({ method: 'GET', url: '/api/handoff/current', headers: { host: HOST, cookie } });
+      expect(response.json()).toMatchObject({ ticket: { ticketId: ticket.ticketId, state: 'waiting' } });
+    } finally { await second.app.close(); removeTempDir(directory); }
+  });
+  it('会话过期不能找回工单，存储失败返回可重试错误', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-handoff-failure-'));
+    const databasePath = join(directory, 'demo.sqlite');
+    let time = 1_000_000;
+    const harness = makeHarness({ config: { chatMode: 'preset' }, databasePath, now: () => time });
+    try {
+      const { cookie } = await harness.claim();
+      const ticket = json(await harness.ask('转人工', { cookie })).ticket as { ticketId: string };
+      time += 25 * 60 * 60 * 1000;
+      const expired = await harness.app.inject({ method: 'GET', url: `/api/handoff/${ticket.ticketId}`, headers: { host: HOST, cookie } });
+      expect(expired.statusCode).toBe(401);
+      const fresh = await harness.claim();
+      const db = new DatabaseSync(databasePath);
+      db.exec('DROP TABLE handoff_tickets');
+      db.close();
+      const failure = await harness.ask('转人工', { cookie: fresh.cookie });
+      expect((failure as unknown as { statusCode: number }).statusCode).toBe(503);
+      expect(json(failure)).toMatchObject({ status: 'upstream_error', message: expect.stringContaining('重试') });
+      const events = await harness.askSse('转人工', { cookie: fresh.cookie });
+      expect(events.some((event) => event.type === 'error')).toBe(true);
+    } finally { await harness.app.close(); removeTempDir(directory); }
+  });
+  it('内存库中也记录改地址当前步骤，公开工单不包含地址或绑定', async () => {
+    await withHarness({ config: { chatMode: 'preset', databasePath: ':memory:' } }, async (harness) => {
+      const { cookie } = await harness.claim();
+      expect(json(await harness.ask('我要改地址', { cookie }))).toMatchObject({ status: 'address_flow', step: 'address' });
+      const result = json(await harness.ask('转人工', { cookie }));
+      expect(result).toMatchObject({ outcome: 'ticket', ticket: { flowKind: 'address', flowStep: 'address' } });
+      expect(JSON.stringify(result)).not.toContain('flowBinding');
+    });
+  });
   it('明确肯定请求直接路由，否定范围外的诉求不触发分类', async () => {
     const classifier = classifierReturning('handoff');
     await withHarness(
@@ -155,7 +233,7 @@ describe('转人工意图收紧', () => {
       async (harness) => {
         const body = json(await harness.ask('帮我转人工'));
         expect(body.status).toBe('handoff');
-        expect(body.message).toContain('无法为你转接');
+        expect(body).toMatchObject({ outcome: 'session_required', message: expect.stringContaining('领取示例订单') });
         expect(classifier.classify).not.toHaveBeenCalled();
 
         // 带分隔标点的复合句走一次分类，模型确认当前诉求后仍优先转人工。
@@ -244,7 +322,7 @@ describe('转人工意图收紧', () => {
     );
   });
 
-  it('模型判定为转人工时也返回无法转接，不进入政策检索', async () => {
+  it('模型判定为转人工时引导领取，不进入政策检索', async () => {
     await withHarness(
       {
         config: { chatMode: 'deepseek', deepseekApiKey: 'sk-test' },
@@ -253,7 +331,7 @@ describe('转人工意图收紧', () => {
       },
       async (harness) => {
         const body = json(await harness.ask('不用转人工，我现在确实想找人工客服'));
-        expect(body).toMatchObject({ status: 'handoff', message: HANDOFF_MESSAGE });
+        expect(body).toMatchObject({ status: 'handoff', outcome: 'session_required' });
       }
     );
   });
@@ -302,7 +380,7 @@ describe('转人工意图收紧', () => {
           step: 'reason'
         });
         const handoff = json(await harness.ask('是质量问题，但我想先转人工', { cookie }));
-        expect(handoff.status).toBe('handoff');
+        expect(handoff).toMatchObject({ status: 'handoff', outcome: 'ticket', ticket: { flowKind: 'exchange', flowStep: 'reason' } });
 
         // 进度仍在原因步骤：下一轮正常补原因就进入申报，不会被人工请求消费。
         expect(json(await harness.ask('质量问题', { cookie }))).toMatchObject({

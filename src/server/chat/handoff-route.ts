@@ -1,0 +1,36 @@
+import type { FastifyInstance } from 'fastify';
+import type { DemoRepository } from '../demo-session/repository.js';
+import { hashSessionToken } from '../demo-session/token.js';
+import { DEMO_SESSION_COOKIE, readCookie } from '../http/cookies.js';
+import type { RateLimiter } from '../http/rate-limit.js';
+import { isTrustedSameOrigin } from '../http/same-origin.js';
+import type { HandoffStore } from './handoff-store.js';
+
+/** 两个读取入口均按有效会话校验归属，未知编号与越界编号不可区分。 */
+export function registerHandoffReadRoutes(app: FastifyInstance, deps: {
+  repository: DemoRepository; store: HandoffStore; rateLimiter: RateLimiter; now?: () => number;
+}) {
+  app.get<{ Params: { ticketId: string } }>('/api/handoff/:ticketId', async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    if (!deps.rateLimiter.consume(request.ip)) {
+      return reply.code(429).send({ status: 'rate_limited', message: '请求过于频繁，请稍后重试。' });
+    }
+    if (!isTrustedSameOrigin(request)) {
+      return reply.code(403).send({ status: 'forbidden', message: '请求来源不受信任。' });
+    }
+    try {
+      const token = readCookie(request.headers.cookie, DEMO_SESSION_COOKIE);
+      const session = token ? deps.repository.findSession(hashSessionToken(token), (deps.now ?? Date.now)()) : null;
+      if (!session) {
+        return reply.code(401).send({ status: 'session_required', message: '请先领取示例订单。' });
+      }
+      const ticket = request.params.ticketId === 'current' ? deps.store.current(session.visitorId) : deps.store.find(session.visitorId, request.params.ticketId);
+      if (!ticket && request.params.ticketId !== 'current') {
+        return reply.code(404).send({ status: 'not_found', message: '工单不存在。' });
+      }
+      return { ticket };
+    } catch {
+      return reply.code(503).send({ status: 'upstream_error', message: '交接服务暂时不可用，请稍后重试。' });
+    }
+  });
+}

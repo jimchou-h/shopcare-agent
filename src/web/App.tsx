@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Alert,
   Avatar,
@@ -13,6 +13,7 @@ import {
   Typography
 } from 'antd';
 import type { AddressFlowAction, ChatMode, ChatResponse, ExchangeFlowAction } from '../shared/chat';
+import { currentHandoffSchema, type HandoffTicket } from '../shared/handoff';
 import { AddressFlowMessage } from './address/address-message';
 import { useChat } from './chat/use-chat';
 import { PolicyReply } from './chat/policy-reply';
@@ -253,7 +254,7 @@ function AssistantMessage({
     );
   }
 
-  // 转人工：当前部署没有交接能力，明确告知，不展示任何政策出处。
+  // 工单只展示服务端公开字段；无会话时引导领取后重新发起。
   if (response.status === 'handoff') {
     return (
       <Alert
@@ -261,8 +262,8 @@ function AssistantMessage({
         type="info"
         showIcon
         data-testid="handoff-message"
-        title="无法转接人工客服"
-        description={<span data-testid="handoff-text">{response.message}</span>}
+        title={response.outcome === 'ticket' ? '模拟人工' : '需要演示会话'}
+        description={<span data-testid="handoff-text">{response.message}{response.outcome === 'ticket' && <> 工单编号：{response.ticket.ticketId}</>}</span>}
       />
     );
   }
@@ -399,6 +400,21 @@ export function App() {
   const cspNonce = readCspNonce();
   // 已领取订单：只有 claimed 状态才取出订单，用于查单快捷入口与信息展示。
   const claimedOrder = demoSession.state.kind === 'claimed' ? demoSession.state.order : null;
+  const [currentTicket, setCurrentTicket] = useState<HandoffTicket | null>(null);
+  const [ticketError, setTicketError] = useState(false);
+  const refreshTicket = useCallback(async () => {
+    try {
+      const response = await fetch('/api/handoff/current');
+      if (response.status === 401) { setCurrentTicket(null); setTicketError(false); return; }
+      if (!response.ok) throw new Error('unavailable');
+      setCurrentTicket(currentHandoffSchema.parse(await response.json()).ticket);
+      setTicketError(false);
+    } catch { setTicketError(true); }
+  }, []);
+  useEffect(() => { void refreshTicket(); }, [refreshTicket, claimedOrder]);
+  useEffect(() => {
+    if (messages.some((message) => message.role === 'assistant' && message.response?.status === 'handoff' && message.response.outcome === 'ticket')) void refreshTicket();
+  }, [messages, refreshTicket]);
   // 领取中：pending 状态让领取按钮显示加载并禁止重复点击。
   const claimPending = demoSession.state.kind === 'pending';
 
@@ -528,6 +544,12 @@ export function App() {
             )}
           </div>
 
+          {(currentTicket || ticketError) && <div className="rail-section" data-testid="handoff-current">
+            <span className="rail-section__label">模拟人工</span>
+            {currentTicket && <p>工单编号：{currentTicket.ticketId}<br />状态：{currentTicket.state === 'waiting' ? '待接单' : currentTicket.state === 'in_progress' ? '处理中' : '已结束'}</p>}
+            {ticketError && <p>工单状态暂时无法读取，请重试。</p>}
+            <Button onClick={() => void refreshTicket()}>刷新状态</Button>
+          </div>}
           <div className="rail-footnote">
             合成演示数据 · 无需模型 Key
           </div>

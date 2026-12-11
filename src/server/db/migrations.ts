@@ -166,6 +166,27 @@ const MIGRATIONS: readonly Migration[] = [
         calls INTEGER NOT NULL CHECK (calls >= 0)
       ) STRICT;
     `
+  },
+  {
+    version: 8,
+    sql: `
+      CREATE TABLE handoff_tickets (
+        ticket_id TEXT PRIMARY KEY,
+        visitor_id TEXT NOT NULL,
+        order_id TEXT NOT NULL REFERENCES demo_orders(order_id) ON DELETE CASCADE,
+        state TEXT NOT NULL CHECK (state IN ('waiting', 'in_progress', 'closed')),
+        close_reason TEXT CHECK (close_reason IN ('demo_completed', 'visitor_withdrew')),
+        created_at INTEGER NOT NULL,
+        claimed_at INTEGER,
+        closed_at INTEGER,
+        flow_kind TEXT CHECK (flow_kind IN ('exchange', 'address')),
+        flow_step TEXT,
+        flow_binding TEXT
+      ) STRICT;
+      CREATE UNIQUE INDEX idx_handoff_open_visitor ON handoff_tickets(visitor_id)
+        WHERE state IN ('waiting', 'in_progress');
+      CREATE INDEX idx_handoff_visitor_created ON handoff_tickets(visitor_id, created_at DESC);
+    `
   }
 ];
 

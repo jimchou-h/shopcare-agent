@@ -1,6 +1,8 @@
 import { randomBytes, randomInt } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from '../db/database.js';
 import { createExchangeStore, type ExchangeStore } from '../exchange/store.js';
+import { createHandoffStore, type HandoffStore } from '../chat/handoff-store.js';
 
 /** 公开演示的会话有效期；固定 24 小时，避免公开实例长期积累身份。 */
 export const DEFAULT_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -36,6 +38,9 @@ export interface ClaimedSession {
  * 生产实现落在 SQLite，归属判断始终由 `visitorId` 与单号共同完成。
  */
 export interface DemoRepository extends ExchangeStore {
+  handoffStore?: HandoffStore;
+  /** 应用装配时内存数据库必须共享连接。 */
+  database?: DatabaseSync;
   /** 创建或复用当前令牌的会话，并返回绑定的合成订单。 */
   claimSession(tokenHash: string, now: number): ClaimedSession;
   /** 只返回未过期会话；过期或未知令牌视为没有会话。 */
@@ -107,6 +112,8 @@ export function createSqliteDemoRepository(options: {
   return {
     // 换货存储：createExchangeStore 复用同一连接，让查单与换货共用数据库和归属规则。
     ...createExchangeStore(db),
+    handoffStore: createHandoffStore(db),
+    database: db,
 
     claimSession(tokenHash, now) {
       // 领取事务：BEGIN IMMEDIATE 串行化并发领取，避免同一令牌建出多个会话。

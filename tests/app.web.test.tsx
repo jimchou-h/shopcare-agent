@@ -7,6 +7,13 @@ import type { ChatResponse } from '../src/shared/chat';
 import type { DemoSessionResponse } from '../src/shared/orders';
 import { sseErrorResponse, sseResponse } from './support/sse-mock';
 
+function stubGlobal(name: string, handler: (...args: any[]) => any) {
+  vi.stubGlobal(name, (url: string, options?: RequestInit) =>
+    url === '/api/handoff/current'
+      ? Promise.resolve({ ok: false, status: 401 })
+      : handler(url, options));
+}
+
 const answered: ChatResponse = {
   status: 'answered',
   answer: '顾客自签收商品之日起 7 天内可以申请换货。',
@@ -24,13 +31,39 @@ afterEach(() => {
 });
 
 describe('顾客问答页面', () => {
+  it('刷新页面后恢复模拟人工工单，并可手动刷新状态', async () => {
+    const ticket = { ticketId: 'HT-test', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/handoff/current') return { ok: true, status: 200, json: async () => ({ ticket }) };
+      throw new Error('unexpected request');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    expect(await screen.findByTestId('handoff-current')).toHaveTextContent('HT-test');
+    expect(screen.getByTestId('handoff-current')).toHaveTextContent('待接单');
+    await userEvent.setup().click(screen.getByRole('button', { name: '刷新状态' }));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+  it('聊天回执展示模拟人工编号和待接单状态', async () => {
+    const ticket = { ticketId: 'HT-chat', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/handoff/current'
+      ? { ok: true, status: 200, json: async () => ({ ticket: null }) }
+      : sseResponse({ status: 'handoff', outcome: 'ticket', message: '模拟人工 · 待接单', ticket })));
+    render(<App />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('你的问题'), '转人工');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    expect(await screen.findByTestId('handoff-message')).toHaveTextContent('模拟人工');
+    expect(screen.getByTestId('handoff-message')).toHaveTextContent('待接单');
+    expect(screen.getByTestId('handoff-message')).toHaveTextContent('HT-chat');
+  });
   it('升级后清理旧 Key，访客直接用同源预置问答', async () => {
     const legacyKey = 'shopcare:deepseek-key';
     const otherKey = 'shopcare:unrelated-preference';
     localStorage.setItem(legacyKey, 'legacy-test-key');
     localStorage.setItem(otherKey, 'keep');
     const fetchMock = vi.fn().mockResolvedValue(sseResponse({ ...answered, mode: 'preset' }));
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     try {
       render(<App />);
@@ -58,7 +91,7 @@ describe('顾客问答页面', () => {
     '展示「%s」的结论与出处',
     async (question) => {
       const fetchMock = vi.fn().mockResolvedValue(sseResponse(answered));
-      vi.stubGlobal('fetch', fetchMock);
+      stubGlobal('fetch', fetchMock);
 
       render(<App />);
       const user = userEvent.setup();
@@ -85,7 +118,7 @@ describe('顾客问答页面', () => {
       status: 'insufficient_evidence',
       message: '没有找到与这个问题对应的政策说明。请补充涉及的商品、时间或具体诉求。'
     };
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(insufficient)));
+    stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(insufficient)));
 
     render(<App />);
     const user = userEvent.setup();
@@ -103,7 +136,7 @@ describe('顾客问答页面', () => {
 
   it('空白输入被页面拒绝，修正后可提交', async () => {
     const fetchMock = vi.fn().mockResolvedValue(sseResponse(answered));
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     render(<App />);
     const user = userEvent.setup();
@@ -129,7 +162,7 @@ describe('顾客问答页面', () => {
       .fn()
       .mockRejectedValueOnce(new TypeError('network down'))
       .mockResolvedValueOnce(sseResponse(answered));
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     render(<App />);
     const user = userEvent.setup();
@@ -148,7 +181,7 @@ describe('顾客问答页面', () => {
   });
 
   it('服务返回错误状态时提示重试', async () => {
-    vi.stubGlobal(
+    stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
         ok: false,
@@ -168,7 +201,7 @@ describe('顾客问答页面', () => {
   });
 
   it('展示服务端返回的可重试错误文案', async () => {
-    vi.stubGlobal(
+    stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
         ok: false,
@@ -197,7 +230,7 @@ describe('顾客问答页面', () => {
     { mode: 'generated', label: 'DeepSeek 生成', answer: '模型生成的换货期限正文。' },
     { mode: 'fallback', label: '降级为预置答复', answer: answered.answer }
   ])('回答来源标记为「$label」', async ({ mode, label, answer }) => {
-    vi.stubGlobal(
+    stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(sseResponse({ ...answered, answer, mode }))
     );
@@ -213,11 +246,11 @@ describe('顾客问答页面', () => {
     expect(screen.getByTestId('source-title')).toHaveTextContent(answered.source.title);
   });
 
-  it('转人工诉求显示无法转接提示且不展示政策出处', async () => {
-    const message = '当前部署未提供人工交接服务，无法为你转接人工客服。';
-    vi.stubGlobal(
+  it('转人工诉求引导领取且不展示政策出处', async () => {
+    const message = '请先领取示例订单，然后重新请求模拟人工。';
+    stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue(sseResponse({ status: 'handoff', message }))
+      vi.fn().mockResolvedValue(sseResponse({ status: 'handoff', outcome: 'session_required', message }))
     );
 
     render(<App />);
@@ -226,13 +259,13 @@ describe('顾客问答页面', () => {
     await user.type(screen.getByLabelText('你的问题'), '退货政策我已经知道了，只想转人工');
     await user.click(screen.getByRole('button', { name: '查询' }));
 
-    expect(await screen.findByTestId('handoff-message')).toHaveTextContent('无法转接人工客服');
+    expect(await screen.findByTestId('handoff-message')).toHaveTextContent('需要演示会话');
     expect(screen.getByTestId('handoff-text')).toHaveTextContent(message);
     expect(screen.queryByTestId('answer-source')).not.toBeInTheDocument();
   });
 
   it('编辑草稿不会改变旧回答对应的问题', async () => {
-    vi.stubGlobal(
+    stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(sseResponse(answered))
     );
@@ -254,7 +287,7 @@ describe('顾客问答页面', () => {
   });
 
   it('结构不完整的回答显示重试提示', async () => {
-    vi.stubGlobal(
+    stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(sseErrorResponse('请稍后重试'))
     );
@@ -280,7 +313,7 @@ describe('顾客问答页面', () => {
       .fn()
       .mockReturnValueOnce(firstAttempt)
       .mockResolvedValueOnce(sseResponse(answered));
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     render(<App />);
     const user = userEvent.setup();
@@ -349,7 +382,7 @@ function mockOrderFetch(chatResponse: ChatResponse) {
 describe('顾客在问答页查单', () => {
   it('领取示例订单后用快捷操作查询，页面展示单号、商品和状态', async () => {
     const fetchMock = mockOrderFetch(orderFound);
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     render(<App />);
     const user = userEvent.setup();
@@ -389,7 +422,7 @@ describe('顾客在问答页查单', () => {
       outcome: 'session_required',
       message: '请先领取示例订单，再查询订单状态。'
     });
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     render(<App />);
     const user = userEvent.setup();
@@ -406,7 +439,7 @@ describe('顾客在问答页查单', () => {
   });
 
   it('查无结果时展示提示且不出现订单卡片', async () => {
-    vi.stubGlobal(
+    stubGlobal(
       'fetch',
       mockOrderFetch({
         status: 'order_query',
@@ -436,7 +469,7 @@ describe('顾客在问答页查单', () => {
         } satisfies ChatResponse)
       )
       .mockResolvedValueOnce(sseResponse(orderFound));
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     render(<App />);
     const user = userEvent.setup();
@@ -461,7 +494,7 @@ describe('顾客在问答页查单', () => {
   });
 
   it('领取被限流时展示服务端提示并可重试', async () => {
-    vi.stubGlobal(
+    stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
         ok: false,
@@ -497,7 +530,7 @@ describe('顾客在问答页查单', () => {
         ok: true,
         json: async () => claimed
       });
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     render(<App />);
     const user = userEvent.setup();

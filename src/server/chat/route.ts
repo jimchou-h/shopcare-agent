@@ -51,13 +51,13 @@ import {
   hasExplicitStart,
   hasMultipleBusinessIntents,
   hasSelectedAddressInstruction,
-  HANDOFF_MESSAGE,
   isAuditedExchangeInstruction,
   MULTI_INTENT_CLARIFY_MESSAGE,
   type FlowState,
   type HandoffClassifier,
   type IntentName
 } from './handoff.js';
+import type { HandoffStore } from './handoff-store.js';
 import type { EmbeddingClient } from '../faq/vector.js';
 import type { RerankClient } from '../faq/hybrid.js';
 import type { RouteObserver } from './retrieval-route.js';
@@ -113,6 +113,7 @@ export interface ChatRouteDeps {
   handoffClassifier?: HandoffClassifier;
   generate?: DeepSeekGenerator;
   repository: DemoRepository;
+  handoffStore: HandoffStore;
   rateLimiter: RateLimiter;
   modelBudget?: ModelBudget;
   /** 只读订单工具客户端；查单经 MCP 协议调用。 */
@@ -690,7 +691,21 @@ async function runChatRequest(
       trace.setAttribute('intent', 'handoff');
       startRoute('handoff');
       routed('handoff');
-      const response = { status: 'handoff' as const, message: HANDOFF_MESSAGE };
+      if (!session) {
+        const response = { status: 'handoff' as const, outcome: 'session_required' as const, message: '请先领取示例订单，然后重新请求模拟人工。' };
+        onResult?.(200, response);
+        return response;
+      }
+      let response;
+      try {
+        const ticket = deps.handoffStore.create(session.visitorId, session.orderId, currentTime);
+        const stateLabel = ticket.state === 'waiting' ? '待接单' : ticket.state === 'in_progress' ? '处理中' : '已结束';
+        response = { status: 'handoff' as const, outcome: 'ticket' as const, message: `模拟人工 · ${stateLabel}`, ticket };
+      } catch {
+        const error: ChatErrorResponse = { status: 'upstream_error', message: '交接服务暂时不可用，请稍后重试。' };
+        onResult?.(503, error);
+        return reply.code(503).send(error);
+      }
       onResult?.(reply.statusCode, response);
       return response;
     }

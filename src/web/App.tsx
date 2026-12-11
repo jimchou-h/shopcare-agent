@@ -13,6 +13,7 @@ import {
   Typography
 } from 'antd';
 import type { AddressFlowAction, ChatMode, ChatResponse, ExchangeFlowAction } from '../shared/chat';
+import { handoffResumeResponseSchema } from '../shared/chat';
 import { currentHandoffSchema, handoffActionResponseSchema, type HandoffTicket } from '../shared/handoff';
 import { AddressFlowMessage } from './address/address-message';
 import { useChat } from './chat/use-chat';
@@ -386,7 +387,7 @@ export function App() {
   // 会话：useChat 管理草稿、消息列表、请求状态以及提交/重试等入口。
   const {
     draft, setDraft, status, messages, submit, retry, send, sendAction,
-    clearSubmittedDraft, cancel, updateMessageProcess
+    clearSubmittedDraft, cancel, updateMessageProcess, showResponse
   } = useChat();
   const conversationRef = useRef<HTMLDivElement>(null);
   const scrollToLatest = useCallback(() => {
@@ -405,6 +406,7 @@ export function App() {
   const [agentOpen, setAgentOpen] = useState(false);
   const [agentPending, setAgentPending] = useState(false);
   const [agentMessage, setAgentMessage] = useState('');
+  const [invalidSummaryThrough, setInvalidSummaryThrough] = useState(0);
   const refreshTicket = useCallback(async () => {
     try {
       const response = await fetch('/api/handoff/current');
@@ -415,7 +417,7 @@ export function App() {
     } catch { setTicketError(true); }
   }, []);
   useEffect(() => { void refreshTicket(); }, [refreshTicket, claimedOrder]);
-  async function actOnTicket(action: 'claim' | 'close' | 'withdraw') {
+  async function actOnTicket(action: 'claim' | 'close' | 'withdraw' | 'resume') {
     if (!currentTicket || agentPending) return;
     setAgentPending(true);
     try {
@@ -426,9 +428,16 @@ export function App() {
         setAgentMessage('工单状态已变化，请查看刷新后的状态。');
       } else {
         if (!response.ok) throw new Error('unavailable');
-        const result = handoffActionResponseSchema.parse(await response.json());
-        setCurrentTicket(result.ticket);
-        setAgentMessage(result.message);
+        if (action === 'resume') {
+          const result = handoffResumeResponseSchema.parse(await response.json());
+          if (result.outcome === 'resumed') showResponse(result.response);
+          else setInvalidSummaryThrough(Math.max(0, ...messages.map((message) => message.id)));
+          setAgentMessage(result.message);
+        } else {
+          const result = handoffActionResponseSchema.parse(await response.json());
+          setCurrentTicket(result.ticket);
+          setAgentMessage(result.message);
+        }
       }
       await refreshTicket();
     } catch {
@@ -573,7 +582,9 @@ export function App() {
             <span className="rail-section__label">模拟人工</span>
             {currentTicket && <p>工单编号：{currentTicket.ticketId}<br />状态：{currentTicket.state === 'waiting' ? '待接单' : currentTicket.state === 'in_progress' ? '处理中' : '已结束'}</p>}
             {currentTicket && currentTicket.state !== 'closed' && <Button loading={agentPending} onClick={() => void actOnTicket('withdraw')}>撤回交接</Button>}
-            {currentTicket?.closeReason === 'visitor_withdrew' && <p>已撤回模拟交接，可以继续使用助手。</p>}
+            {currentTicket?.closeReason === 'visitor_withdrew' && !agentMessage && <p>已撤回模拟交接，可以继续使用助手。</p>}
+            {currentTicket?.state === 'closed' && <Button loading={agentPending} onClick={() => void actOnTicket('resume')}>继续原办理</Button>}
+            {agentMessage && <p role="status">{agentMessage}</p>}
             {ticketError && <p>工单状态暂时无法读取，请重试。</p>}
             <Button onClick={() => void refreshTicket()}>刷新状态</Button>
           </div>}
@@ -588,7 +599,6 @@ export function App() {
                 {currentTicket.state === 'in_progress' && <Button loading={agentPending} onClick={() => void actOnTicket('close')}>结束交接</Button>}
                 {currentTicket.closeReason === 'demo_completed' && <p>模拟交接已结束，可以返回助手继续咨询。</p>}
               </> : <p>暂无工单，请先在对话中请求模拟人工。</p>}
-              {agentMessage && <p role="status">{agentMessage}</p>}
               <Button onClick={() => void refreshTicket()}>刷新坐席状态</Button>
             </div>}
           </div>
@@ -663,7 +673,11 @@ export function App() {
                       {/* 助手：AssistantMessage 按响应状态渲染答案、出处或换货引导。 */}
                       {message.role === 'assistant' && (
                         <>
-                          <AssistantMessage
+                          {message.id <= invalidSummaryThrough && message.response &&
+                            (message.response.status === 'exchange_flow' || message.response.status === 'address_flow') &&
+                            message.response.outcome === 'summary' ? (
+                              <Alert type="warning" title="原摘要已失效，请重新核对办理信息。" />
+                          ) : <AssistantMessage
                             response={message.response}
                             streamedAnswer={message.streamedAnswer}
                             draftRevision={message.draftRevision}
@@ -676,7 +690,7 @@ export function App() {
                             claimPending={claimPending}
                             traceId={message.process?.traceId}
                             onProcess={(updater) => updateMessageProcess(message.id, updater)}
-                          />
+                          />}
                           {message.response && message.process && <ProcessPanel process={message.process} />}
                         </>
                       )}

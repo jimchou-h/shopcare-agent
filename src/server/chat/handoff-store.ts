@@ -1,6 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { handoffTicketSchema, type HandoffTicket } from '../../shared/handoff.js';
+import { evaluateExchangeEligibility, isWithinExchangeWindow } from '../exchange/eligibility.js';
+import type { ChatResponse } from '../../shared/chat.js';
+
+function flowBinding(visitorId: string, kind: string, flow: Record<string, unknown>): string {
+  return createHash('sha256').update(JSON.stringify([visitorId, kind, flow.order_id, flow.step, flow.interaction_id, flow.confirmation_id])).digest('hex');
+}
 
 function publicTicket(row: Record<string, unknown>): HandoffTicket {
   return handoffTicketSchema.parse({ ticketId: row.ticket_id, state: row.state, closeReason: row.close_reason,
@@ -25,6 +31,78 @@ export function createHandoffStore(db: DatabaseSync) {
     find(visitorId: string, id: string) {
       const row = byId.get(visitorId, id);
       return row ? publicTicket(row) : null;
+    },
+    /** 同一写事务核对绑定并投影恢复结果，防止旧工单推进已替换的流程。 */
+    resume(visitorId: string, id: string, now: number, project: (kind: 'exchange' | 'address', db: DatabaseSync) => ChatResponse | null) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const ticket = byId.get(visitorId, id);
+        if (!ticket) {
+          db.exec('COMMIT');
+          return { outcome: 'not_found' as const };
+        }
+        if (ticket.state !== 'closed' || open.get(visitorId)) {
+          db.exec('COMMIT');
+          return { outcome: 'conflict' as const };
+        }
+        const kind = ticket.flow_kind;
+        if (kind !== 'exchange' && kind !== 'address') {
+          db.exec('COMMIT');
+          return { outcome: 'chat_only' as const };
+        }
+        const flow = db.prepare(`SELECT * FROM ${kind === 'exchange' ? 'exchange_flows' : 'address_flows'} WHERE visitor_id = ?`).get(visitorId);
+        if (!flow || flowBinding(visitorId, kind, flow) !== ticket.flow_binding) {
+          db.exec('COMMIT');
+          return { outcome: 'chat_only' as const };
+        }
+        const completedTable = kind === 'exchange' ? 'exchange_applications' : 'address_changes';
+        const completed = db.prepare(`SELECT 1 FROM ${completedTable} WHERE visitor_id = ? AND order_id = ?`).get(visitorId, String(flow.order_id));
+        if (completed) {
+          db.exec('COMMIT');
+          return { outcome: 'chat_only' as const };
+        }
+        const order = kind === 'address'
+          ? db.prepare('SELECT status FROM shipping_orders WHERE order_id = ? AND visitor_id = ?').get(String(flow.order_id), visitorId)
+          : db.prepare('SELECT signed_at FROM demo_orders WHERE order_id = ? AND visitor_id = ?').get(String(flow.order_id), visitorId);
+        const eligible = kind === 'address'
+          ? order?.status === '待发货'
+          : Boolean(order && order.signed_at !== null && isWithinExchangeWindow(Number(order.signed_at), now));
+        if (!eligible) {
+          db.exec('COMMIT');
+          return { outcome: 'needs_review' as const };
+        }
+        if (flow.step === 'confirmation') {
+          const summary = db.prepare(`SELECT * FROM ${kind === 'exchange' ? 'exchange_summaries' : 'address_summaries'} WHERE confirmation_id = ? AND visitor_id = ?`).get(String(flow.confirmation_id), visitorId);
+          let valid = Boolean(summary && summary.order_id === flow.order_id && summary.consumed_at === null && summary.superseded_at === null && Number(summary.expires_at) === Number(flow.expires_at) && Number(summary.expires_at) > now);
+          if (valid && kind === 'exchange' && summary && order) {
+            valid = evaluateExchangeEligibility({
+              signedAt: order.signed_at === null ? null : Number(order.signed_at),
+              now,
+              declaration: {
+                itemIntact: Boolean(summary.item_intact),
+                accessoriesComplete: Boolean(summary.accessories_complete),
+                originalPackaging: Boolean(summary.original_packaging),
+                giftComplete: Boolean(summary.gift_complete)
+              }
+            }).eligible;
+          }
+          if (!valid) {
+            db.exec('COMMIT');
+            return { outcome: 'needs_review' as const };
+          }
+        }
+        const response = project(kind, db);
+        if (!response || (response.status !== 'exchange_flow' && response.status !== 'address_flow') || (response.outcome !== 'step' && response.outcome !== 'summary')) {
+          // 恢复入口可能轮换按钮标识；投影失败时撤销该副作用。
+          db.exec('ROLLBACK');
+          return { outcome: 'needs_review' as const };
+        }
+        db.exec('COMMIT');
+        return { outcome: 'resumed' as const, response };
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
     },
     /** 迁移与重试都在事务内检查归属和前置状态，时间点只写入一次。 */
     act(visitorId: string, id: string, action: 'claim' | 'close' | 'withdraw', now: number) {
@@ -73,7 +151,7 @@ export function createHandoffStore(db: DatabaseSync) {
         const address = exchange ? undefined : db.prepare('SELECT order_id, step, interaction_id, confirmation_id FROM address_flows WHERE visitor_id = ?').get(visitorId);
         const flow = exchange ?? address;
         const kind = exchange ? 'exchange' : address ? 'address' : null;
-        const binding = flow ? createHash('sha256').update(JSON.stringify([visitorId, kind, flow.order_id, flow.step, flow.interaction_id, flow.confirmation_id])).digest('hex') : null;
+        const binding = flow && kind ? flowBinding(visitorId, kind, flow) : null;
         const id = `HT-${randomBytes(12).toString('hex')}`;
         db.prepare('INSERT INTO handoff_tickets (ticket_id, visitor_id, order_id, state, created_at, flow_kind, flow_step, flow_binding) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .run(id, visitorId, orderId, 'waiting', now, kind, flow ? String(flow.step) : null, binding);

@@ -711,11 +711,14 @@ async function runChatRequest(
         return response;
       }
       let response;
+      const handoffStarted = performance.now();
       try {
         const ticket = deps.handoffStore.create(session.visitorId, session.orderId, currentTime);
+        trace.addSpan('handoff.action', { handoffAction: 'create', handoffResult: 'ok', handoffState: ticket.state }, performance.now() - handoffStarted);
         const stateLabel = ticket.state === 'waiting' ? '待接单' : ticket.state === 'in_progress' ? '处理中' : '已结束';
         response = { status: 'handoff' as const, outcome: 'ticket' as const, message: `模拟人工 · ${stateLabel}`, ticket };
       } catch {
+        trace.addSpan('handoff.action', { handoffAction: 'create', handoffResult: 'error' }, performance.now() - handoffStarted);
         const error: ChatErrorResponse = { status: 'upstream_error', message: '交接服务暂时不可用，请稍后重试。' };
         onResult?.(503, error);
         return reply.code(503).send(error);

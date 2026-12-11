@@ -375,3 +375,9 @@ export const chatResponseSchema = z.union([
 ]);
 
 export type ChatResponse = z.infer<typeof chatResponseSchema>;
+
+export const handoffResumeResponseSchema = z.discriminatedUnion('outcome', [
+  z.object({ outcome: z.literal('resumed'), message: z.string(), response: z.union([exchangeFlowStepSchema, exchangeFlowSummarySchema, addressFlowStepSchema, addressFlowSummarySchema]) }),
+  z.object({ outcome: z.literal('needs_review'), message: z.string() }),
+  z.object({ outcome: z.literal('chat_only'), message: z.string() })
+]);

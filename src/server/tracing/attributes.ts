@@ -60,6 +60,9 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'guardrailReason',
   // 转人工分流：只记录规则判定与固定原因，不记录问句。
   'handoffRule',
+  'handoffAction',
+  'handoffState',
+  'handoffResult',
   // 统一路由只记录固定意图与来源，不记录问句或会话细节。
   'intent',
   'routeSource',
@@ -296,6 +299,9 @@ const ENUM_ARRAY_KEYS: ReadonlySet<string> = new Set(['validationDiagnostics']);
  * 返回 undefined 表示该值不合规，应当丢弃；返回 null 表示该字段不在此处限制。
  */
 function restrictedString(key: string, value: string): string | undefined | null {
+  if (key === 'handoffAction') return ['create', 'claim', 'close', 'withdraw', 'resume'].includes(value) ? value : undefined;
+  if (key === 'handoffState') return ['waiting', 'in_progress', 'closed'].includes(value) ? value : undefined;
+  if (key === 'handoffResult') return ['ok', 'error', 'not_found', 'conflict', 'resumed', 'needs_review', 'chat_only'].includes(value) ? value : undefined;
   if (key === 'reason') {
     const trimmed = value.trim();
     return STABLE_REASONS.has(trimmed) || RERANK_HTTP_STATUS.test(trimmed)

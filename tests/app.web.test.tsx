@@ -31,6 +31,41 @@ afterEach(() => {
 });
 
 describe('顾客问答页面', () => {
+  it('原摘要接续失败后移除旧确认按钮', async () => {
+    const ticket = { ticketId: 'HT-expired', state: 'closed', closeReason: 'visitor_withdrew', createdAt: 1, claimedAt: null, closedAt: 2, flowKind: 'exchange', flowStep: 'confirmation' };
+    const summary = { status: 'exchange_flow', outcome: 'summary', confirmationId: 'confirm-abcdefghijklmnop', expiresAt: 100, summary: { orderId: 'SC-AB12CD34EF56', productName: '演示商品', reason: 'quality', reasonLabel: '质量问题', shipping: { borneBy: 'merchant', note: '商家承担' }, sources: [] } };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/handoff/current') return { ok: true, status: 200, json: async () => ({ ticket }) };
+      if (url.endsWith('/actions')) return { ok: true, status: 200, json: async () => ({ outcome: 'needs_review', message: '原办理需要重新核对' }) };
+      return sseResponse(summary);
+    }));
+    render(<App />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('你的问题'), '查看摘要');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    expect(await screen.findByRole('button', { name: '确认提交' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '继续原办理' }));
+    expect(await screen.findByText('原办理需要重新核对')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
+  });
+  it('继续原办理展示恢复步骤，失效时只显示重新核对提示', async () => {
+    const ticket = { ticketId: 'HT-resume', state: 'closed', closeReason: 'visitor_withdrew', createdAt: 1, claimedAt: null, closedAt: 2, flowKind: 'exchange', flowStep: 'declaration' };
+    let valid = true;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/actions')) return { ok: true, status: 200, json: async () => valid
+        ? { outcome: 'resumed', message: '已继续原办理', response: { status: 'exchange_flow', outcome: 'step', step: 'declaration', orderId: 'SC-AB12CD34EF56', interactionId: 'interaction-1', reason: 'quality', message: '请申报商品状态', options: ['齐全', '不齐全'] } }
+        : { outcome: 'needs_review', message: '原办理需要重新核对' } };
+      return { ok: true, status: 200, json: async () => ({ ticket }) };
+    }));
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '继续原办理' }));
+    expect(await screen.findByText('请申报商品状态')).toBeInTheDocument();
+    valid = false;
+    await user.click(screen.getByRole('button', { name: '继续原办理' }));
+    expect(await screen.findByText('原办理需要重新核对')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
+  });
   it('顾客可撤回交接并看到助手可用提示', async () => {
     let ticket = { ticketId: 'HT-withdraw', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null } as Record<string, unknown>;
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {

@@ -147,6 +147,92 @@ async function withHarness<T>(
 }
 
 describe('转人工意图收紧', () => {
+  it('交接结束后可继续原换货申报，保留已选原因', async () => {
+    await withHarness({ config: { chatMode: 'preset' } }, async (harness) => {
+      const { cookie } = await harness.claim();
+      await harness.ask('我要换货', { cookie });
+      await harness.ask('质量问题', { cookie });
+      const ticket = json(await harness.ask('转人工', { cookie })).ticket as { ticketId: string };
+      const act = (action: string) => harness.app.inject({ method: 'POST', url: `/api/handoff/${ticket.ticketId}/actions`, headers: { host: HOST, origin: ORIGIN, cookie }, payload: { action } });
+      expect((await act('resume')).statusCode).toBe(409);
+      await act('claim');
+      await act('close');
+      const resumed = await act('resume');
+      expect(resumed.statusCode).toBe(200);
+      expect(resumed.json()).toMatchObject({ outcome: 'resumed', response: { status: 'exchange_flow', outcome: 'step', step: 'declaration', reason: 'quality' } });
+    });
+  });
+  it.each([false, true])('改地址摘要按有效期恢复（过期=%s）', async (expired) => {
+    let now = 1_000_000;
+    await withHarness({ config: { chatMode: 'preset' }, now: () => now }, async (harness) => {
+      const { cookie } = await harness.claim();
+      await harness.ask('我要改地址', { cookie });
+      const summary = json(await harness.ask('张三,13812345678,上海市浦东新区,世纪大道100号', { cookie }));
+      const ticket = json(await harness.ask('转人工', { cookie })).ticket as { ticketId: string };
+      const act = (action: string) => harness.app.inject({ method: 'POST', url: `/api/handoff/${ticket.ticketId}/actions`, headers: { host: HOST, origin: ORIGIN, cookie }, payload: { action } });
+      await act('withdraw');
+      if (expired) now += 11 * 60 * 1000;
+      const result = (await act('resume')).json();
+      if (expired) expect(result).toMatchObject({ outcome: 'needs_review' });
+      else expect(result).toMatchObject({ outcome: 'resumed', response: { status: 'address_flow', outcome: 'summary', confirmationId: summary.confirmationId, expiresAt: summary.expiresAt } });
+      if (expired) expect(result.response).toBeUndefined();
+    });
+  });
+  it.each([false, true])('改地址收集中按发货资格恢复（已发货=%s）', async (shipped) => {
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-resume-address-'));
+    const databasePath = join(directory, 'demo.sqlite');
+    const harness = makeHarness({ config: { chatMode: 'preset' }, databasePath });
+    try {
+      const { cookie } = await harness.claim();
+      await harness.ask('我要改地址', { cookie });
+      const ticket = json(await harness.ask('转人工', { cookie })).ticket as { ticketId: string };
+      const headers = { host: HOST, origin: ORIGIN, cookie };
+      const act = (action: string) => harness.app.inject({ method: 'POST', url: `/api/handoff/${ticket.ticketId}/actions`, headers, payload: { action } });
+      await act('withdraw');
+      if (shipped) {
+        const db = new DatabaseSync(databasePath);
+        db.exec("UPDATE shipping_orders SET status = '已发货'");
+        db.close();
+      }
+      const result = (await act('resume')).json();
+      if (shipped) {
+        expect(result).toMatchObject({ outcome: 'needs_review' });
+        expect(result.response).toBeUndefined();
+      } else {
+        expect(result).toMatchObject({ outcome: 'resumed', response: { status: 'address_flow', outcome: 'step', step: 'address' } });
+      }
+    } finally { await harness.app.close(); removeTempDir(directory); }
+  });
+  it('无关联或已替换流程不能被旧工单恢复', async () => {
+    await withHarness({ config: { chatMode: 'preset' } }, async (harness) => {
+      const { cookie } = await harness.claim();
+      const ticket = json(await harness.ask('转人工', { cookie })).ticket as { ticketId: string };
+      const act = (action: string) => harness.app.inject({ method: 'POST', url: `/api/handoff/${ticket.ticketId}/actions`, headers: { host: HOST, origin: ORIGIN, cookie }, payload: { action } });
+      await act('withdraw');
+      const other = await harness.claim();
+      expect((await harness.app.inject({ method: 'POST', url: `/api/handoff/${ticket.ticketId}/actions`, headers: { host: HOST, origin: ORIGIN, cookie: other.cookie }, payload: { action: 'resume' } })).statusCode).toBe(404);
+      await harness.ask('我要换货', { cookie });
+      expect((await act('resume')).json()).toMatchObject({ outcome: 'chat_only' });
+      await harness.ask('转人工', { cookie });
+      expect((await act('resume')).statusCode).toBe(409);
+    });
+  });
+  it('旧工单不能恢复已取消或替换的换货流程', async () => {
+    await withHarness({ config: { chatMode: 'preset' } }, async (harness) => {
+      const { cookie } = await harness.claim();
+      await harness.ask('我要换货', { cookie });
+      const ticket = json(await harness.ask('转人工', { cookie })).ticket as { ticketId: string };
+      const act = (action: string) => harness.app.inject({ method: 'POST', url: `/api/handoff/${ticket.ticketId}/actions`, headers: { host: HOST, origin: ORIGIN, cookie }, payload: { action } });
+      await act('withdraw');
+      await harness.ask('取消换货', { cookie });
+      expect((await act('resume')).json()).toMatchObject({ outcome: 'chat_only' });
+      const replacement = json(await harness.ask('我要换货', { cookie }));
+      expect((await act('resume')).json()).toMatchObject({ outcome: 'chat_only' });
+      const next = json(await harness.ask('质量问题', { cookie }));
+      expect(next).toMatchObject({ status: 'exchange_flow', step: 'declaration' });
+      expect(replacement).toMatchObject({ status: 'exchange_flow', step: 'reason' });
+    });
+  });
   it('交接中暂停 HTTP、SSE 和旧预览，撤回后可继续', async () => {
     const classifier = classifierReturning('continue_route');
     await withHarness({ config: { chatMode: 'deepseek', deepseekApiKey: 'sk-test' }, classifier, generate: generatorReturning() }, async (harness) => {
@@ -294,7 +380,7 @@ describe('转人工意图收紧', () => {
       expect((await send(ticket.ticketId, other.cookie, ORIGIN, { action: 'claim' })).statusCode).toBe(404);
       expect((await send('unknown', other.cookie, ORIGIN, { action: 'claim' })).statusCode).toBe(404);
       expect((await send(ticket.ticketId, cookie, 'http://evil.test', { action: 'claim' })).statusCode).toBe(403);
-      expect((await send(ticket.ticketId, cookie, ORIGIN, { action: 'resume' })).statusCode).toBe(400);
+      expect((await send(ticket.ticketId, cookie, ORIGIN, { action: 'unknown' })).statusCode).toBe(400);
       expect((await send(ticket.ticketId, cookie, ORIGIN, { action: 'claim', role: 'admin' })).statusCode).toBe(400);
       expect((await send(ticket.ticketId, cookie, ORIGIN, { action: 'claim' })).statusCode).toBe(200);
       expect((await send(ticket.ticketId, cookie, ORIGIN, { action: 'close' })).statusCode).toBe(200);

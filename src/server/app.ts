@@ -311,7 +311,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const chatRateLimiter = createRateLimiter(rateLimitOptions);
   const exchangeRateLimiter = createRateLimiter(rateLimitOptions);
   const addressRateLimiter = createRateLimiter(rateLimitOptions);
-  registerHandoffReadRoutes(app, { repository, store: handoffStore, rateLimiter: createRateLimiter(rateLimitOptions), now: options.now });
+  registerHandoffReadRoutes(app, { repository, store: handoffStore, rateLimiter: createRateLimiter(rateLimitOptions), now: options.now, addressDemoOnly: serverDemo, tracer: tracing.tracer });
 
   // 注册领用入口：为浏览器创建或复用演示会话，并绑定一笔练习订单。
   registerDemoSessionRoute(app, {

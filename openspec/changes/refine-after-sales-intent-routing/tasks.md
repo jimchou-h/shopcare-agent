@@ -2,11 +2,11 @@
 
 ## 实施进度与执行票
 
-五项功能任务已实现并通过回归，交付处于草稿评审。Linux CI 通过了类型检查、测试、构建与 Compose 冒烟。下方复选框在执行票关票时同步更新。 [PR #79](https://github.com/jimchou-h/shopcare-agent/pull/79) · [Linux CI](https://github.com/jimchou-h/shopcare-agent/actions/runs/48758547975) · [验收记录](verification.md)
+五项功能任务通过公开回归，1.3 通过独立留出真机门槛。交付处于草稿评审。Linux CI 通过了类型检查、测试、构建与 Compose 冒烟。下方复选框在执行票关票时同步更新。 [PR #79](https://github.com/jimchou-h/shopcare-agent/pull/79) · [Linux CI](https://github.com/jimchou-h/shopcare-agent/actions/runs/48758547975) · [验收记录](verification.md)
 
 - 1.1 已验证独立公开单问的直答、暖缓存和零分类进入 C，覆盖 HTTP/SSE 及缓存故障。 [#73](https://github.com/jimchou-h/shopcare-agent/issues/73)
 - 1.2 已验证近义问法、并列诉求、办理中和待补单号等边界仍按原有上下文分流。 [#74](https://github.com/jimchou-h/shopcare-agent/issues/74)
-- 1.3 固定开发集真机对照已完成，分类调用从 12 次减至 9 次，两组均无误分流。待独立留出复评和发布决定，政策快路径默认关闭。 [#75](https://github.com/jimchou-h/shopcare-agent/issues/75)
+- 1.3 固定开发集和独立留出真机对照均通过。独立 48 轮中分类从 38 次降至 32 次，两组均为 0/48 误分流、31/31 出处正确。正式启用随发布决策执行。 [#75](https://github.com/jimchou-h/shopcare-agent/issues/75)
 - 2.1 已验证冲突描述停在换货原因步骤，顾客明确选择后按实际原因计算运费。 [#76](https://github.com/jimchou-h/shopcare-agent/issues/76)
 - 3.1 已验证口语查单、补号、访客归属和查单失败重试。 [#77](https://github.com/jimchou-h/shopcare-agent/issues/77)
 - 3.2 已验证带单号的查单、问政策及转人工分流，以及对外请求的单号遮盖。 [#78](https://github.com/jimchou-h/shopcare-agent/issues/78)

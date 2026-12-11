@@ -1,7 +1,7 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { DEMO_SESSION_COOKIE, readCookie, serializeSessionCookie } from '../http/cookies.js';
 import type { RateLimiter } from '../http/rate-limit.js';
-import { isTrustedSameOrigin } from '../http/same-origin.js';
+import { isTrustedSameOrigin, trustedRequestProtocol } from '../http/same-origin.js';
 import {
   DEFAULT_SESSION_TTL_MS,
   type DemoRepository
@@ -13,14 +13,6 @@ export interface DemoSessionRouteDeps {
   rateLimiter: RateLimiter;
   ttlMs?: number;
   now?: () => number;
-}
-
-// 安全标记：直连 https 或反向代理透传的 https 都算安全请求，决定 Cookie 是否带 Secure。
-function isSecureRequest(request: FastifyRequest): boolean {
-  return (
-    request.protocol === 'https' ||
-    request.headers['x-forwarded-proto'] === 'https'
-  );
 }
 
 /**
@@ -82,7 +74,7 @@ export function registerDemoSessionRoute(
           'set-cookie',
           serializeSessionCookie(DEMO_SESSION_COOKIE, token, {
             maxAgeSeconds: Math.floor(ttlMs / 1000),
-            secure: isSecureRequest(request)
+            secure: trustedRequestProtocol(request) === 'https'
           })
         );
       }

@@ -44,7 +44,19 @@ docker compose down -v
 
 若本机 3000 端口已被占用，可改用 `APP_PORT=3200 docker compose up --build -d`，并把下文地址中的端口相应替换为 3200。注意 `APP_PORT` 只影响页面对外端口，工具服务仍只在 Compose 内网 3100，不要改成宿主机端口。
 
-两个服务通过 `MCP_INTERNAL_TOKEN`（服务间身份）和 `MCP_DELEGATION_SECRET`（委托签名）通信，默认值仅用于本地与公开演示。真实部署必须在 `.env` 中覆盖为两个不同的随机值，否则任何能访问内网的人都能构造查单委托。
+两个服务通过 `MCP_INTERNAL_TOKEN`（服务间身份）和 `MCP_DELEGATION_SECRET`（委托签名）通信。默认值仅用于本机开发。服务器上将 `DEMO_ACCESS_MODE` 设为 `restricted`，为每个变量独立生成一个至少 32 字符的随机值，使用干净的演示卷启动服务。受限模式与公开模式的改地址均使用预置合成地址。预检发现来源未确认的旧地址记录时，先改用干净卷或离线处置旧卷。
+
+### 服务器受限验收
+
+Compose 将应用绑定到服务器的 `127.0.0.1`。从已授权的 SSH 客户端转发端口，然后用浏览器访问 `http://127.0.0.1:13000`。MCP 和 Redis 仍在 Compose 内网。
+
+```bash
+ssh -N -L 13000:127.0.0.1:3000 user@server
+```
+
+### 开放 HTTPS 入口
+
+HTTPS 就绪后，将 `DEMO_ACCESS_MODE` 设为 `public`，把 `PUBLIC_ORIGIN` 设为实际 HTTPS 源地址（无需路径），把 `TRUSTED_PROXY_ADDRESS` 设为应用容器看到的最后一跳代理 IP。代理转发原始 `Host`，覆盖 `X-Forwarded-Proto` 和 `X-Forwarded-For`，并关闭问答 SSE 的响应缓冲。公网仅由代理接入，发布前核对浏览器的 `Secure` 会话 Cookie 与实际流式正文。
 
 用仓库内冒烟脚本核对就绪、页面、示例订单领取、查单和政策出处：
 

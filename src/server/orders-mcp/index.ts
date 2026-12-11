@@ -3,6 +3,7 @@ import {
   DEFAULT_DATABASE_PATH,
   ConfigError,
   loadConfig,
+  validateDemoMcpSecrets,
   loadLocalEnv
 } from '../config.js';
 import { createTracing } from '../tracing/index.js';
@@ -23,6 +24,10 @@ async function main(): Promise<void> {
     throw new ConfigError(
       '订单工具服务缺少 MCP_INTERNAL_TOKEN 或 MCP_DELEGATION_SECRET，或两把密钥相同。'
     );
+  }
+
+  if (config.demoAccess === 'restricted' || config.demoAccess === 'public') {
+    validateDemoMcpSecrets(internalToken, delegationSecret);
   }
 
   const tracing = createTracing({

@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { existsSync, readFileSync } from 'node:fs';
 import type { TraceMode } from './tracing/types.js';
 
@@ -66,6 +67,8 @@ export interface ServerConfig {
   chatMode: DeploymentMode;
   /** 服务器演示在受限验收和公开发布时都启用相同的数据约束。 */
   demoAccess?: 'local' | 'restricted' | 'public';
+  trustedProxyAddress?: string;
+  publicOrigin?: string;
   /** 只在真实模式下存在，仅用于服务端直达 DeepSeek 官方端点。 */
   deepseekApiKey?: string;
   /** SQLite 文件路径；容器通过环境变量指向持久化数据卷。 */
@@ -344,11 +347,42 @@ function parseOrderToolConfig(env: NodeJS.ProcessEnv): OrderToolConfig {
  * 默认使用预置模式，公开演示无需任何外部凭证；真实模式必须显式提供 Key。
  * 错误信息只包含变量名和允许的取值，方便部署者排查且不会把 Key 写进日志。
  */
+/** 两个服务器阶段都要求独立凭据，开发默认值仅用于本机运行。 */
+export function validateDemoMcpSecrets(token?: string, delegationSecret?: string): void {
+  if (!token || !delegationSecret || token.length < 32 || delegationSecret.length < 32 || token === delegationSecret ||
+      [token, delegationSecret].some((value) => value === 'shopcare-local-dev-token' || value === 'shopcare-local-signing-key')) {
+    throw new ConfigError('服务器演示需要不同的 MCP_INTERNAL_TOKEN 和 MCP_DELEGATION_SECRET，每个至少 32 字符。');
+  }
+}
+
+function parsePublicOrigin(value?: string): string | undefined {
+  if (!value?.trim()) return undefined;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol === 'https:' && url.pathname === '/' && !url.username && !url.password && !url.search && !url.hash) {
+      return url.origin;
+    }
+  } catch {
+    // 统一报告配置项，避免打印部署者输入。
+  }
+  throw new ConfigError('PUBLIC_ORIGIN 必须是 HTTPS 源地址。');
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const demoAccess = env.DEMO_ACCESS_MODE?.trim() || undefined;
   if (demoAccess !== undefined && demoAccess !== 'local' && demoAccess !== 'restricted' && demoAccess !== 'public') {
     throw new ConfigError('DEMO_ACCESS_MODE 只支持 local、restricted 或 public。');
   }
+  const trustedProxyAddress = env.TRUSTED_PROXY_ADDRESS?.trim() || undefined;
+  if (trustedProxyAddress && !isIP(trustedProxyAddress)) {
+    throw new ConfigError('TRUSTED_PROXY_ADDRESS 必须是最后一跳代理的 IP 地址。');
+  }
+  const publicOrigin = parsePublicOrigin(env.PUBLIC_ORIGIN);
+  const demoNetwork = {
+    ...(demoAccess ? { demoAccess } : {}),
+    ...(trustedProxyAddress ? { trustedProxyAddress } : {}),
+    ...(publicOrigin ? { publicOrigin } : {})
+  } satisfies Partial<ServerConfig>;
   // 未设置 CHAT_MODE 时按预置模式处理，取值大小写和首尾空白都归一化。
   const rawMode = (env.CHAT_MODE ?? 'preset').trim().toLowerCase();
   // 只接受两种已知模式，拼错的值直接报错，避免被当成预置模式悄悄放行。
@@ -379,7 +413,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   if (rawMode === 'preset') {
     return {
       chatMode: 'preset',
-      ...(demoAccess ? { demoAccess } : {}),
+      ...demoNetwork,
       ...(retrievalStrategy ? { retrievalStrategy } : {}),
       ...(policyAnswerChain ? { policyAnswerChain } : {}),
       ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
@@ -400,7 +434,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
 
   return {
     chatMode: 'deepseek',
-    ...(demoAccess ? { demoAccess } : {}),
+    ...demoNetwork,
     deepseekApiKey: apiKey,
     ...(retrievalStrategy ? { retrievalStrategy } : {}),
     ...(policyAnswerChain ? { policyAnswerChain } : {}),

@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { createAddressStore, type AddressStore } from './address/store.js';
+import { trustedRequestProtocol } from './http/same-origin.js';
 import { registerAddressRoute } from './address/route.js';
 import { openDatabase } from './db/database.js';
 import { registerChatRoute } from './chat/route.js';
@@ -15,6 +16,7 @@ import {
   ConfigError,
   parsePolicyAnswerChain,
   parseRetrievalStrategy,
+  validateDemoMcpSecrets,
   type ServerConfig
 } from './config.js';
 import {
@@ -86,6 +88,13 @@ export interface BuildAppOptions {
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 未注入配置时回退到预置模式，公开演示无需任何外部凭证即可启动。
   const config = options.config ?? { chatMode: 'preset' };
+  const serverDemo = config.demoAccess === 'restricted' || config.demoAccess === 'public';
+  if (options.production && serverDemo) {
+    validateDemoMcpSecrets(config.mcpInternalToken, config.delegationSecret);
+  }
+  if (config.demoAccess === 'public' && (!config.publicOrigin || !config.trustedProxyAddress)) {
+    throw new ConfigError('公开部署需要 PUBLIC_ORIGIN 与 TRUSTED_PROXY_ADDRESS。');
+  }
   // 生产守卫下沉到装配层：任何调用方只要标记生产，就不能静默退化为本地直读；
   // 显式配置端点时也必须同时提供两把不同的密钥。
   if (!options.orderToolClient) {
@@ -104,7 +113,21 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 注入配置的策略也走同一校验；浏览器传来的字段无法绕过这里的取值约束。
   config.retrievalStrategy = parseRetrievalStrategy(config.retrievalStrategy);
   config.policyAnswerChain = parsePolicyAnswerChain(config.policyAnswerChain);
-  const app = Fastify({ logger: false, bodyLimit: 16 * 1024 });
+  const trustedAddress = config.trustedProxyAddress?.replace(/^::ffff:/u, '');
+  const isProxy = (address?: string) => !!trustedAddress && address?.replace(/^::ffff:/u, '') === trustedAddress;
+  const app = Fastify({
+    logger: false,
+    bodyLimit: 16 * 1024,
+    trustProxy: (address, hop) => hop === 0 && isProxy(address)
+  });
+  app.decorateRequest('shopcareProxyTrusted', false);
+  app.addHook('onRequest', async (request, reply) => {
+    request.shopcareProxyTrusted = isProxy(request.raw.socket.remoteAddress);
+    if (config.demoAccess === 'public' && request.url !== '/healthz' &&
+        (trustedRequestProtocol(request) !== 'https' || `https://${request.headers.host}` !== config.publicOrigin)) {
+      await reply.code(403).send({ status: 'forbidden', message: '请通过已配置的 HTTPS 地址访问。' });
+    }
+  });
 
   // 追踪默认关闭：注入替身时用替身，否则按配置构造；关闭模式不创建任何出口。
   const tracing = options.tracer
@@ -198,7 +221,6 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     createSqliteDemoRepository({ databasePath });
   // 改地址存储与会话仓储共用同一数据库文件；注入替身时测试自行管理。
   const addressDb = options.addressStore ? null : openDatabase(databasePath);
-  const serverDemo = config.demoAccess === 'restricted' || config.demoAccess === 'public';
   let addressStore: AddressStore;
   try {
     addressStore = options.addressStore ?? createAddressStore(addressDb!, serverDemo);

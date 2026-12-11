@@ -17,6 +17,7 @@ services:
       HOST: "0.0.0.0"
       MCP_PORT: "3100"
       CHAT_MODE: "preset"
+      DEMO_ACCESS_MODE: "${DEMO_ACCESS_MODE:-local}"
       DATABASE_PATH: "/app/data/shopcare.sqlite"
       MCP_INTERNAL_TOKEN: "${MCP_INTERNAL_TOKEN:-shopcare-local-dev-token}"
       MCP_DELEGATION_SECRET: "${MCP_DELEGATION_SECRET:-shopcare-local-signing-key}"
@@ -46,12 +47,15 @@ services:
       context: .
     image: shopcare-agent:local
     ports:
-      - "${APP_PORT:-3000}:3000"
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
     environment:
       PORT: "3000"
       HOST: "0.0.0.0"
       # 公开演示与正式部署共用简化版 C；缺 Key 时服务端启动直接报错。
       CHAT_MODE: "${CHAT_MODE:-deepseek}"
+      DEMO_ACCESS_MODE: "${DEMO_ACCESS_MODE:-local}"
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-}"
+      TRUSTED_PROXY_ADDRESS: "${TRUSTED_PROXY_ADDRESS:-}"
       DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
       POLICY_ANSWER_CHAIN: "${POLICY_ANSWER_CHAIN:-simplified}"
       RETRIEVAL_STRATEGY: "${RETRIEVAL_STRATEGY:-rrf-rerank}"

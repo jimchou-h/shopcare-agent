@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
+import { loadDeploymentConfig } from '../src/server/config';
 import type { DeepSeekGenerator } from '../src/server/deepseek/client';
 import {
   classifyHandoffByRule,
@@ -464,21 +465,24 @@ describe('1.5 HTTP 与 SSE 复验', () => {
     });
   });
 });
-it('审核单问即使关闭缓存也在 HTTP 和 SSE 直接进入 C', async () => {
+it.each([
+  { label: '缺省开启', env: {}, classificationCalls: 0, generationCalls: 2 },
+  { label: 'Compose 传入空值', env: { POLICY_PRECLASSIFICATION_ENABLED: '' }, classificationCalls: 0, generationCalls: 2 },
+  { label: '显式关闭', env: { POLICY_PRECLASSIFICATION_ENABLED: 'false' }, classificationCalls: 2, generationCalls: 0 }
+])('审核单问在 HTTP 和 SSE 共用无缓存部署分流：$label', async ({ env, classificationCalls, generationCalls }) => {
   const classifier = classifierReturning('handoff');
   const generate = generatorReturning();
+  const expected = classificationCalls === 0
+    ? { status: 'answered', source: { id: returnWindow.id } }
+    : { status: 'handoff' };
   await withHarness({
-    config: { policyPreclassificationEnabled: true },
+    config: { ...loadDeploymentConfig({ DEEPSEEK_API_KEY: 'sk-test', RETRIEVAL_STRATEGY: 'rule', ...env }) },
     classifier, generate
   }, async ({ ask, askSse }) => {
-    expect(await ask('退货期限是多久？')).toMatchObject({
-      status: 'answered', source: { id: returnWindow.id }
-    });
-    expect(finalResponse(await askSse('退货期限是多久？'))).toMatchObject({
-      status: 'answered', source: { id: returnWindow.id }
-    });
-    expect(classifier.classify).not.toHaveBeenCalled();
-    expect(generate.generate).toHaveBeenCalledTimes(2);
+    expect(await ask('退货期限是多久？')).toMatchObject(expected);
+    expect(finalResponse(await askSse('退货期限是多久？'))).toMatchObject(expected);
+    expect(classifier.classify).toHaveBeenCalledTimes(classificationCalls);
+    expect(generate.generate).toHaveBeenCalledTimes(generationCalls);
   });
 });
 

@@ -6,7 +6,7 @@
 
 - 1.1 已验证独立公开单问的直答、暖缓存和零分类进入 C，覆盖 HTTP/SSE 及缓存故障。 [#73](https://github.com/jimchou-h/shopcare-agent/issues/73)
 - 1.2 已验证近义问法、并列诉求、办理中和待补单号等边界仍按原有上下文分流。 [#74](https://github.com/jimchou-h/shopcare-agent/issues/74)
-- 1.3 固定开发集和独立留出真机对照均通过。独立 48 轮中分类从 38 次降至 32 次，两组均为 0/48 误分流、31/31 出处正确。正式启用随发布决策执行。 [#75](https://github.com/jimchou-h/shopcare-agent/issues/75)
+- 1.3 固定开发集和独立留出真机对照均通过。独立 48 轮中分类从 38 次降至 32 次，两组均为 0/48 误分流、31/31 出处正确。简化版 C 按发布决策默认启用，服务端可显式关闭。 [#75](https://github.com/jimchou-h/shopcare-agent/issues/75)
 - 2.1 已验证冲突描述停在换货原因步骤，顾客明确选择后按实际原因计算运费。 [#76](https://github.com/jimchou-h/shopcare-agent/issues/76)
 - 3.1 已验证口语查单、补号、访客归属和查单失败重试。 [#77](https://github.com/jimchou-h/shopcare-agent/issues/77)
 - 3.2 已验证带单号的查单、问政策及转人工分流，以及对外请求的单号遮盖。 [#78](https://github.com/jimchou-h/shopcare-agent/issues/78)

@@ -89,7 +89,7 @@ export interface ServerConfig {
   rerankModel?: string;
   /** 已审核问法直答开关；缺省关闭，用于对照评测。 */
   directAnswer?: DirectAnswerConfig;
-  /** 已审核政策单问的分类前路径，发布评测前默认关闭。 */
+  /** 已审核政策单问的分类前路径。简化版 C 默认开启。 */
   policyPreclassificationEnabled?: boolean;
   /** 公开政策单问答案缓存；缺省关闭，不影响现有 C 路径。 */
   answerCache?: AnswerCacheConfig;
@@ -451,6 +451,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     throw new ConfigError('真实模式缺少必填环境变量 DEEPSEEK_API_KEY。');
   }
 
+  const preclassificationSetting = env.POLICY_PRECLASSIFICATION_ENABLED?.trim().toLowerCase();
+  const policyPreclassificationEnabled = preclassificationSetting
+    ? preclassificationSetting === 'true'
+    : policyAnswerChain === 'simplified';
+
   return {
     chatMode: 'deepseek',
     ...demoNetwork,
@@ -462,9 +467,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(rerankEnabled ? { rerankEnabled } : {}),
     ...(rerankModel ? { rerankModel } : {}),
     ...(directAnswer ? { directAnswer } : {}),
-    ...(env.POLICY_PRECLASSIFICATION_ENABLED?.trim().toLowerCase() === 'true'
-      ? { policyPreclassificationEnabled: true }
-      : {}),
+    ...(policyPreclassificationEnabled ? { policyPreclassificationEnabled } : {}),
     ...(answerCache ? { answerCache } : {}),
     ...traceConfig,
     ...resourceIdentity,

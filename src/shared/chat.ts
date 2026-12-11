@@ -69,7 +69,7 @@ export type PolicyItemId = z.infer<typeof policyItemIdSchema>;
 export const chatRequestSchema = z
   .object({
     question: z
-      .string({ required_error: '请输入售后问题。' })
+      .string({ error: '请输入售后问题。' })
       .trim()
       .min(1, { message: '请输入售后问题。' })
       .optional(),

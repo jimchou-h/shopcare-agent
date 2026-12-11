@@ -7,11 +7,11 @@
 
 ## 2. 安全运行时
 
-- [ ] 2.1 用收口后的生产锁文件构建 Linux 镜像，访客可加载页面、提问和查单。先记录受影响版本及公告适用性，用静态插件注册和 MCP schema 握手验证升级路径，再更新直接和相关传递依赖并执行生产审计、类型检查、构建、CSP、JSON/SSE 和 MCP 回归。见[生产依赖状态](specs/public-demo-deployment/spec.md#requirement-公开构建可核对生产依赖的安全状态)。
+- [x] 2.1 用收口后的生产锁文件构建 Linux 镜像，访客可加载页面、提问和查单。先记录受影响版本及公告适用性，用静态插件注册和 MCP schema 握手验证升级路径，再更新直接和相关传递依赖并执行生产审计、类型检查、构建、CSP、JSON/SSE 和 MCP 回归。见[生产依赖状态](specs/public-demo-deployment/spec.md#requirement-公开构建可核对生产依赖的安全状态)。
 
 ## 3. 公开入口与匿名问答额度
 
-- [ ] 3.1 部署者通过受限 HTTP 入口跑通领取订单、问答、SSE 和 MCP 查单。先验证缺失、相同或开发默认凭据被拒，再核对应用回环绑定、MCP/Redis 内网隔离、HTTP Cookie 和访客归属。使用受控代理回归可信代理、同源和 HTTPS Cookie 行为，交付 SSH 转发与后续 HTTPS 的独立部署步骤。见[入口分阶段验收](specs/public-demo-deployment/spec.md#requirement-演示入口分阶段验证访问与访客会话)。
+- [x] 3.1 部署者通过受限 HTTP 入口跑通领取订单、问答、SSE 和 MCP 查单。先验证缺失、相同或开发默认凭据被拒，再核对应用回环绑定、MCP/Redis 内网隔离、HTTP Cookie 和访客归属。使用受控代理回归可信代理、同源和 HTTPS Cookie 行为，交付 SSH 转发与后续 HTTPS 的独立部署步骤。见[入口分阶段验收](specs/public-demo-deployment/spec.md#requirement-演示入口分阶段验证访问与访客会话)。
 - [ ] 3.2 访客在配额内正常问答，预算满时获得可重试反馈并仍可查单。先通过挂起替身、注入时钟和临时卷验证不同访客的独立频率、全局并发、实际外部调用计数、失败和取消释放、跨日与重启，复验 JSON/SSE、缓存命中、审核直答和办理动作。依赖 3.1 的可信访客识别。见[匿名问答预算](specs/public-demo-deployment/spec.md#requirement-匿名问答的外部模型开销有明确上限)。
 
 ## 4. 服务器受限联合验收

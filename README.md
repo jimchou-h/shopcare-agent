@@ -54,6 +54,8 @@ Compose 将应用绑定到服务器的 `127.0.0.1`。从已授权的 SSH 客户�
 ssh -N -L 13000:127.0.0.1:3000 user@server
 ```
 
+受限与公开模式默认最多同时运行 4 个付费问答轮，每 UTC 日最多发起 300 次供应商请求。可通过 `MODEL_CONCURRENT_ROUNDS` 和 `MODEL_DAILY_CALL_LIMIT` 调整。每日计数保存在演示 SQLite 卷，查单、已审核直答和有效缓存可继续使用。
+
 ### 开放 HTTPS 入口
 
 HTTPS 就绪后，将 `DEMO_ACCESS_MODE` 设为 `public`，把 `PUBLIC_ORIGIN` 设为实际 HTTPS 源地址（无需路径），把 `TRUSTED_PROXY_ADDRESS` 设为应用容器看到的最后一跳代理 IP。代理转发原始 `Host`，覆盖 `X-Forwarded-Proto` 和 `X-Forwarded-For`，并关闭问答 SSE 的响应缓冲。公网仅由代理接入，发布前核对浏览器的 `Secure` 会话 Cookie 与实际流式正文。

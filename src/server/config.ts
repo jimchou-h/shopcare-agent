@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL_BUDGET, type ModelBudgetLimits } from './chat/model-budget.js';
 import { isIP } from 'node:net';
 import { existsSync, readFileSync } from 'node:fs';
 import type { TraceMode } from './tracing/types.js';
@@ -69,6 +70,7 @@ export interface ServerConfig {
   demoAccess?: 'local' | 'restricted' | 'public';
   trustedProxyAddress?: string;
   publicOrigin?: string;
+  modelBudget?: ModelBudgetLimits;
   /** 只在真实模式下存在，仅用于服务端直达 DeepSeek 官方端点。 */
   deepseekApiKey?: string;
   /** SQLite 文件路径；容器通过环境变量指向持久化数据卷。 */
@@ -368,6 +370,14 @@ function parsePublicOrigin(value?: string): string | undefined {
   throw new ConfigError('PUBLIC_ORIGIN 必须是 HTTPS 源地址。');
 }
 
+function readModelLimit(value: string | undefined, fallback: number, name: string): number {
+  const result = value?.trim() ? Number(value) : fallback;
+  if (!Number.isSafeInteger(result) || result < 1) {
+    throw new ConfigError(name + ' 必须是正整数。');
+  }
+  return result;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const demoAccess = env.DEMO_ACCESS_MODE?.trim() || undefined;
   if (demoAccess !== undefined && demoAccess !== 'local' && demoAccess !== 'restricted' && demoAccess !== 'public') {
@@ -378,7 +388,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     throw new ConfigError('TRUSTED_PROXY_ADDRESS 必须是最后一跳代理的 IP 地址。');
   }
   const publicOrigin = parsePublicOrigin(env.PUBLIC_ORIGIN);
+  const modelBudget = demoAccess === 'restricted' || demoAccess === 'public'
+    ? {
+        maxConcurrent: readModelLimit(env.MODEL_CONCURRENT_ROUNDS, DEFAULT_MODEL_BUDGET.maxConcurrent, 'MODEL_CONCURRENT_ROUNDS'),
+        dailyCalls: readModelLimit(env.MODEL_DAILY_CALL_LIMIT, DEFAULT_MODEL_BUDGET.dailyCalls, 'MODEL_DAILY_CALL_LIMIT')
+      }
+    : undefined;
   const demoNetwork = {
+    ...(modelBudget ? { modelBudget } : {}),
     ...(demoAccess ? { demoAccess } : {}),
     ...(trustedProxyAddress ? { trustedProxyAddress } : {}),
     ...(publicOrigin ? { publicOrigin } : {})

@@ -5,6 +5,7 @@ import { registerAddressRoute } from './address/route.js';
 import { openDatabase } from './db/database.js';
 import { registerChatRoute } from './chat/route.js';
 import { createHandoffClassifier } from './chat/handoff-classifier.js';
+import { createModelBudget, DEFAULT_MODEL_BUDGET } from './chat/model-budget.js';
 import type { MultiPolicyRuntime } from './chat/multi-policy.js';
 import {
   answerFingerprint,
@@ -181,6 +182,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       }
     : undefined;
 
+  const databasePath = config.databasePath ?? process.env.DATABASE_PATH ?? DEFAULT_DATABASE_PATH;
+  const modelBudgetDb = serverDemo && (config.deepseekApiKey || config.siliconFlowApiKey)
+    ? openDatabase(databasePath)
+    : undefined;
+  const modelBudget = modelBudgetDb
+    ? createModelBudget(modelBudgetDb, config.modelBudget ?? DEFAULT_MODEL_BUDGET, options.now)
+    : undefined;
+  const budgetedFetch = modelBudget?.wrapFetch(fetch);
+  if (modelBudgetDb) app.addHook('onClose', async () => modelBudgetDb.close());
+
   let generate = options.generate;
   // 只有真实模式且外部没注入替身时才准备官方客户端；预置模式不触碰密钥。
   if (config.chatMode === 'deepseek' && !generate) {
@@ -189,7 +200,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       throw new ConfigError('真实模式缺少必填环境变量 DEEPSEEK_API_KEY。');
     }
     // createDeepSeekClient 建立服务端直达官方端点的生成器，Key 只留在服务端。
-    generate = createDeepSeekClient({ apiKey: config.deepseekApiKey });
+    generate = createDeepSeekClient({ apiKey: config.deepseekApiKey, fetchImpl: budgetedFetch });
   }
 
   // 向量策略需要服务端适配器；没有 Key 时保持 undefined，问答层会降级到 BM25。
@@ -199,6 +210,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     (config.siliconFlowApiKey
       ? createSiliconFlowEmbeddings({
           apiKey: config.siliconFlowApiKey,
+          fetchImpl: budgetedFetch,
           ...(config.embeddingModel ? { model: config.embeddingModel } : {})
         })
       : undefined);
@@ -209,13 +221,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     (config.rerankEnabled && config.siliconFlowApiKey
       ? createSiliconFlowRerank({
           apiKey: config.siliconFlowApiKey,
+          fetchImpl: budgetedFetch,
           ...(config.rerankModel ? { model: config.rerankModel } : {})
         })
       : undefined);
 
   // 测试可注入替身；生产默认打开配置指向的 SQLite 文件（容器内为持久卷）。
-  const databasePath =
-    config.databasePath ?? process.env.DATABASE_PATH ?? DEFAULT_DATABASE_PATH;
+
   const repository =
     options.repository ??
     createSqliteDemoRepository({ databasePath });
@@ -226,6 +238,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     addressStore = options.addressStore ?? createAddressStore(addressDb!, serverDemo);
   } catch (error) {
     addressDb?.close();
+    modelBudgetDb?.close();
     if (!options.repository) repository.close();
     throw error;
   }
@@ -330,11 +343,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
             }
           }
         : config.chatMode === 'deepseek' && config.deepseekApiKey
-          ? createHandoffClassifier({ apiKey: config.deepseekApiKey })
+          ? createHandoffClassifier({ apiKey: config.deepseekApiKey, fetchImpl: budgetedFetch })
           : undefined),
     generate,
     repository,
     rateLimiter: chatRateLimiter,
+    modelBudget,
     orderToolClient,
     addressStore,
     addressDemoOnly: serverDemo,

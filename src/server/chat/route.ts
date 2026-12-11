@@ -17,6 +17,7 @@ import type { DemoRepository } from '../demo-session/repository.js';
 import { hashSessionToken } from '../demo-session/token.js';
 import { DEMO_SESSION_COOKIE, readCookie } from '../http/cookies.js';
 import type { RateLimiter } from '../http/rate-limit.js';
+import type { ModelBudget } from './model-budget.js';
 import { isTrustedSameOrigin } from '../http/same-origin.js';
 import type { OrderToolClient } from '../orders-mcp/client.js';
 import {
@@ -108,6 +109,7 @@ export interface ChatRouteDeps {
   generate?: DeepSeekGenerator;
   repository: DemoRepository;
   rateLimiter: RateLimiter;
+  modelBudget?: ModelBudget;
   /** 只读订单工具客户端；查单经 MCP 协议调用。 */
   orderToolClient: OrderToolClient;
   /** 改地址持久化；未提供时不启用改地址流程。 */
@@ -315,6 +317,24 @@ export async function handleChatRequest(
   onResult?: (status: number, body: unknown) => void,
   policyReply?: PolicyReplyOutput
 ): Promise<unknown> {
+  const run = () => runChatRequest(request, reply, deps, trace, onResult, policyReply);
+  return deps.modelBudget ? deps.modelBudget.run(run) : run();
+}
+
+async function runChatRequest(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  deps: ChatRouteDeps,
+  trace: RequestTrace,
+  onResult?: (status: number, body: unknown) => void,
+  policyReply?: PolicyReplyOutput
+): Promise<unknown> {
+  function sendModelLimit() {
+    const result: ChatErrorResponse = { status: 'rate_limited', message: '演示模型调用额度暂时已满，请稍后重试。' };
+    onResult?.(429, result);
+    return reply.code(429).send(result);
+  }
+
   // 时间源：测试注入固定时钟可复现会话过期和资格边界，生产用真实时间。
   const now = deps.now ?? Date.now;
   const startedAt = performance.now();
@@ -513,6 +533,7 @@ export async function handleChatRequest(
     startRoute('policy');
     try {
       const answer = await answerChatQuestion(policyText, { ...deps, trace, policyReply });
+      if (deps.modelBudget?.denied()) return sendModelLimit();
       // 只有本轮通过了缓存资格、且答复是 C 校验通过的生成结果时才写入。
       // 写失败不改变已生成的答复，原因由缓存阶段单独记录。
       if (cacheRuntime && cacheAllowed && cacheQuestion) {
@@ -536,6 +557,7 @@ export async function handleChatRequest(
       onResult?.(reply.statusCode, answer);
       return answer;
     } catch (error) {
+      if (deps.modelBudget?.denied()) return sendModelLimit();
       if (error instanceof ChatUpstreamError) {
         const body: ChatErrorResponse = {
           status: 'upstream_error',
@@ -575,6 +597,7 @@ export async function handleChatRequest(
       trace.setAttribute('routeSource', decision.source);
     }
     routedSource = decision.source === 'none' ? undefined : decision.source;
+    if (deps.modelBudget?.denied()) return sendModelLimit();
     if (decision.error) {
       startRoute('handoff', { outcome: 'error' });
       routed('handoff', { outcome: 'error' });

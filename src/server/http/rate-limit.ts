@@ -25,11 +25,19 @@ export function createRateLimiter(options: RateLimitOptions): RateLimiter {
   const buckets = new Map<string, { count: number; resetAt: number }>();
   // 时间源可注入，测试用固定时钟即可稳定验证窗口到期和额度边界。
   const now = options.now ?? Date.now;
+  let nextSweep = -Infinity;
 
   return {
     consume(key) {
       const current = now();
+      if (current >= nextSweep) {
+        for (const [ip, bucket] of buckets) {
+          if (bucket.resetAt <= current) buckets.delete(ip);
+        }
+        nextSweep = current + options.windowMs;
+      }
       const bucket = buckets.get(key);
+      if (!bucket && buckets.size >= 10_000) return false;
 
       // 首次请求或窗口已过期：重置计数并开启新窗口，本次请求放行。
       if (!bucket || current >= bucket.resetAt) {

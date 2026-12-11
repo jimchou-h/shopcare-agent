@@ -58,6 +58,7 @@ import {
   type IntentName
 } from './handoff.js';
 import type { HandoffStore } from './handoff-store.js';
+import { currentHandoff, handoffPausedResponse, isHandoffBlocked } from './handoff-pause.js';
 import type { EmbeddingClient } from '../faq/vector.js';
 import type { RerankClient } from '../faq/hybrid.js';
 import type { RouteObserver } from './retrieval-route.js';
@@ -436,6 +437,19 @@ async function runChatRequest(
   const currentTime = now();
 
   const session = tokenHash ? deps.repository.findSession(tokenHash, currentTime) : null;
+  let activeTicket;
+  try {
+    activeTicket = session ? deps.handoffStore.active(session.visitorId) : null;
+  } catch {
+    const error: ChatErrorResponse = { status: 'upstream_error', message: '交接服务暂时不可用，请稍后重试。' };
+    onResult?.(503, error);
+    return reply.code(503).send(error);
+  }
+  if (activeTicket) {
+    const response = handoffPausedResponse(activeTicket);
+    onResult?.(200, response);
+    return response;
+  }
   const flowState: FlowState =
     session && deps.repository.findFlow(session.visitorId)
       ? 'exchange'
@@ -818,14 +832,23 @@ async function runChatRequest(
   // handleExchangeFlow 只认当前步骤能解析的输入，认领时返回响应，否则返回 null 继续往下。
   // 追踪开启时先记下办理关联标识：本轮的「开始换货」会生成新标识，取消或提交后进度又被清掉。
   const exchangeFlowBefore = trace.enabled ? readFlowId(deps, tokenHash, currentTime) : undefined;
-  const exchangeResult = handleExchangeFlow(
+  let exchangeResult;
+  try {
+    exchangeResult = handleExchangeFlow(
     { question: flowQuestion, action: parsed.data.action },
     {
       repository: deps.repository,
       tokenHash,
       now: currentTime
     }
-  );
+    );
+  } catch (error) {
+    if (isHandoffBlocked(error)) {
+      const paused = currentHandoff(request, deps.repository, deps.handoffStore, now(), true);
+      if (paused) { onResult?.(200, paused); return paused; }
+    }
+    throw error;
+  }
   if (exchangeResult) {
     const flowId =
       (trace.enabled ? readFlowId(deps, tokenHash, currentTime) : undefined) ?? exchangeFlowBefore;
@@ -850,7 +873,9 @@ async function runChatRequest(
   // 改地址：与换货并列的第二条流程，共用运行器；全程不调用模型。
   // 只有配置了地址存储且本轮有会话或地址命令时才可能认领，否则继续分发。
   if (deps.addressStore) {
-    const addressResult = handleAddressFlow(
+    let addressResult;
+    try {
+      addressResult = handleAddressFlow(
       { question: flowQuestion, action: parsed.data.action },
       {
         store: deps.addressStore,
@@ -859,7 +884,14 @@ async function runChatRequest(
         tokenHash,
         now: currentTime
       }
-    );
+      );
+    } catch (error) {
+      if (isHandoffBlocked(error)) {
+        const paused = currentHandoff(request, deps.repository, deps.handoffStore, now(), true);
+        if (paused) { onResult?.(200, paused); return paused; }
+      }
+      throw error;
+    }
     if (addressResult) {
       trace.setAttribute('intent', 'address');
       startRoute('address', {

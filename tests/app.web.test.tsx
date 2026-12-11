@@ -31,6 +31,16 @@ afterEach(() => {
 });
 
 describe('顾客问答页面', () => {
+  it('顾客可撤回交接并看到助手可用提示', async () => {
+    let ticket = { ticketId: 'HT-withdraw', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null } as Record<string, unknown>;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/actions')) ticket = { ...ticket, state: 'closed', closeReason: 'visitor_withdrew', closedAt: 2 };
+      return { ok: true, status: 200, json: async () => ({ ticket, message: '已撤回模拟交接，可以继续使用助手。' }) };
+    }));
+    render(<App />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: '撤回交接' }));
+    expect(await screen.findByText('已撤回模拟交接，可以继续使用助手。')).toBeInTheDocument();
+  });
   it('模拟坐席面板可接单和结束交接', async () => {
     let ticket = { ticketId: 'HT-agent', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null } as Record<string, unknown>;
     vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {

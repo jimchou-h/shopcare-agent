@@ -93,7 +93,7 @@ export type AddressConfirmResponse = z.infer<typeof addressConfirmResponseSchema
 
 /** 地址接口稳定错误码，与业务结果分开表示。 */
 export const addressErrorResponseSchema = z.object({
-  status: z.enum(['invalid_request', 'forbidden', 'rate_limited', 'unavailable']),
+  status: z.enum(['invalid_request', 'forbidden', 'rate_limited', 'unavailable', 'handoff']),
   message: z.string()
 });
 

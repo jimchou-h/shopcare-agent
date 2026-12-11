@@ -318,8 +318,13 @@ describe('统一单轮意图路由', () => {
         status: 'address_flow',
         step: 'address'
       });
-      expect(await harness.ask('我要转人工', cookie)).toMatchObject({ status: 'handoff' });
+      const handoff = await harness.ask('我要转人工', cookie);
+      expect(handoff).toMatchObject({ status: 'handoff', outcome: 'ticket' });
+      const ticket = handoff.ticket as { ticketId: string };
+      expect(await harness.ask(FULL_ADDRESS, cookie)).toMatchObject({ status: 'handoff', ticket: { ticketId: ticket.ticketId } });
       expect(classifier.classify).not.toHaveBeenCalled();
+      const withdrawal = await harness.app.inject({ method: 'POST', url: `/api/handoff/${ticket.ticketId}/actions`, headers: { host: HOST, origin: ORIGIN, cookie }, payload: { action: 'withdraw' } });
+      expect(withdrawal.statusCode).toBe(200);
       expect(await harness.ask(FULL_ADDRESS, cookie)).toMatchObject({
         status: 'address_flow',
         outcome: 'summary'

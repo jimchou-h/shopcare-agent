@@ -48,7 +48,7 @@ export function registerHandoffReadRoutes(app: FastifyInstance, deps: {
       const result = deps.store.act(session.visitorId, request.params.ticketId, parsed.data.action, now);
       if (result.outcome === 'not_found') return reply.code(404).send({ status: 'not_found', message: '工单不存在。' });
       if (result.outcome === 'conflict') return reply.code(409).send({ status: 'conflict', message: '工单状态已变化，请刷新状态。' });
-      return { ticket: result.ticket, message: parsed.data.action === 'claim' ? '模拟坐席已接单。' : '模拟交接已结束，可以返回助手继续咨询。' };
+      return { ticket: result.ticket, message: parsed.data.action === 'claim' ? '模拟坐席已接单。' : parsed.data.action === 'withdraw' ? '已撤回模拟交接，可以继续使用助手。' : '模拟交接已结束，可以返回助手继续咨询。' };
     } catch {
       return reply.code(503).send({ status: 'upstream_error', message: '交接服务暂时不可用，请稍后重试。' });
     }

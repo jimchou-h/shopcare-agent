@@ -368,6 +368,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 注册换货入口：提供换货预览与确认，资格和归属由服务端复核。
   registerExchangeRoute(app, {
     repository,
+    handoffStore,
     rateLimiter: exchangeRateLimiter,
     tracer: tracing.tracer,
     now: options.now
@@ -375,6 +376,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 注册改地址确认入口：地址摘要绑定访客与会话，写入与幂等同事务完成。
   registerAddressRoute(app, {
     store: addressStore,
+    handoffStore,
     rateLimiter: addressRateLimiter,
     findSession: (tokenHash, currentTime) => repository.findSession(tokenHash, currentTime),
     now: options.now

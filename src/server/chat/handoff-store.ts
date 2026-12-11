@@ -18,12 +18,16 @@ export function createHandoffStore(db: DatabaseSync) {
       const row = latest.get(visitorId);
       return row ? publicTicket(row) : null;
     },
+    active(visitorId: string) {
+      const row = open.get(visitorId);
+      return row ? publicTicket(row) : null;
+    },
     find(visitorId: string, id: string) {
       const row = byId.get(visitorId, id);
       return row ? publicTicket(row) : null;
     },
     /** 迁移与重试都在事务内检查归属和前置状态，时间点只写入一次。 */
-    act(visitorId: string, id: string, action: 'claim' | 'close', now: number) {
+    act(visitorId: string, id: string, action: 'claim' | 'close' | 'withdraw', now: number) {
       db.exec('BEGIN IMMEDIATE');
       try {
         const row = byId.get(visitorId, id);
@@ -32,17 +36,19 @@ export function createHandoffStore(db: DatabaseSync) {
           return { outcome: 'not_found' as const };
         }
         const state = String(row.state);
-        const repeat = action === 'claim' ? state === 'in_progress' : state === 'closed' && row.close_reason === 'demo_completed';
+        const repeat = action === 'claim' ? state === 'in_progress' : state === 'closed' && row.close_reason === (action === 'close' ? 'demo_completed' : 'visitor_withdrew');
         if (!repeat) {
-          const expected = action === 'claim' ? 'waiting' : 'in_progress';
-          if (state !== expected) {
+          const allowed = action === 'claim' ? state === 'waiting' : action === 'close' ? state === 'in_progress' : state === 'waiting' || state === 'in_progress';
+          if (!allowed) {
             db.exec('COMMIT');
             return { outcome: 'conflict' as const };
           }
           if (action === 'claim') {
             db.prepare("UPDATE handoff_tickets SET state = 'in_progress', claimed_at = ? WHERE visitor_id = ? AND ticket_id = ? AND state = 'waiting'").run(now, visitorId, id);
-          } else {
+          } else if (action === 'close') {
             db.prepare("UPDATE handoff_tickets SET state = 'closed', close_reason = 'demo_completed', closed_at = ? WHERE visitor_id = ? AND ticket_id = ? AND state = 'in_progress'").run(now, visitorId, id);
+          } else {
+            db.prepare("UPDATE handoff_tickets SET state = 'closed', close_reason = 'visitor_withdrew', closed_at = ? WHERE visitor_id = ? AND ticket_id = ? AND state IN ('waiting', 'in_progress')").run(now, visitorId, id);
           }
         }
         const ticket = publicTicket(byId.get(visitorId, id)!);

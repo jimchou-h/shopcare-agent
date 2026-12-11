@@ -323,6 +323,10 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
           };
         }
 
+        // 已提交的幂等回执优先；新确认在同一写事务中检查交接状态。
+        if (db.prepare("SELECT 1 FROM handoff_tickets WHERE visitor_id = ? AND state IN ('waiting', 'in_progress')").get(input.visitorId)) {
+          throw new Error('handoff_active');
+        }
         const summary = findSummary.get(input.confirmationId);
         if (
           !summary ||

@@ -38,6 +38,7 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   // 证据判定与生成
   'decision',
   'evidenceId',
+  'evidenceIds',
   'topicMatch',
   'status',
   'fallback',
@@ -66,6 +67,8 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'itemId',
   'itemIds',
   'planKind',
+  'modelPlanKind',
+  'splitConfidence',
   'itemCount',
   'sharedConditionCount',
   'planReason',
@@ -255,7 +258,8 @@ const PLAN_DETAIL_CODES: ReadonlySet<string> = new Set([
   'model_declared',
   'fragment_missing',
   'fragment_ambiguous',
-  'overlap'
+  'overlap',
+  'uncovered_text'
 ]);
 const ITEM_REASON_CODES: ReadonlySet<string> = new Set([
   'no_evidence',
@@ -277,6 +281,7 @@ const FLOW_ID = /^flow_[A-Za-z0-9_-]{1,64}$/;
 /** 候选名次类数组；每一项都必须是语料标识，不能混入自由文本。 */
 const FAQ_ID_ARRAY_KEYS: ReadonlySet<string> = new Set([
   'candidateIds',
+  'evidenceIds',
   'modelInputCandidateIds',
   'beforeIds',
   'afterIds'
@@ -403,6 +408,14 @@ export function sanitizeAttributes(input: Readonly<Record<string, unknown>>): Tr
   const output: TraceAttributes = {};
   for (const [key, value] of Object.entries(input)) {
     if (!ALLOWED_ATTRIBUTE_KEYS.has(key)) {
+      continue;
+    }
+    if (key === 'modelPlanKind') {
+      if (value === 'single' || value === 'multiple' || value === 'too_many' || value === 'uncertain') output[key] = value;
+      continue;
+    }
+    if (key === 'splitConfidence') {
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1) output[key] = value;
       continue;
     }
     if (typeof value === 'string') {

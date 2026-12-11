@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
-import type {
-  DeepSeekGeneration,
-  DeepSeekGenerator,
-  EvidenceCandidate
+import {
+  createDeepSeekClient,
+  type DeepSeekGeneration,
+  type DeepSeekGenerator,
+  type EvidenceCandidate
 } from '../src/server/deepseek/client';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
-import { chatStreamEventSchema, type ChatStreamEvent } from '../src/shared/chat-stream';
+import { CHAT_ANSWER_STREAM_HEADER, chatStreamEventSchema, type ChatStreamEvent } from '../src/shared/chat-stream';
 
 const windowEntry = FAQ_CORPUS.find((entry) => entry.id === 'faq-exchange-window');
 if (!windowEntry) {
@@ -120,6 +121,129 @@ describe('POST /api/chat SSE 流', () => {
 });
 
 describe('SSE 实时性', () => {
+  it('两项引用同一答案时按完整句逐段发送，终态仍保留两项依据', async () => {
+    const streamPolicy = vi.fn<NonNullable<DeepSeekGenerator['streamPolicy']>>(async (_, emit) => {
+      for (const id of ['q1', 'q2'] as const) {
+        emit({
+          id, status: 'answered', faqId: 'faq-refund-timeline',
+          evidenceQuote: '原支付渠道通常在 1–7 个工作日内退回',
+          answer: '退款发起后，原支付渠道通常在 1–7 个工作日内退回。'
+        });
+        emit({
+          id, status: 'answered', faqId: 'faq-refund-timeline',
+          evidenceQuote: '跨境支付可能延长至 15 个工作日',
+          answer: '跨境支付可能延长至 15 个工作日。'
+        });
+      }
+      return undefined;
+    });
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek', deepseekApiKey: 'test-key', retrievalStrategy: 'rrf-rerank',
+        policyAnswerChain: 'simplified'
+      },
+      policyPlanReplay: { enabled: true },
+      generate: { streamPolicy, generate: vi.fn() },
+      handoffClassifier: { classify: async () => ({
+        intent: 'policy',
+        policyPlan: { kind: 'multiple', items: ['退款到账时候是什么？', '退款能原路到账吗？'] }
+      }) }
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST', url: '/api/chat/stream',
+        headers: { accept: 'text/event-stream', [CHAT_ANSWER_STREAM_HEADER]: '1' },
+        payload: { question: '退款到账时候是什么？退款能原路到账吗？', policyResponseVersion: 2 }
+      });
+      const events = parseEvents(response.body);
+      const deltas = events.filter((event) => event.type === 'answer_delta');
+      expect(deltas.map(({ text }) => text)).toEqual([
+        '退款发起后，原支付渠道通常在 1–7 个工作日内退回。', '跨境支付可能延长至 15 个工作日。'
+      ]);
+      expect(events.at(-1)).toMatchObject({ type: 'final', response: {
+        status: 'multi_policy', items: [
+          { id: 'q1', status: 'answered', source: { id: 'faq-refund-timeline' } },
+          { id: 'q2', status: 'answered', source: { id: 'faq-refund-timeline' } }
+        ]
+      } });
+      expect(streamPolicy).toHaveBeenCalledTimes(1);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('模型连接未结束时已收到核验且脱敏的正文，伪引文对应的片段不发送', async () => {
+    const encoder = new TextEncoder();
+    let upstream!: ReadableStreamDefaultController<Uint8Array>;
+    const upstreamBody = new ReadableStream<Uint8Array>({ start: (controller) => { upstream = controller; } });
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(upstreamBody, {
+      headers: { 'content-type': 'text/event-stream' }
+    }));
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek', deepseekApiKey: 'test-key',
+        retrievalStrategy: 'rrf-rerank', policyAnswerChain: 'simplified'
+      },
+      generate: createDeepSeekClient({ apiKey: 'test-key', fetchImpl })
+    });
+    const record = {
+      id: 'q1', status: 'answered', faqId: windowEntry.id,
+      evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请'
+    };
+    const feed = (content: string) => upstream.enqueue(encoder.encode(`data: ${JSON.stringify({
+      choices: [{ delta: { content }, finish_reason: null }]
+    })}\r\n\r\n`));
+    const controller = new AbortController();
+    try {
+      const address = await app.listen({ port: 0, host: '127.0.0.1' });
+      const response = await fetch(`${address}/api/chat/stream`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json', accept: 'text/event-stream', [CHAT_ANSWER_STREAM_HEADER]: '1'
+        },
+        body: JSON.stringify({ question: '换货期限是多久？' }),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4500)])
+      });
+      feed(`${JSON.stringify({ ...record, evidenceQuote: '伪造引文', answer: '不应显示这段正文。' })}\n`);
+      const first = `${JSON.stringify({ ...record, answer: '签收后 7 天内（含第 7 天）可申请换货。' })}\n`;
+      feed(first.slice(0, 40));
+      feed(first.slice(40));
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let wire = '';
+      while (!wire.includes('"type":"answer_delta"')) {
+        const chunk = await reader.read();
+        if (chunk.done) throw new Error('连接结束前未收到正文');
+        wire += decoder.decode(chunk.value, { stream: true });
+      }
+      expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toMatchObject({ stream: true });
+      expect(parseEvents(wire).filter((event) => event.type === 'answer_delta')).toMatchObject([
+        { text: '签收后 7 天内（含第 7 天）可申请换货。' }
+      ]);
+      expect(wire).not.toContain('"type":"final"');
+
+      feed(`${JSON.stringify({ ...record, answer: '请勿公开手机号 13812345678。' })}\n`);
+      upstream.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
+      upstream.close();
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        wire += decoder.decode(chunk.value, { stream: true });
+      }
+      expect(wire).not.toContain('不应显示这段正文');
+      expect(wire).not.toContain('13812345678');
+      const events = parseEvents(wire);
+      expect(events.filter((event) => event.type === 'answer_delta')).toHaveLength(2);
+      expect(events.at(-1)).toMatchObject({ type: 'final', response: {
+        status: 'answered', answer: '签收后 7 天内（含第 7 天）可申请换货。请勿公开手机号 138****5678。',
+        source: { id: windowEntry.id }
+      } });
+    } finally {
+      controller.abort();
+      await app.close();
+    }
+  });
+
   it('阶段事件在业务完成前即可读到，不等到终态', async () => {
     const app = buildApp({
       config: {

@@ -59,11 +59,9 @@ import type { EmbeddingClient } from '../faq/vector.js';
 import type { RerankClient } from '../faq/hybrid.js';
 import type { RouteObserver } from './retrieval-route.js';
 import type { ShadowIntentOptions } from '../policy-intent/shadow.js';
-import {
-  verifyPolicyPlan,
-  type PlanRejectionReason
-} from '../policy-intent/multi-plan.js';
+import { verifyModelPolicyPlan, type VerifiedMultiPlan } from '../policy-intent/multi-plan.js';
 import { runMultiPolicy, type MultiPolicyRuntime } from './multi-policy.js';
+import type { PolicyReplyOutput } from './policy-reply-stream.js';
 import { redactPolicyText } from '../guardrails/redact.js';
 import {
   NOOP_REQUEST_TRACE,
@@ -96,8 +94,8 @@ export interface ChatRouteDeps {
   directAnswer?: DirectAnswerConfig;
   /** 答案缓存运行时；缺省关闭，开启后 HTTP 与 SSE 共用同一份存储。 */
   answerCache?: AnswerCacheRuntime;
-  /** 双诉求运行时；缺省关闭，只有显式协商 v2 的文本请求才可能进入。 */
-  multiPolicy?: MultiPolicyRuntime;
+  /** 仅历史评测注入原文拆分回放；线上客户端协商字段沿用整句 C。 */
+  policyPlanReplay?: MultiPolicyRuntime;
   observeRoute?: RouteObserver;
   /** 受控评测开关；默认关闭，普通请求不调用影子模型。 */
   shadowIntent?: ShadowIntentOptions;
@@ -177,21 +175,8 @@ interface IntentResolution {
   /** 分类服务超时或不可用时只提示重试，不臆造澄清结论。 */
   error?: boolean;
   /** 已核验的双诉求计划；只有它存在时才进入多诉求编排。 */
-  multiPlan?: {
-    items: [import('../policy-intent/multi-plan.js').PlannedItem, import('../policy-intent/multi-plan.js').PlannedItem];
-    sharedConditions: import('../policy-intent/multi-plan.js').GroundedCondition[];
-  };
-  /** 计划不可用的稳定原因，由路由给出既有澄清文案。 */
-  multiRejectReason?: PlanRejectionReason | 'planner_unavailable';
+  multiPlan?: VerifiedMultiPlan;
 }
-
-/** 分类器与计划共用一次调用；这里只拆开外层信封，计划本体仍由服务端核验。 */
-const combinedResultSchema = z
-  .object({
-    intent: z.enum(['policy', 'exchange', 'address', 'handoff', 'clarify']),
-    policyPlan: z.unknown().optional()
-  })
-  .strict();
 
 /** 旧替身的三分类结果映射到统一意图；未知值按不确定处理。 */
 function normalizeIntent(value: unknown): IntentName | undefined {
@@ -218,7 +203,7 @@ async function resolveIntent(
   question: string,
   deps: ChatRouteDeps,
   trace: RequestTrace,
-  context: { flowState: FlowState; hasSession: boolean; wantsMulti: boolean; policyText: string }
+  context: { flowState: FlowState; hasSession: boolean; replayPlan: boolean; policyText: string }
 ): Promise<IntentResolution> {
   const rule = classifyIntentByRule(question, {
     directAnswerEnabled: Boolean(deps.directAnswer?.enabled)
@@ -242,107 +227,6 @@ async function resolveIntent(
     };
   }
 
-  // 显式协商 v2 且服务端启用时，意图与政策拆分共用一次模型调用。
-  // 模型只给原文片段与条件归属；片段定位、q1/q2 分配和范围校验都在服务端完成，
-  // 任何结构、定位或归属问题在这里收敛为澄清。单问只读标记，直接用原问走既有 C。
-  if (context.wantsMulti) {
-    const started = performance.now();
-    trace.startSpan('chat.policy_plan', {});
-    if (!deps.handoffClassifier?.classifyAndPlan) {
-      trace.addSpan(
-        'chat.policy_plan',
-        { planKind: 'error', planReason: 'planner_unavailable' },
-        performance.now() - started,
-        undefined,
-        'failed'
-      );
-      return {
-        intent: 'policy',
-        source: 'none',
-        reason: 'planner_unavailable',
-        multiRejectReason: 'planner_unavailable'
-      };
-    }
-    try {
-      const raw = await deps.handoffClassifier.classifyAndPlan({
-        question: context.policyText,
-        flowState: context.flowState,
-        hasSession: context.hasSession
-      });
-      const envelope = combinedResultSchema.safeParse(raw);
-      if (!envelope.success) {
-        throw new Error('invalid planner envelope');
-      }
-      const intent = normalizeIntent(envelope.data.intent);
-      if (!intent) {
-        throw new Error('invalid planner intent');
-      }
-      // 模型先判意图：转人工与办理优先于同句的政策诉求，不能被一个合法计划劫持成政策答复。
-      if (intent !== 'policy') {
-        trace.addSpan(
-          'chat.policy_plan',
-          { planKind: 'skipped' },
-          performance.now() - started
-        );
-        return {
-          intent,
-          source: 'model',
-          reason: 'intent_model',
-          ...(hasMultipleBusinessIntents(question) ? { message: MULTI_INTENT_CLARIFY_MESSAGE } : {}),
-          ...(intent === 'exchange' || intent === 'address' ? { forcedFlow: intent } : {})
-        };
-      }
-      // 政策还是办理由模型这一轮的分类结果决定：判政策就按计划作答，
-      // 判办理或转人工就在上面的分支走既有入口与确认流程，规则不再用子串推翻模型。
-      const verified = verifyPolicyPlan(envelope.data.policyPlan, context.policyText);
-      trace.addSpan(
-        'chat.policy_plan',
-        {
-          planKind: verified.kind,
-          ...(verified.kind === 'multiple'
-            ? { itemCount: 2, sharedConditionCount: verified.sharedConditions.length }
-            : {}),
-          ...(verified.kind === 'single' ? { itemCount: 1 } : {}),
-          ...(verified.kind === 'rejected'
-            ? { planReason: verified.reason, planDetail: verified.detail }
-            : {})
-        },
-        performance.now() - started
-      );
-      if (verified.kind === 'multiple') {
-        return {
-          intent: 'policy',
-          source: 'model',
-          reason: 'intent_model',
-          multiPlan: { items: verified.items, sharedConditions: verified.sharedConditions }
-        };
-      }
-      if (verified.kind === 'single') {
-        return { intent: 'policy', source: 'model', reason: 'intent_model' };
-      }
-      return {
-        intent: 'policy',
-        source: 'model',
-        reason: 'intent_model',
-        multiRejectReason: verified.reason
-      };
-    } catch {
-      trace.addSpan(
-        'chat.policy_plan',
-        { planKind: 'error', planReason: 'planner_unavailable' },
-        performance.now() - started,
-        undefined,
-        'failed'
-      );
-      return {
-        intent: 'policy',
-        source: 'model',
-        reason: 'intent_model',
-        multiRejectReason: 'planner_unavailable'
-      };
-    }
-  }
-
   const multiIntent = hasMultipleBusinessIntents(question);
   // 本地预置模式没有分类器：政策问法沿用既有问答，其余只澄清，不伪造模型结论。
   if (deps.mode !== 'deepseek' || !deps.handoffClassifier) {
@@ -361,18 +245,25 @@ async function resolveIntent(
   let intent: IntentName = 'clarify';
   let reason = 'intent_unavailable';
   let failed = false;
+  let rawPlan: unknown;
+  let rawConfidence: unknown;
   if (deps.mode === 'deepseek' && deps.handoffClassifier) {
     try {
-      const result = normalizeIntent(
-        await deps.handoffClassifier.classify({
-          question,
-          flowState: context.flowState,
-          hasSession: context.hasSession
-        })
-      );
+      const classification = await deps.handoffClassifier.classify({
+        question,
+        flowState: context.flowState,
+        hasSession: context.hasSession,
+        ...(context.replayPlan ? { policyPlanning: true } : {})
+      });
+      const result = normalizeIntent(typeof classification === 'object' && classification
+        ? classification.intent : classification);
       if (result) {
         intent = result;
         reason = 'intent_model';
+        if (context.replayPlan && result === 'policy' && typeof classification === 'object' && classification) {
+          rawPlan = classification.policyPlan;
+          rawConfidence = classification.splitConfidence;
+        }
       } else {
         failed = true;
       }
@@ -391,13 +282,27 @@ async function resolveIntent(
     },
     performance.now() - started
   );
+  let multiPlan: IntentResolution['multiPlan'];
+  if (intent === 'policy' && context.replayPlan) {
+    const planStarted = performance.now();
+    trace.startSpan('chat.policy_plan', {});
+    const verified = verifyModelPolicyPlan(context.policyText, rawPlan, rawConfidence);
+    multiPlan = verified.plan;
+    trace.addSpan(
+      'chat.policy_plan',
+      verified.diagnostic,
+      performance.now() - planStarted
+    );
+  }
+
   return {
     intent,
     source: reason === 'intent_model' ? 'model' : 'none',
     reason,
     ...(multiIntent ? { message: MULTI_INTENT_CLARIFY_MESSAGE } : {}),
     ...(failed ? { error: true } : {}),
-    ...(intent === 'exchange' || intent === 'address' ? { forcedFlow: intent } : {})
+    ...(intent === 'exchange' || intent === 'address' ? { forcedFlow: intent } : {}),
+    ...(multiPlan ? { multiPlan } : {})
   };
 }
 
@@ -406,7 +311,8 @@ export async function handleChatRequest(
   reply: FastifyReply,
   deps: ChatRouteDeps,
   trace: RequestTrace,
-  onResult?: (status: number, body: unknown) => void
+  onResult?: (status: number, body: unknown) => void,
+  policyReply?: PolicyReplyOutput
 ): Promise<unknown> {
   // 时间源：测试注入固定时钟可复现会话过期和资格边界，生产用真实时间。
   const now = deps.now ?? Date.now;
@@ -511,10 +417,9 @@ export async function handleChatRequest(
   let forcedFlow: 'exchange' | 'address' | undefined;
   let routedSource: 'rule' | 'model' | undefined;
   let forcedPolicy = false;
-  // v2 是浏览器对响应结构的显式协商；服务端开关与真实模式同时满足才生效。
-  // 结构化动作不参与拆分，避免把政策计划带进写入流程。
-  const wantsMulti = Boolean(
-    deps.multiPolicy?.enabled &&
+  // 只有离线评测的分类替身可以提供旧版计划，正式配置下始终按整句处理。
+  const replayPlan = Boolean(
+    deps.policyPlanReplay?.enabled &&
       deps.mode === 'deepseek' &&
       parsed.data.policyResponseVersion === 2 &&
       parsed.data.question &&
@@ -606,7 +511,7 @@ export async function handleChatRequest(
   const runPolicy = async (): Promise<unknown> => {
     startRoute('policy');
     try {
-      const answer = await answerChatQuestion(parsed.data.question!, { ...deps, trace });
+      const answer = await answerChatQuestion(parsed.data.question!, { ...deps, trace, policyReply });
       // 只有本轮通过了缓存资格、且答复是 C 校验通过的生成结果时才写入。
       // 写失败不改变已生成的答复，原因由缓存阶段单独记录。
       if (cacheRuntime && cacheAllowed && cacheQuestion) {
@@ -662,7 +567,7 @@ export async function handleChatRequest(
     const decision = await resolveIntent(parsed.data.question, deps, trace, {
       flowState,
       hasSession: Boolean(session),
-      wantsMulti,
+      replayPlan,
       policyText
     });
     if (decision.source !== 'none') {
@@ -698,28 +603,16 @@ export async function handleChatRequest(
       onResult?.(reply.statusCode, response);
       return response;
     }
-    if (decision.multiRejectReason) {
-      trace.setAttribute('intent', 'policy');
-      trace.setAttribute('capability', 'multi_policy');
-      startRoute('policy', { outcome: 'plan_rejected' });
-      routed('policy', { outcome: 'plan_rejected' });
-      const response = {
-        status: 'insufficient_evidence' as const,
-        message: '目前只能分别处理明确的问题，请分开说明你的政策或办理诉求。'
-      };
-      onResult?.(reply.statusCode, response);
-      return response;
-    }
-    if (decision.multiPlan) {
+    if (decision.multiPlan && deps.policyPlanReplay) {
       trace.setAttribute('intent', 'policy');
       trace.setAttribute('capability', 'multi_policy');
       startRoute('policy', { outcome: 'multi_policy' });
       try {
         const response = await runMultiPolicy(
-          { ...decision.multiPlan, question: policyText },
-          { ...deps, trace },
+          decision.multiPlan,
+          { ...deps, trace, policyReply },
           trace,
-          deps.multiPolicy ?? { enabled: true }
+          deps.policyPlanReplay
         );
         onResult?.(reply.statusCode, response);
         return response;

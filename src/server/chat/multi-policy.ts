@@ -11,12 +11,11 @@ import type { RequestTrace } from '../tracing/index.js';
 import type { AnswerChatDeps } from './answer-question.js';
 import { collectGenerationCandidates } from './answer-question.js';
 import { validateGeneration } from './validate-generation.js';
+import { streamVerifiedPolicyReply } from './policy-reply-stream.js';
 import {
-  itemQuestionText,
   labelForItem,
-  mergeItemConditions,
-  type GroundedCondition,
-  type PlannedItem
+  type PlannedItem,
+  type VerifiedMultiPlan
 } from '../policy-intent/multi-plan.js';
 
 /**
@@ -32,11 +31,7 @@ export interface MultiPolicyRuntime {
   retrievalTimeoutMs?: number;
 }
 
-export interface MultiPolicyContext {
-  items: [PlannedItem, PlannedItem];
-  sharedConditions: GroundedCondition[];
-  question: string;
-}
+export type MultiPolicyContext = VerifiedMultiPlan;
 
 interface ItemEvidence {
   id: PolicyItemId;
@@ -254,10 +249,10 @@ function answerFromGeneration(
 }
 
 /**
- * 执行一个已校验的双诉求计划，返回始终含两项的结果。
+ * 执行两个按原问定位的政策问段，返回始终含两项的结果。
  *
- * 调用前提：计划的范围与共享条件已经过 `verifyPolicyPlan` 校验；调用方负责记录
- * `chat.policy_plan` 阶段。生成调用最多一次，且只在至少一项有证据时发起。
+ * 调用方校验分类提案的原文范围并记录 `chat.policy_plan` 阶段。
+ * 生成调用最多一次，且只在至少一项有证据时发起。
  */
 export async function runMultiPolicy(
   context: MultiPolicyContext,
@@ -270,8 +265,7 @@ export async function runMultiPolicy(
   const items: ItemEvidence[] = await Promise.all(
     context.items.map(async (item) => {
       // 条件只合并一次：检索问句、生成与引用校验都用这一份原文。
-      const conditions = mergeItemConditions(item, context.sharedConditions);
-      const text = itemQuestionText(item, conditions);
+      const text = context.sharedContext ? `${context.sharedContext.quote}，${item.question.quote}` : item.question.quote;
       const base: ItemEvidence = {
         id: item.id,
         item,
@@ -360,25 +354,43 @@ export async function runMultiPolicy(
   let generation: MultiGeneration | undefined;
   let generationFailure: Extract<PolicyItem, { status: 'unavailable' }>['reason'] | undefined;
   if (ready.length > 0) {
-    if (!deps.generate?.generateMulti) {
+    const generate = deps.generate?.generateMulti;
+    const stream = deps.policyReply ? deps.generate?.streamPolicy : undefined;
+    if (!generate && !stream) {
       generationFailure = 'generation_unavailable';
     } else {
       const started = performance.now();
       trace.startSpan('generation.answer', {});
       try {
-        generation = await deps.generate.generateMulti({
-          items: ready.map((item) => ({
-            id: item.id,
-            question: item.question,
-            candidates: evidenceCandidates(item.entries)
-          }))
-        });
+        const input = ready.map((item) => ({
+          id: item.id,
+          question: item.question,
+          candidates: evidenceCandidates(item.entries),
+          entries: item.entries,
+          allowedEntryIds: item.allowedEntryIds
+        }));
+        if (stream && deps.policyReply) {
+          const streamed = await streamVerifiedPolicyReply(stream, input, deps.policyReply);
+          generation = streamed.generation;
+          if (streamed.interruption) {
+            generationFailure = generationReason(streamed.interruption.reason);
+          }
+        } else if (generate) {
+          generation = await generate({
+            items: input.map(({ id, question, candidates }) => ({ id, question, candidates }))
+          });
+        }
+        const usage = generation?.telemetry;
         trace.addSpan(
           'generation.answer',
           {
-            status: 'accepted',
+            status: generationFailure ? 'error' : 'accepted',
             itemIds: ready.map((item) => item.id),
-            modelInputCandidateIds: [...new Set(ready.flatMap((item) => item.candidateIds))]
+            modelInputCandidateIds: [...new Set(ready.flatMap((item) => item.candidateIds))],
+            ...(generationFailure ? { generationReasonCode: 'upstream_error' } : {}),
+            ...(usage?.model ? { model: usage.model } : {}),
+            ...(usage?.inputTokens !== undefined ? { inputTokens: usage.inputTokens } : {}),
+            ...(usage?.outputTokens !== undefined ? { outputTokens: usage.outputTokens } : {})
           },
           performance.now() - started
         );
@@ -409,7 +421,7 @@ export async function runMultiPolicy(
     if (item.entries.length === 0) {
       return insufficient(item.id, item.labels, 'no_evidence');
     }
-    if (generationFailure) {
+    if (generationFailure && !generation?.items.some((result) => result.id === item.id)) {
       return unavailable(item.id, item.labels, generationFailure);
     }
     return answerFromGeneration(byId(item.id), generation, trace);

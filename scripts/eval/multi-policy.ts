@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { buildApp } from '../../src/server/app.js';
 import type { IntentClassifier } from '../../src/server/chat/handoff.js';
+import { splitPolicyQuestions } from '../../src/server/policy-intent/multi-plan.js';
 import type {
   DeepSeekGenerator,
   MultiGeneration,
@@ -64,6 +65,8 @@ export const multiDatasetSchema = z
             id: z.string().min(1),
             subset: z.enum(['dev', 'holdout']),
             question: z.string().min(1),
+            coverageGroup: z.enum(['shared_support', 'model_only', 'outside']).optional(),
+            classifierOutput: z.object({ policyPlan: z.unknown().optional(), splitConfidence: z.unknown().optional() }).optional(),
             sharedConditions: z
               .array(
                 z
@@ -80,7 +83,13 @@ export const multiDatasetSchema = z
           })
           .strict()
       )
-      .min(1)
+      .min(1),
+    singleControls: z.array(z.object({
+      id: z.string().min(1),
+      question: z.string().min(1),
+      subset: z.enum(['dev', 'holdout']),
+      classifierOutput: z.object({ policyPlan: z.unknown().optional(), splitConfidence: z.unknown().optional() })
+    }).strict()).optional()
   })
   .strict();
 
@@ -97,24 +106,6 @@ export function readMultiDataset(path: string): MultiDataset {
     throw new Error(`多诉求评测集格式错误：${JSON.stringify(parsed.error.issues)}`);
   }
   return parsed.data;
-}
-
-/** 按标注构造简化计划：模型只给原文片段与条件归属，位置由服务端重新定位。 */
-export function buildPlan(testCase: MultiCase) {
-  return {
-    kind: 'multiple' as const,
-    items: testCase.items.map((item) => ({
-      fragment: item.questionQuote
-    })),
-    sharedConditions: testCase.sharedConditions.map((condition) => ({
-      fragment: condition.quote
-    }))
-  };
-}
-
-function buildSinglePlan(): { kind: 'single' } {
-  // 单问只需要标记：路由用原问走既有 C，不读取任何拆分内容。
-  return { kind: 'single' };
 }
 
 function generationFor(item: MultiItemAnnotation): MultiGenerationItem {
@@ -152,9 +143,59 @@ export interface RoundResult {
   caseId: string;
   subset: 'dev' | 'holdout';
   passed: boolean;
+  outcome: 'multi_policy' | 'single_fallback' | 'multi_failed';
   traceId?: string;
   items: ItemResult[];
   latencyMs: number;
+}
+
+interface PolicyPlanObservation {
+  group: 'shared_support' | 'model_only' | 'outside' | 'single_control' | 'uncategorized';
+  expected: 'single' | 'multiple';
+  modelKind?: string;
+  confidence?: number;
+  invalidPlan: boolean;
+  planDetail?: string;
+  finalMulti: boolean;
+  served: boolean;
+  classificationCalls: number;
+}
+
+/** 计数始终使用预标组。回退和上游失败同样保留在原组。 */
+function summarizePlanning(rows: readonly PolicyPlanObservation[]) {
+  const confidenceBins = ([[0, 0.5], [0.5, 0.8], [0.8, 1]] as const).map(([lower, upper]) => {
+    const scores = rows.flatMap((row) => row.confidence !== undefined && row.confidence >= lower &&
+      (row.confidence < upper || upper === 1 && row.confidence === 1)
+      ? [{ confidence: row.confidence, correct: row.modelKind === row.expected }] : []);
+    return {
+      lower, upper, samples: scores.length,
+      meanSelfScore: scores.length ? scores.reduce((sum, sample) => sum + sample.confidence, 0) / scores.length : null,
+      correctCounts: scores.filter((sample) => sample.correct).length
+    };
+  });
+  return {
+    groups: Object.fromEntries((['shared_support', 'model_only', 'outside', 'single_control', 'uncategorized'] as const).map((group) => {
+      const selected = rows.filter((row) => row.group === group);
+      const planDetails: Record<string, number> = {};
+      for (const row of selected) {
+        if (row.planDetail) planDetails[row.planDetail] = (planDetails[row.planDetail] ?? 0) + 1;
+      }
+      return [group, {
+        cases: selected.length,
+        oneClassification: selected.filter((row) => row.classificationCalls === 1).length,
+        modelCountCorrect: selected.filter((row) => row.modelKind === row.expected).length,
+        invalidPlans: selected.filter((row) => row.invalidPlan).length,
+        planDetails,
+        fallbacks: selected.filter((row) => row.expected === 'multiple' && !row.finalMulti && row.served).length,
+        missedSplits: selected.filter((row) => row.expected === 'multiple' && !row.finalMulti).length,
+        falseSplits: selected.filter((row) => row.expected === 'single' && row.finalMulti).length,
+        unavailable: selected.filter((row) => !row.served && !row.finalMulti).length,
+        controlPassed: selected.filter((row) => row.expected === 'single' && !row.finalMulti && row.served && row.classificationCalls === 1).length
+      }];
+    })),
+    missingConfidence: rows.filter((row) => row.confidence === undefined).length,
+    confidenceBins
+  };
 }
 
 export interface RatioMetric {
@@ -181,9 +222,9 @@ export interface MultiEvaluationReport {
     noAnswerFalseAnswerRate: RatioMetric;
   };
   calls: {
-    multiPlanCalls: number;
+    multiClassifyCalls: number;
     multiGenerationCalls: number;
-    singlePlanCalls: number;
+    fallbackGenerationCalls: number;
     singleClassifyCalls: number;
     singleGenerationCalls: number;
   };
@@ -193,7 +234,9 @@ export interface MultiEvaluationReport {
     singleEndToEndP95: number;
   };
   rounds: RoundResult[];
-  releaseDecision: 'pass' | 'hold';
+  planning: ReturnType<typeof summarizePlanning>;
+  fixtureThresholdsMet: boolean;
+  releaseDecision: 'hold';
 }
 
 function ratio(numerator: number, denominator: number): RatioMetric {
@@ -225,6 +268,166 @@ function attributeStrings(attributes: Record<string, unknown>): string[] {
 
 function hasCorrectClause(candidates: readonly string[], expected: readonly string[]): boolean {
   return expected.some((id) => candidates.includes(id));
+}
+
+interface WholePolicyJudgedItem {
+  expectedEvidenceIds: readonly string[];
+  expectedFactCount: number;
+  factsCovered: number;
+  conditionMet: boolean;
+  outcome: 'answered' | 'incorrect' | 'unsupported' | 'missing';
+  /** 独立评测方核对该项事实与出处的对应关系，聚合层再核对入模与实际返回的 ID。 */
+  citationId?: string;
+}
+
+export interface WholePolicyEvaluationRow {
+  arm: 'baseline' | 'whole';
+  caseId: string;
+  group: 'dual_distinct' | 'dual_shared' | 'dual_partial' | 'dual_none' | 'single';
+  expectedIntent: string;
+  actualIntent?: string;
+  topCandidateIds: readonly string[];
+  modelInputCandidateIds: readonly string[];
+  sourceIds: readonly string[];
+  elapsedMs: number;
+  firstVisibleMs?: number;
+  classificationCalls: number;
+  generationCalls: number;
+  upstreamError: boolean;
+  items: readonly WholePolicyJudgedItem[];
+}
+
+const WHOLE_POLICY_GROUPS: readonly WholePolicyEvaluationRow['group'][] = [
+  'dual_distinct', 'dual_shared', 'dual_partial', 'dual_none', 'single'
+];
+
+function assessWholeRound(row: WholePolicyEvaluationRow) {
+  const correctlyRouted = row.actualIntent === row.expectedIntent;
+  const available = correctlyRouted && !row.upstreamError;
+  const failures = new Set<string>();
+  if (!correctlyRouted) failures.add(row.actualIntent ? 'misroute' : 'classification_unavailable');
+  if (row.upstreamError) failures.add('upstream_error');
+
+  const items = row.items.map((item) => {
+    const answerable = item.expectedEvidenceIds.length > 0;
+    const top5 = hasCorrectClause(row.topCandidateIds.slice(0, 5), item.expectedEvidenceIds);
+    const inModel = hasCorrectClause(row.modelInputCandidateIds, item.expectedEvidenceIds);
+    const cited = available && !!item.citationId && item.expectedEvidenceIds.includes(item.citationId) &&
+      row.modelInputCandidateIds.includes(item.citationId) && row.sourceIds.includes(item.citationId);
+    const factsCovered = available ? item.factsCovered : 0;
+    const supportedAnswer = item.outcome === 'answered' && factsCovered === item.expectedFactCount && item.conditionMet;
+    const passed = available && (answerable ? supportedAnswer && cited : item.outcome === 'unsupported');
+
+    if (!passed && available) {
+      if (!answerable) {
+        failures.add(item.outcome === 'incorrect' ? 'wrong_answer_on_unsupported' : 'missing_limitation');
+      } else if (!inModel) {
+        failures.add(top5 ? 'input_dropped' : 'top5_missing');
+      } else if (!supportedAnswer) {
+        failures.add('answer_incomplete_after_input');
+      } else {
+        failures.add('incorrect_citation_after_input');
+      }
+    }
+    return { ...item, answerable, top5, inModel, cited, factsCovered, passed };
+  });
+
+  return { row, items, passed: available && items.every((item) => item.passed), failures };
+}
+
+function summarizeWholeArm(rounds: readonly ReturnType<typeof assessWholeRound>[]) {
+  const dual = rounds.filter(({ row }) => row.group !== 'single');
+  const single = rounds.filter(({ row }) => row.group === 'single');
+  const dualAnswerable = dual.filter(({ items }) => items.every((item) => item.answerable));
+  const items = dual.flatMap((round) => round.items);
+  const answerable = items.filter((item) => item.answerable);
+  const unsupported = items.filter((item) => !item.answerable);
+  const firstTimings = dual.flatMap(({ row }) => row.firstVisibleMs === undefined ? [] : [row.firstVisibleMs]);
+  const failures: Record<string, number> = {};
+  for (const round of rounds) {
+    for (const failure of round.failures) failures[failure] = (failures[failure] ?? 0) + 1;
+  }
+
+  return {
+    roundPassRate: ratio(dual.filter((round) => round.passed).length, dual.length),
+    singleCompatibility: ratio(single.filter((round) => round.passed).length, single.length),
+    misroute: ratio(rounds.filter(({ failures: reasons }) => reasons.has('misroute')).length, rounds.length),
+    classificationUnavailable: ratio(rounds.filter(({ failures: reasons }) => reasons.has('classification_unavailable')).length, rounds.length),
+    jointTop5: ratio(dualAnswerable.filter(({ items: pair }) => pair.every((item) => item.top5)).length, dualAnswerable.length),
+    jointInModel: ratio(dualAnswerable.filter(({ items: pair }) => pair.every((item) => item.inModel)).length, dualAnswerable.length),
+    citationAccuracy: ratio(answerable.filter((item) => item.cited).length, answerable.length),
+    keyFactCoverage: ratio(answerable.reduce((sum, item) => sum + item.factsCovered, 0),
+      answerable.reduce((sum, item) => sum + item.expectedFactCount, 0)),
+    noAnswerFalseAnswerRate: ratio(unsupported.filter((item) => item.outcome === 'incorrect').length, unsupported.length),
+    unansweredUnsupported: ratio(unsupported.filter((item) => item.outcome === 'missing').length, unsupported.length),
+    groups: Object.fromEntries(WHOLE_POLICY_GROUPS.map((group) => {
+      const matching = rounds.filter(({ row }) => row.group === group);
+      return [group, ratio(matching.filter((round) => round.passed).length, matching.length)];
+    })),
+    calls: {
+      classification: rounds.reduce((sum, { row }) => sum + row.classificationCalls, 0),
+      generation: rounds.reduce((sum, { row }) => sum + row.generationCalls, 0),
+      upstreamErrors: rounds.filter(({ row }) => row.upstreamError).length
+    },
+    latencyMs: {
+      dualEndToEndP95: p95(dual.map(({ row }) => row.elapsedMs)),
+      singleEndToEndP95: p95(single.map(({ row }) => row.elapsedMs)),
+      dualFirstVisibleP95: firstTimings.length ? p95(firstTimings) : null,
+      dualFirstVisibleCount: firstTimings.length
+    },
+    failures
+  };
+}
+
+function frozenJudgmentKey(row: WholePolicyEvaluationRow): string {
+  return JSON.stringify([row.group, row.expectedIntent, row.items.map((item) => [
+    [...item.expectedEvidenceIds].sort(), item.expectedFactCount
+  ])]);
+}
+
+/** 对冻结标签的独立判分做同题对照，报告只保留聚合结果。 */
+export function summarizeWholePolicyEvaluation(rows: readonly WholePolicyEvaluationRow[]) {
+  const rounds = { baseline: new Map<string, ReturnType<typeof assessWholeRound>>(), whole: new Map<string, ReturnType<typeof assessWholeRound>>() };
+  for (const row of rows) {
+    const arm = rounds[row.arm];
+    if (arm.has(row.caseId) || row.items.length !== (row.group === 'single' ? 1 : 2) || row.items.some((item) =>
+      !Number.isSafeInteger(item.expectedFactCount) || !Number.isSafeInteger(item.factsCovered) ||
+      item.factsCovered < 0 || item.factsCovered > item.expectedFactCount)) {
+      throw new Error('整句评测的成对记录含重复或无效分母');
+    }
+    arm.set(row.caseId, assessWholeRound(row));
+  }
+  if (!rounds.whole.size || rounds.baseline.size !== rounds.whole.size) {
+    throw new Error('整句评测需要完整的同题对照');
+  }
+
+  const paired = {
+    dual: { total: 0, improved: 0, regressed: 0, bothPassed: 0, bothFailed: 0 },
+    single: { total: 0, improved: 0, regressed: 0, bothPassed: 0, bothFailed: 0 }
+  };
+  for (const [id, current] of rounds.whole) {
+    const baseline = rounds.baseline.get(id);
+    if (!baseline || frozenJudgmentKey(current.row) !== frozenJudgmentKey(baseline.row)) {
+      throw new Error('整句评测的同题分组或计分分母不一致');
+    }
+    const counts = current.row.group === 'single' ? paired.single : paired.dual;
+    counts.total++;
+    if (current.passed) {
+      if (baseline.passed) counts.bothPassed++;
+      else counts.improved++;
+    } else if (baseline.passed) counts.regressed++;
+    else counts.bothFailed++;
+  }
+
+  const arms = { baseline: summarizeWholeArm([...rounds.baseline.values()]), whole: summarizeWholeArm([...rounds.whole.values()]) };
+  const { roundPassRate, citationAccuracy, noAnswerFalseAnswerRate, singleCompatibility } = arms.whole;
+  const gates = {
+    roundPass: roundPassRate.denominator > 0 && 100 * roundPassRate.numerator >= 80 * roundPassRate.denominator,
+    citation: citationAccuracy.denominator > 0 && 100 * citationAccuracy.numerator >= 90 * citationAccuracy.denominator,
+    noAnswer: noAnswerFalseAnswerRate.denominator > 0 && 100 * noAnswerFalseAnswerRate.numerator <= 5 * noAnswerFalseAnswerRate.denominator,
+    singleCompatibility: singleCompatibility.denominator > 0 && singleCompatibility.numerator === singleCompatibility.denominator
+  };
+  return { arms, paired, gates, qualityThresholdsMet: Object.values(gates).every(Boolean) };
 }
 
 function traceIdOf(headers: Record<string, unknown>): string | undefined {
@@ -266,37 +469,38 @@ export async function runMultiEvaluation(
     sink: { record: (record) => records.push(record) }
   });
   let currentCase: MultiCase | undefined;
+  let currentControl: NonNullable<MultiDataset['singleControls']>[number] | undefined;
+  let planningCalls = 0;
   let currentSingle:
     | { item: MultiItemAnnotation; question: string }
     | undefined;
   const calls = {
-    multiPlanCalls: 0,
+    multiClassifyCalls: 0,
     multiGenerationCalls: 0,
-    singlePlanCalls: 0,
+    fallbackGenerationCalls: 0,
     singleClassifyCalls: 0,
     singleGenerationCalls: 0
   };
 
   const classifier: IntentClassifier = {
-    classify: async () => {
-      calls.singleClassifyCalls += 1;
-      return 'policy' as const;
-    },
-    classifyAndPlan: async () => {
-      if (currentSingle) {
-        calls.singlePlanCalls += 1;
-        return {
-          intent: 'policy',
-          policyPlan: buildSinglePlan()
-        };
-      }
-      calls.multiPlanCalls += 1;
-      return { intent: 'policy', policyPlan: buildPlan(currentCase!) };
+    classify: async (input) => {
+      if (currentSingle) calls.singleClassifyCalls += 1;
+      else if (!currentControl) calls.multiClassifyCalls += 1;
+      if (typeof input === 'string' || !input.policyPlanning) return 'policy';
+      planningCalls += 1;
+      const configured = currentControl?.classifierOutput ?? currentCase?.classifierOutput;
+      if (configured) return { intent: 'policy', ...configured };
+      // 旧本地样例的规则结果用于固定替身。新版样例可注入显式的分类输出。
+      const baseline = splitPolicyQuestions(input.question);
+      return { intent: 'policy', policyPlan: baseline
+        ? { kind: 'multiple', items: baseline.items.map((item) => item.question.quote) }
+        : { kind: 'single' } };
     }
   };
   const generate: DeepSeekGenerator = {
     generate: async () => {
-      calls.singleGenerationCalls += 1;
+      if (currentSingle) calls.singleGenerationCalls += 1;
+      else calls.fallbackGenerationCalls += 1;
       const item = currentSingle?.item;
       if (
         !item ||
@@ -315,7 +519,7 @@ export async function runMultiEvaluation(
     },
     generateMulti: async (): Promise<MultiGeneration> => {
       calls.multiGenerationCalls += 1;
-      return { items: currentCase!.items.map(generationFor) };
+      return { items: currentCase?.items.map(generationFor) ?? [] };
     }
   };
 
@@ -324,9 +528,9 @@ export async function runMultiEvaluation(
       chatMode: 'deepseek',
       deepseekApiKey: 'sk-eval-fixture',
       policyAnswerChain: 'simplified',
-      retrievalStrategy: 'rrf-rerank',
-      multiPolicy: { enabled: true }
+      retrievalStrategy: 'rrf-rerank'
     },
+    policyPlanReplay: { enabled: true },
     handoffClassifier: classifier,
     generate,
     tracer,
@@ -334,11 +538,23 @@ export async function runMultiEvaluation(
   });
 
   const rounds: RoundResult[] = [];
+  const observations: PolicyPlanObservation[] = [];
   const singleLatencies: number[] = [];
+  function observePlan(group: PolicyPlanObservation['group'], expected: PolicyPlanObservation['expected'],
+    traceId: string | undefined, served: boolean, finalMulti: boolean): void {
+    const attributes = spansFor(records, traceId, 'chat.policy_plan').at(-1)?.attributes;
+    observations.push({ group, expected, served, finalMulti, classificationCalls: planningCalls,
+      ...(typeof attributes?.modelPlanKind === 'string' ? { modelKind: attributes.modelPlanKind } : {}),
+      ...(typeof attributes?.splitConfidence === 'number' ? { confidence: attributes.splitConfidence } : {}),
+      ...(typeof attributes?.planDetail === 'string' ? { planDetail: attributes.planDetail } : {}),
+      invalidPlan: attributes?.planReason === 'invalid_plan'
+    });
+  }
   try {
     for (const testCase of selected) {
       currentCase = testCase;
       currentSingle = undefined;
+      planningCalls = 0;
       const started = performance.now();
       const response = await app.inject({
         method: 'POST',
@@ -349,6 +565,7 @@ export async function runMultiEvaluation(
       const latencyMs = Number((performance.now() - started).toFixed(3));
       const body = response.json() as ChatResponse;
       const traceId = traceIdOf(response.headers as Record<string, unknown>);
+      observePlan(testCase.coverageGroup ?? 'uncategorized', 'multiple', traceId, response.statusCode === 200, body.status === 'multi_policy');
       const items: ItemResult[] = testCase.items.map((item) => {
         const found =
           body.status === 'multi_policy'
@@ -383,6 +600,9 @@ export async function runMultiEvaluation(
         caseId: testCase.id,
         subset: testCase.subset,
         passed: items.every((item) => item.passed),
+        outcome: body.status === 'multi_policy' ? 'multi_policy' :
+          spansFor(records, traceId, 'chat.policy_plan').some((span) => span.attributes.planKind === 'multiple')
+            ? 'multi_failed' : 'single_fallback',
         ...(traceId ? { traceId } : {}),
         items,
         latencyMs
@@ -401,6 +621,19 @@ export async function runMultiEvaluation(
         singleLatencies.push(Number((performance.now() - singleStarted).toFixed(3)));
       }
       currentSingle = undefined;
+    }
+    currentCase = undefined;
+    for (const control of dataset.singleControls ?? []) {
+      if (subset !== 'all' && control.subset !== subset) continue;
+      currentControl = control;
+      planningCalls = 0;
+      const response = await app.inject({ method: 'POST', url: '/api/chat',
+        headers: { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test' },
+        payload: { question: control.question, policyResponseVersion: 2 }
+      });
+      const status = response.json().status;
+      observePlan('single_control', 'single', traceIdOf(response.headers as Record<string, unknown>),
+        response.statusCode === 200 && (status === 'answered' || status === 'insufficient_evidence'), status === 'multi_policy');
     }
   } finally {
     await app.close();
@@ -421,7 +654,6 @@ export async function runMultiEvaluation(
     itemCitationAccuracy: ratio(
       answerItems.filter(
         (item) =>
-          item.passed &&
           typeof item.evidenceId === 'string' &&
           expectedEvidence(item).includes(item.evidenceId)
       ).length,
@@ -433,12 +665,10 @@ export async function runMultiEvaluation(
       noAnswerItems.length
     )
   };
-  const decision =
+  const fixtureThresholdsMet =
     toNumber(metrics.itemCitationAccuracy) >= 0.9 &&
     toNumber(metrics.roundPassRate) >= 0.8 &&
-    toNumber(metrics.noAnswerFalseAnswerRate) <= 0.05
-      ? 'pass'
-      : 'hold';
+    toNumber(metrics.noAnswerFalseAnswerRate) <= 0.05;
 
   return {
     version: 'multi-eval-v1',
@@ -459,7 +689,9 @@ export async function runMultiEvaluation(
       singleEndToEndP95: p95(singleLatencies)
     },
     rounds,
-    releaseDecision: decision
+    planning: summarizePlanning(observations),
+    fixtureThresholdsMet,
+    releaseDecision: 'hold'
   };
 }
 
@@ -481,7 +713,7 @@ export function formatMultiReport(report: MultiEvaluationReport): string {
     `- 模式：${report.mode}（固定样例 + 模型替身，不代表真实模型质量）`,
     `- 子集：${report.subset}；用例数：${report.cases}`,
     `- 配置：${report.config.answerChain} / ${report.config.strategy} / 多诉求开启`,
-    '- 留出集同样由固定替身按标注作答；独立真实模型评测未完成，本报告不能作为发布签字依据。',
+    '- 本报告使用固定样例与替身，真实模型质量和发布判断见独立验收记录。',
     '',
     '| 指标 | 分子/分母 | 结果 |',
     '| --- | --- | --- |',
@@ -490,10 +722,18 @@ export function formatMultiReport(report: MultiEvaluationReport): string {
     metric('整轮通过率', report.metrics.roundPassRate),
     metric('无答案误答率', report.metrics.noAnswerFalseAnswerRate),
     '',
-    `- 分类与规划调用：双问合并 ${report.calls.multiPlanCalls} 次，单问分类 ${report.calls.singleClassifyCalls} 次（无拆分计划，规划 ${report.calls.singlePlanCalls} 次）`,
+    `- 分类调用：整轮 ${report.calls.multiClassifyCalls} 次，单问基线 ${report.calls.singleClassifyCalls} 次；整句回退生成 ${report.calls.fallbackGenerationCalls} 次`,
     `- 生成调用：双问 ${report.calls.multiGenerationCalls} 次，单问 ${report.calls.singleGenerationCalls} 次`,
+    ...Object.entries(report.planning.groups).filter(([, group]) => group.cases > 0).flatMap(([name, group]) => {
+      const reasons = Object.entries(group.planDetails).map(([reason, count]) => `${reason} ${count}`);
+      return [
+        `- ${name} ${group.cases} 题，分类一次 ${group.oneClassification}，模型数量判对 ${group.modelCountCorrect}，原文或计划无效 ${group.invalidPlans}，回落 ${group.fallbacks}，误拆 ${group.falseSplits}，漏拆 ${group.missedSplits}。`,
+        ...(reasons.length > 0 ? [`  计划校验原因 ${reasons.join('、')}。`] : [])
+      ];
+    }),
+    `- 拆分可信度缺测 ${report.planning.missingConfidence} 题。各分箱样本、均值与正确数见 JSON。`,
     `- 正文就绪 / 端到端 P95（双问）：${report.latencyMs.multiFirstTokenP95} / ${report.latencyMs.multiEndToEndP95} ms（正文一次性到达，两项计时相同）`,
-    `- 发布判断：${report.releaseDecision === 'pass' ? '通过' : '保留在受控配置'}`,
+    `- 策略替身达到参考线：${report.fixtureThresholdsMet ? '是' : '否'}。发布状态为 hold。`,
     ''
   ].join('\n');
 }

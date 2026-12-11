@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Tag, Typography } from 'antd';
+import { Button, Tag } from 'antd';
 import { formatDuration, type TurnProcess } from './stream-decoder';
 
 const STATUS_TEXT: Record<string, string> = {
@@ -14,9 +14,9 @@ const STATUS_TEXT: Record<string, string> = {
 /** 每轮可折叠的真实处理流程：阶段来自服务端事件，耗时为实测值。 */
 export function ProcessPanel({ process }: { process: TurnProcess }) {
   const [open, setOpen] = useState(false);
-  const total = process.stages.reduce((sum, entry) => sum + (entry.durationMs ?? 0), 0);
-  // 摘要优先展示服务端整轮耗时；没有时退回阶段实测之和，绝不显示 0 ms。
-  const summaryDuration = process.totalMs ?? (total > 0 ? total : undefined);
+  // 能力路由覆盖其它阶段，由 Trace 保留；页面只展示可单独读的步骤。
+  const steps = process.stages.filter((entry) => entry.stage !== 'chat.route');
+  const summaryDuration = formatDuration(process.totalMs);
   const status = process.endedStatus ?? 'running';
 
   return (
@@ -30,7 +30,7 @@ export function ProcessPanel({ process }: { process: TurnProcess }) {
           onClick={() => setOpen((value) => !value)}
         >
           {open ? '收起处理流程' : '查看处理流程'}
-          <span className="process-panel__duration">{formatDuration(summaryDuration)}</span>
+          {summaryDuration && <span className="process-panel__duration">总耗时 {summaryDuration}</span>}
         </Button>
         <Tag className="process-panel__status" data-testid="process-status">
           {STATUS_TEXT[status] ?? status}
@@ -40,9 +40,9 @@ export function ProcessPanel({ process }: { process: TurnProcess }) {
       {open && (
         <div className="process-panel__body" data-testid="process-stages">
           <ol className="process-timeline">
-            {process.stages.map((entry) => (
+            {steps.map((entry, index) => (
               <li key={entry.sequence} className={`process-step process-step--${entry.status}`}>
-                <span className="process-step__index mono">{String(entry.sequence + 1).padStart(2, '0')}</span>
+                <span className="process-step__index mono">{String(index + 1).padStart(2, '0')}</span>
                 <span className="process-step__label">
                   {entry.label}
                   {entry.fallback && <span className="process-step__fallback">回退</span>}
@@ -56,7 +56,6 @@ export function ProcessPanel({ process }: { process: TurnProcess }) {
             {process.firstTokenMs !== undefined && (
               <span>首字 {formatDuration(process.firstTokenMs)}</span>
             )}
-            {process.totalMs !== undefined && <span>整轮 {formatDuration(process.totalMs)}</span>}
             <span className="process-panel__trace">
               Trace <code data-testid="trace-id">{process.traceId}</code>
             </span>
@@ -71,7 +70,6 @@ export function ProcessPanel({ process }: { process: TurnProcess }) {
           </div>
         </div>
       )}
-      {!open && <Typography.Text type="secondary" className="process-panel__hint">阶段耗时为服务端实测</Typography.Text>}
     </div>
   );
 }

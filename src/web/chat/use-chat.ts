@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   chatErrorResponseSchema,
   chatResponseSchema,
@@ -6,6 +6,7 @@ import {
   type ExchangeFlowAction
 } from '../../shared/chat';
 import {
+  CHAT_ANSWER_STREAM_HEADER,
   CHAT_STREAM_ACCEPT,
   TRACE_HEADER,
   type ChatStreamEvent
@@ -30,7 +31,8 @@ export type ChatMessage =
       question: string;
       /** 终态到达前同一条消息先占位；只有已通过校验的响应才写入 response。 */
       response?: ChatResponse;
-      pending?: boolean;
+      streamedAnswer?: string;
+      draftRevision?: number;
       process?: TurnProcess;
     }
   | {
@@ -39,6 +41,8 @@ export type ChatMessage =
       question: string;
       payload: ChatRequestPayload;
       message: string;
+      partialAnswer?: string;
+      draftRevision?: number;
       process?: TurnProcess;
     }
   | { id: number; role: 'cancelled'; question: string; process: TurnProcess };
@@ -53,11 +57,9 @@ class ChatRequestError extends Error {}
 /** 提交、编辑草稿、发送快捷回复和重试是独立操作，结果始终与实际提交的问题对应。 */
 /** 每轮请求独占一个中止器，旧请求的结果不会写回到更新后的会话里。 */
 export function useChat() {
-  const [draft, setDraft] = useState('');
+  const [editor, setEditor] = useState({ text: '', revision: 0 });
   const [status, setStatus] = useState<ChatStatus>('idle');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  // 实时处理进度：阶段事件抵达即更新，请求结束后清空，由消息里的 process 接管。
-  const [liveProcess, setLiveProcess] = useState<TurnProcess | null>(null);
   // 并发控制：activeRequest 保存当前请求的中止器，新请求开始前先取消上一轮。
   const activeRequest = useRef<AbortController | null>(null);
   // 取消入口直接落库已到阶段，不依赖 fetch 替身是否立即拒绝 reader。
@@ -68,10 +70,15 @@ export function useChat() {
   // 卸载中止：组件销毁时取消在途请求，避免对已卸载组件更新状态。
   useEffect(() => () => activeRequest.current?.abort(), []);
 
+  const clearSubmittedDraft = useCallback((revision?: number) => {
+    if (revision === undefined) return;
+    setEditor((current) => current.revision === revision && current.text ? { ...current, text: '' } : current);
+  }, []);
+
   async function ask(
     payload: ChatRequestPayload,
     display: string,
-    options: { appendUser: boolean }
+    options: { appendUser: boolean; draftRevision?: number }
   ) {
     const submittedQuestion = display.trim();
     // 空问题：显示文本为空时进入 invalid 让输入框报错，不发起网络请求。
@@ -98,13 +105,28 @@ export function useChat() {
     const pendingId = nextId.current;
     setMessages((current) => [
       ...current,
-      { id: pendingId, role: 'assistant', question: submittedQuestion, pending: true }
+      { id: pendingId, role: 'assistant', question: submittedQuestion }
     ]);
     setStatus('pending');
 
     const sentAt = performance.now();
     let process: TurnProcess | undefined;
     let firstTokenMs: number | undefined;
+    let streamedAnswer = '';
+
+    function complete(response: ChatResponse, finalProcess?: TurnProcess): void {
+      if (controller.signal.aborted) return;
+      // 有正文流时等最后一段字显示完，其他终态随结果立即清除本轮输入。
+      const waitForText = Boolean(streamedAnswer) &&
+        (response.status === 'answered' || response.status === 'multi_policy');
+      setMessages((current) => current.map((item) => (
+        item.id === pendingId && item.role === 'assistant'
+          ? { ...item, response, process: finalProcess, draftRevision: waitForText ? options.draftRevision : undefined }
+          : item
+      )));
+      if (!waitForText) clearSubmittedDraft(options.draftRevision);
+      setStatus('idle');
+    }
 
     // 取消不是丢弃：把已经抵达的阶段落进一条消息，标记为已取消，
     // 让页面仍可展开回看。被新请求取代的旧请求不写回，避免串线。
@@ -128,7 +150,6 @@ export function useChat() {
         )
       );
       setStatus('idle');
-      setLiveProcess(null);
       // 先摘掉当前请求：迟到的 catch 再调用时也满足守卫，不会重复写消息。
       activeRequest.current = null;
       cancelCurrent.current = null;
@@ -136,12 +157,13 @@ export function useChat() {
     cancelCurrent.current = persistCancellation;
 
     try {
-      // 走同源 SSE 入口；阶段事件先到，正文在终态事件中，已由服务端校验与脱敏。
+      // 正文片段与阶段共用同一条连接；终态补齐出处、失败原因和整轮状态。
       const response = await fetch('/api/chat/stream', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          accept: CHAT_STREAM_ACCEPT
+          accept: CHAT_STREAM_ACCEPT,
+          [CHAT_ANSWER_STREAM_HEADER]: '1'
         },
         body: JSON.stringify(payload),
         signal: controller.signal
@@ -151,18 +173,7 @@ export function useChat() {
       // 行为与既有页面一致，只是没有阶段流程。
       // 没有可读流但带 JSON 响应体时，直接按 JSON 入口消费（兼容旧部署与测试替身）。
       if (!response.body && response.ok && typeof response.json === 'function') {
-        const parsedDirect = chatResponseSchema.parse(await response.json());
-        if (!controller.signal.aborted) {
-          setMessages((current) =>
-            current.map((item) =>
-              item.id === pendingId && item.role === 'assistant'
-                ? { ...item, pending: false, response: parsedDirect }
-                : item
-            )
-          );
-          setStatus('idle');
-          setLiveProcess(null);
-        }
+        complete(chatResponseSchema.parse(await response.json()));
         return;
       }
       if (!response.ok || !response.body) {
@@ -187,18 +198,7 @@ export function useChat() {
         if (!fallback.ok) {
           throw new ChatRequestError(DEFAULT_FAILURE_MESSAGE);
         }
-        const parsedFallback = chatResponseSchema.parse(await fallback.json());
-        if (!controller.signal.aborted) {
-          setMessages((current) =>
-            current.map((item) =>
-              item.id === pendingId && item.role === 'assistant'
-                ? { ...item, pending: false, response: parsedFallback }
-                : item
-            )
-          );
-          setStatus('idle');
-          setLiveProcess(null);
-        }
+        complete(chatResponseSchema.parse(await fallback.json()));
         return;
       }
 
@@ -223,32 +223,38 @@ export function useChat() {
         const chunk = buffer.slice(0, boundary + 2);
         buffer = buffer.slice(boundary + 2);
         const events: ChatStreamEvent[] = decodeStreamEvents(chunk);
-        process = mergeTurnProcess(process, events, traceId);
-        if (!controller.signal.aborted) {
-          const currentProcess = { ...process, stages: [...process.stages] };
-          setLiveProcess(currentProcess);
-          // 阶段写回本轮助手消息，而不是等终态后另起一条消息。
-          setMessages((current) =>
-            current.map((item) =>
-              item.id === pendingId && item.role === 'assistant'
-                ? { ...item, process: currentProcess }
-                : item
-            )
-          );
-        }
-
-        for (const event of events) {
+        const turnEvents = events.filter((event) => event.traceId === traceId);
+        process = mergeTurnProcess(process, turnEvents, traceId);
+        for (const event of turnEvents) {
+          if (finalResponse || streamError) {
+            break;
+          }
           if (event.type === 'final') {
             finalResponse = event.response;
             if (event.totalMs !== undefined) {
               process.totalMs = event.totalMs;
             }
-            if (firstTokenMs === undefined) {
+            if (firstTokenMs === undefined && ['answered', 'multi_policy'].includes(event.response.status)) {
               firstTokenMs = performance.now() - sentAt;
             }
+          } else if (event.type === 'answer_delta') {
+            firstTokenMs ??= performance.now() - sentAt;
+            streamedAnswer += event.text;
           } else if (event.type === 'error') {
             streamError = event.error.message;
           }
+        }
+        process.firstTokenMs = firstTokenMs;
+        if (!controller.signal.aborted) {
+          const currentProcess = { ...process, stages: [...process.stages] };
+          const currentAnswer = streamedAnswer;
+          setMessages((current) =>
+            current.map((item) =>
+              item.id === pendingId && item.role === 'assistant'
+                ? { ...item, process: currentProcess, streamedAnswer: currentAnswer }
+                : item
+            )
+          );
         }
       }
 
@@ -273,17 +279,7 @@ export function useChat() {
       const parsed = chatResponseSchema.parse(finalResponse);
       process.firstTokenMs = firstTokenMs;
       process.endedStatus = 'completed';
-      if (!controller.signal.aborted) {
-        setMessages((current) =>
-          current.map((item) =>
-            item.id === pendingId && item.role === 'assistant'
-              ? { ...item, pending: false, response: parsed, process }
-              : item
-          )
-        );
-        setStatus('idle');
-        setLiveProcess(null);
-      }
+      complete(parsed, process);
     } catch (error) {
       // 中止的请求不写回，但要恢复输入可用；其余失败追加可重试消息。
       if (controller.signal.aborted) {
@@ -301,7 +297,9 @@ export function useChat() {
                   role: 'failure' as const,
                   question: submittedQuestion,
                   payload,
+                  draftRevision: options.draftRevision,
                   message: error instanceof ChatRequestError ? error.message : DEFAULT_FAILURE_MESSAGE,
+                  ...(streamedAnswer ? { partialAnswer: streamedAnswer } : {}),
                   ...(process ? { process } : {})
                 }
               : item
@@ -334,11 +332,13 @@ export function useChat() {
   }
 
   return {
-    draft,
-    setDraft,
+    draft: editor.text,
+    setDraft(text: string) {
+      setEditor((current) => ({ text, revision: current.revision + 1 }));
+    },
+    clearSubmittedDraft,
     status,
     messages,
-    liveProcess,
     updateMessageProcess,
     cancel() {
       // 取消当前请求：已到阶段立即落到本轮消息，输入区同步恢复。
@@ -348,12 +348,12 @@ export function useChat() {
     },
     // 提交：读取草稿，空值进入 invalid，否则以文本问题发起请求并追加用户气泡。
     submit() {
-      const question = draft.trim();
+      const question = editor.text.trim();
       if (!question) {
         setStatus('invalid');
         return;
       }
-      void ask({ question, policyResponseVersion: 2 }, question, { appendUser: true });
+      void ask({ question, policyResponseVersion: 2 }, question, { appendUser: true, draftRevision: editor.revision });
     },
     /** 文本快捷回复直接作为下一轮问题提交，不覆盖输入框中的草稿。 */
     send(question: string) {
@@ -375,7 +375,7 @@ export function useChat() {
         return;
       }
       setMessages((current) => current.filter((message) => message.id !== failure.id));
-      void ask(failure.payload, failure.question, { appendUser: false });
+      void ask(failure.payload, failure.question, { appendUser: false, draftRevision: failure.draftRevision });
     }
   };
 }

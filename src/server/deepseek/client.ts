@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { PolicyItemId } from '../../shared/chat.js';
+import { readCompletionRecords } from './stream-output.js';
 
 /** DeepSeek 官方 Chat Completions 端点；部署 Key 只会出现在这里的鉴权头。 */
 export const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
@@ -94,7 +95,7 @@ const completionSchema = z.object({
  * 模型名只接受登记值且限制长度；输入、输出计数必须同时是非负安全整数，零合法。
  * 任何一项不合规就省略相应字段，业务结果仍按原路径返回，绝不编造计数。
  */
-function parseTelemetry(payload: z.infer<typeof completionSchema>): GenerationTelemetry | undefined {
+function parseTelemetry(payload: { model?: unknown; usage?: unknown }): GenerationTelemetry | undefined {
   const telemetry: GenerationTelemetry = {};
   const model = payload.model;
   if (
@@ -149,6 +150,7 @@ export type MultiGenerationItem =
       id: PolicyItemId;
       status: 'insufficient_evidence';
       reason?: 'policy_detail_not_specified';
+      questionQuote?: string;
     };
 
 export interface MultiGeneration {
@@ -157,6 +159,7 @@ export interface MultiGeneration {
 }
 
 export interface MultiGenerationInput {
+  wholeQuestion?: true;
   items: readonly {
     id: PolicyItemId;
     question: string;
@@ -180,7 +183,8 @@ export const multiGenerationItemSchema = z.discriminatedUnion('status', [
     .object({
       id: z.enum(['q1', 'q2']),
       status: z.literal('insufficient_evidence'),
-      reason: z.literal('policy_detail_not_specified').optional()
+      reason: z.literal('policy_detail_not_specified').optional(),
+      questionQuote: z.string().min(1).max(80).optional()
     })
     .strict()
 ]);
@@ -197,6 +201,11 @@ export interface DeepSeekGenerator {
   }): Promise<DeepSeekGeneration>;
   /** 双诉求共享回答调用；未实现的客户端不会对 v2 请求开放多诉求。 */
   generateMulti?(input: MultiGenerationInput): Promise<MultiGeneration>;
+  streamPolicy?(
+    input: MultiGenerationInput,
+    onItem: (item: MultiGenerationItem) => void,
+    signal: AbortSignal
+  ): Promise<GenerationTelemetry | undefined>;
 }
 
 export interface DeepSeekClientOptions {
@@ -216,15 +225,6 @@ const SYSTEM_PROMPT = [
   '有直接依据时输出：{"status":"answered","faqId":"候选的 faqId","evidenceQuote":"从该候选 excerpt 中逐字摘录的连续原文，能支持结论及其条件","answer":"用简体中文复述的政策结论"}。',
   '不得编造候选以外的政策、期限、起算点、费用承担或商品条件；数字和承担方必须与 excerpt 一致。'
 ].join('');
-
-/**
- * 回答配置指纹：覆盖提示词与默认模型，供答案缓存判定配置是否变化。
- * 提示词改动后此值随之变化，旧条目不会在新配置下命中。
- */
-export const ANSWER_PROMPT_FINGERPRINT = createHash('sha256')
-  .update(SYSTEM_PROMPT)
-  .digest('hex')
-  .slice(0, 16);
 
 /** 只把公开候选描述发给模型，不发送内部关键词、访客凭证或持久化数据。 */
 function buildUserPrompt(
@@ -251,6 +251,37 @@ const MULTI_SYSTEM_PROMPT = [
   '不得编造候选以外的政策、期限、起算点、费用承担或商品条件；数字和承担方必须与该项 excerpt 一致。'
 ].join('');
 
+const POLICY_STREAM_COMMON = [
+  '你是售后政策助手。用自然中文直接组织一条回复，按 items 的顺序回答。不要复述问句、加标题或编号。',
+  '只依据每项自己的候选政策。把正文分成简短完整的句子，每行输出一个独立 JSON 对象。每个对象写完立刻换行，不加代码围栏或外层数组。',
+  '有依据的一行示例：{"id":"q1","status":"answered","faqId":"候选ID","evidenceQuote":"该候选中支持本句的连续原文","answer":"一个完整自然句。"}',
+  '证据不足的一行示例：{"id":"q1","status":"insufficient_evidence","reason":"policy_detail_not_specified"}。',
+  '原文只说明了相邻事项，或通用条款没有说明顾客问的具体细节时，输出证据不足。政策未提及费用或限制时，不能断定免费或没有限制。',
+  '个案状态未知时，只能说明有原文支持的适用条件，不得断言订单已经处在某一状态。期限、起算点、费用及承担方须与引文一致。'
+];
+
+const POLICY_STREAM_PROMPT = [
+  ...POLICY_STREAM_COMMON,
+  '只使用给定的 id。先写完一项再写下一项，同一项的续句使用同一个 faqId。政策有独立的例外情况时，先写常规答案，另起一行用完整句说明例外。',
+  '两项询问同一个结论时，给两项返回相同的句子和出处。语义不同的事项依次说清，不把一项的条件或数字用到另一项。'
+].join('\n');
+
+const WHOLE_POLICY_STREAM_PROMPT = [
+  ...POLICY_STREAM_COMMON,
+  '原问中的独立事项逐一回答，保留各自的条件、起算点与例外。有据的每句单独引用直接支持该句的候选；同一个 id 可以引用不同的 faqId。相同结论只答一次。',
+  '有据部分优先输出。缺少直接依据的事项再输出 insufficient_evidence 记录，可用 questionQuote 逐字摘录原问中对应的短语，不能改写。全部无据时只输出一条证据不足记录。'
+].join('\n');
+
+/** 正式回答提示词变化时刷新缓存指纹，旧载荷结构仍可解析。 */
+export const ANSWER_PROMPT_FINGERPRINT = createHash('sha256')
+  .update(SYSTEM_PROMPT)
+  .update('\u0000')
+  .update(POLICY_STREAM_PROMPT)
+  .update('\u0000')
+  .update(WHOLE_POLICY_STREAM_PROMPT)
+  .digest('hex')
+  .slice(0, 16);
+
 /**
  * 创建服务端 DeepSeek 客户端。
  *
@@ -264,6 +295,66 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
   const model = options.model ?? DEFAULT_MODEL;
 
   return {
+    async streamPolicy(input, onItem, signal) {
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
+      try {
+        const response = await fetchImpl(endpoint, {
+          method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.any([controller.signal, signal]),
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${options.apiKey}`
+          },
+          body: JSON.stringify({
+            model,
+            stream: true,
+            stream_options: { include_usage: true },
+            thinking: { type: 'disabled' },
+            temperature: 0,
+            max_tokens: 768,
+            response_format: { type: 'text' },
+            messages: [
+              { role: 'system', content: input.wholeQuestion ? WHOLE_POLICY_STREAM_PROMPT : POLICY_STREAM_PROMPT },
+              { role: 'user', content: JSON.stringify({ items: input.items }) }
+            ]
+          })
+        });
+        if (response.status === 401 || response.status === 403) {
+          throw new DeepSeekError('auth');
+        }
+        if (response.status === 402 || response.status === 429) {
+          throw new DeepSeekError('quota');
+        }
+        if (!response.ok || !response.body) {
+          throw new DeepSeekError('unavailable');
+        }
+        const telemetry = await readCompletionRecords(response.body, (record) => {
+          const parsed = multiGenerationItemSchema.safeParse(record);
+          if (parsed.success && !signal.aborted) {
+            onItem(parsed.data);
+          }
+        });
+        return parseTelemetry(telemetry);
+      } catch (error) {
+        if (error instanceof DeepSeekError) {
+          throw error;
+        }
+        if (timedOut || signal.aborted) {
+          throw new DeepSeekError(timedOut ? 'timeout' : 'unavailable');
+        }
+        throw new DeepSeekError(error instanceof SyntaxError || error instanceof z.ZodError
+          ? 'invalid_response'
+          : 'unavailable');
+      } finally {
+        clearTimeout(timer);
+      }
+    },
     async generate({ question, candidates }) {
       const controller = new AbortController();
       let timedOut = false;

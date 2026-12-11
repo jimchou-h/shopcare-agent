@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
-import type { AnswerCacheStore } from '../src/server/chat/answer-cache';
+import { cachedResponse, readCachedAnswer, writeCachedAnswer, type AnswerCacheStore } from '../src/server/chat/answer-cache';
 import type {
   DeepSeekGeneration,
   DeepSeekGenerator,
   EvidenceCandidate
 } from '../src/server/deepseek/client';
 import type { IntentClassifier } from '../src/server/chat/handoff';
-import { FAQ_CORPUS } from '../src/server/faq/corpus';
+import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../src/server/faq/corpus';
 import type { EmbeddingClient } from '../src/server/faq/vector';
 import type { RerankClient, RerankResult } from '../src/server/faq/hybrid';
 import {
@@ -95,6 +95,27 @@ async function ask(
 }
 
 describe('重复政策单问复用近期答复（#54）', () => {
+  it('带多条出处的载荷完整往返，任一出处权限失效时不复用', async () => {
+    const { store } = memoryStore();
+    const config = { enabled: true, url: 'redis://test', ttlMs: 600000, timeoutMs: 50, namespace: 'test' };
+    const now = new Date('2026-12-05T00:00:00Z');
+    const entries = FAQ_CORPUS.filter(({ id }) => id === 'faq-return-window' || id === 'faq-return-condition');
+    const sources = entries.map(({ id, title, excerpt }) => ({ id, title, excerpt, version: FAQ_CORPUS_VERSION }));
+    const response = {
+      status: 'answered' as const, mode: 'generated' as const,
+      answer: '签收之日起 7 天内可申请无理由退货，退货商品需保持完好。',
+      source: sources[0]!, sources
+    };
+    const write = await writeCachedAnswer(cachedQuestion, response, store, config, FAQ_CORPUS_VERSION, 'test-prompt', entries, now);
+    expect(write.status).toBe('stored');
+    const read = (corpus: typeof entries) => readCachedAnswer(cachedQuestion, store, config, FAQ_CORPUS_VERSION, 'test-prompt', corpus, now);
+    const warm = await read(entries);
+    expect(warm.status === 'hit' ? cachedResponse(warm.payload) : warm).toEqual(response);
+    expect(await read(entries.filter(({ id }) => id !== sources[1]?.id))).toMatchObject({
+      status: 'invalid', reason: 'cache_clause_unavailable'
+    });
+  });
+
   it('HTTP 首次生成后同一问法命中缓存，分类/召回/精排/生成调用为零', async () => {
     const { store } = memoryStore();
     const generate = generator();

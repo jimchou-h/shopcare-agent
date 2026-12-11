@@ -65,7 +65,7 @@ describe('处理流程显示', () => {
 
     await user.type(screen.getByLabelText('你的问题'), '换货期限是多久？');
     await user.click(screen.getByRole('button', { name: '查询' }));
-    expect(await screen.findByText(/输入检查/)).toBeInTheDocument();
+    expect(await screen.findByText('正在生成回复…')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '取消' }));
 
@@ -98,5 +98,33 @@ describe('处理流程显示', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /查看处理流程/ }));
     expect(screen.getByText('回退')).toBeInTheDocument();
+    expect(screen.queryByText(/总耗时/)).not.toBeInTheDocument();
+    expect(screen.getAllByText('5 ms')).toHaveLength(1);
+  });
+
+  it('展开只显示可单独计时的步骤，总耗时只出现一次', async () => {
+    render(
+      <ProcessPanel process={{
+        traceId,
+        endedStatus: 'completed',
+        totalMs: 2000,
+        firstTokenMs: 1400,
+        stages: [
+          { sequence: 0, stage: 'chat.intent_route', status: 'completed', label: '意图分流', durationMs: 97 },
+          { sequence: 1, stage: 'chat.route', status: 'completed', label: '能力路由', durationMs: 2000 },
+          { sequence: 2, stage: 'generation.answer', status: 'completed', label: '生成答复', durationMs: 1582 }
+        ]
+      }} />
+    );
+    expect(screen.getByText('总耗时 2.00 s')).toBeVisible();
+    await userEvent.setup().click(screen.getByRole('button', { name: /查看处理流程/ }));
+    expect(screen.getByText('意图分流')).toBeVisible();
+    expect(screen.getByText('生成答复')).toBeVisible();
+    expect(screen.getByText('首字 1.40 s')).toBeVisible();
+    expect(screen.getByTestId('trace-id')).toHaveTextContent(traceId);
+    expect(screen.queryByText('能力路由')).not.toBeInTheDocument();
+    expect(screen.queryByText('整轮 2.00 s')).not.toBeInTheDocument();
+    expect(screen.getAllByText('总耗时 2.00 s')).toHaveLength(1);
+    expect(screen.getAllByRole('listitem').map((item) => item.firstElementChild?.textContent)).toEqual(['01', '02']);
   });
 });

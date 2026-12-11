@@ -4,6 +4,7 @@ import { registerAddressRoute } from './address/route.js';
 import { openDatabase } from './db/database.js';
 import { registerChatRoute } from './chat/route.js';
 import { createHandoffClassifier } from './chat/handoff-classifier.js';
+import type { MultiPolicyRuntime } from './chat/multi-policy.js';
 import {
   answerFingerprint,
   type AnswerCacheStore
@@ -72,8 +73,8 @@ export interface BuildAppOptions {
   orderToolClient?: OrderToolClient;
   /** 缓存存储替身；未提供且配置启用时构造单一 Redis 连接。 */
   answerCacheStore?: AnswerCacheStore;
-  /** 双诉求开关替身；未提供时按服务端配置，浏览器请求无法覆盖。 */
-  multiPolicy?: import('./config.js').MultiPolicyConfig;
+  /** 历史拆分回放只用于测试和离线评测，必须显式注入分类替身。 */
+  policyPlanReplay?: MultiPolicyRuntime;
   /** 生产部署标记；开启后强制校验订单工具端点与两把独立密钥。 */
   production?: boolean;
 }
@@ -276,7 +277,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     rerankClient,
     directAnswer: config.directAnswer,
     answerCache: answerCacheRuntime,
-    multiPolicy: options.multiPolicy ?? config.multiPolicy,
+    policyPlanReplay: options.handoffClassifier && !options.production ? options.policyPlanReplay : undefined,
     observeRoute: options.observeRoute,
     shadowIntent: options.shadowIntent,
     candidateSelectionProfile: options.candidateSelectionProfile,

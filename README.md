@@ -127,6 +127,8 @@ pnpm dev
 
 一条命令同时拉起三个进程：订单工具服务（默认 3100）、聊天服务（默认 3000）和 Vite 页面（默认 5173）。脚本自动注入 `ORDER_MCP_URL`、演示用的双密钥和 `TRACE_MODE=local`，无需手动配置；Vite 的 `/api` 代理会跟随 API 端口。
 
+本地查看真实流式回复时，在 `.env` 配置 `DEEPSEEK_API_KEY`，然后在运行 `pnpm dev` 的同一个 PowerShell 窗口设置 `$env:CHAT_MODE = 'deepseek'`。开发脚本默认使用预置模式。可用「退款发起后多久到账？」体验生成提示、正文增量和出处展示。
+
 端口冲突时用环境变量覆盖，例如：
 
 ```powershell
@@ -213,7 +215,7 @@ CHAT_MODE=deepseek DEEPSEEK_API_KEY=sk-... \
 RETRIEVAL_STRATEGY=rrf-rerank POLICY_ANSWER_CHAIN=simplified pnpm start
 ```
 
-切回历史版本使用 `POLICY_ANSWER_CHAIN=legacy`；切回无 Key 排障需显式设置 `CHAT_MODE=preset` 且不配置非 `legacy` 链路。页面每轮答复下方的「查看处理流程」会展示实际执行的阶段、服务端实测耗时和 Trace ID；阶段事件只含脱敏标识、状态和计时，正文只随终态事件返回。
+切回历史版本使用 `POLICY_ANSWER_CHAIN=legacy`；切回无 Key 排障需显式设置 `CHAT_MODE=preset` 且不配置非 `legacy` 链路。页面每轮答复下方的「查看处理流程」会展示实际执行的阶段、服务端实测耗时和 Trace ID。阶段事件只含脱敏标识、状态和计时，已核验的政策正文通过 `answer_delta` 渐进显示。
 
 是否切换默认策略由独立评测侧的聚合报告决定：`pnpm eval:release --report=<聚合报告.json> --out=reports/eval/release`。命令只接受分母、指标、版本与降级字段；夹带题集、问句或逐题作答会被拒绝。门槛为有证据题 Hit@5 ≥ 90%、有答案题端到端正确率 ≥ 85%、相对同版规则有明确收益、关键回归与新增误答为零、P95 不超预算；缺报告或真机未评估记为 `not_evaluated` 并保持 `rule`。
 
@@ -221,9 +223,9 @@ RETRIEVAL_STRATEGY=rrf-rerank POLICY_ANSWER_CHAIN=simplified pnpm start
 
 公开政策单问答案缓存由服务端配置，默认关闭。设置 `REDIS_URL`（Compose 内网可用 `redis://answer-cache:6379/0`）才启用，移除并重启即恢复原 C 路径；Compose 中的 Redis 服务位于可选 `cache` profile，默认 `docker compose up` 只启动应用与订单工具，不启动也不依赖 Redis；需要缓存时用 `docker compose --profile cache up` 启动，Redis 只供服务端访问，不映射宿主机端口。缓存只复用通过出站校验的 `answered/generated` 答复，按完整问法、语料版本、提示词/模型/检索策略/回答链路指纹和环境命名空间生成键，精确匹配数字、否定与条件；`ANSWER_CACHE_TTL_MS` 默认 600000 毫秒，`ANSWER_CACHE_TIMEOUT_MS` 默认 50 毫秒，`ANSWER_CACHE_NAMESPACE` 默认 `local`。查单、办理、转人工、个人信息、依赖上下文与明确日期的问法绕过缓存，已审核直答优先；Redis 未连接、读超时或载荷失效时按 C 链路正常回答，写失败不影响已生成的答复。命中轮不再分类、召回、精排或生成，Trace 与 SSE 的 `cache.lookup` 只记录固定结果码和耗时，不含问句、键、值或连接地址。受控冷/暖对照可在服务端设置 `ANSWER_CACHE_TEST_URL` 后运行 `pnpm vitest run tests/answer-cache-redis.integration.test.ts`，该用例默认跳过，与固定样例回归分开呈现。
 
-同轮双诉求政策问答由服务端配置，默认关闭：`MULTI_POLICY_ENABLED=true` 开启后，只有文本请求显式携带 `policyResponseVersion: 2` 且服务端处于真实模式时才可能返回 `status: multi_policy` 与两个按原问顺序排列的 `items`；单问、旧客户端和关闭开关的服务端继续收到既有响应结构。请求分类与政策拆分共用一次模型调用：模型只返回单问标记，或两段逐字出现在原问中的片段；局部条件与共享条件同样只给原文片段，不再翻译成枚举。片段定位、`q1/q2` 分配、顺序与范围校验由服务端完成，模型不输出偏移量；旧提示词可能附带的 `topic`、`matter` 等归类标签按忽略字段处理，不影响检索、生成或引用校验。超过两项或子项片段找不到、不唯一时，回到既有证据不足文案并请顾客分开说明；模型给出但原问无法定位的条件直接丢弃，不能当成用户已提供的事实；片段外仍有未归属原文时，保留原问切片随子项进入检索与生成，由模型判断是否影响回答；条件归属越界时随它实际所在的原文范围处理，不再用词面规则拒绝整轮。模型明确判为单问时直接沿用本轮分类用原问走既有 C，不再二次分类。两项各自按硬过滤候选预算检索、共用一次回答调用；引用须属于本项实际入模的候选，同一条款若两项都看到可分别引用。一项失败或证据不足不影响另一项。`MULTI_POLICY_RETRIEVAL_TIMEOUT_MS` 默认 5000 毫秒，只约束单项检索，超时项单独返回可重试原因。Trace 与 SSE 的 `chat.policy_plan`、`itemId` 等只记录服务端分配的子项 ID、固定原因码与耗时，不携带问句、片段或条件原文。
+自由文本需要模型分类时只取得一个业务标签。单问和同轮多项政策问题都把完整原问交给 C。一次生成逐段核验出处，同一条回复可以包含多条政策出处和缺证提示。`source` 保留首条有效出处，采用多条时 `sources` 列出整组出处。旧客户端仍可发送 `policyResponseVersion: 2`，响应沿用整句 C。部署配置可移除历史拆分试验的 `MULTI_POLICY_ENABLED` 和 `MULTI_POLICY_RETRIEVAL_TIMEOUT_MS`。
 
-双诉求复评用 `pnpm eval:multi-policy` 跑固定样例与模型替身，输出 `reports/eval/multi-policy/` 的 JSON 与中文报告；`--subset=holdout` 聚合独立留出集，`--dataset=` 可指定同 schema 的数据集。报告按冻结分母分别给入模证据保留率、子项引用正确率、整轮通过率和无答案误答率，并记录合并分类规划、生成调用数与正文就绪/端到端 P95。该模式是同配置对照，不代表真实模型质量；真实模型评测须另记数据集、模型与运行配置。
+用 `pnpm eval:multi-policy` 可以回放历史拆分的固定样例和模型替身，输出 `reports/eval/multi-policy/` 的 JSON 与中文报告。`--subset=holdout` 可运行配置的留出子集，`--dataset=` 可指定同 schema 的数据集。整句多事项答复的独立复评按当前 OpenSpec Change 记录题集、运行配置和判分口径。
 
 已审核问法直答由服务端配置，默认关闭：`DIRECT_ANSWER_ENABLED=true` 开启后，按 `content/direct-answers.json` 中冻结的完整问法精确匹配（只容忍首尾空白、大小写与句末标点差异），并复核绑定条款的语料版本、权限和有效期。业务路由默认让自由文本走一次模型分类；当前部署没有人工交接，模型确认本轮明确转人工时直接告知无法转接，并优先于同句办理请求。规则只给整句已审核肯定短指令省掉这次调用：整句明确的查单指令或单号（复合句不再按分句认领，统一交给模型判断）、「帮我转人工」、「我要改收货地址」以及换货的六条审核指令（我要换货、我想换货、申请换货、办理换货、开始换货、帮我申请换货，允许已审核礼貌前缀与句末标点）。句中有分隔标点、否定或问号时一律交给模型判断整轮，例如「换货期限是多久？帮我转人工」、「不用转人工，我要改地址」和「先帮我换货，办完再转人工」。模型无法判定或没有分类器时给出澄清，分类服务失败时提示重试。办理流程中只有当前步骤能明确解析的答案（如「齐全」、结构化地址）才由原流程接住；「质量问题可以换货吗？」这类政策插问即使含步骤词也走一次分类，原进度与已收集信息保留，确认与写操作仍按原有契约执行。命中的单问直接返回冻结答复与出处，检索、精排和生成调用均为零；其余问法继续走检索与生成，精排分数只用于排序。HTTP 与 SSE 共用同一分流，Trace 中 `direct.answer` 记录直答或生成及原因。`98/40` 与单候选 `98` 只是离线试算记录，不是直答条件。
 
@@ -257,7 +259,7 @@ TRACE_MODE=local pnpm dev
 
 `pnpm dev` 默认已开启 `TRACE_MODE=local`；三个进程各自输出带前缀的日志，聊天服务和工具服务用同一个 Trace ID。单独用 `pnpm dev:server` / `pnpm dev:mcp` 时需要自行提供 `ORDER_MCP_URL` 与双密钥。
 
-页面使用同源 `POST /api/chat/stream` 接收 SSE：阶段事件的终点是已完成的 tracing 阶段，终态事件携带经过校验与脱敏的业务响应，错误事件只带稳定错误码与服务端文案。默认 `POST /api/chat` 仍返回 JSON，两种方式共用同一业务用例、授权与响应校验。用页面每轮流程里的 Trace ID 可在本地轨迹或 Langfuse 回查同一轮阶段；查单的 `tool.orders_get_status` 由工具端用同一 ID 记录。取消请求会终止浏览器连接，重试建立新请求并保留各自流程。
+页面通过同源 `POST /api/chat/stream` 接收 SSE。阶段事件随处理进度到达。页面以 `x-shopcare-answer-stream: 1` 协商流式正文，DeepSeek 生成的完整句子经过服务端引文核验和脱敏后，随 `answer_delta` 追加到同一条助手回复。`final` 提供出处与最终结果，直答或缓存命中时可直接显示。默认 `POST /api/chat` 继续返回 JSON。用页面每轮流程里的 Trace ID 可在本地轨迹或 Langfuse 回查同一轮阶段。取消会终止本轮浏览器连接和在途生成，重试建立新请求并独立记录流程。
 
 启用后 `POST /api/chat` 与 `POST /api/exchange/confirm` 的响应头带 `x-shopcare-trace-id`；按该 ID 可看到护栏、检索实际路线与降级原因、重排前后候选名次、证据采纳或澄清原因、查单结果，以及换货首次写入与幂等回执。`TRACE_MODE=langfuse` 会把同一套脱敏 Span 导出到 Langfuse（需 `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`）。字段允许列表、两个诊断案例与评测联动见 [docs/tracing.md](docs/tracing.md)。
 

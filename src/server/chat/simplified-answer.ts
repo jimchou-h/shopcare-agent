@@ -11,6 +11,7 @@ import type { ShadowVerdict } from '../policy-intent/shadow.js';
 import type { GenerationReasonCode } from '../tracing/index.js';
 import { confirmedConditionsAllow } from './candidate-evidence.js';
 import { validateGeneration, type GenerationProblem } from './validate-generation.js';
+import { collectWholePolicyReply, type PolicyReplyOutput } from './policy-reply-stream.js';
 
 /** 简化链路 C 的正式入口参数。 */
 export interface SimplifiedAnswerInput {
@@ -20,6 +21,7 @@ export interface SimplifiedAnswerInput {
   /** 本轮意图判定，仅用于核对条款适用条件，不参与答复回退。 */
   verdict?: ShadowVerdict;
   generate: DeepSeekGenerator;
+  policyReply?: PolicyReplyOutput;
   corpus?: readonly FaqEntry[];
   /** 记录实际入模名单，评测据此核对候选边界。 */
   onCall?: (candidateIds: readonly string[]) => void;
@@ -50,6 +52,23 @@ function redactGeneration(generation: DeepSeekGeneration): DeepSeekGeneration {
     ...generation,
     answer: redactPii(generation.answer),
     evidenceQuote: redactPii(generation.evidenceQuote)
+  };
+}
+
+function insufficient(input: SimplifiedAnswerInput, policyDetail: boolean): ChatResponse {
+  input.onGenerationOutcome?.(policyDetail ? 'policy_detail_not_specified' : 'model_insufficient_evidence');
+  return policyDetail ? policyDetailNotSpecified() : {
+    status: 'insufficient_evidence',
+    message: '现有政策依据不足以回答这个问题，请补充具体条件。'
+  };
+}
+
+function rejectedCitation(input: SimplifiedAnswerInput, problem: GenerationProblem): ChatResponse {
+  input.onGenerationOutcome?.('citation_validation_failed');
+  input.onValidationProblem?.(problem);
+  return {
+    status: 'insufficient_evidence',
+    message: '引用未能通过核验，请补充更具体的信息或稍后重试。'
   };
 }
 
@@ -84,12 +103,33 @@ export async function answerWithSimplifiedChain(
     excerpt: entry.excerpt
   }));
   input.onCall?.(generationCandidates.map((entry) => entry.faqId));
+  const allowedEntryIds = candidates
+    .filter((entry) => confirmedConditionsAllow(entry, input.verdict?.plan?.verified))
+    .map((entry) => entry.id);
+  const question = redactAddressInfo(redactPii(input.question));
   let generation: DeepSeekGeneration;
   try {
-    generation = await input.generate.generate({
-      question: redactAddressInfo(redactPii(input.question)),
-      candidates: generationCandidates
-    });
+    if (input.generate.streamPolicy) {
+      const reply = await collectWholePolicyReply(
+        input.generate.streamPolicy,
+        { id: 'q1', question, candidates: generationCandidates, entries: candidates, allowedEntryIds },
+        input.policyReply
+      );
+      if (reply.telemetry) input.onTelemetry?.(reply.telemetry);
+      if (reply.diagnostics.length) input.onValidationDiagnostics?.(reply.diagnostics);
+      const [source] = reply.sources;
+      if (source) {
+        return {
+          status: 'answered',
+          answer: reply.answer,
+          source,
+          ...(reply.sources.length > 1 ? { sources: reply.sources } : {}),
+          mode: 'generated'
+        };
+      }
+      return reply.missingEvidence ? insufficient(input, true) : rejectedCitation(input, reply.problem ?? 'answer_invalid');
+    }
+    generation = await input.generate.generate({ question, candidates: generationCandidates });
   } catch {
     input.onGenerationOutcome?.('upstream_error');
     throw new SimplifiedUpstreamError();
@@ -101,25 +141,10 @@ export async function answerWithSimplifiedChain(
     input.onTelemetry?.(generation.telemetry);
   }
 
-  let generationReasonCode: GenerationReasonCode | undefined;
   if (generation.status === 'insufficient_evidence') {
-    generationReasonCode =
-      generation.reason === 'policy_detail_not_specified'
-        ? 'policy_detail_not_specified'
-        : 'model_insufficient_evidence';
-    input.onGenerationOutcome?.(generationReasonCode);
-    if (generationReasonCode === 'policy_detail_not_specified') {
-      return policyDetailNotSpecified();
-    }
-    return {
-      status: 'insufficient_evidence',
-      message: '现有政策依据不足以回答这个问题，请补充具体条件。'
-    };
+    return insufficient(input, generation.reason === 'policy_detail_not_specified');
   }
 
-  const allowedEntryIds = candidates
-    .filter((entry) => confirmedConditionsAllow(entry, input.verdict?.plan?.verified))
-    .map((entry) => entry.id);
   const validation = validateGeneration(redactGeneration(generation), candidates, allowedEntryIds);
   if (validation.ok) {
     if (validation.diagnostics?.length) {
@@ -132,19 +157,7 @@ export async function answerWithSimplifiedChain(
       mode: 'generated'
     };
   }
-  // 模型没有主动拒答时，没通过校验说明是服务端引用/事实校验拦下的。
-  if (!generationReasonCode) {
-    generationReasonCode = 'citation_validation_failed';
-    input.onGenerationOutcome?.(generationReasonCode);
-    // 只在服务端引用/事实校验真正拦下时附带问题枚举；模型主动拒答不冒充校验失败。
-    input.onValidationProblem?.(validation.problem);
-  }
-
-  // 引用或事实核验失败不再复用预置答复；只给澄清提示，避免相近政策硬套。
-  return {
-    status: 'insufficient_evidence',
-    message: '引用未能通过核验，请补充更具体的信息或稍后重试。'
-  };
+  return rejectedCitation(input, validation.problem);
 }
 
 /** 供评测核对的语料版本，避免评测脚本另取常量导致版本漂移。 */

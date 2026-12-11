@@ -63,6 +63,7 @@ import {
   type ShadowIntentOptions
 } from '../policy-intent/shadow.js';
 import type { VerifiedIntent } from '../policy-intent/types.js';
+import type { PolicyReplyOutput } from './policy-reply-stream.js';
 
 /** 上游不可用且无法降级时，由路由转换为受控的错误响应。 */
 export class ChatUpstreamError extends Error {
@@ -87,6 +88,7 @@ export interface AnswerChatDeps {
   /** 冻结的直答问法集；缺省加载 content/direct-answers.json。 */
   directAnswerSet?: DirectAnswerSet;
   generate?: DeepSeekGenerator;
+  policyReply?: PolicyReplyOutput;
   corpus?: readonly FaqEntry[];
   /** 实际检索路线观测器；评测据此区分完整双路与降级，不进入对外响应。 */
   observeRoute?: RouteObserver;
@@ -1241,6 +1243,7 @@ export async function answerChatQuestion(
       {
         decision: answered ? 'accepted' : 'clarify',
         ...(answered ? { evidenceId: answer.source.id } : {}),
+      ...(answered && answer.sources ? { evidenceIds: answer.sources.map(({ id }) => id) } : {}),
         ...(answered ? {} : { status: answer.status }),
         ...(!answered && reasonCode ? { reasonCode } : {})
       },
@@ -1271,6 +1274,7 @@ export async function answerChatQuestion(
         protectedCandidateIds: protectedIds,
         verdict,
         generate: deps.generate,
+        policyReply: deps.policyReply,
         corpus,
         onCall: (candidateIds) => {
           actualModelInputCandidateIds = [...candidateIds];

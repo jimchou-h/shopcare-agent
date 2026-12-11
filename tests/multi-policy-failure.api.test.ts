@@ -12,27 +12,15 @@ import { chatStreamEventSchema, type ChatStreamEvent } from '../src/shared/chat-
 
 const QUESTION = '退货验收无误后，多久发起退款？退款发起后多久到账？';
 
-function plan() {
-  return {
-    kind: 'multiple',
-    items: [
-      { fragment: '多久发起退款', topic: 'refund', matter: 'refund_initiation', objects: ['refund'] },
-      {
-        fragment: '退款发起后多久到账',
-        topic: 'refund',
-        matter: 'refund_arrival',
-        objects: ['refund']
-      }
-    ],
-    sharedConditions: [{ fragment: '验收无误后' }]
-  };
-}
-
-function classifier(envelope?: unknown): IntentClassifier {
-  return {
-    classify: vi.fn(async () => 'policy' as const),
-    classifyAndPlan: vi.fn(async () => envelope ?? { intent: 'policy', policyPlan: plan() })
-  };
+function classifier(intent: 'policy' | 'exchange' = 'policy'): IntentClassifier {
+  return { classify: vi.fn(async (input) => {
+    if (intent !== 'policy') return intent;
+    const question = typeof input === 'string' ? input : input.question;
+    const items = question === '退货条件是什么？退款到账要多久？'
+      ? ['退货条件是什么？', '退款到账要多久？']
+      : ['退货验收无误后，多久发起退款？', '退款发起后多久到账？'];
+    return { intent, policyPlan: { kind: 'multiple', items } };
+  }) };
 }
 
 function generator(items: MultiGeneration['items'] | Error): DeepSeekGenerator {
@@ -70,7 +58,7 @@ async function ask(options: {
   rerankClient?: RerankClient;
   question?: string;
   timeoutMs?: number;
-  envelope?: unknown;
+  intent?: 'policy' | 'exchange';
 }) {
   const app = buildApp({
     config: {
@@ -78,13 +66,13 @@ async function ask(options: {
       deepseekApiKey: 'sk-server-test',
       policyAnswerChain: 'simplified',
       retrievalStrategy: 'rrf-rerank',
-      rerankEnabled: Boolean(options.rerankClient),
-      multiPolicy: {
-        enabled: true,
-        ...(options.timeoutMs ? { retrievalTimeoutMs: options.timeoutMs } : {})
-      }
+      rerankEnabled: Boolean(options.rerankClient)
     },
-    handoffClassifier: classifier(options.envelope),
+    policyPlanReplay: {
+      enabled: true,
+      ...(options.timeoutMs ? { retrievalTimeoutMs: options.timeoutMs } : {})
+    },
+    handoffClassifier: classifier(options.intent),
     generate: generator(options.items),
     ...(options.rerankClient ? { rerankClient: options.rerankClient } : {}),
     rateLimit: { limit: 100_000, windowMs: 60_000 }
@@ -123,14 +111,6 @@ describe('POST /api/chat 双诉求部分成功（#58）', () => {
     // 第一项「退货条件」的实际入模候选里没有退款到账条款，引用它属于真正的跨项引用。
     const body = await ask({
       question: '退货条件是什么？退款到账要多久？',
-      envelope: {
-        intent: 'policy',
-        policyPlan: {
-          kind: 'multiple',
-          items: [{ fragment: '退货条件是什么' }, { fragment: '退款到账要多久' }],
-          sharedConditions: []
-        }
-      },
       items: [
         {
           id: 'q1',
@@ -189,7 +169,7 @@ describe('POST /api/chat 双诉求部分成功（#58）', () => {
     const body = await ask({
       items: [answered('q1'), answered('q2')],
       question: '退款多久到账？我要换货',
-      envelope: { intent: 'exchange' }
+      intent: 'exchange'
     });
     expect(body).toMatchObject({ status: 'exchange_flow' });
   });
@@ -201,9 +181,9 @@ describe('POST /api/chat 双诉求部分成功（#58）', () => {
         deepseekApiKey: 'sk-server-test',
         policyAnswerChain: 'simplified',
         retrievalStrategy: 'rrf-rerank',
-        traceMode: 'local',
-        multiPolicy: { enabled: true }
+        traceMode: 'local'
       },
+      policyPlanReplay: { enabled: true },
       handoffClassifier: classifier(),
       generate: generator([answered('q1'), answered('q2')])
     });

@@ -1,4 +1,4 @@
-import { useEffect, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type FormEvent } from 'react';
 import {
   Alert,
   Avatar,
@@ -15,6 +15,7 @@ import {
 import type { ChatMode, ChatResponse, ExchangeFlowAction } from '../shared/chat';
 import { AddressFlowMessage } from './address/address-message';
 import { useChat } from './chat/use-chat';
+import { PolicyReply } from './chat/policy-reply';
 import { ProcessPanel } from './chat/process-panel';
 import type { TurnProcess } from './chat/stream-decoder';
 import { useDemoSession } from './demo-session/use-demo-session';
@@ -193,30 +194,13 @@ function ExchangeFlowMessage({
   }
 }
 
-/** 终态前的助手消息占位：只显示真实已收到的阶段，不提前展示任何政策结论。 */
-function PendingAssistantMessage({
-  question,
-  process
-}: {
-  question: string;
-  process?: TurnProcess;
-}) {
-  const stage = process?.stages.at(-1)?.label ?? '正在核对政策依据';
-  return (
-    <Card size="small" className="answer-card" data-testid="assistant-pending">
-      <div className="answer-card__top">
-        <span className="answer-card__question" data-testid="answer-question">
-          你问：{question}
-        </span>
-      </div>
-      <p className="answer-card__text" data-testid="pending-stage">{stage}…</p>
-    </Card>
-  );
-}
-
 function AssistantMessage({
-  question,
   response,
+  streamedAnswer,
+  draftRevision,
+  onClearDraft,
+  onScrollToLatest,
+  onCancel,
   onSend,
   onAction,
   onClaim,
@@ -224,8 +208,12 @@ function AssistantMessage({
   traceId,
   onProcess
 }: {
-  question: string;
-  response: ChatResponse;
+  response?: ChatResponse;
+  streamedAnswer?: string;
+  draftRevision?: number;
+  onClearDraft: (revision?: number) => void;
+  onScrollToLatest: () => void;
+  onCancel: () => void;
   onSend: (question: string) => void;
   onAction: (action: ExchangeFlowAction, label: string) => void;
   onClaim: () => void;
@@ -233,51 +221,19 @@ function AssistantMessage({
   traceId?: string;
   onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
 }) {
-  // 已回答：展示答案与政策出处，并用模式标签让用户知道本轮回答来源。
-  if (response.status === 'answered') {
+  // 等待、正文到达与终态共用同一个节点，避免终态替换尚在显示的正文。
+  if (!response || response.status === 'answered' || response.status === 'multi_policy' || response.status === 'insufficient_evidence') {
     return (
-      <Card size="small" className="answer-card" data-testid="assistant-answer">
-        <div className="answer-card__top">
-          <Tag className="mode-tag" data-testid="answer-mode">
-            {modeLabel(response.mode)}
-          </Tag>
-          <span className="answer-card__question" data-testid="answer-question">
-            你问：{question}
-          </span>
-        </div>
-        <p className="answer-card__text" data-testid="answer-text">
-          {response.answer}
-        </p>
-        {/* 依据存根：撕线以下是本轮结论的原文证据，视觉上和结论分层。 */}
-        <div className="answer-card__source" data-testid="answer-source">
-          <div className="evidence-heading">
-            <span>政策依据</span>
-            <span className="evidence-stamp">● 已核验</span>
-          </div>
-          <SourceList sources={[response.source]} />
-        </div>
-      </Card>
-    );
-  }
-
-  // 证据不足：展示需要补充信息的提示，有模式时一并标注回答来源。
-  if (response.status === 'insufficient_evidence') {
-    return (
-      <Alert
-        className="notice-card"
-        type="warning"
-        showIcon
-        data-testid="insufficient"
-        title={
-          <Space size={6} wrap>
-            {/* 有模式时：补一条来源标签，让用户区分模型生成与降级答复。 */}
-            {response.mode && (
-              <Tag className="mode-tag" data-testid="answer-mode">{modeLabel(response.mode)}</Tag>
-            )}
-            <span>需要补充信息</span>
-          </Space>
-        }
-        description={<span data-testid="insufficient-message">{response.message}</span>}
+      <PolicyReply
+        response={response}
+        streamedAnswer={streamedAnswer}
+        draftRevision={draftRevision}
+        onClearDraft={onClearDraft}
+        onScrollToLatest={onScrollToLatest}
+        onCancel={onCancel}
+        modeLabel={response?.status === 'answered' || (response?.status === 'insufficient_evidence' && response.mode)
+          ? modeLabel(response.mode)
+          : undefined}
       />
     );
   }
@@ -371,41 +327,6 @@ function AssistantMessage({
     );
   }
 
-  // 双诉求：同一条助手消息按原问顺序展示两个独立结果，各自绑定出处或提示。
-  if (response.status === 'multi_policy') {
-    return (
-      <Card size="small" className="answer-card" data-testid="multi-policy">
-        <div className="answer-card__top">
-          <span className="answer-card__question" data-testid="answer-question">
-            你问：{question}
-          </span>
-        </div>
-        {response.items.map((item) => (
-          <div className="multi-item" key={item.id} data-testid={`multi-item-${item.id}`}>
-            <Typography.Text strong data-testid="multi-item-label">{item.label}</Typography.Text>
-            {item.status === 'answered' ? (
-              <>
-                <p className="answer-card__text" data-testid="answer-text">{item.answer}</p>
-                <details className="multi-sources" data-testid="multi-sources">
-                  <summary>政策依据：{item.source.title}</summary>
-                  <SourceList sources={[item.source]} />
-                </details>
-              </>
-            ) : (
-              <Alert
-                className="notice-card"
-                type="warning"
-                showIcon
-                title={item.status === 'unavailable' ? '本项暂时无法回答' : '需要补充信息'}
-                description={<span data-testid="multi-item-message">{item.message}</span>}
-              />
-            )}
-          </div>
-        ))}
-      </Card>
-    );
-  }
-
   // 改地址：交给 AddressFlowMessage 按办理结果渲染。
   if (response.status === 'address_flow') {
     return (
@@ -432,7 +353,7 @@ function FailureMessage({
   message,
   onRetry
 }: {
-  message: { question: string; message: string };
+  message: { question: string; message: string; partialAnswer?: string };
   onRetry: () => void;
 }) {
   return (
@@ -447,6 +368,7 @@ function FailureMessage({
           <Typography.Text strong data-testid="failed-question">
             {message.question}
           </Typography.Text>
+          {message.partialAnswer && <p>{message.partialAnswer}</p>}
           <span data-testid="failure-message">{message.message}</span>
           <div>
             <Button size="small" onClick={onRetry}>
@@ -461,7 +383,16 @@ function FailureMessage({
 
 export function App() {
   // 会话：useChat 管理草稿、消息列表、请求状态以及提交/重试等入口。
-  const { draft, setDraft, status, messages, submit, retry, send, sendAction, liveProcess, cancel, updateMessageProcess } = useChat();
+  const {
+    draft, setDraft, status, messages, submit, retry, send, sendAction,
+    clearSubmittedDraft, cancel, updateMessageProcess
+  } = useChat();
+  const conversationRef = useRef<HTMLDivElement>(null);
+  const scrollToLatest = useCallback(() => {
+    const conversation = conversationRef.current;
+    if (conversation) conversation.scrollTop = conversation.scrollHeight;
+  }, []);
+  useLayoutEffect(scrollToLatest, [messages, scrollToLatest]);
   // 演示会话：useDemoSession 负责领取示例订单并暴露领取入口与当前状态。
   const demoSession = useDemoSession();
   // CSP：readCspNonce 读取页面注入的 nonce，供 antd 运行时样式使用。
@@ -632,6 +563,7 @@ export function App() {
               </div>
               <div
                 className="chat-messages"
+                ref={conversationRef}
                 data-testid="conversation"
                 role="log"
                 aria-live="polite"
@@ -667,24 +599,21 @@ export function App() {
                       {/* 助手：AssistantMessage 按响应状态渲染答案、出处或换货引导。 */}
                       {message.role === 'assistant' && (
                         <>
-                          {message.response ? (
-                            <AssistantMessage
-                              question={message.question}
-                              response={message.response}
-                              onSend={send}
-                              onAction={sendAction}
-                              onClaim={demoSession.claim}
-                              claimPending={claimPending}
-                              traceId={message.process?.traceId}
-                              onProcess={(updater) => updateMessageProcess(message.id, updater)}
-                            />
-                          ) : (
-                            <PendingAssistantMessage
-                              question={message.question}
-                              process={message.process}
-                            />
-                          )}
-                          {message.process && <ProcessPanel process={message.process} />}
+                          <AssistantMessage
+                            response={message.response}
+                            streamedAnswer={message.streamedAnswer}
+                            draftRevision={message.draftRevision}
+                            onClearDraft={clearSubmittedDraft}
+                            onScrollToLatest={scrollToLatest}
+                            onCancel={cancel}
+                            onSend={send}
+                            onAction={sendAction}
+                            onClaim={demoSession.claim}
+                            claimPending={claimPending}
+                            traceId={message.process?.traceId}
+                            onProcess={(updater) => updateMessageProcess(message.id, updater)}
+                          />
+                          {message.response && message.process && <ProcessPanel process={message.process} />}
                         </>
                       )}
                       {/* 失败：FailureMessage 展示未完成问题与只重试这一轮的入口。 */}
@@ -711,29 +640,6 @@ export function App() {
                     </div>
                   </div>
                 ))}
-                {/* 加载中：等待阶段只说明当前在做什么，不提前展示结论。 */}
-                {status === 'pending' && (
-                  <div className="thinking" role="status">
-                    <span className="thinking__dots" aria-hidden="true">
-                      <i />
-                      <i />
-                      <i />
-                    </span>
-                    <span>
-                      {/* 阶段已在同轮助手消息内展示，等待区只保留通用提示与取消入口。 */}
-                      {messages.some(
-                        (message) => message.role === 'assistant' && message.pending
-                      )
-                        ? '正在处理本轮问题…'
-                        : liveProcess?.stages.length
-                          ? `${liveProcess.stages.at(-1)?.label}…`
-                          : '正在核对政策依据…'}
-                    </span>
-                    <Button className="thinking__cancel" size="small" type="text" onClick={cancel}>
-                      取消
-                    </Button>
-                  </div>
-                )}
               </div>
 
               <div className="chat-composer" data-testid="composer">

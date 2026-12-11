@@ -5,12 +5,13 @@ import { chatErrorResponseSchema, chatResponseSchema } from './chat.js';
  * 流式聊天事件契约。
  *
  * 阶段事件只携带可公开的稳定标识、状态与服务端实测耗时；
- * 正文与出处只在终态事件里出现，并且已经过服务端校验与脱敏。
+ * 正文增量只携带已经过服务端核验和脱敏的完整片段。出处随终态返回。
  */
 export const CHAT_STREAM_HEADER = 'x-shopcare-stream';
 /** 与服务端 tracing 的响应头一致，页面据此取 Trace ID。 */
 export const TRACE_HEADER = 'x-shopcare-trace-id';
 export const CHAT_STREAM_ACCEPT = 'text/event-stream';
+export const CHAT_ANSWER_STREAM_HEADER = 'x-shopcare-answer-stream';
 
 /** 阶段标识：与服务端 tracing 的阶段一一对应，页面据此本地化标签。 */
 export const chatStageSchema = z.enum([
@@ -69,8 +70,15 @@ export const chatErrorEventSchema = z.object({
   error: chatErrorResponseSchema
 });
 
+export const chatAnswerDeltaEventSchema = z.object({
+  type: z.literal('answer_delta'),
+  traceId: z.string().min(1),
+  text: z.string().min(1).max(2048)
+});
+
 export const chatStreamEventSchema = z.discriminatedUnion('type', [
   chatStageEventSchema,
+  chatAnswerDeltaEventSchema,
   chatFinalEventSchema,
   chatErrorEventSchema
 ]);

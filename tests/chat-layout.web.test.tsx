@@ -82,10 +82,10 @@ describe('聊天式页面布局', () => {
     expect(composer.parentElement?.lastElementChild).toBe(composer);
     expect(within(composer).getByLabelText('你的问题')).toBe(input);
     expect(within(composer).getByRole('button', { name: '查询' })).toBeInTheDocument();
-    expect(input).toHaveValue('退货期限是多久？');
+    expect(input).toHaveValue('');
   });
 
-  it('输入、发送和消息卡片由 antd 组件渲染', async () => {
+  it('输入和发送使用 antd，政策答复是可阅读的对话正文', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
@@ -109,7 +109,9 @@ describe('聊天式页面布局', () => {
     await user.click(submit);
 
     const answer = await screen.findByTestId('assistant-answer');
-    expect(answer).toHaveClass('ant-card');
+    const paragraph = within(answer).getByTestId('answer-text');
+    expect(paragraph).toHaveTextContent('由组件库渲染的回答。');
+    expect(paragraph.closest('.ant-card')).toBeNull();
     expect(within(composer).getByRole('button', { name: '换货期限是多久？' })).toHaveClass(
       'ant-btn'
     );

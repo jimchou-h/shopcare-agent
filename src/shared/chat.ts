@@ -123,6 +123,7 @@ const answeredChatResponseSchema = z.object({
   status: z.literal('answered'),
   answer: z.string(),
   source: faqSourceSchema,
+  sources: z.array(faqSourceSchema).min(2).optional(),
   mode: chatModeSchema.optional()
 });
 

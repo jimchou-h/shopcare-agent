@@ -7,11 +7,8 @@ const appEnd = compose.indexOf('\nvolumes:');
 const appService = appStart >= 0 && appEnd > appStart ? compose.slice(appStart, appEnd) : '';
 
 describe('Compose 应用服务环境变量', () => {
-  it('多诉求开关与单项检索超时从宿主机透传进容器', () => {
+  it('宿主机遗留的拆分试验变量不会透传进应用容器', () => {
     expect(appService).not.toBe('');
-    expect(appService).toContain('MULTI_POLICY_ENABLED: "${MULTI_POLICY_ENABLED:-false}"');
-    expect(appService).toContain(
-      'MULTI_POLICY_RETRIEVAL_TIMEOUT_MS: "${MULTI_POLICY_RETRIEVAL_TIMEOUT_MS:-5000}"'
-    );
+    expect(appService).not.toMatch(/MULTI_POLICY_(ENABLED|RETRIEVAL_TIMEOUT_MS)/);
   });
 });

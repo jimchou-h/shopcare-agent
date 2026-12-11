@@ -87,6 +87,7 @@ const cachedPayloadSchema = z.object({
   schema: z.literal(1),
   answer: z.string().min(1),
   source: faqSourceSchema,
+  sources: z.array(faqSourceSchema).min(2).optional(),
   corpusVersion: z.string().min(1),
   fingerprint: z.string().min(1),
   expiresAt: z.number().int().positive()
@@ -281,20 +282,20 @@ export async function readCachedAnswer(
   if (value.expiresAt <= now.getTime()) {
     return { status: 'invalid', reason: 'cache_expired' };
   }
-  const clause = corpus.find((entry) => entry.id === value.source.id);
-  if (!clause || clause.access === 'restricted') {
-    return { status: 'invalid', reason: 'cache_clause_unavailable' };
-  }
-  if (clause.effectiveTo && value.expiresAt > Date.parse(`${clause.effectiveTo}T23:59:59Z`)) {
-    return { status: 'invalid', reason: 'cache_clause_expired' };
-  }
-  if (
-    clause.title !== value.source.title ||
-    clause.excerpt !== value.source.excerpt ||
-    value.source.version !== corpusVersion ||
-    redactPii(value.answer) !== value.answer
-  ) {
+  const sources = value.sources ?? [value.source];
+  if (sources[0]?.id !== value.source.id || new Set(sources.map(({ id }) => id)).size !== sources.length ||
+    redactPii(value.answer) !== value.answer) {
     return { status: 'invalid', reason: 'cache_content_changed' };
+  }
+  for (const source of [value.source, ...(value.sources ?? [])]) {
+    const clause = corpus.find((entry) => entry.id === source.id);
+    if (!clause || clause.access === 'restricted') return { status: 'invalid', reason: 'cache_clause_unavailable' };
+    if (clause.effectiveTo && value.expiresAt > Date.parse(`${clause.effectiveTo}T23:59:59Z`)) {
+      return { status: 'invalid', reason: 'cache_clause_expired' };
+    }
+    if (clause.title !== source.title || clause.excerpt !== source.excerpt || source.version !== corpusVersion) {
+      return { status: 'invalid', reason: 'cache_content_changed' };
+    }
   }
   return { status: 'hit', payload: value };
 }
@@ -305,6 +306,7 @@ export function cachedResponse(payload: CachedPayload): ChatResponse {
     status: 'answered',
     answer: payload.answer,
     source: payload.source,
+    ...(payload.sources ? { sources: payload.sources } : {}),
     mode: 'generated'
   };
 }
@@ -331,28 +333,24 @@ export async function writeCachedAnswer(
   if (response.status !== 'answered' || response.mode !== 'generated') {
     return { status: 'skipped', reason: 'cache_not_generated' };
   }
-  const clause = corpus.find((entry) => entry.id === response.source.id);
-  if (!clause || clause.access === 'restricted') {
-    return { status: 'skipped', reason: 'cache_clause_unavailable' };
-  }
-  if (clause.effectiveFrom && now.toISOString().slice(0, 10) < clause.effectiveFrom) {
-    return { status: 'skipped', reason: 'cache_clause_inapplicable' };
-  }
-  if (clause.effectiveTo && now.toISOString().slice(0, 10) > clause.effectiveTo) {
-    return { status: 'skipped', reason: 'cache_clause_expired' };
-  }
   let ttlMs = config.ttlMs;
-  // 条款已知更早失效时把条目 TTL 收到失效当天，避免缓存比政策活得更久。
-  if (clause.effectiveTo) {
-    const clauseEnd = Date.parse(`${clause.effectiveTo}T23:59:59Z`);
-    if (Number.isFinite(clauseEnd)) {
-      ttlMs = Math.min(ttlMs, Math.max(1, clauseEnd - now.getTime()));
+  const day = now.toISOString().slice(0, 10);
+  for (const source of response.sources ?? [response.source]) {
+    const clause = corpus.find((entry) => entry.id === source.id);
+    if (!clause || clause.access === 'restricted') return { status: 'skipped', reason: 'cache_clause_unavailable' };
+    if (clause.effectiveFrom && day < clause.effectiveFrom) return { status: 'skipped', reason: 'cache_clause_inapplicable' };
+    if (clause.effectiveTo && day > clause.effectiveTo) return { status: 'skipped', reason: 'cache_clause_expired' };
+    // 任一份出处较早到期，都应缩短整条答复的缓存有效期。
+    if (clause.effectiveTo) {
+      const clauseEnd = Date.parse(`${clause.effectiveTo}T23:59:59Z`);
+      if (Number.isFinite(clauseEnd)) ttlMs = Math.min(ttlMs, Math.max(1, clauseEnd - now.getTime()));
     }
   }
   const payload: CachedPayload = {
     schema: 1,
     answer: response.answer,
     source: response.source,
+    ...(response.sources ? { sources: response.sources } : {}),
     corpusVersion,
     fingerprint,
     expiresAt: now.getTime() + ttlMs

@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
+  CHAT_ANSWER_STREAM_HEADER,
   CHAT_STREAM_ACCEPT,
+  chatAnswerDeltaEventSchema,
   chatErrorEventSchema,
   chatFinalEventSchema,
   chatStageEventSchema,
@@ -70,6 +72,22 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
         // 客户端断开后写入失败，忽略即可。
       }
     };
+    const controller = new AbortController();
+    reply.raw.once('close', () => controller.abort());
+    const policyReply = request.headers[CHAT_ANSWER_STREAM_HEADER] === '1'
+      ? {
+          signal: controller.signal,
+          onText(text: string) {
+            if (controller.signal.aborted) {
+              return;
+            }
+            const delta = chatAnswerDeltaEventSchema.safeParse({ type: 'answer_delta', traceId, text });
+            if (delta.success) {
+              write(delta.data);
+            }
+          }
+        }
+      : undefined;
 
     // 阶段监听拿到的是 sanitizeAttributes 之后的脱敏副本；这里再按键名白名单过滤。
     const onSpan: SpanListener = (name, attributes, durationMs, status) => {
@@ -107,7 +125,7 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
       // 业务处理共用 JSON 入口；结果通过 onResult 捕获，阶段事件已边产生边写出。
       await handleChatRequest(request, reply, deps, trace, (status, body) => {
         captured = { status, body };
-      });
+      }, policyReply);
 
       const status = captured?.status ?? reply.statusCode;
       const payload = captured?.body;
@@ -135,14 +153,13 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
           write(final.data);
         }
       }
-    } catch (error) {
+    } catch {
       failed = true;
       trace.setAttribute('httpStatus', 500);
-      const message = error instanceof Error ? error.message : '请求暂时无法完成，请重试。';
       const event = chatErrorEventSchema.safeParse({
         type: 'error',
         traceId,
-        error: { status: 'upstream_error', message }
+        error: { status: 'upstream_error', message: '请求暂时无法完成，请重试。' }
       });
       if (event.success) {
         write(event.data);
@@ -167,6 +184,8 @@ const ALLOWED_KEYS = new Set([
   'itemId',
   'itemIds',
   'planKind',
+  'modelPlanKind',
+  'splitConfidence',
   'itemCount',
   'sharedConditionCount',
   'planReason',
@@ -188,6 +207,7 @@ const ALLOWED_KEYS = new Set([
   'supplementalCandidateIds',
   'hardFilteredCandidateIds',
   'evidenceId',
+  'evidenceIds',
   'shadowStatus',
   'shadowReason',
   'shadowBasis',

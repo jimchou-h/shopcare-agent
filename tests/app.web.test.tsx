@@ -96,7 +96,7 @@ describe('顾客问答页面', () => {
     expect(await screen.findByTestId('insufficient-message')).toHaveTextContent(
       insufficient.message
     );
-    expect(screen.getByText('需要补充信息')).toBeInTheDocument();
+    expect(screen.getByTestId('insufficient-message').closest('.ant-alert')).toBeNull();
     expect(screen.queryByTestId('answer-source')).not.toBeInTheDocument();
     expect(screen.queryByText(/政策依据/)).not.toBeInTheDocument();
   });
@@ -243,13 +243,14 @@ describe('顾客问答页面', () => {
 
     await user.type(input, '换货期限是多久？');
     await user.click(screen.getByRole('button', { name: '查询' }));
-    expect(await screen.findByTestId('answer-question')).toHaveTextContent('换货期限是多久？');
+    expect(await screen.findByTestId('assistant-answer')).toBeInTheDocument();
+    expect(screen.getByTestId('user-message')).toHaveTextContent('换货期限是多久？');
 
     await user.clear(input);
     await user.type(input, '退货期限是多久？');
 
-    expect(screen.getByTestId('answer-question')).toHaveTextContent('换货期限是多久？');
-    expect(screen.getByTestId('answer-question')).not.toHaveTextContent('退货期限是多久？');
+    expect(screen.getByTestId('user-message')).toHaveTextContent('换货期限是多久？');
+    expect(screen.getByTestId('user-message')).not.toHaveTextContent('退货期限是多久？');
   });
 
   it('结构不完整的回答显示重试提示', async () => {

@@ -62,18 +62,18 @@ grep '<trace-id>' trace.log | jq .
 | --- | --- | --- |
 | `chat.guardrail` | `decision`、`guardrailReason` | 判断是否被输入护栏拦下 |
 | `chat.intent_route` | `decision`、`intent`、`routeSource`、`reason`、`handoffRule` | 统一意图路由决策：规则直达或一次模型分类，不确定时转澄清 |
-| `chat.policy_plan` | `planKind`、`itemCount`、`sharedConditionCount`、`planReason`、`planDetail` | 显式协商 v2 时的拆分结果：单问标记、双问、拒答或规划不可用；只记服务端分配的子项数与条件数，不含原文片段或位置 |
+| `chat.policy_plan` | `modelPlanKind`、`planKind`、`itemCount`、`splitConfidence`、`planReason`、`planDetail` | 仅历史离线回放记录分类器给出的数量判断和计划，正式请求记录 `chat.intent_route` |
 | `chat.route` | `capability`、`outcome`、`step`、`flowId` | 本轮由查单、换货、改地址还是政策问答处理 |
 | `retrieval.candidates` | `requested`、`actualRoute`、`degraded`、`reason`、`candidateIds`、`candidateCount`、`itemId` | 实际走完的检索路线与候选名次；双诉求每项独立记录且带服务端分配的子项 ID |
 | `retrieval.rerank` | `applied`、`reason`、`beforeIds`、`afterIds` | 重排是否生效，以及前后的名次变化 |
-| `evidence.decision` | `decision`、`evidenceId`、`reasonCode`、`itemId`、`itemReason` | 采纳了哪条依据，或为什么澄清；双诉求子项带 `itemId` 与固定失败原因 |
+| `evidence.decision` | `decision`、`evidenceId`、`evidenceIds`、`reasonCode`、`itemId`、`itemReason` | 实际采用的依据或澄清原因；多来源记录所有已核验的条款 ID |
 | `direct.answer` | `decision`、`reason` | 已审核问法是否直答，以及未命中时的具体原因 |
 | `cache.lookup` | `decision`、`reason` | 公开政策单问缓存的命中、未命中、绕过、写入与失效原因；不含问句、键、值或连接地址 |
 | `generation.answer` | `status`、`modelInputCandidateIds`、`generationReasonCode`、`validationProblem`、`validationDiagnostics`、`evidenceId`、`model`、`inputTokens`、`outputTokens` | 实际入模的条款名单与顺序、生成阶段原因码、硬校验问题与诊断信号，以及本次调用的模型与 token 用量 |
 | `business.order_query` | `outcome` | 查单结果 |
 | `business.exchange_confirm` | `outcome`、`firstWrite`、`flowId` | 确认是否真正写入，还是幂等回执 |
 
-双诉求只在服务端启用且客户端显式协商 v2 时出现：`chat.policy_plan.planKind` 为 `single`、`multiple`、`rejected` 或 `error`，`planReason` 使用 `ambiguous_split`、`invalid_plan`、`too_many_items`、`planner_unavailable`。计划被拒时另记 `planDetail`，只描述是哪个结构步骤失败：`schema`（计划结构不符合严格契约，或政策分支缺少计划）、`model_declared`（模型自己声明拆不准或超项）、`fragment_missing`（子项片段不在原问中）、`fragment_ambiguous`（子项片段在原问中不唯一）、`overlap`（两个子项片段重叠或嵌套）。条件片段无法定位、不唯一或归属越界，以及片段外的未归属原文，不再产生拒绝码：定位失败的条件直接丢弃，原问中未认领的余文随子项进入检索与生成，由模型判断是否影响回答。子项固定 ID 只有 `q1`、`q2`；`itemReason` 使用 `no_evidence`、`capability_missing`、`missing_context`、`invalid_evidence`、`retrieval_timeout`、`retrieval_unavailable`、`generation_timeout`、`generation_unavailable`、`invalid_generation`、`invalid_item`。这些字段不包含问句、原文片段、位置或条件内容；一次双问只记一次 `chat.policy_plan` 与一次 `generation.answer`。
+显式协商且启用 v2 的政策分类会记录 `chat.policy_plan`。`modelPlanKind` 是模型提出的数量判断。`planKind=multiple` 表示两个原文问段已核验，`single` 表示模型判断一个事项，`fallback` 表示完整原问走 C，可按 `planReason` 与 `planDetail` 核对原因。`splitConfidence` 是 0 至 1 的模型自评，缺失或非法时省略。该阶段耗时为本地校验，模型时间继续记录在 `chat.intent_route`。子项用 `q1/q2` 关联候选、入模、出站引用和耗时。`itemReason` 使用 `no_evidence`、`capability_missing`、`missing_context`、`invalid_evidence`、`retrieval_timeout`、`retrieval_unavailable`、`generation_timeout`、`generation_unavailable`、`invalid_generation`、`invalid_item`。
 
 证据拒绝的原因码是稳定值，评测与排障共用：`ambiguous_request`（问法落在多条政策之间）、`topic_mismatch`（问题主题与首位候选不一致）、`insufficient_support`（关键词或分数不足）、`no_candidate`（没有可用候选）、`intent_mismatch`（同主题但不回答该诉求）。
 

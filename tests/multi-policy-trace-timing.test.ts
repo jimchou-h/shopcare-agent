@@ -10,20 +10,6 @@ const QUESTION = '退货验收无误后，多久发起退款？退款发起后�
 const VECTOR_DELAY_MS = 80;
 const RERANK_DELAY_MS = 40;
 
-const PLAN = {
-  kind: 'multiple',
-  items: [
-    { fragment: '多久发起退款', topic: 'refund', matter: 'refund_initiation', objects: ['refund'] },
-    {
-      fragment: '退款发起后多久到账',
-      topic: 'refund',
-      matter: 'refund_arrival',
-      objects: ['refund']
-    }
-  ],
-  sharedConditions: [{ fragment: '验收无误后' }]
-};
-
 function answered(id: 'q1' | 'q2') {
   return id === 'q1'
     ? {
@@ -57,8 +43,10 @@ function build(
   options: { rerankClient?: RerankClient; timeoutMs?: number } = {}
 ) {
   const classifier: IntentClassifier = {
-    classify: vi.fn(async () => 'policy' as const),
-    classifyAndPlan: vi.fn(async () => ({ intent: 'policy', policyPlan: PLAN }))
+    classify: vi.fn(async () => ({
+      intent: 'policy' as const,
+      policyPlan: { kind: 'multiple', items: ['退货验收无误后，多久发起退款？', '退款发起后多久到账？'] }
+    }))
   };
   const generate: DeepSeekGenerator = {
     generate: vi.fn(async () => ({ status: 'insufficient_evidence' as const })),
@@ -71,11 +59,11 @@ function build(
       policyAnswerChain: 'simplified',
       retrievalStrategy: 'rrf-rerank',
       rerankEnabled: Boolean(options.rerankClient),
-      multiPolicy: {
-        enabled: true,
-        ...(options.timeoutMs ? { retrievalTimeoutMs: options.timeoutMs } : {})
-      },
       databasePath: ':memory:'
+    },
+    policyPlanReplay: {
+      enabled: true,
+      ...(options.timeoutMs ? { retrievalTimeoutMs: options.timeoutMs } : {})
     },
     handoffClassifier: classifier,
     generate,

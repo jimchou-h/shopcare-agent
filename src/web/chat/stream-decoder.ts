@@ -16,13 +16,13 @@ export interface TimelineEntry {
   fallback?: boolean;
 }
 
-/** 一轮请求的可回看记录。首字与整轮耗时由浏览器侧计算。 */
+/** 一轮请求的可回看记录。浏览器测首字，服务端测总耗时。 */
 export interface TurnProcess {
   traceId: string;
   stages: TimelineEntry[];
   /** 发出请求到首段可展示正文抵达的毫秒数。 */
   firstTokenMs?: number;
-  /** 服务端整轮耗时由终态响应之外的独立字段提供；缺失时不填猜测值。 */
+  /** 总耗时取终态 SSE 事件的 totalMs；未收到时保持为空。 */
   totalMs?: number;
   endedStatus?: 'completed' | 'cancelled' | 'disconnected' | 'failed';
 }

@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import type { ServerConfig } from '../src/server/config';
 import type { DeepSeekGenerator } from '../src/server/deepseek/client';
+import type { IntentClassifier } from '../src/server/chat/handoff';
 import type { DemoSessionResponse } from '../src/shared/orders';
 
 const HOST = 'shopcare.test';
@@ -126,6 +127,7 @@ async function withHarness(
     config?: ServerConfig;
     rateLimit?: { limit?: number; windowMs?: number };
     generate?: DeepSeekGenerator;
+    handoffClassifier?: IntentClassifier;
   } = {}
 ): Promise<void> {
   const directory = mkdtempSync(join(tmpdir(), 'shopcare-exchange-chat-'));
@@ -134,6 +136,7 @@ async function withHarness(
     config: { chatMode: 'preset', ...options.config, databasePath },
     rateLimit: options.rateLimit,
     generate: options.generate,
+    handoffClassifier: options.handoffClassifier,
     now: () => NOW
   });
 
@@ -162,6 +165,29 @@ async function reachSummary(harness: Harness, cookie: string, orderId: string) {
   expect(summary.json()).toMatchObject({ outcome: 'summary' });
   return summary.json() as { confirmationId: string; summary: Record<string, unknown> };
 }
+
+it('政策问法被误分为换货时，待确认摘要仍须由顾客明确提交', async () => {
+  const classify = vi.fn(async () => 'exchange' as const);
+  await withHarness(async (harness) => {
+    const { cookie, orderId } = await harness.claim();
+    const summary = await reachSummary(harness, cookie, orderId);
+    const question = '我想了解退款一般多久到账？';
+    const response = await harness.ask(question, { cookie });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(classify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ question, flowState: 'exchange' }));
+    expect(harness.readAll('SELECT 1 FROM exchange_applications')).toHaveLength(0);
+
+    const confirmed = await harness.confirm({ confirmationId: summary.confirmationId }, { cookie });
+    expect(confirmed.statusCode).toBe(200);
+    expect(harness.readAll('SELECT 1 FROM exchange_applications')).toHaveLength(1);
+    expect(classify).toHaveBeenCalledTimes(1);
+  }, {
+    config: { chatMode: 'deepseek', deepseekApiKey: 'sk-server-test', policyAnswerChain: 'simplified' },
+    handoffClassifier: { classify },
+    generate: { generate: vi.fn(async () => ({ status: 'insufficient_evidence' as const })) }
+  });
+});
 
 /** 发起办理并进入商品申报，返回申报步骤的交互标识。 */
 async function reachDeclaration(harness: Harness, cookie: string): Promise<string> {

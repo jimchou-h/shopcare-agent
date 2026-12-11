@@ -39,17 +39,19 @@ export interface IntentClassifierInput {
   question: string;
   flowState: FlowState;
   hasSession: boolean;
+  /** 仅历史评测的替身使用此标识，正式分类器只返回业务标签。 */
+  policyPlanning?: boolean;
 }
 
-/**
- * 分类与双诉求拆分共用的模型出口。
- *
- * `classifyAndPlan` 是可选能力：只有显式协商 v2 且服务端启用时才会调用，
- * 输出经 zod 校验后才进入检索；普通单问继续走 `classify`，不受影响。
- */
+export type IntentClassification = IntentName | HandoffClassification | {
+  intent: IntentName;
+  policyPlan?: unknown;
+  splitConfidence?: unknown;
+};
+
+/** 整轮业务意图分类入口。 */
 export interface IntentClassifier {
-  classify(input: IntentClassifierInput | string): Promise<IntentName | HandoffClassification>;
-  classifyAndPlan?(input: IntentClassifierInput): Promise<unknown>;
+  classify(input: IntentClassifierInput | string): Promise<IntentClassification>;
 }
 
 /** 兼容 1.4 的注入名称。 */

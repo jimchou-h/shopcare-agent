@@ -3,6 +3,8 @@ import { FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
 import { normalizeQuestion } from '../faq/retrieve.js';
 import { VALIDATION_PROBLEMS } from '../tracing/attributes.js';
 
+export const MAX_POLICY_ANSWER_LENGTH = 300;
+
 /** 与遥测允许列表共用同一份固定枚举，避免诊断字段和业务返回值漂移。 */
 export type GenerationProblem = (typeof VALIDATION_PROBLEMS)[number];
 
@@ -153,7 +155,7 @@ export function validateGeneration(
 
   // 正文不能为空，也不能超过 300 字，避免长篇未经核实的内容。
   const answer = generation.answer.trim();
-  if (!answer || answer.length > 300) {
+  if (!answer || answer.length > MAX_POLICY_ANSWER_LENGTH) {
     return { ok: false, problem: 'answer_invalid' };
   }
 

@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { z } from 'zod';
 import { buildApp } from '../../src/server/app.js';
 import { createHandoffClassifier } from '../../src/server/chat/handoff-classifier.js';
 import { loadLocalEnv } from '../../src/server/config.js';
@@ -8,6 +11,23 @@ import { createRecordingTracer, type TraceRecord } from '../../src/server/tracin
 
 const HOST = 'after-sales-eval.shopcare.test';
 const headers = { host: HOST, origin: 'http://' + HOST };
+
+const caseSchema = z.object({
+  id: z.string().regex(/^[a-z][a-z0-9-]{0,79}$/u),
+  question: z.string().trim().min(1),
+  capability: z.enum(['policy', 'order_query', 'handoff', 'exchange', 'address']),
+  source: z.string().regex(/^faq-[a-z0-9-]+$/u).optional(),
+  direct: z.boolean().optional(),
+  cache: z.enum(['cold', 'warm']).optional(),
+  setup: z.enum(['claim', '查订单', '我要换货']).optional()
+}).strict();
+
+const datasetSchema = z.object({
+  id: z.string().regex(/^[a-z][a-z0-9-]{0,79}$/u),
+  cases: z.array(caseSchema).min(1)
+}).strict().refine(({ cases }) => new Set(cases.map(({ id }) => id)).size === cases.length);
+
+type BenchmarkCase = z.infer<typeof caseSchema>;
 
 /** 固定合成话术。只有该对照的审核开关不同，实际模型、检索和状态准备一致。 */
 const cases = [
@@ -25,17 +45,7 @@ const cases = [
   { id: 'natural-order', question: '能帮我看看我买的东西到哪里了？', capability: 'order_query', setup: 'claim' },
   { id: 'order-context-handoff', question: '这单 SC-AB12CD34EF56 请转人工客服处理', capability: 'handoff' },
   { id: 'order-context-query', question: '帮我看看 SC-AB12CD34EF56 这票包裹送到哪了？', capability: 'order_query', setup: 'claim' }
-] satisfies readonly {
-  id: string;
-  question: string;
-  capability: string;
-  source?: string;
-  direct?: boolean;
-  cache?: 'cold' | 'warm';
-  setup?: 'claim' | '查订单' | '我要换货';
-}[];
-
-type BenchmarkCase = typeof cases[number];
+] satisfies readonly BenchmarkCase[];
 
 async function runCase(
   test: BenchmarkCase,
@@ -165,6 +175,10 @@ function summary(rows: Row[]) {
 }
 
 async function main() {
+  const { values } = parseArgs({ options: { dataset: { type: 'string' } } });
+  const dataset = values.dataset
+    ? datasetSchema.parse(JSON.parse(readFileSync(resolve(values.dataset), 'utf8')))
+    : { id: 'after-sales-routing-v1', cases };
   loadLocalEnv(resolve(process.cwd(), '.env'));
   const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
   if (!apiKey) throw new Error('路线对照需要服务端 DEEPSEEK_API_KEY。');
@@ -172,12 +186,12 @@ async function main() {
   const strategy = siliconFlowApiKey ? 'rrf-rerank' : 'bm25';
   const baseline: Row[] = [];
   const candidate: Row[] = [];
-  for (const test of cases) {
+  for (const test of dataset.cases) {
     baseline.push(await runCase(test, false, apiKey, strategy, siliconFlowApiKey));
     candidate.push(await runCase(test, true, apiKey, strategy, siliconFlowApiKey));
   }
   process.stdout.write(JSON.stringify({
-    dataset: 'after-sales-routing-v1',
+    dataset: dataset.id,
     corpus: FAQ_CORPUS_VERSION,
     model: DEFAULT_MODEL,
     strategy,

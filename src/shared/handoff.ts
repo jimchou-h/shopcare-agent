@@ -12,3 +12,5 @@ export const handoffTicketSchema = z.object({
 });
 export type HandoffTicket = z.infer<typeof handoffTicketSchema>;
 export const currentHandoffSchema = z.object({ ticket: handoffTicketSchema.nullable() });
+export const handoffActionSchema = z.object({ action: z.enum(['claim', 'close']) }).strict();
+export const handoffActionResponseSchema = z.object({ ticket: handoffTicketSchema, message: z.string() });

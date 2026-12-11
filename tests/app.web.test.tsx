@@ -31,6 +31,24 @@ afterEach(() => {
 });
 
 describe('顾客问答页面', () => {
+  it('模拟坐席面板可接单和结束交接', async () => {
+    let ticket = { ticketId: 'HT-agent', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null } as Record<string, unknown>;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+      if (url.endsWith('/actions')) {
+        const action = JSON.parse(String(options?.body)).action;
+        ticket = action === 'claim' ? { ...ticket, state: 'in_progress', claimedAt: 2 } : { ...ticket, state: 'closed', closeReason: 'demo_completed', closedAt: 3 };
+      }
+      return { ok: true, status: 200, json: async () => ({ ticket, message: '模拟交接已更新。' }) };
+    }));
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '模拟坐席' }));
+    expect(await screen.findByTestId('handoff-agent')).toHaveTextContent('HT-agent');
+    await user.click(screen.getByRole('button', { name: '接单' }));
+    expect(screen.getByTestId('handoff-agent')).toHaveTextContent('处理中');
+    await user.click(screen.getByRole('button', { name: '结束交接' }));
+    expect(screen.getByTestId('handoff-agent')).toHaveTextContent('模拟交接已结束');
+  });
   it('刷新页面后恢复模拟人工工单，并可手动刷新状态', async () => {
     const ticket = { ticketId: 'HT-test', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };
     const fetchMock = vi.fn(async (url: string) => {

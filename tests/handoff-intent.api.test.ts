@@ -147,6 +147,50 @@ async function withHarness<T>(
 }
 
 describe('转人工意图收紧', () => {
+  it('模拟坐席接单、结单，重复操作保留原时间', async () => {
+    await withHarness({ config: { chatMode: 'preset' } }, async (harness) => {
+      const { cookie } = await harness.claim();
+      const ticket = json(await harness.ask('转人工', { cookie })).ticket as { ticketId: string };
+      const action = (value: string) => harness.app.inject({ method: 'POST', url: `/api/handoff/${ticket.ticketId}/actions`, headers: { host: HOST, origin: ORIGIN, cookie }, payload: { action: value } });
+      expect((await action('close')).statusCode).toBe(409);
+      const claimed = await action('claim');
+      expect(claimed.statusCode).toBe(200);
+      expect(claimed.json()).toMatchObject({ ticket: { ticketId: ticket.ticketId, state: 'in_progress' } });
+      const current = () => harness.app.inject({ method: 'GET', url: '/api/handoff/current', headers: { host: HOST, cookie } });
+      expect((await current()).json()).toMatchObject({ ticket: { ticketId: ticket.ticketId, state: 'in_progress' } });
+      expect((await action('claim')).json()).toEqual(claimed.json());
+      const closed = await action('close');
+      expect(closed.json()).toMatchObject({ ticket: { ticketId: ticket.ticketId, state: 'closed', closeReason: 'demo_completed' } });
+      expect((await action('close')).json()).toEqual(closed.json());
+      expect((await action('claim')).statusCode).toBe(409);
+      expect((await current()).json()).toMatchObject({ ticket: { ticketId: ticket.ticketId, state: 'closed' } });
+      expect((json(await harness.ask('转人工', { cookie })).ticket as { ticketId: string }).ticketId).not.toBe(ticket.ticketId);
+    });
+  });
+  it('坐席动作校验归属、来源和请求体，交接不写售后', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-agent-actions-'));
+    const databasePath = join(directory, 'demo.sqlite');
+    const harness = makeHarness({ config: { chatMode: 'preset' }, databasePath });
+    try {
+      const { cookie } = await harness.claim();
+      const other = await harness.claim();
+      const ticket = json(await harness.ask('转人工', { cookie })).ticket as { ticketId: string };
+      const send = (id: string, session: string, origin: string, payload: unknown) => harness.app.inject({ method: 'POST', url: `/api/handoff/${id}/actions`, headers: { host: HOST, origin, cookie: session }, payload: payload as object });
+      expect((await send(ticket.ticketId, other.cookie, ORIGIN, { action: 'claim' })).statusCode).toBe(404);
+      expect((await send('unknown', other.cookie, ORIGIN, { action: 'claim' })).statusCode).toBe(404);
+      expect((await send(ticket.ticketId, cookie, 'http://evil.test', { action: 'claim' })).statusCode).toBe(403);
+      expect((await send(ticket.ticketId, cookie, ORIGIN, { action: 'withdraw' })).statusCode).toBe(400);
+      expect((await send(ticket.ticketId, cookie, ORIGIN, { action: 'claim', role: 'admin' })).statusCode).toBe(400);
+      expect((await send(ticket.ticketId, cookie, ORIGIN, { action: 'claim' })).statusCode).toBe(200);
+      expect((await send(ticket.ticketId, cookie, ORIGIN, { action: 'close' })).statusCode).toBe(200);
+      const db = new DatabaseSync(databasePath);
+      try {
+        for (const table of ['exchange_applications', 'address_changes']) {
+          expect(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n).toBe(0);
+        }
+      } finally { db.close(); }
+    } finally { await harness.app.close(); removeTempDir(directory); }
+  });
   it('有效会话建立工单，重复请求与读取返回同一回执', async () => {
     await withHarness({ config: { chatMode: 'preset' } }, async (harness) => {
       const { cookie } = await harness.claim();

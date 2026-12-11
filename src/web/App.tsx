@@ -13,7 +13,7 @@ import {
   Typography
 } from 'antd';
 import type { AddressFlowAction, ChatMode, ChatResponse, ExchangeFlowAction } from '../shared/chat';
-import { currentHandoffSchema, type HandoffTicket } from '../shared/handoff';
+import { currentHandoffSchema, handoffActionResponseSchema, type HandoffTicket } from '../shared/handoff';
 import { AddressFlowMessage } from './address/address-message';
 import { useChat } from './chat/use-chat';
 import { PolicyReply } from './chat/policy-reply';
@@ -402,6 +402,9 @@ export function App() {
   const claimedOrder = demoSession.state.kind === 'claimed' ? demoSession.state.order : null;
   const [currentTicket, setCurrentTicket] = useState<HandoffTicket | null>(null);
   const [ticketError, setTicketError] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [agentPending, setAgentPending] = useState(false);
+  const [agentMessage, setAgentMessage] = useState('');
   const refreshTicket = useCallback(async () => {
     try {
       const response = await fetch('/api/handoff/current');
@@ -412,6 +415,28 @@ export function App() {
     } catch { setTicketError(true); }
   }, []);
   useEffect(() => { void refreshTicket(); }, [refreshTicket, claimedOrder]);
+  async function actAsAgent(action: 'claim' | 'close') {
+    if (!currentTicket || agentPending) return;
+    setAgentPending(true);
+    try {
+      const response = await fetch(`/api/handoff/${encodeURIComponent(currentTicket.ticketId)}/actions`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action })
+      });
+      if (response.status === 409) {
+        setAgentMessage('工单状态已变化，请查看刷新后的状态。');
+      } else {
+        if (!response.ok) throw new Error('unavailable');
+        const result = handoffActionResponseSchema.parse(await response.json());
+        setCurrentTicket(result.ticket);
+        setAgentMessage(result.message);
+      }
+      await refreshTicket();
+    } catch {
+      setAgentMessage('操作暂时无法完成，请刷新状态后重试。');
+    } finally {
+      setAgentPending(false);
+    }
+  }
   useEffect(() => {
     if (messages.some((message) => message.role === 'assistant' && message.response?.status === 'handoff' && message.response.outcome === 'ticket')) void refreshTicket();
   }, [messages, refreshTicket]);
@@ -550,6 +575,21 @@ export function App() {
             {ticketError && <p>工单状态暂时无法读取，请重试。</p>}
             <Button onClick={() => void refreshTicket()}>刷新状态</Button>
           </div>}
+          <div className="rail-section">
+            <Button onClick={() => { setAgentOpen(!agentOpen); void refreshTicket(); }}>模拟坐席</Button>
+            {agentOpen && <div data-testid="handoff-agent">
+              <p>模拟坐席 · 仅当前访客的演示空间</p>
+              {currentTicket ? <>
+                <p>工单编号：{currentTicket.ticketId}<br />状态：{currentTicket.state === 'waiting' ? '待接单' : currentTicket.state === 'in_progress' ? '处理中' : '已结束'}</p>
+                {currentTicket.flowKind && <p>原办理：{currentTicket.flowKind === 'exchange' ? '换货' : '改地址'} · {currentTicket.flowStep}</p>}
+                {currentTicket.state === 'waiting' && <Button loading={agentPending} onClick={() => void actAsAgent('claim')}>接单</Button>}
+                {currentTicket.state === 'in_progress' && <Button loading={agentPending} onClick={() => void actAsAgent('close')}>结束交接</Button>}
+                {currentTicket.closeReason === 'demo_completed' && <p>模拟交接已结束，可以返回助手继续咨询。</p>}
+              </> : <p>暂无工单，请先在对话中请求模拟人工。</p>}
+              {agentMessage && <p role="status">{agentMessage}</p>}
+              <Button onClick={() => void refreshTicket()}>刷新坐席状态</Button>
+            </div>}
+          </div>
           <div className="rail-footnote">
             合成演示数据 · 无需模型 Key
           </div>

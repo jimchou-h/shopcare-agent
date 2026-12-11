@@ -22,6 +22,37 @@ export function createHandoffStore(db: DatabaseSync) {
       const row = byId.get(visitorId, id);
       return row ? publicTicket(row) : null;
     },
+    /** 迁移与重试都在事务内检查归属和前置状态，时间点只写入一次。 */
+    act(visitorId: string, id: string, action: 'claim' | 'close', now: number) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const row = byId.get(visitorId, id);
+        if (!row) {
+          db.exec('COMMIT');
+          return { outcome: 'not_found' as const };
+        }
+        const state = String(row.state);
+        const repeat = action === 'claim' ? state === 'in_progress' : state === 'closed' && row.close_reason === 'demo_completed';
+        if (!repeat) {
+          const expected = action === 'claim' ? 'waiting' : 'in_progress';
+          if (state !== expected) {
+            db.exec('COMMIT');
+            return { outcome: 'conflict' as const };
+          }
+          if (action === 'claim') {
+            db.prepare("UPDATE handoff_tickets SET state = 'in_progress', claimed_at = ? WHERE visitor_id = ? AND ticket_id = ? AND state = 'waiting'").run(now, visitorId, id);
+          } else {
+            db.prepare("UPDATE handoff_tickets SET state = 'closed', close_reason = 'demo_completed', closed_at = ? WHERE visitor_id = ? AND ticket_id = ? AND state = 'in_progress'").run(now, visitorId, id);
+          }
+        }
+        const ticket = publicTicket(byId.get(visitorId, id)!);
+        db.exec('COMMIT');
+        return { outcome: 'ok' as const, ticket };
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
     create(visitorId: string, orderId: string, now: number): HandoffTicket {
       db.exec('BEGIN IMMEDIATE');
       try {

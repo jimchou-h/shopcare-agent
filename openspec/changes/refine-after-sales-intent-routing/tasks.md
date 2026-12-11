@@ -1,5 +1,16 @@
 # Tasks
 
+## 实施进度与执行票
+
+五项功能任务已实现并通过回归，交付处于草稿评审。Linux CI 通过了类型检查、测试、构建与 Compose 冒烟。下方复选框在执行票关票时同步更新。 [PR #79](https://github.com/jimchou-h/shopcare-agent/pull/79) · [Linux CI](https://github.com/jimchou-h/shopcare-agent/actions/runs/48758547975) · [验收记录](verification.md)
+
+- 1.1 已验证独立公开单问的直答、暖缓存和零分类进入 C，覆盖 HTTP/SSE 及缓存故障。 [#73](https://github.com/jimchou-h/shopcare-agent/issues/73)
+- 1.2 已验证近义问法、并列诉求、办理中和待补单号等边界仍按原有上下文分流。 [#74](https://github.com/jimchou-h/shopcare-agent/issues/74)
+- 1.3 固定开发集真机对照已完成，分类调用从 12 次减至 9 次，两组均无误分流。待独立留出复评和发布决定，政策快路径默认关闭。 [#75](https://github.com/jimchou-h/shopcare-agent/issues/75)
+- 2.1 已验证冲突描述停在换货原因步骤，顾客明确选择后按实际原因计算运费。 [#76](https://github.com/jimchou-h/shopcare-agent/issues/76)
+- 3.1 已验证口语查单、补号、访客归属和查单失败重试。 [#77](https://github.com/jimchou-h/shopcare-agent/issues/77)
+- 3.2 已验证带单号的查单、问政策及转人工分流，以及对外请求的单号遮盖。 [#78](https://github.com/jimchou-h/shopcare-agent/issues/78)
+
 ## 1. 分类前处理已审核的公开政策单问
 
 - [ ] 1.1 先冻结路由审核清单、版本及最小区分用例。在 HTTP 和 SSE 共用入口验证三个调用预算：有效直答或暖命中零分类零生成，审核单问在缓存关闭、冷缓存、过期/无效及故障时零分类进入 C，其余自由文本至多一次分类。按“直答优先于缓存、缓存优先于仅跳分类”验收；绑定出处失效时校验最终出处或缺证结果。
@@ -14,15 +25,6 @@
 
 - [ ] 3.1 顾客用口语查单、补号并取得本人的订单状态。先在 `tests/intent-routing-release.test.ts` 和 `tests/orders.api.test.ts` 固定 HTTP/SSE 行为，再接通分类枚举和只读用例。验收覆盖无会话、查单待补、已有换货补问互斥、非本人单号和查询失败重试。口语请求分类一次，补号轮分类零次，现有「查订单 + 单号」仍零分类。
 - [ ] 3.2 顾客随口给出单号仍能按主诉查单、问政策或请求人工。依赖 3.1。先更新 `tests/orders.api.test.ts` 的旧混合句预期，在 `tests/intent-routing-adversarial.test.ts` 添加成对输入，再调整快路径和外部服务输入。验收覆盖带号查单、带号转人工、带号问政策、多个单号需消歧、格式错误、分类故障及本地预置模式；核对工具调用次数、原有进度和外部请求体。零次非查单读单，分类、检索、重排及生成请求均无原始单号。
-
-## 执行票
-
-- 1.1 [#73](https://github.com/jimchou-h/shopcare-agent/issues/73)
-- 1.2 [#74](https://github.com/jimchou-h/shopcare-agent/issues/74)
-- 1.3 [#75](https://github.com/jimchou-h/shopcare-agent/issues/75)
-- 2.1 [#76](https://github.com/jimchou-h/shopcare-agent/issues/76)
-- 3.1 [#77](https://github.com/jimchou-h/shopcare-agent/issues/77)
-- 3.2 [#78](https://github.com/jimchou-h/shopcare-agent/issues/78)
 
 ## Verification
 

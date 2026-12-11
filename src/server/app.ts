@@ -198,7 +198,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     createSqliteDemoRepository({ databasePath });
   // 改地址存储与会话仓储共用同一数据库文件；注入替身时测试自行管理。
   const addressDb = options.addressStore ? null : openDatabase(databasePath);
-  const addressStore = options.addressStore ?? createAddressStore(addressDb!);
+  const serverDemo = config.demoAccess === 'restricted' || config.demoAccess === 'public';
+  let addressStore: AddressStore;
+  try {
+    addressStore = options.addressStore ?? createAddressStore(addressDb!, serverDemo);
+  } catch (error) {
+    addressDb?.close();
+    if (!options.repository) repository.close();
+    throw error;
+  }
   // 只有自建的连接才由框架释放；注入的替身由测试自行管理生命周期。
   if (!options.repository || addressDb) {
     app.addHook('onClose', async () => {
@@ -307,6 +315,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     rateLimiter: chatRateLimiter,
     orderToolClient,
     addressStore,
+    addressDemoOnly: serverDemo,
     now: options.now
   });
   // 注册换货入口：提供换货预览与确认，资格和归属由服务端复核。

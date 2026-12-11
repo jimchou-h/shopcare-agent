@@ -1,6 +1,8 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ShippingAddress } from '../../shared/address.js';
+import { ConfigError } from '../config.js';
+import { INITIAL_ADDRESS, isStoredDemoAddress } from './demo-addresses.js';
 
 /** 待确认摘要的有效期；过期或被替换后必须重新预览。 */
 export const ADDRESS_PREVIEW_TTL_MS = 10 * 60 * 1000;
@@ -10,14 +12,6 @@ const ORDER_STATUS = '待发货';
 const ORDER_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ORDER_ID_LENGTH = 12;
 const CHANGE_ID_LENGTH = 12;
-
-/** 每位访客一笔合成未发货订单，初始地址固定，便于复现完整与不完整输入。 */
-const INITIAL_ADDRESS: ShippingAddress = {
-  recipient: '李梅',
-  phone: '13900000000',
-  region: '北京市朝阳区',
-  detail: '建国路 88 号'
-};
 
 export interface ShippingOrderRecord {
   orderId: string;
@@ -156,7 +150,20 @@ function isUniqueConstraintError(error: unknown): boolean {
   return error instanceof Error && error.message.includes('UNIQUE constraint failed');
 }
 
-export function createAddressStore(db: DatabaseSync): AddressStore {
+export function createAddressStore(db: DatabaseSync, demoOnly = false): AddressStore {
+  if (demoOnly) {
+    const savedAddresses = db.prepare(`
+      SELECT address FROM shipping_orders
+      UNION SELECT address FROM address_changes
+      UNION SELECT address FROM address_summaries
+        WHERE superseded_at IS NULL OR address <> '{}'
+    `);
+    for (const row of savedAddresses.iterate()) {
+      if (!isStoredDemoAddress(String(row.address))) {
+        throw new ConfigError('演示数据卷存在来源未确认的地址记录，请使用干净演示卷或先处置旧数据。');
+      }
+    }
+  }
   const findOrderByVisitor = db.prepare(`
     SELECT order_id, visitor_id, product_name, status, address
     FROM shipping_orders WHERE visitor_id = ?
@@ -245,12 +252,15 @@ export function createAddressStore(db: DatabaseSync): AddressStore {
     },
 
     replacePreview(input) {
+      if (demoOnly && !isStoredDemoAddress(JSON.stringify(input.address))) {
+        throw new Error('服务器演示地址必须来自预置选项。');
+      }
       const confirmationId = randomBytes(18).toString('base64url');
       const expiresAt = input.now + ADDRESS_PREVIEW_TTL_MS;
       db.exec('BEGIN IMMEDIATE');
       try {
         db.prepare(
-          `UPDATE address_summaries SET superseded_at = ?
+          `UPDATE address_summaries SET superseded_at = ?, address = '{}'
            WHERE order_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
         ).run(input.now, input.orderId);
         db.prepare(
@@ -361,7 +371,7 @@ export function createAddressStore(db: DatabaseSync): AddressStore {
       db.exec('BEGIN IMMEDIATE');
       try {
         db.prepare(
-          'UPDATE address_summaries SET superseded_at = ? WHERE visitor_id = ? AND superseded_at IS NULL AND consumed_at IS NULL'
+          "UPDATE address_summaries SET superseded_at = ?, address = '{}' WHERE visitor_id = ? AND superseded_at IS NULL AND consumed_at IS NULL"
         ).run(input.now, input.visitorId);
         db.prepare(
           `INSERT INTO address_flows (visitor_id, order_id, step, interaction_id, updated_at)
@@ -417,7 +427,7 @@ export function createAddressStore(db: DatabaseSync): AddressStore {
       try {
         const existing = findFlowRow.get(visitorId);
         db.prepare(
-          'UPDATE address_summaries SET superseded_at = ? WHERE visitor_id = ? AND superseded_at IS NULL AND consumed_at IS NULL'
+          "UPDATE address_summaries SET superseded_at = ?, address = '{}' WHERE visitor_id = ? AND superseded_at IS NULL AND consumed_at IS NULL"
         ).run(now, visitorId);
         db.prepare('DELETE FROM address_flows WHERE visitor_id = ?').run(visitorId);
         db.exec('COMMIT');

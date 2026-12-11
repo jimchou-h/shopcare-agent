@@ -112,6 +112,7 @@ export interface ChatRouteDeps {
   orderToolClient: OrderToolClient;
   /** 改地址持久化；未提供时不启用改地址流程。 */
   addressStore?: AddressStore;
+  addressDemoOnly?: boolean;
   now?: () => number;
 }
 
@@ -730,6 +731,7 @@ export async function handleChatRequest(
       { question: flowQuestion, action: parsed.data.action },
       {
         store: deps.addressStore,
+        demoOnly: deps.addressDemoOnly,
         visitorId: session?.visitorId,
         tokenHash,
         now: currentTime

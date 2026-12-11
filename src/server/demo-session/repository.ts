@@ -112,7 +112,11 @@ export function createSqliteDemoRepository(options: {
       // 领取事务：BEGIN IMMEDIATE 串行化并发领取，避免同一令牌建出多个会话。
       db.exec('BEGIN IMMEDIATE');
       try {
-        // 过期清理：领取时删除过期会话及其订单，避免公开演示的数据无限增长。
+        // 改址订单独立于演示订单，先沿访客归属回收地址与从属记录。
+        db.prepare(
+          'DELETE FROM shipping_orders WHERE visitor_id IN (SELECT visitor_id FROM demo_sessions WHERE expires_at <= ?) AND visitor_id NOT IN (SELECT visitor_id FROM demo_sessions WHERE expires_at > ?)'
+        ).run(now, now);
+        // 领取时删除过期会话及其订单。
         db.prepare(
           'DELETE FROM demo_orders WHERE order_id IN (SELECT order_id FROM demo_sessions WHERE expires_at <= ?)'
         ).run(now);

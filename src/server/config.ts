@@ -64,6 +64,8 @@ export interface AnswerCacheConfig {
 
 export interface ServerConfig {
   chatMode: DeploymentMode;
+  /** 服务器演示在受限验收和公开发布时都启用相同的数据约束。 */
+  demoAccess?: 'local' | 'restricted' | 'public';
   /** 只在真实模式下存在，仅用于服务端直达 DeepSeek 官方端点。 */
   deepseekApiKey?: string;
   /** SQLite 文件路径；容器通过环境变量指向持久化数据卷。 */
@@ -343,6 +345,10 @@ function parseOrderToolConfig(env: NodeJS.ProcessEnv): OrderToolConfig {
  * 错误信息只包含变量名和允许的取值，方便部署者排查且不会把 Key 写进日志。
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
+  const demoAccess = env.DEMO_ACCESS_MODE?.trim() || undefined;
+  if (demoAccess !== undefined && demoAccess !== 'local' && demoAccess !== 'restricted' && demoAccess !== 'public') {
+    throw new ConfigError('DEMO_ACCESS_MODE 只支持 local、restricted 或 public。');
+  }
   // 未设置 CHAT_MODE 时按预置模式处理，取值大小写和首尾空白都归一化。
   const rawMode = (env.CHAT_MODE ?? 'preset').trim().toLowerCase();
   // 只接受两种已知模式，拼错的值直接报错，避免被当成预置模式悄悄放行。
@@ -373,6 +379,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   if (rawMode === 'preset') {
     return {
       chatMode: 'preset',
+      ...(demoAccess ? { demoAccess } : {}),
       ...(retrievalStrategy ? { retrievalStrategy } : {}),
       ...(policyAnswerChain ? { policyAnswerChain } : {}),
       ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
@@ -393,6 +400,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
 
   return {
     chatMode: 'deepseek',
+    ...(demoAccess ? { demoAccess } : {}),
     deepseekApiKey: apiKey,
     ...(retrievalStrategy ? { retrievalStrategy } : {}),
     ...(policyAnswerChain ? { policyAnswerChain } : {}),

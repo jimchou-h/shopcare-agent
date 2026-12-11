@@ -511,7 +511,7 @@ export async function handleChatRequest(
   const runPolicy = async (): Promise<unknown> => {
     startRoute('policy');
     try {
-      const answer = await answerChatQuestion(parsed.data.question!, { ...deps, trace, policyReply });
+      const answer = await answerChatQuestion(policyText, { ...deps, trace, policyReply });
       // 只有本轮通过了缓存资格、且答复是 C 校验通过的生成结果时才写入。
       // 写失败不改变已生成的答复，原因由缓存阶段单独记录。
       if (cacheRuntime && cacheAllowed && cacheQuestion) {

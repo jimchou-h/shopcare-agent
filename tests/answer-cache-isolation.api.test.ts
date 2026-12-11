@@ -100,6 +100,31 @@ function recording() {
 }
 
 describe('缓存隔离与自动失效（#55）', () => {
+  it('旧缓存的正文仍按当前政策脱敏契约核对', async () => {
+    const question = '退货期限是多久？';
+    const cachedAddress = '示例路88号';
+    const source = {
+      id: returnWindow.id, title: returnWindow.title, excerpt: returnWindow.excerpt, version: FAQ_CORPUS_VERSION
+    };
+    const { store } = memoryStore(new Map([[
+      cacheKey(question, config, FAQ_CORPUS_VERSION, fingerprint),
+      JSON.stringify({
+        schema: 1, answer: `示例地址 ${cachedAddress}。`, source,
+        corpusVersion: FAQ_CORPUS_VERSION, fingerprint, expiresAt: Date.now() + 60_000
+      })
+    ]]));
+    const gen = generator(returnWindow.answer);
+    const app = appWith({ store, generate: gen });
+    try {
+      const answer = await ask(app, question);
+      expect(answer).toMatchObject({ status: 'answered', answer: returnWindow.answer, source });
+      expect(gen.generate).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(answer)).not.toContain(cachedAddress);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('不同登记问法互不命中，键按完整问法区分', async () => {
     const { store } = memoryStore();
     const gen = generator(returnWindow.answer);

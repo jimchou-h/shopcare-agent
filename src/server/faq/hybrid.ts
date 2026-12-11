@@ -1,5 +1,5 @@
 import type { RankedCandidate } from './bm25.js';
-import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
+import { redactPolicyText } from '../guardrails/redact.js';
 
 const SILICONFLOW_RERANK_URL = 'https://api.siliconflow.cn/v1/rerank';
 const DEFAULT_RERANK_MODEL = 'BAAI/bge-reranker-v2-m3';
@@ -91,7 +91,7 @@ export function createSiliconFlowRerank(options: SiliconFlowRerankOptions): Rera
           },
           body: JSON.stringify({
             model,
-            query: redactAddressInfo(redactPii(query)),
+            query: redactPolicyText(query),
             documents: [...documents],
             top_n: documents.length,
             return_documents: false

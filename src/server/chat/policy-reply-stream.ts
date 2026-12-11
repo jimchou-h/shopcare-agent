@@ -7,7 +7,7 @@ import {
 } from '../deepseek/client.js';
 import type { FaqEntry } from '../faq/corpus.js';
 import type { ChatResponse } from '../../shared/chat.js';
-import { redactPii, redactPolicyText } from '../guardrails/redact.js';
+import { redactPolicyText } from '../guardrails/redact.js';
 import { MAX_POLICY_ANSWER_LENGTH, validateGeneration, type GenerationProblem } from './validate-generation.js';
 
 export interface PolicyReplyOutput {
@@ -60,7 +60,7 @@ export async function collectWholePolicyReply(
     }
 
     const sentence = policySentence(record.answer);
-    const validation = validateGeneration({ ...record, answer: sentence, evidenceQuote: redactPii(record.evidenceQuote) }, entries, allowedEntryIds);
+    const validation = validateGeneration({ ...record, answer: sentence, evidenceQuote: redactPolicyText(record.evidenceQuote) }, entries, allowedEntryIds);
     if (!validation.ok) {
       problem ??= validation.problem;
       return;
@@ -112,7 +112,7 @@ export async function streamVerifiedPolicyReply(
       return false;
     }
     const sentence = policySentence(record.answer);
-    const safe = { ...record, answer: sentence, evidenceQuote: redactPii(record.evidenceQuote) };
+    const safe = { ...record, answer: sentence, evidenceQuote: redactPolicyText(record.evidenceQuote) };
     if (!validateGeneration(safe, item.entries, item.allowedEntryIds).ok) {
       if (!rejected.has(record.id)) rejected.set(record.id, safe);
       return false;

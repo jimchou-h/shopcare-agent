@@ -222,7 +222,10 @@ describe('SSE 实时性', () => {
       ]);
       expect(wire).not.toContain('"type":"final"');
 
-      feed(`${JSON.stringify({ ...record, answer: '请勿公开手机号 13812345678。' })}\n`);
+      const privateRecord = `${JSON.stringify({ ...record, answer: '请勿公开手机号 13812345678，示例路88号。' })}\n`;
+      const splitAt = privateRecord.indexOf('示例路') + 3;
+      feed(privateRecord.slice(0, splitAt));
+      feed(privateRecord.slice(splitAt));
       upstream.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
       upstream.close();
       while (true) {
@@ -232,10 +235,11 @@ describe('SSE 实时性', () => {
       }
       expect(wire).not.toContain('不应显示这段正文');
       expect(wire).not.toContain('13812345678');
+      expect(wire).not.toContain('示例路88号');
       const events = parseEvents(wire);
       expect(events.filter((event) => event.type === 'answer_delta')).toHaveLength(2);
       expect(events.at(-1)).toMatchObject({ type: 'final', response: {
-        status: 'answered', answer: '签收后 7 天内（含第 7 天）可申请换货。请勿公开手机号 138****5678。',
+        status: 'answered', answer: '签收后 7 天内（含第 7 天）可申请换货。请勿公开手机号 138****5678，[地址]。',
         source: { id: windowEntry.id }
       } });
     } finally {

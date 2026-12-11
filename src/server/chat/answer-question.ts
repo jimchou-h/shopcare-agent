@@ -49,7 +49,7 @@ import {
   selectCandidateEvidenceFrozen,
   type CandidateEvidenceContext
 } from './candidate-evidence.js';
-import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
+import { redactPolicyText } from '../guardrails/redact.js';
 import type { RetrievalRoute, RouteObserver } from './retrieval-route.js';
 import type {
   EvidenceReasonCode,
@@ -1020,7 +1020,7 @@ export function decideDirectAnswer(
   }
   const parsed = chatResponseSchema.safeParse({
     status: 'answered',
-    answer: redactPii(match.entry.answer),
+    answer: redactPolicyText(match.entry.answer),
     source: {
       id: match.clause.id,
       title: match.clause.title,
@@ -1085,7 +1085,7 @@ export async function answerChatQuestion(
     // 影子链路只在受控评测启用时运行；脱敏文本是位置范围的唯一坐标。
     // 结论交给观测器与 Trace，不参与本轮任何答复分支。
     await runShadowIntent({
-      question: redactAddressInfo(redactPii(question)),
+      question: redactPolicyText(question),
       candidates: routeState.candidates,
       corpus,
       options: deps.shadowIntent,
@@ -1218,7 +1218,7 @@ export async function answerChatQuestion(
       ? modelInputCandidateIds
       : collected.route.candidates;
   const verdict = await runShadowIntent({
-    question: redactAddressInfo(redactPii(question)),
+    question: redactPolicyText(question),
     candidates: shadowCandidates,
     corpus,
     // 正式链路 C 自己需要判定结果核对条件；评测开关仍互不干扰。
@@ -1367,7 +1367,7 @@ export async function answerChatQuestion(
     let telemetryAttributes: Record<string, string | number> = {};
     try {
       generation = await deps.generate.generate({
-        question: redactAddressInfo(redactPii(question)),
+        question: redactPolicyText(question),
         candidates: generationCandidates
       });
       // 遥测来自同一次调用：模型名与用量随结果返回，接受/拒绝/回退都记录同一份，
@@ -1488,7 +1488,7 @@ export async function answerChatQuestion(
       {
         status: 'answered',
         // 结构、引用与政策事实校验通过后才遮盖正文；出处是固定语料字段，不受影响。
-        answer: redactPii(validation.answer),
+        answer: redactPolicyText(validation.answer),
         source: validation.source,
         mode: 'generated'
       },

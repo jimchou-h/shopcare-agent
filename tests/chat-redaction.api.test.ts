@@ -80,8 +80,9 @@ describe('POST /api/chat 真实模式：模型请求脱敏', () => {
   it('分类、向量、重排与生成共用实际外发问句，答复保留政策数字与出处', async () => {
     const address = '示例路88号';
     const orderId = 'SC-AB12CD34EF56';
+    const invalidOrderId = 'SC-INVALID42';
     const phone = '13900000000';
-    const question = `签收后几天内可以申请换货？示例地址 ${address}，联系 ${phone}。`;
+    const question = `签收后几天内可以申请换货？示例地址 ${address}，联系 ${phone}，订单 ${orderId}，曾填 ${invalidOrderId}。`;
     const classifyFetch = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
       choices: [{ message: { content: JSON.stringify({ intent: 'policy' }) } }]
     }));
@@ -93,8 +94,10 @@ describe('POST /api/chat 真实模式：模型请求脱敏', () => {
       results: [{ index: 0, relevance_score: 0.97 }]
     }));
     const generate = generatorReturning(generatedWindow(`签收后 7 天内可换货。示例资料为 ${address}，单号 ${orderId}。`));
+    const getStatus = vi.fn();
     const app = buildApp({
       config: { ...config, policyAnswerChain: 'simplified', retrievalStrategy: 'rrf-rerank', rerankEnabled: true },
+      orderToolClient: { getStatus, close: async () => {} },
       handoffClassifier: createHandoffClassifier({ apiKey: 'test-key', fetchImpl: classifyFetch }),
       embeddingClient: createSiliconFlowEmbeddings({ apiKey: 'test-key', fetchImpl: embedFetch, dimensions: 2 }),
       rerankClient: createSiliconFlowRerank({ apiKey: 'test-key', fetchImpl: rerankFetch }),
@@ -111,7 +114,9 @@ describe('POST /api/chat 真实模式：模型请求脱敏', () => {
       expect(embeddingRequest.input).toEqual([classifiedText]);
       expect(rerankRequest.query).toBe(classifiedText);
       expect(generate.generate.mock.calls[0]?.[0].question).toBe(classifiedText);
-      for (const sensitive of [address, orderId, phone]) {
+      expect(classifiedText).toContain('[订单号]');
+      expect(getStatus).not.toHaveBeenCalled();
+      for (const sensitive of [address, orderId, invalidOrderId, phone]) {
         expect(classifiedText).not.toContain(sensitive);
         expect(response.body).not.toContain(sensitive);
       }

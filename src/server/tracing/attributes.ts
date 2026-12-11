@@ -154,6 +154,7 @@ const STABLE_REASONS: ReadonlySet<string> = new Set([
   'handoff_unavailable',
   'rule_continue',
   'policy_rule',
+  'audited_policy_question',
   'direct_rule',
   'policy_fallback',
   'multi_business_intent',

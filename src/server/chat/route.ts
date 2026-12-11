@@ -4,6 +4,7 @@ import {
   chatRequestSchema,
   GUARDRAIL_BLOCKED_MESSAGE,
   type ChatBlockedResponse,
+  type ChatResponse,
   type ChatErrorResponse
 } from '../../shared/chat.js';
 import type {
@@ -30,15 +31,16 @@ import {
   handleExchangeFlow,
   isStepAnswer as isExchangeStepAnswer
 } from '../exchange/flow.js';
-import { handleOrderQuestion, isExplicitOrderRequest } from '../orders/query.js';
-import { ChatUpstreamError, answerChatQuestion } from './answer-question.js';
+import { containsOrderToken, handleOrderQuestion, isExplicitOrderRequest } from '../orders/query.js';
+import { ChatUpstreamError, answerChatQuestion, decideDirectAnswer } from './answer-question.js';
 import {
   cachedResponse,
   isCacheEligible,
   readCachedAnswer,
   writeCachedAnswer
 } from './answer-cache.js';
-import type { FaqEntry } from '../faq/corpus.js';
+import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
+import { isAuditedPolicyRoute } from '../faq/policy-route-audit.js';
 import { registerChatStreamRoute } from './stream-route.js';
 import { classifyInputGuardrail } from './input-guardrail.js';
 import {
@@ -71,6 +73,8 @@ import {
   type SupportTracer
 } from '../tracing/index.js';
 
+const PUBLIC_POLICY_CORPUS = FAQ_CORPUS.filter((entry) => entry.access !== 'restricted');
+
 /** 缓存运行时配置：由装配层按服务端配置构造，HTTP 与 SSE 共用同一份。 */
 export interface AnswerCacheRuntime {
   config: import('./answer-cache.js').AnswerCacheConfig;
@@ -93,6 +97,7 @@ export interface ChatRouteDeps {
   rerankClient?: RerankClient;
   /** 已审核问法直答开关；缺省关闭，HTTP 与 SSE 共用同一份配置。 */
   directAnswer?: DirectAnswerConfig;
+  policyPreclassificationEnabled?: boolean;
   /** 答案缓存运行时；缺省关闭，开启后 HTTP 与 SSE 共用同一份存储。 */
   answerCache?: AnswerCacheRuntime;
   /** 仅历史评测注入原文拆分回放；线上客户端协商字段沿用整句 C。 */
@@ -188,6 +193,7 @@ function normalizeIntent(value: unknown): IntentName | undefined {
     value === 'exchange' ||
     value === 'address' ||
     value === 'handoff' ||
+    value === 'order_query' ||
     value === 'clarify'
   ) {
     return value;
@@ -209,7 +215,7 @@ async function resolveIntent(
   context: { flowState: FlowState; hasSession: boolean; replayPlan: boolean; policyText: string }
 ): Promise<IntentResolution> {
   const rule = classifyIntentByRule(question, {
-    directAnswerEnabled: Boolean(deps.directAnswer?.enabled)
+    directAnswerEnabled: Boolean(!deps.policyPreclassificationEnabled && deps.directAnswer?.enabled)
   });
   if (rule.outcome === 'matched' && rule.intent === 'handoff') {
     const started = performance.now();
@@ -253,7 +259,7 @@ async function resolveIntent(
   if (deps.mode === 'deepseek' && deps.handoffClassifier) {
     try {
       const classification = await deps.handoffClassifier.classify({
-        question,
+        question: context.policyText,
         flowState: context.flowState,
         hasSession: context.hasSession,
         ...(context.replayPlan ? { policyPlanning: true } : {})
@@ -438,6 +444,7 @@ async function runChatRequest(
   let forcedFlow: 'exchange' | 'address' | undefined;
   let routedSource: 'rule' | 'model' | undefined;
   let forcedPolicy = false;
+  let deferOrderToExchange = false;
   // 只有离线评测的分类替身可以提供旧版计划，正式配置下始终按整句处理。
   const replayPlan = Boolean(
     deps.policyPlanReplay?.enabled &&
@@ -452,18 +459,43 @@ async function runChatRequest(
   // 资格判断放在模型分类之前，命中时才能真正省掉分类、召回、精排和生成调用。
   const cacheRuntime = deps.answerCache;
   const cacheQuestion = parsed.data.question;
-  const cacheNow = new Date(now());
-  const cacheAllowed =
-    !!cacheRuntime &&
-    !!cacheQuestion &&
-    parsed.data.action === undefined &&
-    isCacheEligible(cacheQuestion, {
-      flowState,
-      pendingOrderQuery: Boolean(session?.pendingOrderQuery),
-      directAnswerEnabled: Boolean(deps.directAnswer?.enabled),
-      now: cacheNow,
-      corpus: cacheRuntime?.corpus ?? []
+  const cacheNow = new Date(currentTime);
+  const publicContext = {
+    flowState,
+    pendingOrderQuery: Boolean(session?.pendingOrderQuery),
+    directAnswerEnabled: Boolean(!deps.policyPreclassificationEnabled && deps.directAnswer?.enabled),
+    now: cacheNow
+  };
+  const standaloneQuestion = parsed.data.action === undefined && cacheQuestion;
+  // 此处只复用独立问句与公开数据边界。直答绑定和跳分类审核各自决定能否接走。
+  const publicPreclassification =
+    deps.mode === 'deepseek' &&
+    deps.policyPreclassificationEnabled &&
+    standaloneQuestion &&
+    isCacheEligible(standaloneQuestion, { ...publicContext, corpus: PUBLIC_POLICY_CORPUS });
+
+  if (publicPreclassification && cacheQuestion && deps.directAnswer?.enabled) {
+    const directStarted = performance.now();
+    const direct = decideDirectAnswer(cacheQuestion, FAQ_CORPUS, deps.directAnswer, undefined, {
+      corpusVersion: FAQ_CORPUS_VERSION,
+      now: cacheNow
     });
+    if (direct.direct && direct.response?.status === 'answered') {
+      trace.setAttribute('routeSource', 'rule');
+      trace.setAttribute('mode', 'direct');
+      trace.addSpan('direct.answer', { decision: 'direct', reason: direct.reason }, performance.now() - directStarted);
+      trace.addSpan('evidence.decision', { decision: 'accepted', evidenceId: direct.response.source.id }, 0);
+      startRoute('policy');
+      routed('policy');
+      onResult?.(reply.statusCode, direct.response);
+      return direct.response;
+    }
+  }
+
+  const cacheAllowed = Boolean(
+    standaloneQuestion && cacheRuntime &&
+    isCacheEligible(standaloneQuestion, { ...publicContext, corpus: cacheRuntime.corpus })
+  );
 
   if (cacheRuntime && cacheQuestion) {
     const lookupStarted = performance.now();
@@ -532,7 +564,14 @@ async function runChatRequest(
   const runPolicy = async (): Promise<unknown> => {
     startRoute('policy');
     try {
-      const answer = await answerChatQuestion(policyText, { ...deps, trace, policyReply });
+      const answer = await answerChatQuestion(policyText, {
+        ...deps,
+        trace,
+        policyReply,
+        ...(deps.policyPreclassificationEnabled
+          ? { candidateEvidenceContext: { corpusVersion: FAQ_CORPUS_VERSION, now: cacheNow } }
+          : {})
+      });
       if (deps.modelBudget?.denied()) return sendModelLimit();
       // 只有本轮通过了缓存资格、且答复是 C 校验通过的生成结果时才写入。
       // 写失败不改变已生成的答复，原因由缓存阶段单独记录。
@@ -572,6 +611,44 @@ async function runChatRequest(
     }
   };
 
+  if (publicPreclassification && cacheQuestion && isAuditedPolicyRoute(cacheQuestion, FAQ_CORPUS_VERSION)) {
+    trace.setAttribute('routeSource', 'rule');
+    trace.setAttribute('intent', 'policy');
+    trace.addSpan('chat.intent_route', {
+      decision: 'policy', intent: 'policy', routeSource: 'rule', reason: 'audited_policy_question'
+    }, 0);
+    return await runPolicy();
+  }
+
+  const runOrder = async (question: string, selectedByModel = false): Promise<ChatResponse | null> => {
+    const started = performance.now();
+    const response = await handleOrderQuestion(question, {
+      repository: deps.repository,
+      tokenHash,
+      now: currentTime,
+      orderTool: deps.orderToolClient,
+      selectedByModel,
+      promptForMixed: deps.mode === 'preset',
+      ...(trace.enabled ? { traceId: trace.traceId } : {}),
+      onStart: () => trace.startSpan('business.order_query', {})
+    });
+    if (!response) return null;
+    const outcome = response.status === 'order_query' ? response.outcome : response.status;
+    trace.addSpan('business.order_query', { outcome }, performance.now() - started);
+    trace.setAttribute('intent', 'order_query');
+    const flowId = trace.enabled ? readFlowId(deps, tokenHash, currentTime) : undefined;
+    const attributes = { outcome, ...(flowId ? { flowId } : {}) };
+    startRoute('order_query', attributes);
+    routed('order_query', attributes);
+    onResult?.(reply.statusCode, response);
+    return response;
+  };
+
+  if (deps.mode === 'preset' && standaloneQuestion &&
+      containsOrderToken(standaloneQuestion) && !isExplicitOrderRequest(standaloneQuestion)) {
+    return await runOrder(standaloneQuestion);
+  }
+
   // 当前流程的步骤补答不是新的单轮意图：只有流程自身能明确解析的答案才走这条入口。
   // 「质量问题可以换货吗？」虽然含步骤词，但属于政策插问，必须交给一次分类。
   const inFlowStepAnswer =
@@ -583,7 +660,8 @@ async function runChatRequest(
     classifyHandoffByRule(parsed.data.question) === 'no_signal' &&
     !isAuditedExchangeInstruction(parsed.data.question) &&
     !hasSelectedAddressInstruction(parsed.data.question) &&
-    !isExplicitOrderRequest(parsed.data.question);
+    !isExplicitOrderRequest(parsed.data.question) &&
+    !containsOrderToken(parsed.data.question);
 
   // 统一分流：明确请求零分类；其余自由文本一次模型分流，分类失败只澄清。
   if (parsed.data.question && parsed.data.action === undefined && !inFlowStepAnswer) {
@@ -627,6 +705,11 @@ async function runChatRequest(
       onResult?.(reply.statusCode, response);
       return response;
     }
+    if (decision.intent === 'order_query') {
+      // 缺单号的查单会开启补号步骤。正在换货时交给既有互斥处理。
+      deferOrderToExchange = flowState === 'exchange' && !containsOrderToken(parsed.data.question);
+      if (!deferOrderToExchange) return await runOrder(parsed.data.question, true);
+    }
     if (decision.multiPlan && deps.policyPlanReplay) {
       trace.setAttribute('intent', 'policy');
       trace.setAttribute('capability', 'multi_policy');
@@ -665,7 +748,9 @@ async function runChatRequest(
       ? '我要换货'
       : forcedFlow === 'address'
         ? '我要改收货地址'
-        : parsed.data.question;
+        : deferOrderToExchange
+          ? '查订单'
+          : parsed.data.question;
 
   // 换货办理中明确切换改地址：沿用跨流程互斥，先提示结束当前办理，保留原进度。
   if (
@@ -787,33 +872,9 @@ async function runChatRequest(
     return reply.code(400).send(error);
   }
 
-  // 查单：先于 FAQ 和模型分发；handleOrderQuestion 识别查单问法并经 MCP 工具查单，
-  // 命中后直接返回，不再发起任何外部生成请求。
-  const orderStarted = performance.now();
-  const orderResult = await handleOrderQuestion(parsed.data.question, {
-    repository: deps.repository,
-    tokenHash,
-    now: currentTime,
-    orderTool: deps.orderToolClient,
-    ...(trace.enabled ? { traceId: trace.traceId } : {}),
-    onStart: () => trace.startSpan('business.order_query', {})
-  });
-  if (orderResult) {
-    const outcome =
-      orderResult.status === 'order_query' ? orderResult.outcome : orderResult.status;
-    trace.addSpan(
-      'business.order_query',
-      { outcome },
-      performance.now() - orderStarted
-    );
-    // 查单与正在进行的办理属于同一条服务路径：带上当前有效关联标识，
-    // 让「查单 → 换货 → 确认」可以用一个 ID 串起来。
-    const flowId = trace.enabled ? readFlowId(deps, tokenHash, currentTime) : undefined;
-    startRoute('order_query', { outcome, ...(flowId ? { flowId } : {}) });
-    routed('order_query', { outcome, ...(flowId ? { flowId } : {}) });
-    onResult?.(reply.statusCode, orderResult);
-    return orderResult;
-  }
+  // 审核查单指令与补单号共用本地提取和只读工具，不请求模型。
+  const orderResult = await runOrder(parsed.data.question);
+  if (orderResult) return orderResult;
 
   // 话题切换：查单和换货都没接手，说明是新话题；setPending 清掉「等待补单号」状态，
   // 避免下一轮单独输入单号被误当成补问消费。

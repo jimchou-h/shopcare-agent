@@ -6,7 +6,7 @@ import { ANSWER_PROMPT_FINGERPRINT, DEFAULT_MODEL } from '../deepseek/client.js'
 import { type FaqEntry } from '../faq/corpus.js';
 import { normalizeDirectQuestion } from '../faq/direct-answers.js';
 import { redactPolicyText } from '../guardrails/redact.js';
-import { isExplicitOrderRequest } from '../orders/query.js';
+import { containsOrderToken, isExplicitOrderRequest } from '../orders/query.js';
 import {
   classifyHandoffByRule,
   hasExplicitBusinessRequest,
@@ -163,7 +163,7 @@ export function isCacheEligible(question: string, context: CacheEligibilityConte
   if (context.flowState !== 'none' || context.pendingOrderQuery) {
     return false;
   }
-  if (classifyHandoffByRule(trimmed) !== 'no_signal' || isExplicitOrderRequest(trimmed)) {
+  if (classifyHandoffByRule(trimmed) !== 'no_signal' || isExplicitOrderRequest(trimmed) || containsOrderToken(trimmed)) {
     return false;
   }
   if (

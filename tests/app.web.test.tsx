@@ -31,6 +31,16 @@ afterEach(() => {
 });
 
 describe('顾客问答页面', () => {
+  it('顾客刷新后直接看到模拟坐席完成回执及继续入口', async () => {
+    const ticket = { ticketId: 'HT-completed', state: 'closed', closeReason: 'demo_completed', createdAt: 1, claimedAt: 2, closedAt: 3, flowKind: 'exchange', flowStep: 'declaration' };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ticket }) })));
+    render(<App />);
+    const panel = await screen.findByTestId('handoff-current');
+    expect(panel).toHaveTextContent('HT-completed');
+    expect(panel).toHaveTextContent('模拟交接已结束');
+    expect(screen.getByRole('button', { name: '继续原办理' })).toBeInTheDocument();
+    expect(screen.queryByTestId('handoff-agent')).not.toBeInTheDocument();
+  });
   it('原摘要接续失败后移除旧确认按钮', async () => {
     const ticket = { ticketId: 'HT-expired', state: 'closed', closeReason: 'visitor_withdrew', createdAt: 1, claimedAt: null, closedAt: 2, flowKind: 'exchange', flowStep: 'confirmation' };
     const summary = { status: 'exchange_flow', outcome: 'summary', confirmationId: 'confirm-abcdefghijklmnop', expiresAt: 100, summary: { orderId: 'SC-AB12CD34EF56', productName: '演示商品', reason: 'quality', reasonLabel: '质量问题', shipping: { borneBy: 'merchant', note: '商家承担' }, sources: [] } };
@@ -92,7 +102,8 @@ describe('顾客问答页面', () => {
     await user.click(screen.getByRole('button', { name: '接单' }));
     expect(screen.getByTestId('handoff-agent')).toHaveTextContent('处理中');
     await user.click(screen.getByRole('button', { name: '结束交接' }));
-    expect(screen.getByTestId('handoff-agent')).toHaveTextContent('模拟交接已结束');
+    expect(screen.getByTestId('handoff-current')).toHaveTextContent('模拟交接已结束');
+    expect(screen.getAllByText('模拟交接已结束，可以返回助手继续咨询。')).toHaveLength(1);
   });
   it('刷新页面后恢复模拟人工工单，并可手动刷新状态', async () => {
     const ticket = { ticketId: 'HT-test', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };

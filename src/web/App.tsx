@@ -582,7 +582,8 @@ export function App() {
             <span className="rail-section__label">模拟人工</span>
             {currentTicket && <p>工单编号：{currentTicket.ticketId}<br />状态：{currentTicket.state === 'waiting' ? '待接单' : currentTicket.state === 'in_progress' ? '处理中' : '已结束'}</p>}
             {currentTicket && currentTicket.state !== 'closed' && <Button loading={agentPending} onClick={() => void actOnTicket('withdraw')}>撤回交接</Button>}
-            {currentTicket?.closeReason === 'visitor_withdrew' && !agentMessage && <p>已撤回模拟交接，可以继续使用助手。</p>}
+            {currentTicket?.closeReason === 'visitor_withdrew' && agentMessage !== '已撤回模拟交接，可以继续使用助手。' && <p>已撤回模拟交接，可以继续使用助手。</p>}
+            {currentTicket?.closeReason === 'demo_completed' && agentMessage !== '模拟交接已结束，可以返回助手继续咨询。' && <p>模拟交接已结束，可以返回助手继续咨询。</p>}
             {currentTicket?.state === 'closed' && <Button loading={agentPending} onClick={() => void actOnTicket('resume')}>继续原办理</Button>}
             {agentMessage && <p role="status">{agentMessage}</p>}
             {ticketError && <p>工单状态暂时无法读取，请重试。</p>}
@@ -597,7 +598,6 @@ export function App() {
                 {currentTicket.flowKind && <p>原办理：{currentTicket.flowKind === 'exchange' ? '换货' : '改地址'} · {currentTicket.flowStep}</p>}
                 {currentTicket.state === 'waiting' && <Button loading={agentPending} onClick={() => void actOnTicket('claim')}>接单</Button>}
                 {currentTicket.state === 'in_progress' && <Button loading={agentPending} onClick={() => void actOnTicket('close')}>结束交接</Button>}
-                {currentTicket.closeReason === 'demo_completed' && <p>模拟交接已结束，可以返回助手继续咨询。</p>}
               </> : <p>暂无工单，请先在对话中请求模拟人工。</p>}
               <Button onClick={() => void refreshTicket()}>刷新坐席状态</Button>
             </div>}

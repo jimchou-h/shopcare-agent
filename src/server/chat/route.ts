@@ -402,20 +402,21 @@ async function runChatRequest(
     return reply.code(400).send(error);
   }
 
-  // 输入护栏：文本在读取或推进业务流程前校验。命中即返回稳定拦截结果，
-  // 不读订单、不推进换货、不调用模型；结构化按钮动作不带 question，不受文本规则影响。
+  // 提示注入必须先拦截；普通跑题延迟到交接状态检查之后决定。
+  let deferredOffTopic = false;
+  let guardrailDuration = 0;
   if (parsed.data.question) {
     // 注入识别：classifyInputGuardrail 返回注入/跑题原因，null 表示放行；
     // 话题不明确时不拦，交给澄清路径，避免误伤正常售后问法。
     const guardrailStarted = performance.now();
     trace.startSpan('chat.guardrail', {});
     const reason = classifyInputGuardrail(parsed.data.question);
-    trace.addSpan(
-      'chat.guardrail',
-      { decision: reason ? 'blocked' : 'allow', ...(reason ? { guardrailReason: reason } : {}) },
-      performance.now() - guardrailStarted
-    );
-    if (reason) {
+    guardrailDuration = performance.now() - guardrailStarted;
+    deferredOffTopic = reason === 'off_topic';
+    if (!deferredOffTopic) {
+      trace.addSpan('chat.guardrail', { decision: reason ? 'blocked' : 'allow', ...(reason ? { guardrailReason: reason } : {}) }, guardrailDuration);
+    }
+    if (reason && !deferredOffTopic) {
       startRoute('guardrail', { guardrailReason: reason });
       routed('guardrail', { guardrailReason: reason });
       const blocked: ChatBlockedResponse = {
@@ -446,9 +447,18 @@ async function runChatRequest(
     return reply.code(503).send(error);
   }
   if (activeTicket) {
+    if (deferredOffTopic) trace.addSpan('chat.guardrail', { decision: 'allow' }, guardrailDuration);
     const response = handoffPausedResponse(activeTicket);
     onResult?.(200, response);
     return response;
+  }
+  if (deferredOffTopic) {
+    trace.addSpan('chat.guardrail', { decision: 'blocked', guardrailReason: 'off_topic' }, guardrailDuration);
+    startRoute('guardrail', { guardrailReason: 'off_topic' });
+    routed('guardrail', { guardrailReason: 'off_topic' });
+    const blocked: ChatBlockedResponse = { status: 'blocked', reason: 'off_topic', message: GUARDRAIL_BLOCKED_MESSAGE };
+    onResult?.(200, blocked);
+    return reply.code(200).send(blocked);
   }
   const flowState: FlowState =
     session && deps.repository.findFlow(session.visitorId)

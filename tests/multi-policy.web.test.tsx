@@ -7,6 +7,13 @@ import type { ChatResponse } from '../src/shared/chat';
 import { CHAT_ANSWER_STREAM_HEADER, type ChatStreamEvent } from '../src/shared/chat-stream';
 import { sseResponse } from './support/sse-mock';
 
+function stubChatFetch(handler: (...args: any[]) => any) {
+  vi.stubGlobal('fetch', (url: string, options?: RequestInit) =>
+    url === '/api/handoff/current'
+      ? Promise.resolve(new Response(JSON.stringify({ ticket: null }), { status: 200 }))
+      : handler(url, options));
+}
+
 const TRACE_ID = 'b'.repeat(32);
 
 const multiResponse: ChatResponse = {
@@ -87,7 +94,7 @@ describe('双诉求政策问答的对话呈现', () => {
       excerpt: '退款发起后，原支付渠道通常在 1–7 个工作日内退回。'
     }];
     const answer = '验收无误后 3 个工作日内发起退款。发起后通常在 1–7 个工作日内到账。';
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(stagedSse({
+    stubChatFetch(vi.fn().mockResolvedValue(stagedSse({
       status: 'answered', mode: 'generated', source: sources[0]!, sources, answer
     })));
     render(<App />);
@@ -106,7 +113,7 @@ describe('双诉求政策问答的对话呈现', () => {
     const fetchMock = vi.fn(
       () => new Promise<Response>((resolve) => { resolveFetch = resolve; })
     );
-    vi.stubGlobal('fetch', fetchMock);
+    stubChatFetch(fetchMock);
 
     render(<App />);
     const user = userEvent.setup();
@@ -151,7 +158,7 @@ describe('双诉求政策问答的对话呈现', () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(body, {
       headers: { 'x-shopcare-trace-id': TRACE_ID }
     }));
-    vi.stubGlobal('fetch', fetchMock);
+    stubChatFetch(fetchMock);
     render(<App />);
     const user = userEvent.setup();
     await user.type(screen.getByLabelText('你的问题'), '多久发起退款？退款多久发起？');
@@ -184,7 +191,7 @@ describe('双诉求政策问答的对话呈现', () => {
       { type: 'final', traceId: TRACE_ID, response }
     ];
     const wire = events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(wire, {
+    stubChatFetch(vi.fn().mockResolvedValue(new Response(wire, {
       headers: { 'x-shopcare-trace-id': TRACE_ID }
     })));
     render(<App />);
@@ -241,7 +248,7 @@ describe('双诉求政策问答的对话呈现', () => {
       headers: new Headers({ 'x-shopcare-trace-id': TRACE_ID }),
       json: async () => undefined
     } as unknown as Response);
-    vi.stubGlobal('fetch', fetchMock);
+    stubChatFetch(fetchMock);
     render(<App />);
     const user = userEvent.setup();
     await user.type(screen.getByLabelText('你的问题'), '退款多久到账？');
@@ -259,7 +266,7 @@ describe('双诉求政策问答的对话呈现', () => {
   });
 
   it('fetch 尚未返回时取消也会把占位消息收敛为已取消', async () => {
-    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    stubChatFetch(vi.fn(() => new Promise<Response>(() => {})));
     render(<App />);
     const user = userEvent.setup();
     await user.type(screen.getByLabelText('你的问题'), '退款多久到账？');
@@ -284,7 +291,7 @@ describe('双诉求政策问答的对话呈现', () => {
         version: '2026-01'
       }
     };
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(answered, TRACE_ID)));
+    stubChatFetch(vi.fn().mockResolvedValue(sseResponse(answered, TRACE_ID)));
     render(<App />);
     const user = userEvent.setup();
     await user.type(screen.getByLabelText('你的问题'), '换货期限是多久？');

@@ -418,6 +418,33 @@ body {
   font-size: 12px;
 }
 
+.handoff-draft {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--sc-line);
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.handoff-draft p {
+  max-height: 8rem;
+  margin: 4px 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.handoff-ai-input {
+  max-height: 11rem;
+}
+
+.handoff-end-receipt {
+  align-self: center;
+  margin: 4px 0;
+  color: var(--sc-ink-soft);
+  font-size: 13px;
+}
+
 .handoff-messages {
   display: grid;
   gap: 12px;

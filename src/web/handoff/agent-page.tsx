@@ -17,7 +17,7 @@ const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeS
 
 export function AgentPage() {
   const {
-    ticket, messages, sessionRequired, loading, loadFailed, reconnecting, refresh, applyTicketAction, acceptMessage
+    ticket, messages, closeConfirmed, sessionRequired, loading, loadFailed, reconnecting, refresh, applyTicketAction, acceptMessage
   } = useHandoffConversation();
   const [actionPending, setActionPending] = useState(false);
   const [actionMessage, setActionMessage] = useState('');
@@ -36,7 +36,7 @@ export function AgentPage() {
       if (!response.ok) throw new Error('工单操作失败');
       const result = handoffActionResponseSchema.parse(await response.json());
       applyTicketAction(result.ticket);
-      setActionMessage(result.message);
+      if (action === 'claim') setActionMessage(result.message);
     } catch {
       setActionMessage('操作暂时无法完成，请查看状态后重试。');
       refresh();
@@ -88,17 +88,18 @@ export function AgentPage() {
           <h2 id="agent-chat-title">人工对话</h2>
           <div role="log" aria-live="polite">
             {messages.length ? <HandoffMessages messages={messages} /> : <p>暂无人工消息。</p>}
+            {closeConfirmed && <p className="handoff-end-receipt">{ticket.closeReason === 'visitor_withdrew'
+              ? '顾客已撤回交接。'
+              : '模拟交接已结束，可以返回助手继续咨询。'}</p>}
           </div>
-          {ticket.state !== 'closed' && (
-            <HandoffComposer
-              key={ticket.ticketId}
-              sender="agent"
-              ticketId={ticket.ticketId}
-              waiting={ticket.state === 'waiting'}
-              onSent={acceptMessage}
-              onTicketChanged={refresh}
-            />
-          )}
+          <HandoffComposer
+            key={ticket.ticketId}
+            sender="agent"
+            ticketId={ticket.ticketId}
+            state={ticket.state}
+            onSent={acceptMessage}
+            onTicketChanged={refresh}
+          />
         </section>
       </div>}
       {actionMessage && <p role="status">{actionMessage}</p>}

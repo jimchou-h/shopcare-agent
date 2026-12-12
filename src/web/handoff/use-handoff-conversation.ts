@@ -4,6 +4,9 @@ import { readHandoffConversation } from './handoff-client';
 
 const ticketStateOrder: Record<HandoffTicket['state'], number> = { waiting: 0, in_progress: 1, closed: 2 };
 const emptyMessages: readonly HandoffMessage[] = [];
+type CurrentConversation =
+  | { kind: 'ready'; conversation: HandoffConversation; closeConfirmed: boolean }
+  | { kind: 'session_required' };
 
 function latestTicket(current: HandoffTicket, result: HandoffTicket) {
   return ticketStateOrder[result.state] >= ticketStateOrder[current.state] ? result : current;
@@ -26,7 +29,7 @@ function parseEvent(payload: string) {
 
 /** 订阅属于当前有效会话的工单。加载快照后订阅，浏览器以 Last-Event-ID 接续普通断线。 */
 export function useHandoffConversation() {
-  const [current, setCurrent] = useState<Awaited<ReturnType<typeof readHandoffConversation>> | null>(null);
+  const [current, setCurrent] = useState<CurrentConversation | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [refreshVersion, setRefreshVersion] = useState(0);
@@ -40,7 +43,9 @@ export function useHandoffConversation() {
       try {
         const result = await readHandoffConversation(controller.signal);
         if (controller.signal.aborted) return;
-        setCurrent(result);
+        setCurrent(result.kind === 'ready'
+          ? { ...result, closeConfirmed: result.conversation.ticket?.state === 'closed' }
+          : result);
         setLoadFailed(false);
         setReconnecting(false);
         if (result.kind === 'session_required') return;
@@ -88,7 +93,10 @@ export function useHandoffConversation() {
             const sameTicket = previous?.ticketId === event.ticket.ticketId;
             const ticket = sameTicket ? latestTicket(previous, event.ticket) : event.ticket;
             const messages = sameTicket ? value.conversation.messages : [];
-            return { kind: 'ready', conversation: { ...value.conversation, ticket, messages } };
+            return {
+              kind: 'ready', conversation: { ...value.conversation, ticket, messages },
+              closeConfirmed: event.ticket.state === 'closed' || (sameTicket && value.closeConfirmed)
+            };
           });
         });
       } catch {
@@ -108,7 +116,7 @@ export function useHandoffConversation() {
     setCurrent((value) => {
       if (value?.kind !== 'ready' || value.conversation.ticket?.ticketId !== ticket.ticketId) return value;
       const next = latestTicket(value.conversation.ticket, ticket);
-      return { kind: 'ready', conversation: { ...value.conversation, ticket: next } };
+      return { ...value, conversation: { ...value.conversation, ticket: next } };
     });
   }
 
@@ -117,13 +125,15 @@ export function useHandoffConversation() {
     setCurrent((value) => {
       if (value?.kind !== 'ready') return value;
       const conversation = mergeMessage(value.conversation, message);
-      return conversation === value.conversation ? value : { kind: 'ready', conversation };
+      return conversation === value.conversation ? value : { ...value, conversation };
     });
   }
 
   return {
     ticket: current?.kind === 'ready' ? current.conversation.ticket : null,
     messages: current?.kind === 'ready' ? current.conversation.messages : emptyMessages,
+    // HTTP 动作可以先锁住输入。只有有序事件或快照能确认结束提示前的消息已读到。
+    closeConfirmed: current?.kind === 'ready' && current.closeConfirmed,
     sessionRequired: current?.kind === 'session_required',
     loading: !current && !loadFailed,
     loadFailed,

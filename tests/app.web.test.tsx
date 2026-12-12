@@ -43,7 +43,8 @@ describe('顾客问答页面', () => {
     render(<App />);
     const panel = await screen.findByTestId('handoff-current');
     expect(panel).toHaveTextContent('HT-completed');
-    expect(panel).toHaveTextContent('模拟交接已结束');
+    expect(panel).toHaveTextContent('已结束');
+    expect(screen.getByRole('log')).toHaveTextContent('模拟交接已结束');
     expect(screen.getByRole('button', { name: '继续原办理' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '接单' })).not.toBeInTheDocument();
   });
@@ -57,8 +58,8 @@ describe('顾客问答页面', () => {
     }));
     render(<App />);
     const user = userEvent.setup();
-    await user.type(screen.getByLabelText('你的问题'), '查看摘要');
-    await user.click(screen.getByRole('button', { name: '查询' }));
+    await user.type(await screen.findByRole('textbox', { name: '发给 AI' }), '查看摘要');
+    await user.click(screen.getByRole('button', { name: '发送' }));
     expect(await screen.findByRole('button', { name: '确认提交' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '继续原办理' }));
     expect(await screen.findByText('原办理需要重新核对')).toBeInTheDocument();
@@ -83,6 +84,7 @@ describe('顾客问答页面', () => {
     expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
   });
   it('顾客可撤回交接并看到助手可用提示', async () => {
+    const events = mockHandoffEventSources();
     let ticket = { ticketId: 'HT-withdraw', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null } as Record<string, unknown>;
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url.endsWith('/actions')) {
@@ -93,6 +95,8 @@ describe('顾客问答页面', () => {
     }));
     render(<App />);
     await userEvent.setup().click(await screen.findByRole('button', { name: '撤回交接' }));
+    expect(await screen.findByRole('textbox', { name: '发给 AI' })).toBeInTheDocument();
+    act(() => events.emit({ type: 'ticket', sequence: 1, ticket }));
     expect(await screen.findByText('已撤回模拟交接，可以继续使用助手。')).toBeInTheDocument();
   });
   it('顾客可另开坐席页，并在原对话手动刷新接单和结单结果', async () => {
@@ -139,7 +143,7 @@ describe('顾客问答页面', () => {
     act(() => events.emit({ type: 'ticket', sequence: 2, ticket: { ...ticket, state: 'in_progress', claimedAt: 2 } }));
     expect(screen.getByRole('textbox', { name: '发给人工客服' })).toBeEnabled();
     act(() => events.emit({ type: 'ticket', sequence: 3, ticket: { ...ticket, state: 'closed', closeReason: 'demo_completed', claimedAt: 2, closedAt: 3 } }));
-    expect(screen.getByRole('textbox', { name: '你的问题' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '发给 AI' })).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: '发给人工客服' })).not.toBeInTheDocument();
   });
   it('聊天回执展示模拟人工编号和待接单状态', async () => {

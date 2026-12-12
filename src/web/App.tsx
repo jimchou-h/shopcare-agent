@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Alert,
   Avatar,
@@ -441,10 +441,29 @@ function CustomerChat() {
   // 已领取订单：只有 claimed 状态才取出订单，用于查单快捷入口与信息展示。
   const claimedOrder = demoSession.state.kind === 'claimed' ? demoSession.state.order : null;
   const {
-    ticket: currentTicket, messages: humanMessages, loadFailed: ticketError, reconnecting,
+    ticket: currentTicket, messages: humanMessages, closeConfirmed, loadFailed: ticketError, reconnecting,
     refresh: refreshTicket, applyTicketAction, acceptMessage
   } = useHandoffConversation();
-  useLayoutEffect(scrollToLatest, [messages, humanMessages, scrollToLatest]);
+  const handoffClosed = currentTicket?.state === 'closed';
+  const handoffActive = Boolean(currentTicket && !handoffClosed);
+  const QuestionInput = handoffClosed ? Input.TextArea : Input;
+  const [handoffAnchor, setHandoffAnchor] = useState<{ ticketId: string; afterMessageId: number } | null>(null);
+  const displayTicketId = currentTicket?.ticketId;
+  const lastChatMessageId = messages.at(-1)?.id ?? 0;
+  useLayoutEffect(() => {
+    setHandoffAnchor((anchor) => {
+      if (anchor?.ticketId === displayTicketId) return anchor;
+      return displayTicketId ? { ticketId: displayTicketId, afterMessageId: lastChatMessageId } : null;
+    });
+  }, [displayTicketId, lastChatMessageId]);
+  const handoffBeforeIndex = handoffAnchor ? messages.findIndex((message) => message.id > handoffAnchor.afterMessageId) : -1;
+  const handoffTranscript = <>
+    <HandoffMessages messages={humanMessages} />
+    {closeConfirmed && <p className="handoff-end-receipt">{currentTicket?.closeReason === 'visitor_withdrew'
+      ? '已撤回模拟交接，可以继续使用助手。'
+      : '模拟交接已结束，可以返回助手继续咨询。'}</p>}
+  </>;
+  useLayoutEffect(scrollToLatest, [messages, humanMessages, closeConfirmed, scrollToLatest]);
   const [ticketActionPending, setTicketActionPending] = useState(false);
   const [ticketActionMessage, setTicketActionMessage] = useState('');
   const [invalidSummaryThrough, setInvalidSummaryThrough] = useState(0);
@@ -469,7 +488,7 @@ function CustomerChat() {
         } else {
           const result = handoffActionResponseSchema.parse(await response.json());
           applyTicketAction(result.ticket);
-          setTicketActionMessage(result.message);
+          setTicketActionMessage('');
         }
       }
       if (response.status === 409) refreshTicket();
@@ -611,8 +630,6 @@ function CustomerChat() {
             <section className="handoff-current" aria-label="人工交接" data-testid="handoff-current">
               <div className="handoff-current__detail">
                 {currentTicket && <p aria-live="polite"><strong>人工工单</strong> <span className="mono">{currentTicket.ticketId}</span> <Tag>{handoffStateLabels[currentTicket.state]}</Tag></p>}
-                {currentTicket?.closeReason === 'visitor_withdrew' && ticketActionMessage !== '已撤回模拟交接，可以继续使用助手。' && <p>已撤回模拟交接，可以继续使用助手。</p>}
-                {currentTicket?.closeReason === 'demo_completed' && ticketActionMessage !== '模拟交接已结束，可以返回助手继续咨询。' && <p>模拟交接已结束，可以返回助手继续咨询。</p>}
                 {ticketActionMessage && <p role="status">{ticketActionMessage}</p>}
                 {reconnecting && <p role="status">正在重新连接人工会话…</p>}
                 {ticketError && <p>工单状态暂时无法读取，请重试。</p>}
@@ -651,11 +668,10 @@ function CustomerChat() {
                   </div>
                 )}
                 {/* 消息列表：按角色分别渲染用户气泡、助手回答和失败重试卡片。 */}
-                {messages.map((message) => (
-                  <div
-                    className={`msg-row${message.role === 'user' ? ' msg-row--user' : ''}`}
-                    key={message.id}
-                  >
+                {messages.map((message, index) => (
+                  <Fragment key={message.id}>
+                    {index === handoffBeforeIndex && handoffTranscript}
+                    <div className={`msg-row${message.role === 'user' ? ' msg-row--user' : ''}`}>
                     {/* 助手：非用户消息显示助手标记。 */}
                     {message.role !== 'user' && (
                       <Avatar className="msg-avatar" size={32} aria-label="助手">
@@ -715,33 +731,37 @@ function CustomerChat() {
                         </>
                       )}
                     </div>
-                  </div>
+                    </div>
+                  </Fragment>
                 ))}
-                <HandoffMessages messages={humanMessages} />
+                {handoffBeforeIndex < 0 && handoffTranscript}
               </div>
 
               <div className="chat-composer" data-testid="composer">
-                {currentTicket && currentTicket.state !== 'closed' ? (
+                {currentTicket && (
                   <HandoffComposer
                     key={currentTicket.ticketId}
                     sender="customer"
                     ticketId={currentTicket.ticketId}
-                    waiting={currentTicket.state === 'waiting'}
+                    state={currentTicket.state}
                     onSent={acceptMessage}
                     onTicketChanged={refreshTicket}
+                    onCarryDraft={(text) => setDraft(draft.trim() ? `${draft}\n\n${text}` : text)}
                   />
-                ) : <form onSubmit={handleSubmit} aria-label="售后问题表单">
+                )}
+                {!handoffActive && <form onSubmit={handleSubmit} aria-label="售后问题表单">
+                  {handoffClosed && <label className="handoff-composer__label" htmlFor="question">发给 AI</label>}
                   <div className="composer-row">
                     {/* 校验：status 为 invalid 时输入框标红并关联下方错误提示。 */}
-                    <Input
+                    <QuestionInput
                       id="question"
                       name="question"
-                      aria-label="你的问题"
+                      aria-label={handoffClosed ? undefined : '你的问题'}
                       value={draft}
-                      onChange={(event) => setDraft(event.target.value)}
+                      onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(event.target.value)}
                       placeholder="输入你的售后问题，例如：换货期限是多久？"
                       autoComplete="off"
-                      className="composer-input"
+                      className={handoffClosed ? 'composer-input handoff-ai-input' : 'composer-input'}
                       status={status === 'invalid' ? 'error' : undefined}
                       aria-describedby={status === 'invalid' ? 'question-error' : undefined}
                     />
@@ -752,7 +772,7 @@ function CustomerChat() {
                       loading={status === 'pending'}
                       disabled={status === 'pending'}
                     >
-                      查询
+                      {handoffClosed ? '发送' : '查询'}
                     </Button>
                   </div>
                   {/* 校验提示：status 为 invalid 时提示用户输入售后问题。 */}

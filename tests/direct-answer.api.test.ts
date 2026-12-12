@@ -217,7 +217,7 @@ describe('已审核问法直答', () => {
     });
 
     expect(body.status).toBe('handoff');
-    expect(body).toMatchObject({ message: expect.stringContaining('无法为你转接') });
+    expect(body).toMatchObject({ outcome: 'session_required', message: expect.stringContaining('领取示例订单') });
     expect(generate.generate).not.toHaveBeenCalled();
     expect(rerankClient.rank).not.toHaveBeenCalled();
     expect(findSpan(records, 'retrieval.candidates')).toBeUndefined();

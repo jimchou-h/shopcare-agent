@@ -5,6 +5,26 @@ interface Migration {
   sql: string;
 }
 
+// SQLite 在实际写事务内校验交接状态，覆盖独立 SQL 与 BEGIN IMMEDIATE 路径。
+const HANDOFF_WRITE_GUARDS = [
+  'exchange_flows', 'address_flows', 'exchange_summaries', 'address_summaries',
+  'exchange_applications', 'address_changes'
+].flatMap((table) => ['INSERT', 'UPDATE'].map((operation) => `
+  CREATE TRIGGER handoff_guard_${table}_${operation.toLowerCase()}
+  BEFORE ${operation} ON ${table}
+  WHEN EXISTS (SELECT 1 FROM handoff_tickets WHERE visitor_id = NEW.visitor_id AND state IN ('waiting', 'in_progress'))
+  BEGIN SELECT RAISE(ABORT, 'handoff_active'); END;
+`)).join('\n') + ['exchange_flows', 'address_flows'].map((table) => `
+  CREATE TRIGGER handoff_guard_${table}_delete BEFORE DELETE ON ${table}
+  WHEN EXISTS (SELECT 1 FROM handoff_tickets WHERE visitor_id = OLD.visitor_id AND state IN ('waiting', 'in_progress'))
+    AND EXISTS (SELECT 1 FROM ${table === 'exchange_flows' ? 'demo_orders' : 'shipping_orders'} WHERE order_id = OLD.order_id)
+  BEGIN SELECT RAISE(ABORT, 'handoff_active'); END;
+`).join('\n') + `
+  CREATE TRIGGER handoff_guard_shipping_address BEFORE UPDATE OF address ON shipping_orders
+  WHEN EXISTS (SELECT 1 FROM handoff_tickets WHERE visitor_id = NEW.visitor_id AND state IN ('waiting', 'in_progress'))
+  BEGIN SELECT RAISE(ABORT, 'handoff_active'); END;
+`;
+
 /**
  * 迁移按版本顺序执行，且已记录的版本不会重复执行。
  * 演示库只需要增量结构，回滚应用镜像时保留数据卷即可继续使用。
@@ -166,7 +186,29 @@ const MIGRATIONS: readonly Migration[] = [
         calls INTEGER NOT NULL CHECK (calls >= 0)
       ) STRICT;
     `
-  }
+  },
+  {
+    version: 8,
+    sql: `
+      CREATE TABLE handoff_tickets (
+        ticket_id TEXT PRIMARY KEY,
+        visitor_id TEXT NOT NULL,
+        order_id TEXT NOT NULL REFERENCES demo_orders(order_id) ON DELETE CASCADE,
+        state TEXT NOT NULL CHECK (state IN ('waiting', 'in_progress', 'closed')),
+        close_reason TEXT CHECK (close_reason IN ('demo_completed', 'visitor_withdrew')),
+        created_at INTEGER NOT NULL,
+        claimed_at INTEGER,
+        closed_at INTEGER,
+        flow_kind TEXT CHECK (flow_kind IN ('exchange', 'address')),
+        flow_step TEXT,
+        flow_binding TEXT
+      ) STRICT;
+      CREATE UNIQUE INDEX idx_handoff_open_visitor ON handoff_tickets(visitor_id)
+        WHERE state IN ('waiting', 'in_progress');
+      CREATE INDEX idx_handoff_visitor_created ON handoff_tickets(visitor_id, created_at DESC);
+    `
+  },
+  { version: 9, sql: HANDOFF_WRITE_GUARDS }
 ];
 
 export function runMigrations(db: DatabaseSync): void {

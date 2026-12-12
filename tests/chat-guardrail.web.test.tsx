@@ -48,6 +48,7 @@ describe('输入护栏的前端展示', () => {
       vi.stubGlobal(
         'fetch',
         vi.fn(async (url: string) => {
+          if (url === '/api/handoff/current') return { ok: true, status: 200, json: async () => ({ ticket: null }) };
           if (url === '/api/demo/session') {
             return { ok: true, json: async () => claimed };
           }

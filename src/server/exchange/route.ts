@@ -12,6 +12,8 @@ import type { RateLimiter } from '../http/rate-limit.js';
 import { isTrustedSameOrigin } from '../http/same-origin.js';
 import { evaluateExchangeEligibility, type ExchangeIneligibleReason } from './eligibility.js';
 import { EXCHANGE_MESSAGES } from './messages.js';
+import { currentHandoff, isHandoffBlocked } from '../chat/handoff-pause.js';
+import type { HandoffStore } from '../chat/handoff-store.js';
 import {
   NOOP_REQUEST_TRACE,
   TRACE_HEADER,
@@ -27,6 +29,7 @@ import {
 
 export interface ExchangeRouteDeps {
   repository: DemoRepository;
+  handoffStore: HandoffStore;
   rateLimiter: RateLimiter;
   /** 请求级追踪；缺省关闭，不影响响应契约。 */
   tracer?: SupportTracer;
@@ -98,6 +101,8 @@ export function registerExchangeRoute(
         };
         return body;
       }
+      const paused = currentHandoff(request, deps.repository, deps.handoffStore, currentTime);
+      if (paused) return reply.code(409).send(paused);
 
       // 越界订单与不存在订单返回同一结果，避免泄露其他访客的单号。
       const order = deps.repository.findOrder(session.visitorId, parsed.data.orderId);
@@ -167,6 +172,10 @@ export function registerExchangeRoute(
       };
       return body;
     } catch (error) {
+      if (isHandoffBlocked(error)) {
+        const paused = currentHandoff(request, deps.repository, deps.handoffStore, now(), true);
+        if (paused) return reply.code(409).send(paused);
+      }
       // 存储不可用等内部错误返回稳定结构，页面可以展示可重试文案。
       request.log.error({ err: error }, '换货预览失败');
       return reply.code(503).send({
@@ -279,7 +288,6 @@ async function handleConfirm(
       };
       return body;
     }
-
     // 仓储在同一事务中复核摘要、归属与资格后写入，结果已涵盖幂等与各类失效情况。
     trace.startSpan('business.exchange_confirm', {});
     const result = deps.repository.confirmExchange({
@@ -335,6 +343,10 @@ async function handleConfirm(
     };
     return body;
   } catch (error) {
+    if (isHandoffBlocked(error)) {
+      const paused = currentHandoff(request, deps.repository, deps.handoffStore, now(), true);
+      if (paused) return reply.code(409).send(paused);
+    }
     request.log.error({ err: error }, '换货确认失败');
     trace.setAttribute('capability', 'confirm');
     recordConfirm(trace, performance.now() - started, { outcome: 'unavailable' });

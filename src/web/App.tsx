@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Alert,
   Avatar,
@@ -13,6 +13,8 @@ import {
   Typography
 } from 'antd';
 import type { AddressFlowAction, ChatMode, ChatResponse, ExchangeFlowAction } from '../shared/chat';
+import { handoffResumeResponseSchema } from '../shared/chat';
+import { currentHandoffSchema, handoffActionResponseSchema, type HandoffTicket } from '../shared/handoff';
 import { AddressFlowMessage } from './address/address-message';
 import { useChat } from './chat/use-chat';
 import { PolicyReply } from './chat/policy-reply';
@@ -253,7 +255,7 @@ function AssistantMessage({
     );
   }
 
-  // 转人工：当前部署没有交接能力，明确告知，不展示任何政策出处。
+  // 工单只展示服务端公开字段；无会话时引导领取后重新发起。
   if (response.status === 'handoff') {
     return (
       <Alert
@@ -261,8 +263,8 @@ function AssistantMessage({
         type="info"
         showIcon
         data-testid="handoff-message"
-        title="无法转接人工客服"
-        description={<span data-testid="handoff-text">{response.message}</span>}
+        title={response.outcome === 'ticket' ? '模拟人工' : '需要演示会话'}
+        description={<span data-testid="handoff-text">{response.message}{response.outcome === 'ticket' && <> 工单编号：{response.ticket.ticketId}</>}</span>}
       />
     );
   }
@@ -385,7 +387,7 @@ export function App() {
   // 会话：useChat 管理草稿、消息列表、请求状态以及提交/重试等入口。
   const {
     draft, setDraft, status, messages, submit, retry, send, sendAction,
-    clearSubmittedDraft, cancel, updateMessageProcess
+    clearSubmittedDraft, cancel, updateMessageProcess, showResponse
   } = useChat();
   const conversationRef = useRef<HTMLDivElement>(null);
   const scrollToLatest = useCallback(() => {
@@ -399,6 +401,54 @@ export function App() {
   const cspNonce = readCspNonce();
   // 已领取订单：只有 claimed 状态才取出订单，用于查单快捷入口与信息展示。
   const claimedOrder = demoSession.state.kind === 'claimed' ? demoSession.state.order : null;
+  const [currentTicket, setCurrentTicket] = useState<HandoffTicket | null>(null);
+  const [ticketError, setTicketError] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [agentPending, setAgentPending] = useState(false);
+  const [agentMessage, setAgentMessage] = useState('');
+  const [invalidSummaryThrough, setInvalidSummaryThrough] = useState(0);
+  const refreshTicket = useCallback(async () => {
+    try {
+      const response = await fetch('/api/handoff/current');
+      if (response.status === 401) { setCurrentTicket(null); setTicketError(false); return; }
+      if (!response.ok) throw new Error('unavailable');
+      setCurrentTicket(currentHandoffSchema.parse(await response.json()).ticket);
+      setTicketError(false);
+    } catch { setTicketError(true); }
+  }, []);
+  useEffect(() => { void refreshTicket(); }, [refreshTicket, claimedOrder]);
+  async function actOnTicket(action: 'claim' | 'close' | 'withdraw' | 'resume') {
+    if (!currentTicket || agentPending) return;
+    setAgentPending(true);
+    try {
+      const response = await fetch(`/api/handoff/${encodeURIComponent(currentTicket.ticketId)}/actions`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action })
+      });
+      if (response.status === 409) {
+        setAgentMessage('工单状态已变化，请查看刷新后的状态。');
+      } else {
+        if (!response.ok) throw new Error('unavailable');
+        if (action === 'resume') {
+          const result = handoffResumeResponseSchema.parse(await response.json());
+          if (result.outcome === 'resumed') showResponse(result.response);
+          else setInvalidSummaryThrough(Math.max(0, ...messages.map((message) => message.id)));
+          setAgentMessage(result.message);
+        } else {
+          const result = handoffActionResponseSchema.parse(await response.json());
+          setCurrentTicket(result.ticket);
+          setAgentMessage(result.message);
+        }
+      }
+      await refreshTicket();
+    } catch {
+      setAgentMessage('操作暂时无法完成，请刷新状态后重试。');
+    } finally {
+      setAgentPending(false);
+    }
+  }
+  useEffect(() => {
+    if (messages.some((message) => message.role === 'assistant' && message.response?.status === 'handoff' && message.response.outcome === 'ticket')) void refreshTicket();
+  }, [messages, refreshTicket]);
   // 领取中：pending 状态让领取按钮显示加载并禁止重复点击。
   const claimPending = demoSession.state.kind === 'pending';
 
@@ -528,6 +578,30 @@ export function App() {
             )}
           </div>
 
+          {(currentTicket || ticketError) && <div className="rail-section" data-testid="handoff-current">
+            <span className="rail-section__label">模拟人工</span>
+            {currentTicket && <p>工单编号：{currentTicket.ticketId}<br />状态：{currentTicket.state === 'waiting' ? '待接单' : currentTicket.state === 'in_progress' ? '处理中' : '已结束'}</p>}
+            {currentTicket && currentTicket.state !== 'closed' && <Button loading={agentPending} onClick={() => void actOnTicket('withdraw')}>撤回交接</Button>}
+            {currentTicket?.closeReason === 'visitor_withdrew' && agentMessage !== '已撤回模拟交接，可以继续使用助手。' && <p>已撤回模拟交接，可以继续使用助手。</p>}
+            {currentTicket?.closeReason === 'demo_completed' && agentMessage !== '模拟交接已结束，可以返回助手继续咨询。' && <p>模拟交接已结束，可以返回助手继续咨询。</p>}
+            {currentTicket?.state === 'closed' && <Button loading={agentPending} onClick={() => void actOnTicket('resume')}>继续原办理</Button>}
+            {agentMessage && <p role="status">{agentMessage}</p>}
+            {ticketError && <p>工单状态暂时无法读取，请重试。</p>}
+            <Button onClick={() => void refreshTicket()}>刷新状态</Button>
+          </div>}
+          <div className="rail-section">
+            <Button onClick={() => { setAgentOpen(!agentOpen); void refreshTicket(); }}>模拟坐席</Button>
+            {agentOpen && <div data-testid="handoff-agent">
+              <p>模拟坐席 · 仅当前访客的演示空间</p>
+              {currentTicket ? <>
+                <p>工单编号：{currentTicket.ticketId}<br />状态：{currentTicket.state === 'waiting' ? '待接单' : currentTicket.state === 'in_progress' ? '处理中' : '已结束'}</p>
+                {currentTicket.flowKind && <p>原办理：{currentTicket.flowKind === 'exchange' ? '换货' : '改地址'} · {currentTicket.flowStep}</p>}
+                {currentTicket.state === 'waiting' && <Button loading={agentPending} onClick={() => void actOnTicket('claim')}>接单</Button>}
+                {currentTicket.state === 'in_progress' && <Button loading={agentPending} onClick={() => void actOnTicket('close')}>结束交接</Button>}
+              </> : <p>暂无工单，请先在对话中请求模拟人工。</p>}
+              <Button onClick={() => void refreshTicket()}>刷新坐席状态</Button>
+            </div>}
+          </div>
           <div className="rail-footnote">
             合成演示数据 · 无需模型 Key
           </div>
@@ -599,7 +673,11 @@ export function App() {
                       {/* 助手：AssistantMessage 按响应状态渲染答案、出处或换货引导。 */}
                       {message.role === 'assistant' && (
                         <>
-                          <AssistantMessage
+                          {message.id <= invalidSummaryThrough && message.response &&
+                            (message.response.status === 'exchange_flow' || message.response.status === 'address_flow') &&
+                            message.response.outcome === 'summary' ? (
+                              <Alert type="warning" title="原摘要已失效，请重新核对办理信息。" />
+                          ) : <AssistantMessage
                             response={message.response}
                             streamedAnswer={message.streamedAnswer}
                             draftRevision={message.draftRevision}
@@ -612,7 +690,7 @@ export function App() {
                             claimPending={claimPending}
                             traceId={message.process?.traceId}
                             onProcess={(updater) => updateMessageProcess(message.id, updater)}
-                          />
+                          />}
                           {message.response && message.process && <ProcessPanel process={message.process} />}
                         </>
                       )}

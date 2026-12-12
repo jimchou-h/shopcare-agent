@@ -7,6 +7,13 @@ import type { ChatResponse } from '../src/shared/chat';
 import type { DemoSessionResponse } from '../src/shared/orders';
 import { sseErrorResponse, sseResponse } from './support/sse-mock';
 
+function stubGlobal(name: string, handler: (...args: any[]) => any) {
+  vi.stubGlobal(name, (url: string, options?: RequestInit) =>
+    url === '/api/handoff/current'
+      ? Promise.resolve({ ok: false, status: 401 })
+      : handler(url, options));
+}
+
 const answered: ChatResponse = {
   status: 'answered',
   answer: '顾客自签收商品之日起 7 天内可以申请换货。',
@@ -24,13 +31,113 @@ afterEach(() => {
 });
 
 describe('顾客问答页面', () => {
+  it('顾客刷新后直接看到模拟坐席完成回执及继续入口', async () => {
+    const ticket = { ticketId: 'HT-completed', state: 'closed', closeReason: 'demo_completed', createdAt: 1, claimedAt: 2, closedAt: 3, flowKind: 'exchange', flowStep: 'declaration' };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ticket }) })));
+    render(<App />);
+    const panel = await screen.findByTestId('handoff-current');
+    expect(panel).toHaveTextContent('HT-completed');
+    expect(panel).toHaveTextContent('模拟交接已结束');
+    expect(screen.getByRole('button', { name: '继续原办理' })).toBeInTheDocument();
+    expect(screen.queryByTestId('handoff-agent')).not.toBeInTheDocument();
+  });
+  it('原摘要接续失败后移除旧确认按钮', async () => {
+    const ticket = { ticketId: 'HT-expired', state: 'closed', closeReason: 'visitor_withdrew', createdAt: 1, claimedAt: null, closedAt: 2, flowKind: 'exchange', flowStep: 'confirmation' };
+    const summary = { status: 'exchange_flow', outcome: 'summary', confirmationId: 'confirm-abcdefghijklmnop', expiresAt: 100, summary: { orderId: 'SC-AB12CD34EF56', productName: '演示商品', reason: 'quality', reasonLabel: '质量问题', shipping: { borneBy: 'merchant', note: '商家承担' }, sources: [] } };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/handoff/current') return { ok: true, status: 200, json: async () => ({ ticket }) };
+      if (url.endsWith('/actions')) return { ok: true, status: 200, json: async () => ({ outcome: 'needs_review', message: '原办理需要重新核对' }) };
+      return sseResponse(summary);
+    }));
+    render(<App />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('你的问题'), '查看摘要');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    expect(await screen.findByRole('button', { name: '确认提交' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '继续原办理' }));
+    expect(await screen.findByText('原办理需要重新核对')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
+  });
+  it('继续原办理展示恢复步骤，失效时只显示重新核对提示', async () => {
+    const ticket = { ticketId: 'HT-resume', state: 'closed', closeReason: 'visitor_withdrew', createdAt: 1, claimedAt: null, closedAt: 2, flowKind: 'exchange', flowStep: 'declaration' };
+    let valid = true;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/actions')) return { ok: true, status: 200, json: async () => valid
+        ? { outcome: 'resumed', message: '已继续原办理', response: { status: 'exchange_flow', outcome: 'step', step: 'declaration', orderId: 'SC-AB12CD34EF56', interactionId: 'interaction-1', reason: 'quality', message: '请申报商品状态', options: ['齐全', '不齐全'] } }
+        : { outcome: 'needs_review', message: '原办理需要重新核对' } };
+      return { ok: true, status: 200, json: async () => ({ ticket }) };
+    }));
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '继续原办理' }));
+    expect(await screen.findByText('请申报商品状态')).toBeInTheDocument();
+    valid = false;
+    await user.click(screen.getByRole('button', { name: '继续原办理' }));
+    expect(await screen.findByText('原办理需要重新核对')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
+  });
+  it('顾客可撤回交接并看到助手可用提示', async () => {
+    let ticket = { ticketId: 'HT-withdraw', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null } as Record<string, unknown>;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/actions')) ticket = { ...ticket, state: 'closed', closeReason: 'visitor_withdrew', closedAt: 2 };
+      return { ok: true, status: 200, json: async () => ({ ticket, message: '已撤回模拟交接，可以继续使用助手。' }) };
+    }));
+    render(<App />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: '撤回交接' }));
+    expect(await screen.findByText('已撤回模拟交接，可以继续使用助手。')).toBeInTheDocument();
+  });
+  it('模拟坐席面板可接单和结束交接', async () => {
+    let ticket = { ticketId: 'HT-agent', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null } as Record<string, unknown>;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+      if (url.endsWith('/actions')) {
+        const action = JSON.parse(String(options?.body)).action;
+        ticket = action === 'claim' ? { ...ticket, state: 'in_progress', claimedAt: 2 } : { ...ticket, state: 'closed', closeReason: 'demo_completed', closedAt: 3 };
+      }
+      return { ok: true, status: 200, json: async () => ({ ticket, message: '模拟交接已更新。' }) };
+    }));
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '模拟坐席' }));
+    expect(await screen.findByTestId('handoff-agent')).toHaveTextContent('HT-agent');
+    await user.click(screen.getByRole('button', { name: '接单' }));
+    expect(screen.getByTestId('handoff-agent')).toHaveTextContent('处理中');
+    await user.click(screen.getByRole('button', { name: '结束交接' }));
+    expect(screen.getByTestId('handoff-current')).toHaveTextContent('模拟交接已结束');
+    expect(screen.getAllByText('模拟交接已结束，可以返回助手继续咨询。')).toHaveLength(1);
+  });
+  it('刷新页面后恢复模拟人工工单，并可手动刷新状态', async () => {
+    const ticket = { ticketId: 'HT-test', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/handoff/current') return { ok: true, status: 200, json: async () => ({ ticket }) };
+      throw new Error('unexpected request');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    expect(await screen.findByTestId('handoff-current')).toHaveTextContent('HT-test');
+    expect(screen.getByTestId('handoff-current')).toHaveTextContent('待接单');
+    await userEvent.setup().click(screen.getByRole('button', { name: '刷新状态' }));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+  it('聊天回执展示模拟人工编号和待接单状态', async () => {
+    const ticket = { ticketId: 'HT-chat', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/handoff/current'
+      ? { ok: true, status: 200, json: async () => ({ ticket: null }) }
+      : sseResponse({ status: 'handoff', outcome: 'ticket', message: '模拟人工 · 待接单', ticket })));
+    render(<App />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('你的问题'), '转人工');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    expect(await screen.findByTestId('handoff-message')).toHaveTextContent('模拟人工');
+    expect(screen.getByTestId('handoff-message')).toHaveTextContent('待接单');
+    expect(screen.getByTestId('handoff-message')).toHaveTextContent('HT-chat');
+  });
   it('升级后清理旧 Key，访客直接用同源预置问答', async () => {
     const legacyKey = 'shopcare:deepseek-key';
     const otherKey = 'shopcare:unrelated-preference';
     localStorage.setItem(legacyKey, 'legacy-test-key');
     localStorage.setItem(otherKey, 'keep');
     const fetchMock = vi.fn().mockResolvedValue(sseResponse({ ...answered, mode: 'preset' }));
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     try {
       render(<App />);
@@ -58,7 +165,7 @@ describe('顾客问答页面', () => {
     '展示「%s」的结论与出处',
     async (question) => {
       const fetchMock = vi.fn().mockResolvedValue(sseResponse(answered));
-      vi.stubGlobal('fetch', fetchMock);
+      stubGlobal('fetch', fetchMock);
 
       render(<App />);
       const user = userEvent.setup();
@@ -85,7 +192,7 @@ describe('顾客问答页面', () => {
       status: 'insufficient_evidence',
       message: '没有找到与这个问题对应的政策说明。请补充涉及的商品、时间或具体诉求。'
     };
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(insufficient)));
+    stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(insufficient)));
 
     render(<App />);
     const user = userEvent.setup();
@@ -103,7 +210,7 @@ describe('顾客问答页面', () => {
 
   it('空白输入被页面拒绝，修正后可提交', async () => {
     const fetchMock = vi.fn().mockResolvedValue(sseResponse(answered));
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     render(<App />);
     const user = userEvent.setup();
@@ -129,7 +236,7 @@ describe('顾客问答页面', () => {
       .fn()
       .mockRejectedValueOnce(new TypeError('network down'))
       .mockResolvedValueOnce(sseResponse(answered));
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     render(<App />);
     const user = userEvent.setup();
@@ -148,7 +255,7 @@ describe('顾客问答页面', () => {
   });
 
   it('服务返回错误状态时提示重试', async () => {
-    vi.stubGlobal(
+    stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
         ok: false,
@@ -168,7 +275,7 @@ describe('顾客问答页面', () => {
   });
 
   it('展示服务端返回的可重试错误文案', async () => {
-    vi.stubGlobal(
+    stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
         ok: false,
@@ -197,7 +304,7 @@ describe('顾客问答页面', () => {
     { mode: 'generated', label: 'DeepSeek 生成', answer: '模型生成的换货期限正文。' },
     { mode: 'fallback', label: '降级为预置答复', answer: answered.answer }
   ])('回答来源标记为「$label」', async ({ mode, label, answer }) => {
-    vi.stubGlobal(
+    stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(sseResponse({ ...answered, answer, mode }))
     );
@@ -213,11 +320,11 @@ describe('顾客问答页面', () => {
     expect(screen.getByTestId('source-title')).toHaveTextContent(answered.source.title);
   });
 
-  it('转人工诉求显示无法转接提示且不展示政策出处', async () => {
-    const message = '当前部署未提供人工交接服务，无法为你转接人工客服。';
-    vi.stubGlobal(
+  it('转人工诉求引导领取且不展示政策出处', async () => {
+    const message = '请先领取示例订单，然后重新请求模拟人工。';
+    stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue(sseResponse({ status: 'handoff', message }))
+      vi.fn().mockResolvedValue(sseResponse({ status: 'handoff', outcome: 'session_required', message }))
     );
 
     render(<App />);
@@ -226,13 +333,13 @@ describe('顾客问答页面', () => {
     await user.type(screen.getByLabelText('你的问题'), '退货政策我已经知道了，只想转人工');
     await user.click(screen.getByRole('button', { name: '查询' }));
 
-    expect(await screen.findByTestId('handoff-message')).toHaveTextContent('无法转接人工客服');
+    expect(await screen.findByTestId('handoff-message')).toHaveTextContent('需要演示会话');
     expect(screen.getByTestId('handoff-text')).toHaveTextContent(message);
     expect(screen.queryByTestId('answer-source')).not.toBeInTheDocument();
   });
 
   it('编辑草稿不会改变旧回答对应的问题', async () => {
-    vi.stubGlobal(
+    stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(sseResponse(answered))
     );
@@ -254,7 +361,7 @@ describe('顾客问答页面', () => {
   });
 
   it('结构不完整的回答显示重试提示', async () => {
-    vi.stubGlobal(
+    stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(sseErrorResponse('请稍后重试'))
     );
@@ -280,7 +387,7 @@ describe('顾客问答页面', () => {
       .fn()
       .mockReturnValueOnce(firstAttempt)
       .mockResolvedValueOnce(sseResponse(answered));
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     render(<App />);
     const user = userEvent.setup();
@@ -349,7 +456,7 @@ function mockOrderFetch(chatResponse: ChatResponse) {
 describe('顾客在问答页查单', () => {
   it('领取示例订单后用快捷操作查询，页面展示单号、商品和状态', async () => {
     const fetchMock = mockOrderFetch(orderFound);
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     render(<App />);
     const user = userEvent.setup();
@@ -389,7 +496,7 @@ describe('顾客在问答页查单', () => {
       outcome: 'session_required',
       message: '请先领取示例订单，再查询订单状态。'
     });
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     render(<App />);
     const user = userEvent.setup();
@@ -406,7 +513,7 @@ describe('顾客在问答页查单', () => {
   });
 
   it('查无结果时展示提示且不出现订单卡片', async () => {
-    vi.stubGlobal(
+    stubGlobal(
       'fetch',
       mockOrderFetch({
         status: 'order_query',
@@ -436,7 +543,7 @@ describe('顾客在问答页查单', () => {
         } satisfies ChatResponse)
       )
       .mockResolvedValueOnce(sseResponse(orderFound));
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     render(<App />);
     const user = userEvent.setup();
@@ -461,7 +568,7 @@ describe('顾客在问答页查单', () => {
   });
 
   it('领取被限流时展示服务端提示并可重试', async () => {
-    vi.stubGlobal(
+    stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
         ok: false,
@@ -497,7 +604,7 @@ describe('顾客在问答页查单', () => {
         ok: true,
         json: async () => claimed
       });
-    vi.stubGlobal('fetch', fetchMock);
+    stubGlobal('fetch', fetchMock);
 
     render(<App />);
     const user = userEvent.setup();

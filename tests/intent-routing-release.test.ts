@@ -276,6 +276,13 @@ describe('1.5 HTTP 与 SSE 复验', () => {
               ? await harness.ask(question, cookie.cookie)
               : finalResponse(await harness.askSse(question, cookie.cookie));
           expect(body.status).toBe('handoff');
+          const ticket = body.ticket as { ticketId: string };
+          const paused = transport === 'http'
+            ? await harness.ask('齐全', cookie.cookie)
+            : finalResponse(await harness.askSse('齐全', cookie.cookie));
+          expect(paused).toMatchObject({ status: 'handoff', ticket: { ticketId: ticket.ticketId } });
+          const withdrawal = await harness.app.inject({ method: 'POST', url: `/api/handoff/${ticket.ticketId}/actions`, headers: { host: HOST, origin: ORIGIN, cookie: cookie.cookie }, payload: { action: 'withdraw' } });
+          expect(withdrawal.statusCode).toBe(200);
         }
         // 两条复合句各分类一次；办理中的步骤补答由原流程接住，不再调用分类。
         expect(classifier.classify).toHaveBeenCalledTimes(2);

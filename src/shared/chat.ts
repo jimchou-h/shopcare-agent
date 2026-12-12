@@ -12,6 +12,7 @@ import {
 } from './exchange.js';
 import { faqSourceSchema } from './faq.js';
 import { demoOrderSchema } from './orders.js';
+import { handoffTicketSchema } from './handoff.js';
 
 export { faqSourceSchema };
 
@@ -117,8 +118,14 @@ export type ChatBlockedResponse = z.infer<typeof chatBlockedResponseSchema>;
  */
 export const handoffResponseSchema = z.object({
   status: z.literal('handoff'),
-  message: z.string()
-});
+  message: z.string(),
+  outcome: z.literal('session_required')
+}).or(z.object({
+  status: z.literal('handoff'),
+  message: z.string(),
+  outcome: z.literal('ticket'),
+  ticket: handoffTicketSchema
+}));
 
 export type HandoffResponse = z.infer<typeof handoffResponseSchema>;
 
@@ -368,3 +375,9 @@ export const chatResponseSchema = z.union([
 ]);
 
 export type ChatResponse = z.infer<typeof chatResponseSchema>;
+
+export const handoffResumeResponseSchema = z.discriminatedUnion('outcome', [
+  z.object({ outcome: z.literal('resumed'), message: z.string(), response: z.union([exchangeFlowStepSchema, exchangeFlowSummarySchema, addressFlowStepSchema, addressFlowSummarySchema]) }),
+  z.object({ outcome: z.literal('needs_review'), message: z.string() }),
+  z.object({ outcome: z.literal('chat_only'), message: z.string() })
+]);

@@ -208,7 +208,34 @@ const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX idx_handoff_visitor_created ON handoff_tickets(visitor_id, created_at DESC);
     `
   },
-  { version: 9, sql: HANDOFF_WRITE_GUARDS }
+  { version: 9, sql: HANDOFF_WRITE_GUARDS },
+  {
+    version: 10,
+    sql: `
+      CREATE TABLE handoff_messages (
+        message_id TEXT PRIMARY KEY,
+        ticket_id TEXT NOT NULL REFERENCES handoff_tickets(ticket_id) ON DELETE CASCADE,
+        sender TEXT NOT NULL CHECK (sender IN ('customer', 'agent')),
+        client_message_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        sequence INTEGER NOT NULL CHECK (sequence > 0),
+        sent_at INTEGER NOT NULL,
+        UNIQUE (ticket_id, sender, client_message_id),
+        UNIQUE (ticket_id, sequence)
+      ) STRICT;
+      CREATE TABLE handoff_events (
+        visitor_id TEXT NOT NULL,
+        sequence INTEGER NOT NULL CHECK (sequence > 0),
+        ticket_id TEXT NOT NULL REFERENCES handoff_tickets(ticket_id) ON DELETE CASCADE,
+        ticket_snapshot TEXT,
+        message_id TEXT REFERENCES handoff_messages(message_id) ON DELETE CASCADE,
+        CHECK ((ticket_snapshot IS NULL) <> (message_id IS NULL)),
+        PRIMARY KEY (visitor_id, sequence)
+      ) STRICT;
+      CREATE INDEX idx_handoff_events_ticket ON handoff_events(ticket_id);
+      CREATE INDEX idx_handoff_events_message ON handoff_events(message_id);
+    `
+  }
 ];
 
 export function runMigrations(db: DatabaseSync): void {

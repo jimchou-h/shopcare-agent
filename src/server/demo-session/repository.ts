@@ -25,6 +25,8 @@ export interface DemoSessionRecord {
   visitorId: string;
   orderId: string;
   pendingOrderQuery: boolean;
+  /** 长连接可在会话到期时主动结束；旧的仓储替身可以省略此值。 */
+  expiresAt?: number;
 }
 
 export interface ClaimedSession {
@@ -99,7 +101,7 @@ export function createSqliteDemoRepository(options: {
     WHERE s.token_hash = ? AND s.expires_at > ?
   `);
   const findSession = db.prepare(`
-    SELECT visitor_id, order_id, pending_order_query
+    SELECT visitor_id, order_id, pending_order_query, expires_at
     FROM demo_sessions
     WHERE token_hash = ? AND expires_at > ?
   `);
@@ -188,7 +190,8 @@ export function createSqliteDemoRepository(options: {
       return {
         visitorId: String(row.visitor_id),
         orderId: String(row.order_id),
-        pendingOrderQuery: Number(row.pending_order_query) === 1
+        pendingOrderQuery: Number(row.pending_order_query) === 1,
+        expiresAt: Number(row.expires_at)
       };
     },
 

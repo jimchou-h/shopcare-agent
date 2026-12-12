@@ -343,6 +343,97 @@ describe('转人工意图收紧', () => {
       expect(state.closedAt).toBeTypeOf('number');
     });
   });
+
+  it.each(['message', 'close'] as const)('人工发送与结单并发，先提交 %s 决定消息是否保存', async (first) => {
+    await withHarness({ config: { chatMode: 'preset' } }, async (harness) => {
+      let delayedPath: string | undefined;
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      harness.app.addHook('preHandler', async (request) => {
+        if (request.url === delayedPath) await gate;
+      });
+
+      const { cookie } = await harness.claim();
+      const ticket = json(await harness.ask('转人工', { cookie })).ticket as { ticketId: string };
+      const actionsPath = `/api/handoff/${ticket.ticketId}/actions`;
+      const messagesPath = `/api/handoff/${ticket.ticketId}/messages`;
+      const headers = { host: HOST, origin: ORIGIN, cookie };
+      const act = (action: 'claim' | 'close') => harness.app.inject({
+        method: 'POST', url: actionsPath, headers, payload: { action }
+      });
+      expect((await act('claim')).statusCode).toBe(200);
+
+      // 两个请求同时在途，用入口屏障核对两种提交顺序。
+      delayedPath = first === 'message' ? actionsPath : messagesPath;
+      const send = harness.app.inject({
+        method: 'POST', url: messagesPath, headers,
+        payload: { clientMessageId: 'before-close', text: '这条消息只属于人工工单。' }
+      });
+      const close = act('close');
+      const outcomes = Promise.all([send, close]);
+      try {
+        await (first === 'message' ? send : close);
+      } finally {
+        release();
+      }
+
+      const [sent, closed] = await outcomes;
+      expect(closed.json()).toMatchObject({ ticket: { ticketId: ticket.ticketId, state: 'closed' } });
+      const snapshot = await harness.app.inject({ method: 'GET', url: '/api/handoff/conversation', headers });
+      if (first === 'message') {
+        expect(sent.statusCode).toBe(200);
+        expect(snapshot.json()).toMatchObject({
+          cursor: 4, messages: [{ text: '这条消息只属于人工工单。', sequence: 3 }]
+        });
+      } else {
+        expect(sent.statusCode).toBe(409);
+        expect(sent.json()).toMatchObject({ reason: 'ticket_not_in_progress' });
+        expect(snapshot.json()).toMatchObject({ cursor: 3, messages: [] });
+      }
+    });
+  });
+
+  it('人工建单允许已开始的 AI 流正常结束，新的请求在结束前暂停', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const generator: DeepSeekGenerator = {
+      generate: vi.fn(async () => {
+        await gate;
+        return validGeneration;
+      })
+    };
+    await withHarness({
+      config: { chatMode: 'deepseek', deepseekApiKey: 'sk-test' },
+      classifier: classifierReturning('continue_route'),
+      generate: generator
+    }, async (harness) => {
+      const { cookie } = await harness.claim();
+      const pending = harness.askSse('退货期限是多久？', { cookie });
+      try {
+        await vi.waitFor(() => expect(generator.generate).toHaveBeenCalledTimes(1), { timeout: 5000 });
+        const handoff = json(await harness.ask('转人工', { cookie }));
+        expect(handoff).toMatchObject({ status: 'handoff', outcome: 'ticket' });
+        expect(json(await harness.ask('退款多久到账？', { cookie }))).toMatchObject({ status: 'handoff', ticket: handoff.ticket });
+        const paused = await harness.askSse('退货期限是多久？', { cookie });
+        expect(paused.at(-1)).toMatchObject({ type: 'final', response: { status: 'handoff', ticket: handoff.ticket } });
+        expect(generator.generate).toHaveBeenCalledTimes(1);
+
+        release();
+        expect((await pending).at(-1)).toMatchObject({ type: 'final', response: { status: 'answered' } });
+        const { ticketId } = handoff.ticket as { ticketId: string };
+        const withdrawn = await harness.app.inject({
+          method: 'POST', url: `/api/handoff/${ticketId}/actions`,
+          headers: { host: HOST, origin: ORIGIN, cookie }, payload: { action: 'withdraw' }
+        });
+        expect(withdrawn.json()).toMatchObject({ ticket: { state: 'closed' } });
+        expect(json(await harness.ask('退货期限是多久？', { cookie }))).toMatchObject({ status: 'answered' });
+        expect(generator.generate).toHaveBeenCalledTimes(2);
+      } finally {
+        release();
+      }
+    });
+  });
+
   it('实际 SQLite 写事务阻止交接后的流程推进，允许独立配送状态更新', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'shopcare-pause-guard-'));
     const databasePath = join(directory, 'demo.sqlite');

@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/web/App';
 import type { ChatResponse } from '../src/shared/chat';
+import type { HandoffTicket } from '../src/shared/handoff';
 import type { DemoSessionResponse } from '../src/shared/orders';
 import { sseErrorResponse, sseResponse } from './support/sse-mock';
+import { mockHandoffEventSources } from './support/handoff-events-mock';
 
 function stubGlobal(name: string, handler: (...args: any[]) => any) {
   vi.stubGlobal(name, (url: string, options?: RequestInit) =>
-    url === '/api/handoff/current'
+    url === '/api/handoff/conversation'
       ? Promise.resolve({ ok: false, status: 401 })
       : handler(url, options));
 }
@@ -25,6 +27,10 @@ const answered: ChatResponse = {
   }
 };
 
+const snapshot = (ticket: unknown) => Response.json({ ticket, messages: [], cursor: 0 });
+
+beforeEach(() => { mockHandoffEventSources(); });
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -33,26 +39,27 @@ afterEach(() => {
 describe('顾客问答页面', () => {
   it('顾客刷新后直接看到模拟坐席完成回执及继续入口', async () => {
     const ticket = { ticketId: 'HT-completed', state: 'closed', closeReason: 'demo_completed', createdAt: 1, claimedAt: 2, closedAt: 3, flowKind: 'exchange', flowStep: 'declaration' };
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ticket }) })));
+    vi.stubGlobal('fetch', vi.fn(async () => snapshot(ticket)));
     render(<App />);
     const panel = await screen.findByTestId('handoff-current');
     expect(panel).toHaveTextContent('HT-completed');
-    expect(panel).toHaveTextContent('模拟交接已结束');
+    expect(panel).toHaveTextContent('已结束');
+    expect(screen.getByRole('log')).toHaveTextContent('模拟交接已结束');
     expect(screen.getByRole('button', { name: '继续原办理' })).toBeInTheDocument();
-    expect(screen.queryByTestId('handoff-agent')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '接单' })).not.toBeInTheDocument();
   });
   it('原摘要接续失败后移除旧确认按钮', async () => {
     const ticket = { ticketId: 'HT-expired', state: 'closed', closeReason: 'visitor_withdrew', createdAt: 1, claimedAt: null, closedAt: 2, flowKind: 'exchange', flowStep: 'confirmation' };
     const summary = { status: 'exchange_flow', outcome: 'summary', confirmationId: 'confirm-abcdefghijklmnop', expiresAt: 100, summary: { orderId: 'SC-AB12CD34EF56', productName: '演示商品', reason: 'quality', reasonLabel: '质量问题', shipping: { borneBy: 'merchant', note: '商家承担' }, sources: [] } };
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/handoff/current') return { ok: true, status: 200, json: async () => ({ ticket }) };
+      if (url === '/api/handoff/conversation') return snapshot(ticket);
       if (url.endsWith('/actions')) return { ok: true, status: 200, json: async () => ({ outcome: 'needs_review', message: '原办理需要重新核对' }) };
       return sseResponse(summary);
     }));
     render(<App />);
     const user = userEvent.setup();
-    await user.type(screen.getByLabelText('你的问题'), '查看摘要');
-    await user.click(screen.getByRole('button', { name: '查询' }));
+    await user.type(await screen.findByRole('textbox', { name: '发给 AI' }), '查看摘要');
+    await user.click(screen.getByRole('button', { name: '发送' }));
     expect(await screen.findByRole('button', { name: '确认提交' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '继续原办理' }));
     expect(await screen.findByText('原办理需要重新核对')).toBeInTheDocument();
@@ -65,7 +72,7 @@ describe('顾客问答页面', () => {
       if (url.endsWith('/actions')) return { ok: true, status: 200, json: async () => valid
         ? { outcome: 'resumed', message: '已继续原办理', response: { status: 'exchange_flow', outcome: 'step', step: 'declaration', orderId: 'SC-AB12CD34EF56', interactionId: 'interaction-1', reason: 'quality', message: '请申报商品状态', options: ['齐全', '不齐全'] } }
         : { outcome: 'needs_review', message: '原办理需要重新核对' } };
-      return { ok: true, status: 200, json: async () => ({ ticket }) };
+      return snapshot(ticket);
     }));
     render(<App />);
     const user = userEvent.setup();
@@ -76,52 +83,100 @@ describe('顾客问答页面', () => {
     expect(await screen.findByText('原办理需要重新核对')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
   });
+  it('切换到新工单后，顾客页不再显示旧工单的办理反馈', async () => {
+    const previous: HandoffTicket = {
+      ticketId: 'HT-previous', state: 'closed', closeReason: 'demo_completed',
+      createdAt: 1, claimedAt: 2, closedAt: 3, flowKind: 'exchange', flowStep: 'confirmation'
+    };
+    const events = mockHandoffEventSources();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/handoff/conversation') return snapshot(previous);
+      if (url === '/api/handoff/HT-previous/actions') {
+        return Response.json({ outcome: 'needs_review', message: '原办理需要重新核对' });
+      }
+      throw new Error('unexpected request');
+    }));
+
+    render(<App />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: '继续原办理' }));
+    const panel = screen.getByTestId('handoff-current');
+    expect(panel).toHaveTextContent('原办理需要重新核对');
+
+    act(() => events.emit({ type: 'ticket', sequence: 1, ticket: {
+      ticketId: 'HT-next', state: 'waiting', closeReason: null,
+      createdAt: 4, claimedAt: null, closedAt: null, flowKind: null, flowStep: null
+    } }));
+    expect(panel).toHaveTextContent('HT-next');
+    expect(panel).toHaveTextContent('待接单');
+    expect(panel).not.toHaveTextContent('原办理需要重新核对');
+  });
   it('顾客可撤回交接并看到助手可用提示', async () => {
+    const events = mockHandoffEventSources();
     let ticket = { ticketId: 'HT-withdraw', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null } as Record<string, unknown>;
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url.endsWith('/actions')) ticket = { ...ticket, state: 'closed', closeReason: 'visitor_withdrew', closedAt: 2 };
-      return { ok: true, status: 200, json: async () => ({ ticket, message: '已撤回模拟交接，可以继续使用助手。' }) };
+      if (url.endsWith('/actions')) {
+        ticket = { ...ticket, state: 'closed', closeReason: 'visitor_withdrew', closedAt: 2 };
+        return Response.json({ ticket, message: '已撤回模拟交接，可以继续使用助手。' });
+      }
+      return snapshot(ticket);
     }));
     render(<App />);
     await userEvent.setup().click(await screen.findByRole('button', { name: '撤回交接' }));
+    expect(await screen.findByRole('textbox', { name: '发给 AI' })).toBeInTheDocument();
+    act(() => events.emit({ type: 'ticket', sequence: 1, ticket }));
     expect(await screen.findByText('已撤回模拟交接，可以继续使用助手。')).toBeInTheDocument();
   });
-  it('模拟坐席面板可接单和结束交接', async () => {
-    let ticket = { ticketId: 'HT-agent', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null } as Record<string, unknown>;
-    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
-      if (url.endsWith('/actions')) {
-        const action = JSON.parse(String(options?.body)).action;
-        ticket = action === 'claim' ? { ...ticket, state: 'in_progress', claimedAt: 2 } : { ...ticket, state: 'closed', closeReason: 'demo_completed', closedAt: 3 };
-      }
-      return { ok: true, status: 200, json: async () => ({ ticket, message: '模拟交接已更新。' }) };
-    }));
-    render(<App />);
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: '模拟坐席' }));
-    expect(await screen.findByTestId('handoff-agent')).toHaveTextContent('HT-agent');
-    await user.click(screen.getByRole('button', { name: '接单' }));
-    expect(screen.getByTestId('handoff-agent')).toHaveTextContent('处理中');
-    await user.click(screen.getByRole('button', { name: '结束交接' }));
-    expect(screen.getByTestId('handoff-current')).toHaveTextContent('模拟交接已结束');
-    expect(screen.getAllByText('模拟交接已结束，可以返回助手继续咨询。')).toHaveLength(1);
-  });
-  it('刷新页面后恢复模拟人工工单，并可手动刷新状态', async () => {
-    const ticket = { ticketId: 'HT-test', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };
-    const fetchMock = vi.fn(async (url: string) => {
-      if (url === '/api/handoff/current') return { ok: true, status: 200, json: async () => ({ ticket }) };
+  it('顾客可另开坐席页，并在原对话手动刷新接单和结单结果', async () => {
+    let ticket: HandoffTicket = { ticketId: 'HT-test', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/handoff/conversation') return snapshot(ticket);
       throw new Error('unexpected request');
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    }));
+
     render(<App />);
-    expect(await screen.findByTestId('handoff-current')).toHaveTextContent('HT-test');
-    expect(screen.getByTestId('handoff-current')).toHaveTextContent('待接单');
-    await userEvent.setup().click(screen.getByRole('button', { name: '刷新状态' }));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const agentLink = screen.getByRole('link', { name: '模拟坐席' });
+    expect(agentLink).toHaveAttribute('href', '/agent');
+    expect(agentLink).toHaveAttribute('target', '_blank');
+    const panel = await screen.findByTestId('handoff-current');
+    expect(panel).toHaveTextContent('HT-test');
+    expect(panel).toHaveTextContent('待接单');
+    const user = userEvent.setup();
+    ticket = { ...ticket, state: 'in_progress', claimedAt: 2 };
+    await user.click(screen.getByRole('button', { name: '刷新状态' }));
+    expect(await screen.findByText('处理中')).toBeInTheDocument();
+    ticket = { ...ticket, state: 'closed', closeReason: 'demo_completed', closedAt: 3 };
+    await user.click(screen.getByRole('button', { name: '刷新状态' }));
+    expect(await screen.findByText('模拟交接已结束，可以返回助手继续咨询。')).toBeInTheDocument();
+    expect(panel).toHaveTextContent('HT-test');
+    expect(screen.queryByRole('button', { name: '撤回交接' })).not.toBeInTheDocument();
+  });
+  it('顾客待接单时不能发送，并可随远端状态启用人工输入或返回 AI', async () => {
+    const ticket: HandoffTicket = { ticketId: 'HT-live', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };
+    const events = mockHandoffEventSources();
+    const submit = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/handoff/conversation') return Response.json({ ticket, messages: [], cursor: 1 });
+      return submit(url);
+    }));
+
+    render(<App />);
+
+    expect(await screen.findByRole('textbox', { name: '发给人工客服' })).toBeDisabled();
+    await userEvent.setup().click(screen.getByRole('button', { name: '发送' }));
+    expect(submit).not.toHaveBeenCalled();
+    expect(screen.queryByRole('textbox', { name: '你的问题' })).not.toBeInTheDocument();
+
+    act(() => events.emit({ type: 'ticket', sequence: 2, ticket: { ...ticket, state: 'in_progress', claimedAt: 2 } }));
+    expect(screen.getByRole('textbox', { name: '发给人工客服' })).toBeEnabled();
+    act(() => events.emit({ type: 'ticket', sequence: 3, ticket: { ...ticket, state: 'closed', closeReason: 'demo_completed', claimedAt: 2, closedAt: 3 } }));
+    expect(screen.getByRole('textbox', { name: '发给 AI' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '发给人工客服' })).not.toBeInTheDocument();
   });
   it('聊天回执展示模拟人工编号和待接单状态', async () => {
     const ticket = { ticketId: 'HT-chat', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/handoff/current'
-      ? { ok: true, status: 200, json: async () => ({ ticket: null }) }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/handoff/conversation'
+      ? snapshot(null)
       : sseResponse({ status: 'handoff', outcome: 'ticket', message: '模拟人工 · 待接单', ticket })));
     render(<App />);
     const user = userEvent.setup();

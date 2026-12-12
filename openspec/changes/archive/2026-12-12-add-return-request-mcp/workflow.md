@@ -2,8 +2,8 @@
 
 ## 当前阶段
 
-- **2026-12-12 · 四项交付及最终复验完成，待人工验收。** Tracker 为 `jimchou-h/shopcare-agent` GitHub Issues。第二轮检出的恢复缺陷已回到 #95 返修并复验，行为候选为 `a250ef84b0371112048582be903fa8957360f8e2`。
-- 四票在同一功能分支按顺序交付。#93 和 #94 已经合入 `main` 的 `6b6720d`。#95 和 #96 由后续草稿 PR 承接，整体验收以包含四票的最终候选为准。 [PR #97](https://github.com/jimchou-h/shopcare-agent/pull/97) · [后续草稿 PR #98](https://github.com/jimchou-h/shopcare-agent/pull/98)
+- **2026-12-12 · 四项交付及最终复验完成，用户验收通过。** Tracker 为 `jimchou-h/shopcare-agent` GitHub Issues。第二轮检出的恢复缺陷已回到 #95 返修并复验，行为候选为 `a250ef84b0371112048582be903fa8957360f8e2`。
+- 四票在同一功能分支按顺序交付。#93 和 #94 合入 `main` 的 `6b6720d`，#95 和 #96 及最终返修合入 `main` 的 `5201321`。整体验收以包含四票的最终候选为准。 [PR #97](https://github.com/jimchou-h/shopcare-agent/pull/97) · [PR #98](https://github.com/jimchou-h/shopcare-agent/pull/98)
 
 ## 范围与任务确认
 
@@ -34,31 +34,31 @@
 
 ### #93 资格与摘要
 
-- [HTTP/SSE 回归](../../../tests/return-flow.api.test.ts)的第一个红灯为 `return_start` 返回 400，随后通过本人订单选择。第 7 天通过 SSE 返回摘要的用例在接通申报前报红，接通后通过。共 12 项通过，覆盖第 7/8 天、未签收、缺损、他人或不存在的订单、质量问题、文本分流与插问、旧交互、刷新和取消。验证预览和取消均未生成申请。
-- [顾客页回归](../../../tests/return-chat.web.test.tsx)先复现「发起退货」「继续退货」控件缺失，接通后 2 项通过。预置模式下用真实浏览器在同源页面领取合成订单，依次核对结构化选项、摘要的商品状况和寄回运费及政策出处。刷新后点「继续退货」找回摘要，点「取消退货」看到取消反馈。重开并选择质量问题时显示主动转人工及重选原因。
+- [HTTP/SSE 回归](../../../../tests/return-flow.api.test.ts)的第一个红灯为 `return_start` 返回 400，随后通过本人订单选择。第 7 天通过 SSE 返回摘要的用例在接通申报前报红，接通后通过。共 12 项通过，覆盖第 7/8 天、未签收、缺损、他人或不存在的订单、质量问题、文本分流与插问、旧交互、刷新和取消。验证预览和取消均未生成申请。
+- [顾客页回归](../../../../tests/return-chat.web.test.tsx)先复现「发起退货」「继续退货」控件缺失，接通后 2 项通过。预置模式下用真实浏览器在同源页面领取合成订单，依次核对结构化选项、摘要的商品状况和寄回运费及政策出处。刷新后点「继续退货」找回摘要，点「取消退货」看到取消反馈。重开并选择质量问题时显示主动转人工及重选原因。
 - 对照既有查单、换货、改址和人工交接。服务端回归中受沙箱回环限制的三项 SSE 测试放行后复跑通过，合并口径共 166 项通过。前端退货、换货、改址及布局回归共 12 项通过。真实模型和整个 Change 的独立验收待最终候选。
 - 同一交付工作树复跑重点回归 27/27，类型检查、Web 与服务端生产构建和 OpenSpec 严格校验通过。推送后回读提交与 1.1 勾选，确认 #93 为 `CLOSED/COMPLETED`、#94 为 `OPEN/ready-for-agent`。 [交付提交](https://github.com/jimchou-h/shopcare-agent/commit/60b8d18e45cf0bcd0b07f48b1232c14db861fc1c)
 
 ### #94 明确确认与 MCP 提交
 
-- [真实 MCP 回环测试](../../../tests/return-confirm.api.test.ts)先复现确认入口返回 404 和退货已提交后换货预览仍合格。接通确认、签名委托和事务冲突检查后，六项通过。覆盖同源与会话、旧摘要、人工暂停、查单与过期委托、摘要指纹、签收第 7 天跨日拒绝、重复确认原编号及同订单退换并发只写一笔。HTTP 与 MCP 的 Trace ID 对齐，结果记录只包含约定的工具名及结果码等字段。
+- [真实 MCP 回环测试](../../../../tests/return-confirm.api.test.ts)先复现确认入口返回 404 和退货已提交后换货预览仍合格。接通确认、签名委托和事务冲突检查后，六项通过。覆盖同源与会话、旧摘要、人工暂停、查单与过期委托、摘要指纹、签收第 7 天跨日拒绝、重复确认原编号及同订单退换并发只写一笔。HTTP 与 MCP 的 Trace ID 对齐，结果记录只包含约定的工具名及结果码等字段。
 - 预置模式下用真实浏览器提交。顾客输入「确认」后仍显示当前确认按钮和操作提示，点击后显示 `RT-` 申请号。浏览器 SQLite 卷实测一条授权、一条申请，持久化编号和状态与页面相同。前端退货与换货回归 10/10。
-- [v10 数据卷夹具](../../../tests/return-mcp-migration.api.test.ts)用真实 MCP 启动和重启，保留查单、换货回执、改址结果和历史工单消息，两次启动的新增迁移记录一致。#93 的 GitHub CI 暴露原 v9 工单夹具只移除 v10 对象，修正为精确还原 v9 后，两份迁移文件合计 10/10。
+- [v10 数据卷夹具](../../../../tests/return-mcp-migration.api.test.ts)用真实 MCP 启动和重启，保留查单、换货回执、改址结果和历史工单消息，两次启动的新增迁移记录一致。#93 的 GitHub CI 暴露原 v9 工单夹具只移除 v10 对象，修正为精确还原 v9 后，两份迁移文件合计 10/10。
 - 受影响的服务端回归 60/60，交付工作树重点回归 50/50。类型检查、生产构建和 OpenSpec 严格校验通过。远端回读实现及 2.1 勾选后确认 #94 为 `CLOSED/COMPLETED`、#95 为 `OPEN/ready-for-agent`。 [交付提交](https://github.com/jimchou-h/shopcare-agent/commit/213b37b010fdbaf7a440319b7907e81f7b34df99)
 - 托管 CI 在同一提交通过，覆盖完整测试、生产构建、冒烟和离线开发集。 [GitHub CI](https://github.com/jimchou-h/shopcare-agent/actions/runs/48983855603/job/150662686678)
 
 ### #95 原操作恢复与回执回读
 
-- [确认和回读](../../../tests/return-confirm.api.test.ts)依次复现回执入口未接通、写入前故障后恢复成普通摘要、未写入到第 8 天仍显示待核对。修复后原访客能回读已有回执，未写入操作在第 8 天重新核对资格并拒绝。10 分钟摘要失效后重新申报，旧确认不可再次提交。待核对时继续使用原操作，取消和重新发起均保留原有状态。
-- [真实 MCP 回包故障](../../../tests/return-recovery-fault.api.test.ts)在工具已经写入后丢弃响应。先复现第 8 天无法找回原编号，修复后原访客在第 8 天和进程重建后均找回原回执，其他访客和已过期会话取得相同的不可用结果，数据库只保留一条申请。
+- [确认和回读](../../../../tests/return-confirm.api.test.ts)依次复现回执入口未接通、写入前故障后恢复成普通摘要、未写入到第 8 天仍显示待核对。修复后原访客能回读已有回执，未写入操作在第 8 天重新核对资格并拒绝。10 分钟摘要失效后重新申报，旧确认不可再次提交。待核对时继续使用原操作，取消和重新发起均保留原有状态。
+- [真实 MCP 回包故障](../../../../tests/return-recovery-fault.api.test.ts)在工具已经写入后丢弃响应。先复现第 8 天无法找回原编号，修复后原访客在第 8 天和进程重建后均找回原回执，其他访客和已过期会话取得相同的不可用结果，数据库只保留一条申请。
 - 在真实浏览器分别注入写入前超时和写入后回包丢失。首次页面显示结果待确认。写后故障刷新后通过「继续退货」直接找回回执。写前故障刷新后可主动「核对提交结果」，重新发起按钮停用，取消按钮不出现。两个独立 SQLite 卷各有一条授权和一条申请，数据库回执与页面一致。服务端回归 46/46，顾客页 6/6。
 - 交付工作树重点回归 17/17，类型检查、生产构建和 OpenSpec 严格校验通过。隔离 Compose 重建应用与工具容器后复用同一数据卷，原 Cookie 的直接回读与「继续退货」均找回同一编号，另一访客的结果与未知编号一致，申请行数保持 1。本机 Docker 联网安装遇到连接重置，本次容器验证使用同一份生产构建产物、已安装的锁定依赖和离线 Node 镜像。
 - 远端回读实现及 3.1 勾选后确认 #95 为 `CLOSED/COMPLETED`、#96 为 `OPEN/ready-for-agent`。 [交付提交](https://github.com/jimchou-h/shopcare-agent/commit/4b41a7edcfeefe3c3274591390e79ac14d1983f4)
 
 ### #96 人工接待与原退货接续
 
-- [同源 HTTP/SSE 和真实 MCP 用例](../../../tests/return-handoff.api.test.ts)先复现选择质量问题后工单缺少办理类型与步骤。新增五项通过，覆盖质量原因接续、接待期间冻结、结单时旧确认失效、摘要过期、访客隔离及真实写入与建单的两种先后。已写入回执保持原编号，接待先发生的操作继续使用原确认。
-- [顾客页](../../../tests/return-chat.web.test.tsx)和[坐席页](../../../tests/agent.web.test.tsx)先复现错误类型文案、结单后旧卡片提前恢复及旧工单迟到结果。修复后相关 Web 回归 55/55。服务端回归 81/81，v9 和 v10 迁移文件复跑 10/10。
+- [同源 HTTP/SSE 和真实 MCP 用例](../../../../tests/return-handoff.api.test.ts)先复现选择质量问题后工单缺少办理类型与步骤。新增五项通过，覆盖质量原因接续、接待期间冻结、结单时旧确认失效、摘要过期、访客隔离及真实写入与建单的两种先后。已写入回执保持原编号，接待先发生的操作继续使用原确认。
+- [顾客页](../../../../tests/return-chat.web.test.tsx)和[坐席页](../../../../tests/agent.web.test.tsx)先复现错误类型文案、结单后旧卡片提前恢复及旧工单迟到结果。修复后相关 Web 回归 55/55。服务端回归 81/81，v9 和 v10 迁移文件复跑 10/10。
 - 真实浏览器使用同一访客的顾客页和坐席页两次交接。坐席分别看到「退货 · 选择原因」「退货 · 等待确认」，两端可实际收发消息。顾客在结单后自行点「继续原办理」找回原质量原因或获得新的待确认摘要。接待期间和结单后主动恢复前均不出现旧确认按钮，之后从恢复摘要单独确认得到 `RT-` 回执。SQLite 实测两张已关闭的退货工单、两条人工消息和一笔申请，申请编号与顾客页相同。
 - 交付工作树重点回归 35/35，类型检查、生产构建和 OpenSpec 严格校验通过。
 - 远端回读 4.1 勾选和 #96 完成状态后固定验收候选。 [交付提交](https://github.com/jimchou-h/shopcare-agent/commit/255f779baf2e6506f0dac4a290d81cae5ab2cdde)
@@ -69,10 +69,10 @@
 
 | 需要保留的操作 | 受影响的共享点 | 改前可复跑证据与观察结果 |
 | --- | --- | --- |
-| 领取演示订单后查单，或补充单号和重启后查自己的订单 | 订单查询 MCP、服务委托、共享 SQLite | [order-mcp.api.test.ts](../../../tests/order-mcp.api.test.ts) 4 项通过。有效请求返回原字段，格式错误不触发工具，正常查单零模型调用。 |
-| 换货进度刷新后恢复，另一个访客不能接续 | Flow runner、访客会话及旧 SQLite 行 | [exchange-flow.api.test.ts](../../../tests/exchange-flow.api.test.ts) 4 项通过。恢复保留原因，其他访客无法取得进度。 |
-| 办理中切换与插问，换货和改地址继续可用 | 共享路由、active flow 检查 | [flow-switch-regression.test.ts](../../../tests/flow-switch-regression.test.ts) 9 项通过。跨流程请求不会意外覆盖原办理。 |
-| 明确请求人工、暂停办理、结单接续 | 聊天分类、交互标识与 handoff | [handoff-intent.api.test.ts](../../../tests/handoff-intent.api.test.ts) 34 项通过。人工分支优先，人工期间原提交路径被拦截。人工双向消息细项沿用 `add-human-support-chat` 的验收记录。 |
+| 领取演示订单后查单，或补充单号和重启后查自己的订单 | 订单查询 MCP、服务委托、共享 SQLite | [order-mcp.api.test.ts](../../../../tests/order-mcp.api.test.ts) 4 项通过。有效请求返回原字段，格式错误不触发工具，正常查单零模型调用。 |
+| 换货进度刷新后恢复，另一个访客不能接续 | Flow runner、访客会话及旧 SQLite 行 | [exchange-flow.api.test.ts](../../../../tests/exchange-flow.api.test.ts) 4 项通过。恢复保留原因，其他访客无法取得进度。 |
+| 办理中切换与插问，换货和改地址继续可用 | 共享路由、active flow 检查 | [flow-switch-regression.test.ts](../../../../tests/flow-switch-regression.test.ts) 9 项通过。跨流程请求不会意外覆盖原办理。 |
+| 明确请求人工、暂停办理、结单接续 | 聊天分类、交互标识与 handoff | [handoff-intent.api.test.ts](../../../../tests/handoff-intent.api.test.ts) 34 项通过。人工分支优先，人工期间原提交路径被拦截。人工双向消息细项沿用 `add-human-support-chat` 的验收记录。 |
 
 回归命令使用 `pnpm test tests/exchange-flow.api.test.ts tests/flow-switch-regression.test.ts tests/order-mcp.api.test.ts tests/handoff-intent.api.test.ts --no-file-parallelism`，允许本机回环的串行复跑 **51/51**。首轮受限并行运行的查单组曾有三例返回 `tool_unavailable`，真实 MCP 单组复跑 4/4。第一张涉及 MCP 写入的票使用同一可用环境重建基线，保留对旧订单、换货回执、改址记录及人工工单的迁移夹具。
 
@@ -91,15 +91,15 @@
 
 ## 候选规格核对
 
-OpenSpec `spec-driven` 制品齐全，严格校验通过，实施进度 4/4。退货规格和换货增量规格共五项要求、十四个场景。以下核对覆盖[对话办理](../../product-scope.md#用户最终能做什么)与[工具授权及可观测性](../../product-scope.md#安全工具与可观测性)。
+OpenSpec `spec-driven` 制品齐全，严格校验通过，实施进度 4/4。退货规格和换货增量规格共五项要求、十四个场景。以下核对覆盖[对话办理](../../../product-scope.md#用户最终能做什么)与[工具授权及可观测性](../../../product-scope.md#安全工具与可观测性)。
 
 | 规格要求 | 实现入口 | 核对证据 |
 | --- | --- | --- |
-| 对话发起退货并恢复原进度 | [聊天路由](../../../src/server/chat/route.ts) · [退货 Flow](../../../src/server/returns/flow.ts) · [人工恢复](../../../src/server/chat/handoff-route.ts) | [退货 Flow API](../../../tests/return-flow.api.test.ts) · [人工退货接续](../../../tests/return-handoff.api.test.ts) |
-| 服务端核对无理由退货资格 | [退货资格](../../../src/server/returns/eligibility.ts) · [退货 Flow](../../../src/server/returns/flow.ts) | [日界线、订单归属与条件](../../../tests/return-flow.api.test.ts) |
-| 顾客确认后通过 MCP 只写一次 | [确认路由](../../../src/server/returns/route.ts) · [授权与申请仓储](../../../src/server/returns/submission-store.ts) · [MCP 工具服务](../../../src/server/orders-mcp/server.ts) | [真实回环 MCP、签名、并发与轨迹](../../../tests/return-confirm.api.test.ts) |
-| 复用原操作并回看回执 | [回执路由](../../../src/server/returns/route.ts) · [继续退货](../../../src/server/returns/flow.ts) | [回包丢失、重启与归属](../../../tests/return-recovery-fault.api.test.ts) · [写入前超时](../../../tests/return-confirm.api.test.ts) |
-| 退货与换货按订单互斥 | [换货写事务](../../../src/server/exchange/store.ts) · [授权与申请仓储](../../../src/server/returns/submission-store.ts) | [两个冲突方向与并发](../../../tests/return-confirm.api.test.ts) · [旧回执与 v10 迁移](../../../tests/return-mcp-migration.api.test.ts) |
+| 对话发起退货并恢复原进度 | [聊天路由](../../../../src/server/chat/route.ts) · [退货 Flow](../../../../src/server/returns/flow.ts) · [人工恢复](../../../../src/server/chat/handoff-route.ts) | [退货 Flow API](../../../../tests/return-flow.api.test.ts) · [人工退货接续](../../../../tests/return-handoff.api.test.ts) |
+| 服务端核对无理由退货资格 | [退货资格](../../../../src/server/returns/eligibility.ts) · [退货 Flow](../../../../src/server/returns/flow.ts) | [日界线、订单归属与条件](../../../../tests/return-flow.api.test.ts) |
+| 顾客确认后通过 MCP 只写一次 | [确认路由](../../../../src/server/returns/route.ts) · [授权与申请仓储](../../../../src/server/returns/submission-store.ts) · [MCP 工具服务](../../../../src/server/orders-mcp/server.ts) | [真实回环 MCP、签名、并发与轨迹](../../../../tests/return-confirm.api.test.ts) |
+| 复用原操作并回看回执 | [回执路由](../../../../src/server/returns/route.ts) · [继续退货](../../../../src/server/returns/flow.ts) | [回包丢失、重启与归属](../../../../tests/return-recovery-fault.api.test.ts) · [写入前超时](../../../../tests/return-confirm.api.test.ts) |
+| 退货与换货按订单互斥 | [换货写事务](../../../../src/server/exchange/store.ts) · [授权与申请仓储](../../../../src/server/returns/submission-store.ts) | [两个冲突方向与并发](../../../../tests/return-confirm.api.test.ts) · [旧回执与 v10 迁移](../../../../tests/return-mcp-migration.api.test.ts) |
 
 设计接入核对包含共用 Flow、当前访客会话、独立写委托、应用授权与 MCP 落库之间的事务边界、版本化迁移和脱敏轨迹。
 
@@ -154,4 +154,10 @@ OpenSpec `spec-driven` 制品齐全，严格校验通过，实施进度 4/4。�
 
 终态处理和本页状态变更仅涉及已授权退货遇到有回执的换货、或同页确认尚在等待响应时的继续入口。分类、检索、生成、语料、共享契约和锁文件一致，首轮真机题未触发这两个前置条件。沿用 110 轮首次评分及两项诊断，受影响的状态和界面采用最终版复验。冻结套件及规格快照一致。
 
-最终候选本地全量 1,191 项通过，另用一次性回环 Redis 补跑 2/2。托管 CI 通过包括 Dockerfile 构建、受限 Linux 冒烟和开发集评测在内的全部步骤。请按本节代码候选、上述规格 Git blob 和复验结果进行人工验收。 [最终交付提交](https://github.com/jimchou-h/shopcare-agent/commit/a250ef84b0371112048582be903fa8957360f8e2) · [最终 CI](https://github.com/jimchou-h/shopcare-agent/actions/runs/48989267033)
+最终候选本地全量 1,191 项通过，另用一次性回环 Redis 补跑 2/2。托管 CI 通过包括 Dockerfile 构建、受限 Linux 冒烟和开发集评测在内的全部步骤。[最终交付提交](https://github.com/jimchou-h/shopcare-agent/commit/a250ef84b0371112048582be903fa8957360f8e2) · [最终 CI](https://github.com/jimchou-h/shopcare-agent/actions/runs/48989267033)
+
+## 用户验收
+
+2026-12-12，用户在本 Change 的开发会话中启动本地版本体验后回复「行，关掉，验收通过吧」。
+
+通过验收的代码候选为 `a250ef84b0371112048582be903fa8957360f8e2`，本地启动使用含相同代码的交付记录版本 `b9622fa1734fdf003e9b220c83443acd1f006188`。验收对应退货规格 `2a87016e05309a9b8d2d63fe8ae3cd720600e37e` 和退换互斥规格 `9411e97844a10da4add30329c8695e81c89c5e66`。四项任务均已交付，#93 至 #96 均已关闭。

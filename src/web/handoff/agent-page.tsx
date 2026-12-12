@@ -23,25 +23,26 @@ export function AgentPage() {
   const transcriptRef = useRef<HTMLDivElement>(null);
   const transcriptScroll = useHandoffMessageScroll(transcriptRef, ticket?.ticketId, messages.at(-1)?.sequence);
   const [actionPending, setActionPending] = useState(false);
-  const [actionMessage, setActionMessage] = useState('');
+  const [actionMessage, setActionMessage] = useState<{ ticketId: string; kind: 'claimed' | 'error'; text: string } | null>(null);
   const [closingTicketId, setClosingTicketId] = useState<string | null>(null);
   async function actOnTicket(action: 'claim' | 'close') {
     if (!ticket || actionPending) return;
+    const { ticketId } = ticket;
     setActionPending(true);
-    setActionMessage('');
+    setActionMessage(null);
     try {
-      const response = await submitHandoffAction(ticket.ticketId, action);
+      const response = await submitHandoffAction(ticketId, action);
       if (response.status === 409) {
-        setActionMessage('工单状态已变化，请查看刷新后的状态。');
+        setActionMessage({ ticketId, kind: 'error', text: '工单状态已变化，请查看刷新后的状态。' });
         refresh();
         return;
       }
       if (!response.ok) throw new Error('工单操作失败');
       const result = handoffActionResponseSchema.parse(await response.json());
       applyTicketAction(result.ticket);
-      if (action === 'claim') setActionMessage(result.message);
+      if (action === 'claim') setActionMessage({ ticketId, kind: 'claimed', text: result.message });
     } catch {
-      setActionMessage('操作暂时无法完成，请查看状态后重试。');
+      setActionMessage({ ticketId, kind: 'error', text: '操作暂时无法完成，请查看状态后重试。' });
       refresh();
     } finally {
       setClosingTicketId(null);
@@ -58,7 +59,7 @@ export function AgentPage() {
         </div>
         <div className="agent-page__actions">
           <Button href="/">返回顾客页</Button>
-          <Button disabled={actionPending} onClick={() => { setActionMessage(''); refresh(); }}>刷新状态</Button>
+          <Button disabled={actionPending} onClick={() => { setActionMessage(null); refresh(); }}>刷新状态</Button>
         </div>
       </header>
       {loadFailed && <p role="alert">工单状态暂时无法读取。</p>}
@@ -107,7 +108,8 @@ export function AgentPage() {
           />
         </section>
       </div>}
-      {actionMessage && <p role="status">{actionMessage}</p>}
+      {actionMessage && actionMessage.ticketId === ticket?.ticketId &&
+        (actionMessage.kind === 'error' || ticket.state === 'in_progress') && <p role="status">{actionMessage.text}</p>}
       <Modal
         title="结束这次交接？"
         open={ticket?.state === 'in_progress' && closingTicketId === ticket.ticketId}

@@ -471,7 +471,7 @@ function CustomerChat() {
   </>;
   useLayoutEffect(scrollToLatest, [messages, scrollToLatest]);
   const [ticketActionPending, setTicketActionPending] = useState(false);
-  const [ticketActionMessage, setTicketActionMessage] = useState('');
+  const [ticketActionFeedback, setTicketActionFeedback] = useState<{ ticketId: string; message: string } | null>(null);
   const [invalidSummaryThrough, setInvalidSummaryThrough] = useState(0);
   useEffect(() => {
     // 领取可能把无效 Cookie 换成新会话，需重新订阅该访客的事件。
@@ -479,27 +479,28 @@ function CustomerChat() {
   }, [refreshTicket, claimedOrder]);
   async function actOnTicket(action: 'withdraw' | 'resume') {
     if (!currentTicket || ticketActionPending) return;
+    const { ticketId } = currentTicket;
     setTicketActionPending(true);
     try {
-      const response = await submitHandoffAction(currentTicket.ticketId, action);
+      const response = await submitHandoffAction(ticketId, action);
       if (response.status === 409) {
-        setTicketActionMessage('工单状态已变化，请查看刷新后的状态。');
+        setTicketActionFeedback({ ticketId, message: '工单状态已变化，请查看刷新后的状态。' });
       } else {
         if (!response.ok) throw new Error('unavailable');
         if (action === 'resume') {
           const result = handoffResumeResponseSchema.parse(await response.json());
           if (result.outcome === 'resumed') showResponse(result.response);
           else setInvalidSummaryThrough(Math.max(0, ...messages.map((message) => message.id)));
-          setTicketActionMessage(result.message);
+          setTicketActionFeedback({ ticketId, message: result.message });
         } else {
           const result = handoffActionResponseSchema.parse(await response.json());
           applyTicketAction(result.ticket);
-          setTicketActionMessage('');
+          setTicketActionFeedback(null);
         }
       }
       if (response.status === 409) refreshTicket();
     } catch {
-      setTicketActionMessage('操作暂时无法完成，请刷新状态后重试。');
+      setTicketActionFeedback({ ticketId, message: '操作暂时无法完成，请刷新状态后重试。' });
       refreshTicket();
     } finally {
       setTicketActionPending(false);
@@ -636,7 +637,9 @@ function CustomerChat() {
             <section className="handoff-current" aria-label="人工交接" data-testid="handoff-current">
               <div className="handoff-current__detail">
                 {currentTicket && <p aria-live="polite"><strong>人工工单</strong> <span className="mono">{currentTicket.ticketId}</span> <Tag>{handoffStateLabels[currentTicket.state]}</Tag></p>}
-                {ticketActionMessage && <p role="status">{ticketActionMessage}</p>}
+                {ticketActionFeedback && ticketActionFeedback.ticketId === currentTicket?.ticketId && (
+                  <p role="status">{ticketActionFeedback.message}</p>
+                )}
                 {reconnecting && <p role="status">正在重新连接人工会话…</p>}
                 {ticketError && <p>工单状态暂时无法读取，请重试。</p>}
               </div>

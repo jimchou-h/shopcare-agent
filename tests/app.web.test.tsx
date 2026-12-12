@@ -83,6 +83,33 @@ describe('顾客问答页面', () => {
     expect(await screen.findByText('原办理需要重新核对')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
   });
+  it('切换到新工单后，顾客页不再显示旧工单的办理反馈', async () => {
+    const previous: HandoffTicket = {
+      ticketId: 'HT-previous', state: 'closed', closeReason: 'demo_completed',
+      createdAt: 1, claimedAt: 2, closedAt: 3, flowKind: 'exchange', flowStep: 'confirmation'
+    };
+    const events = mockHandoffEventSources();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/handoff/conversation') return snapshot(previous);
+      if (url === '/api/handoff/HT-previous/actions') {
+        return Response.json({ outcome: 'needs_review', message: '原办理需要重新核对' });
+      }
+      throw new Error('unexpected request');
+    }));
+
+    render(<App />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: '继续原办理' }));
+    const panel = screen.getByTestId('handoff-current');
+    expect(panel).toHaveTextContent('原办理需要重新核对');
+
+    act(() => events.emit({ type: 'ticket', sequence: 1, ticket: {
+      ticketId: 'HT-next', state: 'waiting', closeReason: null,
+      createdAt: 4, claimedAt: null, closedAt: null, flowKind: null, flowStep: null
+    } }));
+    expect(panel).toHaveTextContent('HT-next');
+    expect(panel).toHaveTextContent('待接单');
+    expect(panel).not.toHaveTextContent('原办理需要重新核对');
+  });
   it('顾客可撤回交接并看到助手可用提示', async () => {
     const events = mockHandoffEventSources();
     let ticket = { ticketId: 'HT-withdraw', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null } as Record<string, unknown>;

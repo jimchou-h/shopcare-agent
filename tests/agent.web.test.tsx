@@ -79,6 +79,67 @@ it('坐席直达可查看当前工单的原办理并接单', async () => {
   expect(await screen.findByText('处理中')).toBeInTheDocument();
 });
 
+it('坐席接单反馈只显示在发起工单，实时切换到下一张时消失', async () => {
+  window.history.replaceState(null, '', '/agent');
+  const events = mockHandoffEventSources();
+  const accepted: HandoffTicket = { ...waitingTicket, state: 'in_progress', claimedAt: 2 };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/handoff/conversation') return Response.json({ ticket: waitingTicket, messages: [], cursor: 1 });
+    if (url === '/api/handoff/HT-current/actions') return Response.json({ ticket: accepted, message: '模拟坐席已接单。' });
+    throw new Error('未知工单请求');
+  }));
+
+  render(<App />);
+  await userEvent.setup().click(await screen.findByRole('button', { name: '接单' }));
+  expect(await screen.findByText('模拟坐席已接单。')).toBeInTheDocument();
+
+  act(() => events.emit({ type: 'ticket', sequence: 2, ticket: { ...accepted, state: 'closed', closeReason: 'visitor_withdrew', closedAt: 3 } }));
+  expect(screen.getByText('顾客已撤回交接。')).toBeInTheDocument();
+  expect(screen.queryByText('模拟坐席已接单。')).not.toBeInTheDocument();
+
+  act(() => events.emit({ type: 'ticket', sequence: 3, ticket: { ...waitingTicket, ticketId: 'HT-next', createdAt: 4 } }));
+  expect(await screen.findByText('HT-next')).toBeInTheDocument();
+  expect(screen.getByText('待接单')).toBeInTheDocument();
+  expect(screen.queryByText('模拟坐席已接单。')).not.toBeInTheDocument();
+});
+
+it.each([
+  [200, '模拟坐席已接单。'],
+  [409, '工单状态已变化，请查看刷新后的状态。'],
+  [503, '操作暂时无法完成，请查看状态后重试。']
+] as const)('切到新工单后，旧接单响应 %i 不显示反馈', async (status, feedback) => {
+  window.history.replaceState(null, '', '/agent');
+  const events = mockHandoffEventSources();
+  let current = waitingTicket;
+  let cursor = 1;
+  let respond = (_response: Response) => {};
+  const pendingResponse = new Promise<Response>((resolve) => { respond = resolve; });
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/handoff/conversation') return Response.json({ ticket: current, messages: [], cursor });
+    if (url === '/api/handoff/HT-current/actions') return pendingResponse;
+    throw new Error('未知工单请求');
+  }));
+
+  render(<App />);
+  await userEvent.setup().click(await screen.findByRole('button', { name: '接单' }));
+  current = { ...waitingTicket, ticketId: 'HT-next', createdAt: 4 };
+  cursor = 3;
+  act(() => {
+    events.emit({ type: 'ticket', sequence: 2, ticket: { ...waitingTicket, state: 'closed', closeReason: 'visitor_withdrew', closedAt: 3 } });
+    events.emit({ type: 'ticket', sequence: 3, ticket: current });
+  });
+  expect(await screen.findByText('HT-next')).toBeInTheDocument();
+
+  await act(async () => {
+    respond(status === 200
+      ? Response.json({ ticket: { ...waitingTicket, state: 'in_progress', claimedAt: 2 }, message: feedback })
+      : new Response(null, { status }));
+  });
+  expect(screen.getByText('HT-next')).toBeInTheDocument();
+  expect(screen.getByText('待接单')).toBeInTheDocument();
+  expect(screen.queryByText(feedback)).not.toBeInTheDocument();
+});
+
 it('结束交接要经过确认，结单后工单只读', async () => {
   window.history.replaceState(null, '', '/agent');
   // jsdom 不支持弹窗测量滚动条时读取伪元素样式。

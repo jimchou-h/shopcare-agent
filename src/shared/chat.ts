@@ -36,12 +36,21 @@ export const exchangeFlowActionSchema = z.discriminatedUnion('type', [
 
 export type ExchangeFlowAction = z.infer<typeof exchangeFlowActionSchema>;
 
-/** 改地址步骤按钮：选择当前访客的未发货订单，动作携带本轮交互标识。 */
-export const addressFlowActionSchema = z.object({
-  type: z.literal('address_select_order'),
+export const addressDemoSelectionSchema = z.object({
+  type: z.literal('address_select_demo'),
   interactionId: z.string().trim().min(1),
-  orderId: z.string().trim().min(1)
+  optionId: z.string().trim().min(1).max(64)
 });
+
+/** 地址选项动作只携带选项和交互标识，地址数据由服务端给出。 */
+export const addressFlowActionSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('address_select_order'),
+    interactionId: z.string().trim().min(1),
+    orderId: z.string().trim().min(1)
+  }),
+  addressDemoSelectionSchema
+]);
 
 export type AddressFlowAction = z.infer<typeof addressFlowActionSchema>;
 
@@ -60,7 +69,7 @@ export type PolicyItemId = z.infer<typeof policyItemIdSchema>;
 export const chatRequestSchema = z
   .object({
     question: z
-      .string({ required_error: '请输入售后问题。' })
+      .string({ error: '请输入售后问题。' })
       .trim()
       .min(1, { message: '请输入售后问题。' })
       .optional(),
@@ -256,7 +265,8 @@ const addressFlowStepSchema = z.object({
   order: shippingOrderSchema,
   interactionId: z.string(),
   message: z.string(),
-  example: z.string().optional()
+  example: z.string().optional(),
+  options: z.array(z.object({ id: z.string(), label: z.string() })).optional()
 });
 
 const addressFlowSummarySchema = z.object({

@@ -157,6 +157,15 @@ const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE exchange_flows ADD COLUMN flow_trace_id TEXT;
       ALTER TABLE exchange_summaries ADD COLUMN flow_trace_id TEXT;
     `
+  },
+  {
+    version: 7,
+    sql: `
+      CREATE TABLE model_daily_usage (
+        day TEXT PRIMARY KEY,
+        calls INTEGER NOT NULL CHECK (calls >= 0)
+      ) STRICT;
+    `
   }
 ];
 

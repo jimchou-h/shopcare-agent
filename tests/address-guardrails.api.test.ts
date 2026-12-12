@@ -59,6 +59,93 @@ function withDb(run: (app: ReturnType<typeof buildApp>, db: DatabaseSync, direct
 }
 
 describe('改地址办理的恢复、取消与越界防护', () => {
+  it('服务器演示用绑定本轮交互的合成地址选项完成提交', async () => {
+    const app = buildApp({ config: { chatMode: 'preset', databasePath: ':memory:', demoAccess: 'restricted' }, now: () => NOW });
+    try {
+      const owner = await claim(app);
+      const stranger = await claim(app);
+      const start = (await ask(app, '我要改地址', owner.cookie)).json<{
+        interactionId: string;
+        options: Array<{ id: string; label: string }>;
+      }>();
+      expect(start.options).toHaveLength(2);
+      const action = { type: 'address_select_demo', interactionId: start.interactionId, optionId: start.options[0]!.id };
+      const pasted = await ask(app, FULL_ADDRESS, owner.cookie);
+      expect(pasted.json()).toMatchObject({ outcome: 'step', interactionId: start.interactionId });
+      expect(pasted.body).not.toContain('13812345678');
+
+      const choose = (cookie: string, payload = action) => post(app, '/api/chat', { action: payload }, cookie);
+      const outsider = await choose(stranger.cookie);
+      expect(outsider.json()).toMatchObject({ outcome: 'notice' });
+      expect((await choose(owner.cookie, { ...action, optionId: 'unknown' })).json()).toMatchObject({ outcome: 'step' });
+      const selected = await choose(owner.cookie);
+      expect(selected.json()).toMatchObject({ outcome: 'summary' });
+      const { confirmationId } = selected.json<{ confirmationId: string }>();
+      const confirm = () => post(app, '/api/address/confirm', { confirmationId }, owner.cookie);
+      const completed = await confirm();
+      expect(completed.json()).toMatchObject({ outcome: 'submitted' });
+      expect((await confirm()).json()).toEqual(completed.json());
+    } finally {
+      await app.close();
+    }
+  });
+
+
+  it('会话到期按访客清理改址数据，有效访客仍可恢复', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-address-lifecycle-'));
+    const databasePath = join(directory, 'shopcare.sqlite');
+    let now = NOW;
+    const app = buildApp({ config: { chatMode: 'preset', databasePath, demoAccess: 'restricted' }, now: () => now });
+    try {
+      const old = await claim(app);
+      const oldStep = (await ask(app, '我要改地址', old.cookie)).json();
+      await post(app, '/api/chat', {
+        action: { type: 'address_select_demo', interactionId: oldStep.interactionId, optionId: oldStep.options[0].id }
+      }, old.cookie);
+      now += 60_000;
+      const current = await claim(app);
+      await ask(app, '我要改地址', current.cookie);
+      now = NOW + 24 * 60 * 60_000 + 1;
+      await claim(app);
+      expect((await ask(app, '继续改地址', current.cookie)).json()).toMatchObject({ outcome: 'step' });
+      const db = new DatabaseSync(databasePath, { readOnly: true });
+      try {
+        expect(db.prepare('SELECT count(*) AS total FROM address_summaries').get()).toMatchObject({ total: 0 });
+        expect(db.prepare('SELECT count(*) AS total FROM address_flows').get()).toMatchObject({ total: 1 });
+      } finally {
+        db.close();
+      }
+    } finally {
+      await app.close();
+      removeTempDir(directory);
+    }
+  });
+
+  it('服务器启动检查拒绝含自由地址的旧数据卷并保留旧卷', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-address-existing-'));
+    const databasePath = join(directory, 'shopcare.sqlite');
+    try {
+      const legacy = buildApp({ config: { chatMode: 'preset', databasePath }, now: () => NOW });
+      try {
+        const { cookie } = await claim(legacy);
+        await ask(legacy, '我要改地址', cookie);
+        expect((await ask(legacy, FULL_ADDRESS, cookie)).json()).toMatchObject({ outcome: 'summary' });
+      } finally {
+        await legacy.close();
+      }
+      expect(() => buildApp({ config: { chatMode: 'preset', databasePath, demoAccess: 'restricted' } }))
+        .toThrow('演示数据卷存在来源未确认的地址记录');
+      const db = new DatabaseSync(databasePath, { readOnly: true });
+      try {
+        expect(db.prepare('SELECT count(*) AS total FROM address_summaries').get()).toMatchObject({ total: 1 });
+      } finally {
+        db.close();
+      }
+    } finally {
+      removeTempDir(directory);
+    }
+  });
+
   it('刷新或服务重建后继续改地址仍在原步骤', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'shopcare-address-resume-'));
     const databasePath = join(directory, 'shopcare.sqlite');

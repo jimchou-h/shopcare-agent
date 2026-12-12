@@ -1,9 +1,11 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { createAddressStore, type AddressStore } from './address/store.js';
+import { trustedRequestProtocol } from './http/same-origin.js';
 import { registerAddressRoute } from './address/route.js';
 import { openDatabase } from './db/database.js';
 import { registerChatRoute } from './chat/route.js';
 import { createHandoffClassifier } from './chat/handoff-classifier.js';
+import { createModelBudget, DEFAULT_MODEL_BUDGET } from './chat/model-budget.js';
 import type { MultiPolicyRuntime } from './chat/multi-policy.js';
 import {
   answerFingerprint,
@@ -15,6 +17,7 @@ import {
   ConfigError,
   parsePolicyAnswerChain,
   parseRetrievalStrategy,
+  validateDemoMcpSecrets,
   type ServerConfig
 } from './config.js';
 import {
@@ -86,6 +89,13 @@ export interface BuildAppOptions {
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 未注入配置时回退到预置模式，公开演示无需任何外部凭证即可启动。
   const config = options.config ?? { chatMode: 'preset' };
+  const serverDemo = config.demoAccess === 'restricted' || config.demoAccess === 'public';
+  if (options.production && serverDemo) {
+    validateDemoMcpSecrets(config.mcpInternalToken, config.delegationSecret);
+  }
+  if (config.demoAccess === 'public' && (!config.publicOrigin || !config.trustedProxyAddress)) {
+    throw new ConfigError('公开部署需要 PUBLIC_ORIGIN 与 TRUSTED_PROXY_ADDRESS。');
+  }
   // 生产守卫下沉到装配层：任何调用方只要标记生产，就不能静默退化为本地直读；
   // 显式配置端点时也必须同时提供两把不同的密钥。
   if (!options.orderToolClient) {
@@ -104,7 +114,21 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 注入配置的策略也走同一校验；浏览器传来的字段无法绕过这里的取值约束。
   config.retrievalStrategy = parseRetrievalStrategy(config.retrievalStrategy);
   config.policyAnswerChain = parsePolicyAnswerChain(config.policyAnswerChain);
-  const app = Fastify({ logger: false, bodyLimit: 16 * 1024 });
+  const trustedAddress = config.trustedProxyAddress?.replace(/^::ffff:/u, '');
+  const isProxy = (address?: string) => !!trustedAddress && address?.replace(/^::ffff:/u, '') === trustedAddress;
+  const app = Fastify({
+    logger: false,
+    bodyLimit: 16 * 1024,
+    trustProxy: (address, hop) => hop === 0 && isProxy(address)
+  });
+  app.decorateRequest('shopcareProxyTrusted', false);
+  app.addHook('onRequest', async (request, reply) => {
+    request.shopcareProxyTrusted = isProxy(request.raw.socket.remoteAddress);
+    if (config.demoAccess === 'public' && request.url !== '/healthz' &&
+        (trustedRequestProtocol(request) !== 'https' || `https://${request.headers.host}` !== config.publicOrigin)) {
+      await reply.code(403).send({ status: 'forbidden', message: '请通过已配置的 HTTPS 地址访问。' });
+    }
+  });
 
   // 追踪默认关闭：注入替身时用替身，否则按配置构造；关闭模式不创建任何出口。
   const tracing = options.tracer
@@ -158,6 +182,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       }
     : undefined;
 
+  const databasePath = config.databasePath ?? process.env.DATABASE_PATH ?? DEFAULT_DATABASE_PATH;
+  const modelBudgetDb = serverDemo && (config.deepseekApiKey || config.siliconFlowApiKey)
+    ? openDatabase(databasePath)
+    : undefined;
+  const modelBudget = modelBudgetDb
+    ? createModelBudget(modelBudgetDb, config.modelBudget ?? DEFAULT_MODEL_BUDGET, options.now)
+    : undefined;
+  const budgetedFetch = modelBudget?.wrapFetch(fetch);
+  if (modelBudgetDb) app.addHook('onClose', async () => modelBudgetDb.close());
+
   let generate = options.generate;
   // 只有真实模式且外部没注入替身时才准备官方客户端；预置模式不触碰密钥。
   if (config.chatMode === 'deepseek' && !generate) {
@@ -166,7 +200,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       throw new ConfigError('真实模式缺少必填环境变量 DEEPSEEK_API_KEY。');
     }
     // createDeepSeekClient 建立服务端直达官方端点的生成器，Key 只留在服务端。
-    generate = createDeepSeekClient({ apiKey: config.deepseekApiKey });
+    generate = createDeepSeekClient({ apiKey: config.deepseekApiKey, fetchImpl: budgetedFetch });
   }
 
   // 向量策略需要服务端适配器；没有 Key 时保持 undefined，问答层会降级到 BM25。
@@ -176,6 +210,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     (config.siliconFlowApiKey
       ? createSiliconFlowEmbeddings({
           apiKey: config.siliconFlowApiKey,
+          fetchImpl: budgetedFetch,
           ...(config.embeddingModel ? { model: config.embeddingModel } : {})
         })
       : undefined);
@@ -186,19 +221,27 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     (config.rerankEnabled && config.siliconFlowApiKey
       ? createSiliconFlowRerank({
           apiKey: config.siliconFlowApiKey,
+          fetchImpl: budgetedFetch,
           ...(config.rerankModel ? { model: config.rerankModel } : {})
         })
       : undefined);
 
   // 测试可注入替身；生产默认打开配置指向的 SQLite 文件（容器内为持久卷）。
-  const databasePath =
-    config.databasePath ?? process.env.DATABASE_PATH ?? DEFAULT_DATABASE_PATH;
+
   const repository =
     options.repository ??
     createSqliteDemoRepository({ databasePath });
   // 改地址存储与会话仓储共用同一数据库文件；注入替身时测试自行管理。
   const addressDb = options.addressStore ? null : openDatabase(databasePath);
-  const addressStore = options.addressStore ?? createAddressStore(addressDb!);
+  let addressStore: AddressStore;
+  try {
+    addressStore = options.addressStore ?? createAddressStore(addressDb!, serverDemo);
+  } catch (error) {
+    addressDb?.close();
+    modelBudgetDb?.close();
+    if (!options.repository) repository.close();
+    throw error;
+  }
   // 只有自建的连接才由框架释放；注入的替身由测试自行管理生命周期。
   if (!options.repository || addressDb) {
     app.addHook('onClose', async () => {
@@ -300,13 +343,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
             }
           }
         : config.chatMode === 'deepseek' && config.deepseekApiKey
-          ? createHandoffClassifier({ apiKey: config.deepseekApiKey })
+          ? createHandoffClassifier({ apiKey: config.deepseekApiKey, fetchImpl: budgetedFetch })
           : undefined),
     generate,
     repository,
     rateLimiter: chatRateLimiter,
+    modelBudget,
     orderToolClient,
     addressStore,
+    addressDemoOnly: serverDemo,
     now: options.now
   });
   // 注册换货入口：提供换货预览与确认，资格和归属由服务端复核。

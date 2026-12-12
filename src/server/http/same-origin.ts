@@ -1,4 +1,18 @@
 import type { FastifyRequest } from 'fastify';
+import { TLSSocket } from 'node:tls';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    shopcareProxyTrusted: boolean;
+  }
+}
+
+/** 只有已验证的最后一跳代理可以声明公网协议。 */
+export function trustedRequestProtocol(request: FastifyRequest): 'http' | 'https' {
+  const socket = request.raw.socket;
+  const forwardedHttps = request.shopcareProxyTrusted && request.headers['x-forwarded-proto'] === 'https';
+  return forwardedHttps || (socket instanceof TLSSocket && socket.encrypted) ? 'https' : 'http';
+}
 
 /** 预览代理或开发工具可能在本机回环地址之间转发，三者视为同一台机器。 */
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -66,13 +80,7 @@ export function isTrustedSameOrigin(request: FastifyRequest): boolean {
     return false;
   }
 
-  const forwardedProto = request.headers['x-forwarded-proto'];
-  // 反代场景用 X-Forwarded-Proto 还原客户端协议，取第一个值避免伪造链干扰。
-  const forwarded =
-    typeof forwardedProto === 'string'
-      ? forwardedProto.split(',')[0]?.trim().toLowerCase()
-      : undefined;
-  const protocol = forwarded || request.protocol;
+  const protocol = trustedRequestProtocol(request);
 
   // 协议一致且主机等价才放行；isEquivalentHost 负责端口比对和回环地址归一化。
   return originUrl.protocol === `${protocol}:` && isEquivalentHost(originUrl.host, host);

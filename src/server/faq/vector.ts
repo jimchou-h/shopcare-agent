@@ -1,5 +1,5 @@
 import type { FaqEntry } from './corpus/build.js';
-import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
+import { redactPolicyText } from '../guardrails/redact.js';
 import type { RankedCandidate } from './bm25.js';
 
 /** 硅基流动 Embeddings 官方端点。Key 只进服务端请求头，不进入客户端资源。 */
@@ -87,7 +87,7 @@ export function createSiliconFlowEmbeddings(
           body: JSON.stringify({
             model,
             // 与检索侧共用脱敏边界：个人信息与地址原文不得离开服务端。
-            input: inputs.map((text) => redactAddressInfo(redactPii(text))),
+            input: inputs.map(redactPolicyText),
             encoding_format: 'float',
             ...(sendDimensions ? { dimensions } : {})
           }),

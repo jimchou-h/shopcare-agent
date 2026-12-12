@@ -537,7 +537,7 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
         // 单个子项字段非法只是这一项不可用；其余通过校验的子项照常进入逐项核验。
         const items = parsed.data.items
           .map((entry) => multiGenerationItemSchema.safeParse(entry))
-          .filter((result): result is z.SafeParseSuccess<z.infer<typeof multiGenerationItemSchema>> => result.success)
+          .filter((result): result is z.ZodSafeParseSuccess<z.infer<typeof multiGenerationItemSchema>> => result.success)
           .map((result) => result.data);
         const telemetry = parseTelemetry(completion.data);
         return telemetry ? { items, telemetry } : { items };

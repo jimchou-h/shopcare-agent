@@ -12,7 +12,7 @@ import {
   Tag,
   Typography
 } from 'antd';
-import type { ChatMode, ChatResponse, ExchangeFlowAction } from '../shared/chat';
+import type { AddressFlowAction, ChatMode, ChatResponse, ExchangeFlowAction } from '../shared/chat';
 import { AddressFlowMessage } from './address/address-message';
 import { useChat } from './chat/use-chat';
 import { PolicyReply } from './chat/policy-reply';
@@ -68,7 +68,7 @@ function ExchangeFlowMessage({
 }: {
   response: ExchangeFlow;
   onSend: (question: string) => void;
-  onAction: (action: ExchangeFlowAction, label: string) => void;
+  onAction: (action: ExchangeFlowAction | AddressFlowAction, label: string) => void;
   onClaim: () => void;
   claimPending: boolean;
   traceId?: string;
@@ -215,7 +215,7 @@ function AssistantMessage({
   onScrollToLatest: () => void;
   onCancel: () => void;
   onSend: (question: string) => void;
-  onAction: (action: ExchangeFlowAction, label: string) => void;
+  onAction: (action: ExchangeFlowAction | AddressFlowAction, label: string) => void;
   onClaim: () => void;
   claimPending: boolean;
   traceId?: string;
@@ -330,7 +330,7 @@ function AssistantMessage({
   // 改地址：交给 AddressFlowMessage 按办理结果渲染。
   if (response.status === 'address_flow') {
     return (
-      <AddressFlowMessage response={response} onClaim={onClaim} claimPending={claimPending} />
+      <AddressFlowMessage response={response} onClaim={onClaim} claimPending={claimPending} onAction={onAction} />
     );
   }
 

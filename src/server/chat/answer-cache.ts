@@ -5,7 +5,7 @@ import { faqSourceSchema } from '../../shared/faq.js';
 import { ANSWER_PROMPT_FINGERPRINT, DEFAULT_MODEL } from '../deepseek/client.js';
 import { type FaqEntry } from '../faq/corpus.js';
 import { normalizeDirectQuestion } from '../faq/direct-answers.js';
-import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
+import { redactPolicyText } from '../guardrails/redact.js';
 import { isExplicitOrderRequest } from '../orders/query.js';
 import {
   classifyHandoffByRule,
@@ -180,8 +180,7 @@ export function isCacheEligible(question: string, context: CacheEligibilityConte
     // 去掉空隙后复核分隔格式的手机号（+86 138 1234 5678 之类）。
     !PERSONAL_INFO.test(trimmed) &&
     !PERSONAL_INFO.test(trimmed.replace(/[\s-]/gu, '')) &&
-    redactPii(trimmed) === trimmed &&
-    redactAddressInfo(trimmed) === trimmed
+    redactPolicyText(trimmed) === trimmed
   );
 }
 
@@ -284,7 +283,7 @@ export async function readCachedAnswer(
   }
   const sources = value.sources ?? [value.source];
   if (sources[0]?.id !== value.source.id || new Set(sources.map(({ id }) => id)).size !== sources.length ||
-    redactPii(value.answer) !== value.answer) {
+    redactPolicyText(value.answer) !== value.answer) {
     return { status: 'invalid', reason: 'cache_content_changed' };
   }
   for (const source of [value.source, ...(value.sources ?? [])]) {
@@ -332,6 +331,9 @@ export async function writeCachedAnswer(
 ): Promise<CacheWriteResult> {
   if (response.status !== 'answered' || response.mode !== 'generated') {
     return { status: 'skipped', reason: 'cache_not_generated' };
+  }
+  if (redactPolicyText(response.answer) !== response.answer) {
+    return { status: 'skipped', reason: 'cache_content_changed' };
   }
   let ttlMs = config.ttlMs;
   const day = now.toISOString().slice(0, 10);

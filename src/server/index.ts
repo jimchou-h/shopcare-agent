@@ -39,7 +39,13 @@ try {
 }
 
 // 把配置交给 buildApp 组装完整应用：装中间件、限流和会话/问答/换货路由。
-const app = buildApp({ config, production: true });
+let app: ReturnType<typeof buildApp>;
+try {
+  app = buildApp({ config, production: true });
+} catch (error) {
+  console.error(error instanceof ConfigError ? error.message : '服务启动检查失败。');
+  process.exit(1);
+}
 
 await app.register(fastifyStatic, {
   root: webRoot,

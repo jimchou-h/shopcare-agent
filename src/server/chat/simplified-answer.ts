@@ -6,7 +6,7 @@ import type {
 } from '../deepseek/client.js';
 import { policyDetailNotSpecified } from '../faq/answer.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
-import { redactAddressInfo, redactPii } from '../guardrails/redact.js';
+import { redactPolicyText } from '../guardrails/redact.js';
 import type { ShadowVerdict } from '../policy-intent/shadow.js';
 import type { GenerationReasonCode } from '../tracing/index.js';
 import { confirmedConditionsAllow } from './candidate-evidence.js';
@@ -50,8 +50,8 @@ function redactGeneration(generation: DeepSeekGeneration): DeepSeekGeneration {
   }
   return {
     ...generation,
-    answer: redactPii(generation.answer),
-    evidenceQuote: redactPii(generation.evidenceQuote)
+    answer: redactPolicyText(generation.answer),
+    evidenceQuote: redactPolicyText(generation.evidenceQuote)
   };
 }
 
@@ -106,7 +106,7 @@ export async function answerWithSimplifiedChain(
   const allowedEntryIds = candidates
     .filter((entry) => confirmedConditionsAllow(entry, input.verdict?.plan?.verified))
     .map((entry) => entry.id);
-  const question = redactAddressInfo(redactPii(input.question));
+  const question = redactPolicyText(input.question);
   let generation: DeepSeekGeneration;
   try {
     if (input.generate.streamPolicy) {
@@ -152,7 +152,7 @@ export async function answerWithSimplifiedChain(
     }
     return {
       status: 'answered',
-      answer: redactPii(validation.answer),
+      answer: redactPolicyText(validation.answer),
       source: validation.source,
       mode: 'generated'
     };

@@ -6,7 +6,7 @@ import {
   type MultiGeneration
 } from '../deepseek/client.js';
 import { FAQ_CORPUS, type FaqEntry } from '../faq/corpus.js';
-import { redactPii } from '../guardrails/redact.js';
+import { redactPolicyText } from '../guardrails/redact.js';
 import type { RequestTrace } from '../tracing/index.js';
 import type { AnswerChatDeps } from './answer-question.js';
 import { collectGenerationCandidates } from './answer-question.js';
@@ -207,7 +207,7 @@ function validateOne(item: ItemEvidence, found: MultiGeneration['items'][number]
     label: item.labels,
     status: 'answered',
     // 与单问 C 出站路径一致：正文也要过一次脱敏。
-    answer: redactPii(validation.answer),
+    answer: redactPolicyText(validation.answer),
     source: validation.source,
     mode: 'generated'
   };

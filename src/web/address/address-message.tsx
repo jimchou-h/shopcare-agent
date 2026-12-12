@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { AddressFlowAction } from '../../shared/chat';
 import { Alert, Button, Card, Descriptions, Flex, Typography } from 'antd';
 import {
   addressConfirmResponseSchema,
@@ -149,11 +150,13 @@ export function AddressSummaryCard({
 export function AddressFlowMessage({
   response,
   onClaim,
-  claimPending
+  claimPending,
+  onAction
 }: {
   response: Extract<import('../../shared/chat').ChatResponse, { status: 'address_flow' }>;
   onClaim: () => void;
   claimPending: boolean;
+  onAction: (action: AddressFlowAction, label: string) => void;
 }) {
   if (response.outcome === 'step') {
     return (
@@ -162,6 +165,22 @@ export function AddressFlowMessage({
         <Typography.Text type="secondary" data-testid="address-order">
           订单 {response.order.orderId} · {response.order.productName} · {response.order.status}
         </Typography.Text>
+        {response.options?.length ? (
+          <Flex gap={8} wrap style={{ marginTop: 8 }}>
+            {response.options.map((option) => (
+              <Button
+                key={option.id}
+                onClick={() => onAction({
+                  type: 'address_select_demo',
+                  interactionId: response.interactionId,
+                  optionId: option.id
+                }, option.label)}
+              >
+                {option.label}
+              </Button>
+            ))}
+          </Flex>
+        ) : null}
         {response.example ? (
           <div style={{ marginTop: 8 }}>
             <Typography.Text type="secondary">

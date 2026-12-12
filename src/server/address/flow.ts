@@ -1,4 +1,5 @@
-import type { AddressFlowResponse, ChatResponse } from '../../shared/chat.js';
+import { addressDemoSelectionSchema, type AddressFlowResponse, type ChatResponse } from '../../shared/chat.js';
+import { DEMO_ADDRESSES } from './demo-addresses.js';
 import type { ShippingAddress } from '../../shared/address.js';
 import {
   runFlow,
@@ -15,6 +16,7 @@ import type { AddressStore, ShippingOrderRecord } from './store.js';
 
 export interface AddressFlowDeps {
   store: AddressStore;
+  demoOnly?: boolean;
   /** 当前会话的访客标识；没有演示会话时为 undefined。 */
   visitorId?: string;
   tokenHash?: string;
@@ -108,7 +110,8 @@ export function isStepAnswer(question: string): boolean {
 function stepResponse(
   order: Pick<ShippingOrderRecord, 'orderId' | 'productName' | 'status'>,
   interactionId: string,
-  message: string
+  message: string,
+  demoOnly = false
 ): AddressFlowResponse {
   return {
     status: 'address_flow',
@@ -120,8 +123,10 @@ function stepResponse(
       status: order.status
     },
     interactionId,
-    message,
-    example: ADDRESS_EXAMPLE
+    message: demoOnly ? '请选择一个合成示例地址。' : message,
+    ...(demoOnly
+      ? { options: DEMO_ADDRESSES.map(({ id, label }) => ({ id, label })) }
+      : { example: ADDRESS_EXAMPLE })
   };
 }
 
@@ -216,6 +221,10 @@ function handleAddressText(question: string, ctx: FlowContext, deps: AddressFlow
     return notice(ADDRESS_FLOW_MESSAGES.summaryHint);
   }
 
+  if (deps.demoOnly) {
+    return stepResponse(order, ctx.progress.interactionId ?? '', ADDRESS_FLOW_MESSAGES.addressStep, true);
+  }
+
   const parsed = parseAddress(question);
   if (!parsed.address) {
     return stepResponse(
@@ -225,6 +234,15 @@ function handleAddressText(question: string, ctx: FlowContext, deps: AddressFlow
     );
   }
 
+  return previewAddress(parsed.address, order, ctx, deps);
+}
+
+function previewAddress(
+  address: ShippingAddress,
+  order: ShippingOrderRecord,
+  ctx: FlowContext,
+  deps: AddressFlowDeps
+): ChatResponse {
   if (!deps.tokenHash) {
     return notice(ADDRESS_FLOW_MESSAGES.sessionRequired);
   }
@@ -233,7 +251,7 @@ function handleAddressText(question: string, ctx: FlowContext, deps: AddressFlow
     tokenHash: deps.tokenHash,
     visitorId: ctx.session.visitorId,
     orderId: order.orderId,
-    address: parsed.address,
+    address,
     now: deps.now
   });
   deps.store.setFlowConfirmation(
@@ -244,7 +262,7 @@ function handleAddressText(question: string, ctx: FlowContext, deps: AddressFlow
   );
   return summaryResponse({
     order,
-    address: parsed.address,
+    address,
     confirmationId: preview.confirmationId,
     expiresAt: preview.expiresAt
   });
@@ -255,9 +273,12 @@ function createDefinition(deps: AddressFlowDeps): FlowDefinition {
     type: 'address',
     initialStep: 'address',
     steps: ['address', 'confirmation'],
-    actionSteps: {},
+    actionSteps: { address_select_demo: ['address'] },
     detectIntent,
-    claimAction: () => null,
+    claimAction(action) {
+      const parsed = addressDemoSelectionSchema.safeParse(action);
+      return deps.demoOnly && parsed.success ? parsed.data : null;
+    },
     isSuspended: (step) => step === 'confirmation',
     yieldsToOtherCapability: (question) => POLICY_TOPIC.test(question),
     isConflictingQuery: (question) =>
@@ -270,7 +291,7 @@ function createDefinition(deps: AddressFlowDeps): FlowDefinition {
     },
     onStart(ctx) {
       const order = deps.store.ensureShippingOrder(ctx.session.visitorId, ctx.now);
-      return stepResponse(order, ctx.progress.interactionId ?? '', ADDRESS_FLOW_MESSAGES.addressStep);
+      return stepResponse(order, ctx.progress.interactionId ?? '', ADDRESS_FLOW_MESSAGES.addressStep, deps.demoOnly);
     },
     resumeResponse: (ctx) => currentSummary(ctx, deps),
     onCancel: (): ChatResponse => ({
@@ -281,10 +302,19 @@ function createDefinition(deps: AddressFlowDeps): FlowDefinition {
     reprompt(ctx) {
       const order = deps.store.findShippingOrder(ctx.session.visitorId, ctx.session.orderId);
       return order
-        ? stepResponse(order, ctx.progress.interactionId ?? '', ADDRESS_FLOW_MESSAGES.addressStep)
+        ? stepResponse(order, ctx.progress.interactionId ?? '', ADDRESS_FLOW_MESSAGES.addressStep, deps.demoOnly)
         : notice(ADDRESS_FLOW_MESSAGES.notFound);
     },
-    onAction: () => notice(ADDRESS_FLOW_MESSAGES.addressStep),
+    onAction(action, ctx) {
+      const order = deps.store.findShippingOrder(ctx.session.visitorId, ctx.session.orderId);
+      if (!order) return notice(ADDRESS_FLOW_MESSAGES.notFound);
+      if (order.status !== '待发货') return notice(ADDRESS_FLOW_MESSAGES.ineligible);
+      const { optionId } = addressDemoSelectionSchema.parse(action);
+      const option = DEMO_ADDRESSES.find(({ id }) => id === optionId);
+      return option
+        ? previewAddress(option.address, order, ctx, deps)
+        : stepResponse(order, ctx.progress.interactionId ?? '', ADDRESS_FLOW_MESSAGES.addressStep, true);
+    },
     onText: (question, ctx) => handleAddressText(question, ctx, deps),
     messages: {
       sessionRequired: () => notice(ADDRESS_FLOW_MESSAGES.sessionRequired),

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
+import { createHandoffClassifier } from '../src/server/chat/handoff-classifier';
 import {
   DeepSeekError,
   type DeepSeekGeneration,
@@ -9,6 +10,8 @@ import {
 import { REDACTION_SAMPLES } from '../src/server/guardrails/redaction-samples';
 import { redactPii } from '../src/server/guardrails/redact';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
+import { createSiliconFlowEmbeddings } from '../src/server/faq/vector';
+import { createSiliconFlowRerank } from '../src/server/faq/hybrid';
 import type { ChatResponse } from '../src/shared/chat';
 
 const config = { chatMode: 'deepseek' as const, deepseekApiKey: 'sk-server-test' };
@@ -74,6 +77,50 @@ describe('redactPii 标注样本', () => {
 });
 
 describe('POST /api/chat 真实模式：模型请求脱敏', () => {
+  it('分类、向量、重排与生成共用实际外发问句，答复保留政策数字与出处', async () => {
+    const address = '示例路88号';
+    const orderId = 'SC-AB12CD34EF56';
+    const phone = '13900000000';
+    const question = `签收后几天内可以申请换货？示例地址 ${address}，联系 ${phone}。`;
+    const classifyFetch = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      choices: [{ message: { content: JSON.stringify({ intent: 'policy' }) } }]
+    }));
+    const embedFetch = vi.fn<typeof fetch>(async (_url, init) => {
+      const { input } = JSON.parse(String(init?.body)) as { input: string[] };
+      return Response.json({ data: input.map((_text, index) => ({ index, embedding: [1, 0] })) });
+    });
+    const rerankFetch = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      results: [{ index: 0, relevance_score: 0.97 }]
+    }));
+    const generate = generatorReturning(generatedWindow(`签收后 7 天内可换货。示例资料为 ${address}，单号 ${orderId}。`));
+    const app = buildApp({
+      config: { ...config, policyAnswerChain: 'simplified', retrievalStrategy: 'rrf-rerank', rerankEnabled: true },
+      handoffClassifier: createHandoffClassifier({ apiKey: 'test-key', fetchImpl: classifyFetch }),
+      embeddingClient: createSiliconFlowEmbeddings({ apiKey: 'test-key', fetchImpl: embedFetch, dimensions: 2 }),
+      rerankClient: createSiliconFlowRerank({ apiKey: 'test-key', fetchImpl: rerankFetch }),
+      generate
+    });
+    try {
+      const response = await app.inject({ method: 'POST', url: '/api/chat', payload: { question } });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ status: 'answered', source: { id: windowEntry.id } });
+      const classifierRequest = JSON.parse(String(classifyFetch.mock.calls[0]?.[1]?.body));
+      const classifiedText = JSON.parse(classifierRequest.messages[1].content).question;
+      const embeddingRequest = JSON.parse(String(embedFetch.mock.calls.at(-1)?.[1]?.body));
+      const rerankRequest = JSON.parse(String(rerankFetch.mock.calls[0]?.[1]?.body));
+      expect(embeddingRequest.input).toEqual([classifiedText]);
+      expect(rerankRequest.query).toBe(classifiedText);
+      expect(generate.generate.mock.calls[0]?.[0].question).toBe(classifiedText);
+      for (const sensitive of [address, orderId, phone]) {
+        expect(classifiedText).not.toContain(sensitive);
+        expect(response.body).not.toContain(sensitive);
+      }
+      expect(response.json().answer).toContain('7 天');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('模型替身收到的 question 中三类个人信息均被遮盖', async () => {
     const generate = generatorReturning(generatedWindow('根据政策，签收后 7 天内可换货。'));
     const question = '换货期限是多久？联系 13812345678、110101199001011234 或 alice@example.com';
@@ -117,7 +164,7 @@ describe('POST /api/chat 真实模式：回复脱敏并保留出处', () => {
     if (body.status !== 'answered') {
       return;
     }
-    expect(body.answer).toContain('SC-AB12CD34EF56');
+    expect(body.answer).toContain('[订单号]');
     expect(body.answer).toContain('7 天');
     expect(body.answer).toContain('110101********1234');
     expect(body.answer).toContain('a***@example.com');

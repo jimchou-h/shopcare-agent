@@ -218,6 +218,7 @@ function AssistantMessage({
   claimPending,
   returnCurrent,
   returnPending,
+  onReturnSubmissionLockChange,
   traceId,
   onProcess
 }: {
@@ -233,6 +234,7 @@ function AssistantMessage({
   claimPending: boolean;
   returnCurrent: boolean;
   returnPending: boolean;
+  onReturnSubmissionLockChange: (locked: boolean) => void;
   traceId?: string;
   onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
 }) {
@@ -352,7 +354,8 @@ function AssistantMessage({
   if (response.status === 'return_flow') {
     return (
       <ReturnFlowMessage response={response} current={returnCurrent} pending={returnPending} traceId={traceId}
-        onAction={onAction} onClaim={onClaim} claimPending={claimPending} onHandoff={() => onSend('转人工')} />
+        onAction={onAction} onClaim={onClaim} claimPending={claimPending} onHandoff={() => onSend('转人工')}
+        onSubmissionLockChange={onReturnSubmissionLockChange} />
     );
   }
 
@@ -485,6 +488,7 @@ function CustomerChat() {
   const [ticketActionPending, setTicketActionPending] = useState(false);
   const [ticketActionFeedback, setTicketActionFeedback] = useState<{ ticketId: string; message: string } | null>(null);
   const [invalidSummaryThrough, setInvalidSummaryThrough] = useState(0);
+  const [returnSubmissionLock, setReturnSubmissionLock] = useState<{ messageId: number; locked: boolean }>();
   useEffect(() => {
     // 领取可能把无效 Cookie 换成新会话，需重新订阅该访客的事件。
     if (claimedOrder) refreshTicket();
@@ -524,6 +528,12 @@ function CustomerChat() {
   const currentReturnMessage = [...messages].reverse().find((message) =>
     message.role === 'assistant' && message.response?.status === 'return_flow' && message.response.outcome !== 'notice'
   );
+  const returnStartLocked = currentReturnMessage?.role === 'assistant' &&
+    currentReturnMessage.response?.status === 'return_flow' && (
+      returnSubmissionLock?.messageId === currentReturnMessage.id
+        ? returnSubmissionLock.locked
+        : currentReturnMessage.response.outcome === 'pending'
+    );
 
   // 右侧上下文：取最近一条带出处的答复，避免重复渲染测试选择器。
   let lastAnswer: Extract<ChatResponse, { status: 'answered' }> | undefined;
@@ -733,6 +743,10 @@ function CustomerChat() {
                             claimPending={claimPending}
                             returnCurrent={!handoffActive && message.id === currentReturnMessage?.id}
                             returnPending={status === 'pending'}
+                            onReturnSubmissionLockChange={(locked) => setReturnSubmissionLock((previous) =>
+                              // 旧摘要的迟到结果不改变后续退货消息的入口状态。
+                              previous && previous.messageId > message.id ? previous : { messageId: message.id, locked }
+                            )}
                             traceId={message.process?.traceId}
                             onProcess={(updater) => updateMessageProcess(message.id, updater)}
                           />}
@@ -828,7 +842,7 @@ function CustomerChat() {
                         {example}
                       </Button>
                     ))}
-                    <Button size="small" className="prompt-chip" disabled={status === 'pending'}
+                    <Button size="small" className="prompt-chip" disabled={status === 'pending' || returnStartLocked}
                       onClick={() => sendAction({ type: 'return_start' }, '发起退货')}>
                       发起退货
                     </Button>

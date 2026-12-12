@@ -5,6 +5,7 @@ import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../faq/corpus.js';
 import { runFlow, type FlowContext, type FlowDefinition } from '../flows/runner.js';
 import { checkReturnOrder } from './eligibility.js';
 import type { ReturnProgress, ReturnStore } from './store.js';
+import type { ReturnSubmissionStore } from './submission-store.js';
 
 const SUMMARY_TTL_MS = 10 * 60 * 1000;
 const WINDOW_POLICY = 'faq-return-window';
@@ -24,9 +25,26 @@ const INELIGIBLE_MESSAGE: Record<ReturnIneligibleReason, string> = {
 
 export interface ReturnFlowDeps {
   store: ReturnStore;
+  submissionStore: Pick<ReturnSubmissionStore, 'recover'>;
   repository: DemoRepository;
   tokenHash?: string;
   now: number;
+}
+
+/** 回执和待确认操作属于当前有效会话，读取它们不推进退货草稿。 */
+export function recoverReturnFlow({ submissionStore, tokenHash, now }: ReturnFlowDeps): ReturnFlowResponse | null {
+  const recovery = tokenHash ? submissionStore.recover(tokenHash, now) : null;
+  if (!recovery) return null;
+  if (recovery.status === 'ineligible') return ineligible(recovery.reason);
+  return recovery.status === 'submitted'
+    ? {
+      status: 'return_flow', outcome: 'receipt', applicationId: recovery.applicationId,
+      message: '退货申请已提交，仍需等待商家审核。'
+    }
+    : {
+      status: 'return_flow', outcome: 'pending', confirmationId: recovery.confirmationId,
+      message: '退货提交结果待确认，请用原确认重试。'
+    };
 }
 
 function notice(message: string): ReturnFlowResponse {
@@ -116,6 +134,8 @@ function summary(
 }
 
 function currentStep(ctx: FlowContext, deps: ReturnFlowDeps, selectionHint?: string): ReturnFlowResponse {
+  const recovered = recoverReturnFlow(deps);
+  if (recovered) return recovered;
   const progress = deps.store.find(ctx.session.visitorId);
   if (!progress) return notice(NO_ACTIVE);
   if (progress.step === 'order') return chooseOrder({ ...ctx, progress }, deps.repository);
@@ -126,7 +146,7 @@ function currentStep(ctx: FlowContext, deps: ReturnFlowDeps, selectionHint?: str
   if (!order) return ineligible('order_unavailable');
   const denied = orderEligibility(order, deps);
   if (denied) {
-    deps.store.cancelCurrent(progress);
+    if (!deps.store.cancelCurrent(progress, ctx.now)) return recoverReturnFlow(deps) ?? ineligible(denied);
     return ineligible(denied);
   }
   if (!progress.confirmationId || !progress.expiresAt || progress.expiresAt <= ctx.now || progress.tokenHash !== ctx.tokenHash) {
@@ -143,7 +163,7 @@ function currentStep(ctx: FlowContext, deps: ReturnFlowDeps, selectionHint?: str
 function handleAction(action: ReturnFlowAction, ctx: FlowContext, deps: ReturnFlowDeps): ReturnFlowResponse {
   const progress = ctx.progress;
   if (action.type === 'return_cancel') {
-    if (!deps.store.cancelCurrent(progress)) return currentStep(ctx, deps);
+    if (!deps.store.cancelCurrent(progress, ctx.now)) return currentStep(ctx, deps);
     return { status: 'return_flow', outcome: 'cancelled', message: '已取消退货办理。' };
   }
   if (action.type === 'return_reason') {
@@ -164,7 +184,7 @@ function handleAction(action: ReturnFlowAction, ctx: FlowContext, deps: ReturnFl
   if (!order) return ineligible('order_unavailable');
   const denied = orderEligibility(order, deps);
   if (denied) {
-    deps.store.cancelCurrent(progress);
+    if (!deps.store.cancelCurrent(progress, ctx.now)) return recoverReturnFlow(deps) ?? ineligible(denied);
     return ineligible(denied);
   }
   if (action.type === 'return_order') {
@@ -172,7 +192,7 @@ function handleAction(action: ReturnFlowAction, ctx: FlowContext, deps: ReturnFl
     return currentStep(ctx, deps);
   }
   if (action.value === 'incomplete') {
-    deps.store.cancelCurrent(progress);
+    if (!deps.store.cancelCurrent(progress, ctx.now)) return currentStep(ctx, deps);
     return ineligible('condition_not_met');
   }
   if (!ctx.tokenHash) return notice('请重新领取示例订单。');
@@ -204,6 +224,7 @@ function createReturnDefinition(deps: ReturnFlowDeps): FlowDefinition {
     isConflictingQuery: () => false,
     findCompleted: () => null,
     onStart(ctx) {
+      if (!ctx.progress.interactionId) return currentStep(ctx, deps);
       if (ctx.tokenHash) deps.repository.setPending(ctx.tokenHash, false, ctx.now);
       return chooseOrder(ctx, deps.repository);
     },
@@ -218,7 +239,7 @@ function createReturnDefinition(deps: ReturnFlowDeps): FlowDefinition {
       sessionRequired: () => ({
         status: 'return_flow', outcome: 'session_required', message: '请先领取示例订单，然后办理退货。'
       }),
-      noActiveFlow: () => notice(NO_ACTIVE),
+      noActiveFlow: () => recoverReturnFlow(deps) ?? notice(NO_ACTIVE),
       conflict: () => notice('请先完成或取消当前办理。'),
       confirmHint: () => notice(CONFIRM_HINT)
     }

@@ -1,7 +1,7 @@
 import { Alert, Button, Card, Flex, Space, Typography } from 'antd';
 import type { ReturnFlowAction, ReturnFlowResponse } from '../../shared/returns';
 import { SourceList } from '../exchange/exchange-message';
-import { ReturnSummaryCard } from './return-summary-card';
+import { ReturnConfirmationCard, ReturnReceipt } from './return-summary-card';
 
 type ReturnStep = Extract<ReturnFlowResponse, { outcome: 'step' }>;
 
@@ -26,7 +26,7 @@ function stepOptions(step: ReturnStep): Array<{ label: string; action: ReturnFlo
 
 /** 订单归属与资格由服务端确认，页面只回传当前步骤的标识和已列出的选项。 */
 export function ReturnFlowMessage({
-  response, current, pending, traceId, onAction, onClaim, claimPending, onHandoff
+  response, current, pending, traceId, onAction, onClaim, claimPending, onHandoff, onSubmissionLockChange
 }: {
   response: ReturnFlowResponse;
   current: boolean;
@@ -36,6 +36,7 @@ export function ReturnFlowMessage({
   onClaim: () => void;
   claimPending: boolean;
   onHandoff: () => void;
+  onSubmissionLockChange: (locked: boolean) => void;
 }) {
   function cancel(interactionId: string) {
     return (
@@ -68,11 +69,15 @@ export function ReturnFlowMessage({
     );
   }
 
-  if (response.outcome === 'summary') {
+  if (response.outcome === 'receipt') {
+    return <ReturnReceipt applicationId={response.applicationId} />;
+  }
+
+  if (response.outcome === 'summary' || response.outcome === 'pending') {
     return (
-      <ReturnSummaryCard key={response.confirmationId} response={response} current={current}
-        pending={pending} traceId={traceId}
-        onCancel={() => onAction({ type: 'return_cancel', interactionId: response.interactionId }, '取消退货')} />
+      <ReturnConfirmationCard key={response.confirmationId} response={response} current={current}
+        pending={pending} traceId={traceId} onSubmissionLockChange={onSubmissionLockChange}
+        onCancel={(interactionId) => onAction({ type: 'return_cancel', interactionId }, '取消退货')} />
     );
   }
 

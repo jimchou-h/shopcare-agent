@@ -152,6 +152,82 @@ it('确认时订单已有换货申请，展示拒绝原因并移除原确认入�
   expect(screen.queryByTestId('return-receipt')).not.toBeInTheDocument();
 }, 15_000);
 
+it('写入后回包丢失，刷新后继续退货可读回原回执，无须再次提交', async () => {
+  const originalApplicationId = 'RT-AB12CD34EF56';
+  const queue = [
+    summaryResponse,
+    { status: 'return_flow', outcome: 'receipt', applicationId: originalApplicationId, message: '退货申请已提交。' }
+  ];
+  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url === '/api/chat/stream') return sseResponse(queue.shift());
+    if (url === '/api/returns/confirm') throw new TypeError('response lost');
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const firstPage = render(<App />);
+  const user = userEvent.setup();
+  const attempts = () => fetchMock.mock.calls.filter(([url]) => url === '/api/returns/confirm');
+
+  await user.click(screen.getByRole('button', { name: '继续退货' }));
+  await user.click(await screen.findByRole('button', { name: '确认提交' }));
+  expect(await screen.findByRole('button', { name: '核对提交结果' })).toBeVisible();
+  expect(attempts()).toHaveLength(1);
+
+  firstPage.unmount();
+  render(<App />);
+  await user.click(screen.getByRole('button', { name: '继续退货' }));
+  expect(await screen.findByTestId('return-receipt')).toHaveTextContent(originalApplicationId);
+  expect(attempts()).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
+}, 15_000);
+
+it('写入前超时，原确认待核对时不创建新摘要，刷新后仍用同一确认标识重试', async () => {
+  const pendingMessage = '提交结果待确认，请核对原退货申请。';
+  const queue = [
+    summaryResponse, { status: 'return_flow', outcome: 'pending', confirmationId, message: pendingMessage }
+  ];
+  let confirms = 0;
+  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url === '/api/chat/stream') return sseResponse(queue.shift());
+    if (url === '/api/returns/confirm') {
+      confirms += 1;
+      return confirms === 1
+        ? Response.json({ status: 'result_unknown', message: pendingMessage }, { status: 503 })
+        : Response.json({ status: 'submitted', applicationId: 'RT-AB12CD34EF56' });
+    }
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const firstPage = render(<App />);
+  const user = userEvent.setup();
+
+  await user.click(screen.getByRole('button', { name: '继续退货' }));
+  await user.click(await screen.findByRole('button', { name: '确认提交' }));
+  expect(await screen.findByText(pendingMessage)).toBeVisible();
+  expect(screen.getByRole('button', { name: '发起退货' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: '取消退货' })).not.toBeInTheDocument();
+  expect(confirms).toBe(1);
+
+  firstPage.unmount();
+  render(<App />);
+  await user.click(screen.getByRole('button', { name: '继续退货' }));
+  expect(await screen.findByText(pendingMessage)).toBeVisible();
+  expect(screen.getByRole('button', { name: '发起退货' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: '取消退货' })).not.toBeInTheDocument();
+  expect(confirms).toBe(1);
+  await user.click(screen.getByRole('button', { name: '核对提交结果' }));
+  expect(await screen.findByTestId('return-receipt')).toHaveTextContent('RT-AB12CD34EF56');
+
+  expect(fetchMock.mock.calls
+    .filter(([url]) => url === '/api/returns/confirm')
+    .map(([, request]) => JSON.parse(String(request?.body)))).toEqual([{ confirmationId }, { confirmationId }]);
+  expect(fetchMock.mock.calls
+    .filter(([url]) => url === '/api/chat/stream')
+    .map(([, request]) => JSON.parse(String(request?.body)))).toEqual([
+    { action: { type: 'return_resume' } }, { action: { type: 'return_resume' } }
+  ]);
+}, 15_000);
+
 it('刷新后可继续退货，质量问题由顾客选择转人工', async () => {
   const queue: ChatResponse[] = [
     {

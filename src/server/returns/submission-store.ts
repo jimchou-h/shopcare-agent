@@ -9,6 +9,11 @@ type AuthorizationResult =
   | { status: 'authorized'; binding: ReturnOperationBinding }
   | { status: 'rejected'; reason: 'session_required' | 'confirmation_unavailable' | 'handoff_active' };
 
+type ReturnRecovery =
+  | { status: 'submitted'; applicationId: string }
+  | { status: 'pending'; confirmationId: string }
+  | { status: 'ineligible'; reason: NonNullable<ReturnType<typeof checkReturnOrder>> };
+
 interface AuthorizationInput {
   tokenHash: string;
   confirmationId: string;
@@ -16,6 +21,10 @@ interface AuthorizationInput {
 }
 
 export interface ReturnSubmissionStore {
+  /** 仅原有效会话可回读持久回执，申请期限和当前办理状态不影响只读结果。 */
+  findReceipt(tokenHash: string, now: number, applicationId: string): string | null;
+  /** 在同一读取快照中区分已写入结果、仍可重试的原确认和当前资格拒绝。 */
+  recover(tokenHash: string, now: number): ReturnRecovery | null;
   /**
    * 从当前同源顾客的确认中确定唯一操作。授权事务应在向工具发请求前结束；
    * 任一待授权字段变化都会要求新的确认。
@@ -54,6 +63,23 @@ export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionS
     WHERE operation_id = ? AND visitor_id = ? AND order_id = ? AND fingerprint = ?
   `);
   const applicationForOperation = db.prepare('SELECT application_id FROM return_applications WHERE operation_id = ?');
+  const submissionForSession = db.prepare(`
+    SELECT application.application_id, authorization.confirmation_id, demo_order.status, demo_order.signed_at,
+      EXISTS (SELECT 1 FROM exchange_applications WHERE order_id = session.order_id) AS has_exchange
+    FROM demo_sessions session
+    JOIN demo_orders demo_order ON demo_order.order_id = session.order_id AND demo_order.visitor_id = session.visitor_id
+    JOIN return_authorizations authorization ON authorization.token_hash = session.token_hash
+      AND authorization.order_id = session.order_id AND authorization.visitor_id = session.visitor_id
+    LEFT JOIN return_applications application ON application.operation_id = authorization.operation_id
+      AND application.order_id = session.order_id AND application.visitor_id = session.visitor_id
+    LEFT JOIN return_flows flow ON flow.confirmation_id = authorization.confirmation_id
+      AND flow.order_id = session.order_id AND flow.visitor_id = session.visitor_id AND flow.token_hash = session.token_hash
+    WHERE session.token_hash = ? AND session.expires_at > ?
+      AND (? IS NULL OR application.application_id = ?)
+      AND (application.application_id IS NOT NULL OR (flow.step = 'confirmation' AND authorization.expires_at > ?))
+    ORDER BY application.application_id IS NULL
+    LIMIT 1
+  `);
   const applicationForOrder = db.prepare('SELECT 1 FROM return_applications WHERE order_id = ?');
   const exchangeForOrder = db.prepare('SELECT 1 FROM exchange_applications WHERE order_id = ?');
   const orderState = db.prepare('SELECT status, signed_at FROM demo_orders WHERE order_id = ? AND visitor_id = ?');
@@ -78,6 +104,23 @@ export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionS
   }
 
   return {
+    findReceipt(tokenHash, now, applicationId) {
+      const row = submissionForSession.get(tokenHash, now, applicationId, applicationId, now);
+      return row ? String(row.application_id) : null;
+    },
+    recover(tokenHash, now) {
+      const row = submissionForSession.get(tokenHash, now, null, null, now);
+      if (!row) return null;
+      if (row.application_id !== null) return { status: 'submitted', applicationId: String(row.application_id) };
+      // 已写入的回执优先回读，未写入的原确认仍须满足当前订单资格。
+      const denial = checkReturnOrder({
+        status: String(row.status),
+        signedAt: row.signed_at === null ? null : Number(row.signed_at)
+      }, now, Boolean(row.has_exchange));
+      return denial
+        ? { status: 'ineligible', reason: denial }
+        : { status: 'pending', confirmationId: String(row.confirmation_id) };
+    },
     authorize({ tokenHash, confirmationId, now: clock }) {
       return write(() => {
         const now = clock();

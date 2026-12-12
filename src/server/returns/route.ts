@@ -1,5 +1,10 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { returnConfirmRequestSchema, type ReturnConfirmResponse } from '../../shared/returns.js';
+import {
+  returnConfirmRequestSchema,
+  returnReceiptParamsSchema,
+  type ReturnConfirmResponse,
+  type ReturnReceiptResponse
+} from '../../shared/returns.js';
 import { hashSessionToken } from '../demo-session/token.js';
 import { DEMO_SESSION_COOKIE, readCookie } from '../http/cookies.js';
 import type { RateLimiter } from '../http/rate-limit.js';
@@ -45,6 +50,20 @@ interface ReturnRouteDependencies {
 /** 当前访客只能从本站明确确认；唯一一次申请写入由内网 MCP 执行。 */
 export function registerReturnRoute(app: FastifyInstance, deps: ReturnRouteDependencies): void {
   const now = deps.now ?? Date.now;
+  app.get('/api/returns/receipts/:applicationId', (request, reply) => {
+    const unavailable: ReturnReceiptResponse = { status: 'receipt_unavailable', message: '退货回执不可用。' };
+    reply.header('cache-control', 'private, no-store');
+    if (!deps.rateLimiter.consume(request.ip)) return reply.code(429).send(unavailable);
+    const token = readCookie(request.headers.cookie, DEMO_SESSION_COOKIE);
+    const params = returnReceiptParamsSchema.safeParse(request.params);
+    const applicationId = token && params.success && isTrustedSameOrigin(request)
+      ? deps.store.findReceipt(hashSessionToken(token), now(), params.data.applicationId)
+      : null;
+    if (!applicationId) return reply.code(404).send(unavailable);
+    const response: ReturnReceiptResponse = { status: 'submitted', applicationId };
+    return response;
+  });
+
   app.post('/api/returns/confirm', async (request, reply) => {
     const propagated = request.headers[TRACE_HEADER];
     const trace = deps.tracer?.start({
@@ -71,13 +90,13 @@ export function registerReturnRoute(app: FastifyInstance, deps: ReturnRouteDepen
       if (!parsed.success) return deny('invalid_request');
       const token = readCookie(request.headers.cookie, DEMO_SESSION_COOKIE);
       if (!token) return deny('session_required');
-      if (!deps.tool) return unknownResult(reply);
       const authorization = deps.store.authorize({
         tokenHash: hashSessionToken(token),
         confirmationId: parsed.data.confirmationId,
         now
       });
       if (authorization.status === 'rejected') return deny(authorization.reason);
+      if (!deps.tool) return unknownResult(reply);
       const result = await deps.tool.submit(authorization.binding, trace.enabled ? trace.traceId : undefined);
       resultCode = result.resultCode;
       if (result.resultCode === 'submitted') {

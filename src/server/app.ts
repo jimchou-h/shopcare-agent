@@ -385,6 +385,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     orderToolClient,
     addressStore,
     returnStore,
+    returnSubmissionStore,
     addressDemoOnly: serverDemo,
     now: options.now
   });

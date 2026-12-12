@@ -7,7 +7,7 @@ services:
     restart: unless-stopped
     profiles: ["cache"]
 
-  # 只读订单工具进程：只在 Compose 内网暴露，端口不映射到宿主机。
+  # 查单与退货工具只在 Compose 内网可用。
   orders-mcp:
     build:
       context: .
@@ -28,8 +28,8 @@ services:
       SERVICE_VERSION: "${SERVICE_VERSION:-}"
       DEPLOYMENT_ENVIRONMENT: "${DEPLOYMENT_ENVIRONMENT:-}"
     volumes:
-      # 与聊天服务共享同一份演示数据；工具进程只执行 SELECT。
-      # 卷以读写方式挂载：SQLite WAL 读取需要创建 -shm 文件，只读挂载会让并发读失败。
+      # 共享同一份演示数据。查单使用只读连接，退货通过独立仓储写入。
+      # 读写挂载支持 SQLite 的 WAL 和共享内存文件。
       - shopcare-data:/app/data
     healthcheck:
       test:

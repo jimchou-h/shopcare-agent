@@ -11,9 +11,39 @@
 | 2.1 | #68 | 提交 `abc772a`。生产锁文件审计为零已知公告，[Linux CI](https://github.com/jimchou-h/shopcare-agent/actions/runs/48747963613) 的 Docker 构建通过。 |
 | 3.1 | #69 | 提交 `73cd644`。代理、Cookie、MCP 凭据、会话与发布配置的 37 项定向回归通过。Compose 渲染确认应用绑定回环，MCP 使用内网。 |
 | 3.2 | #70 | 提交 `4cd4195`。用实际 HTTP 和 SSE 入口验证全局并发、日配额、重启与跨日、上游失败和客户端取消后的释放。 |
-| 4.1 | #71 | 目标服务器联合验收待部署环境与访问授权确认。HTTPS 与公开链接另按任务清单中的发布验收执行。 |
+| 4.1 | #71 | SSH 隧道联合验收已完成首次实测。受限模式补验已确认真实模型调用写入预算，回滚镜像及备份已核对。见下方两轮服务器验收记录。 |
 
 ## 整体交付
 
-候选分支通过[草稿 PR #72](https://github.com/jimchou-h/shopcare-agent/pull/72)交付。[候选提交的 Linux CI](https://github.com/jimchou-h/shopcare-agent/actions/runs/48748963908)通过类型检查、全量测试、构建、Docker 镜像构建、受限 Compose 冒烟和开发集回归。受限冒烟使用临时演示卷、本地专用凭据与预置模式。实际服务器的验收结果单独记录。
+实现由 [PR #72](https://github.com/jimchou-h/shopcare-agent/pull/72) 合入 `main`，合入提交为 `48dfea1ab9097921f1c547fd0343bb43d46e33b1`。[候选提交的 Linux CI](https://github.com/jimchou-h/shopcare-agent/actions/runs/48748963908)通过类型检查、全量测试、构建、Docker 镜像构建、受限 Compose 冒烟和开发集回归。受限冒烟使用临时演示卷、本地专用凭据与预置模式。实际服务器的验收结果见下文。
 Windows 全量并发回归首轮有一道 MCP 恢复测试在领取会话时未拿到 Cookie。本地单独复跑 MCP 恢复和模型预算共 8 项全部通过。首次 Docker Desktop 构建遇到 npm 下载连接重置，Linux CI 已完成同一锁文件的镜像构建与启动验证。
+
+## 目标服务器联合验收 · 2026-12-12
+
+经授权 SSH 隧道访问宿主机回环的 ShopCare 实例。本轮使用两个全新的合成访客，执行一次真实政策问答和一笔合成换货。通过独立的只读 SSH 登录核对 Docker、端口、运行设置和 SQLite 用量。
+
+| 检查 | 实测及结论 |
+| --- | --- |
+| 页面与受限 HTTP Cookie | 首页、健康检查和静态 JS/CSS 均返回 200。Cookie 带 HttpOnly、SameSite=Lax，HTTP 下无 Secure。 |
+| 查单与合成办理 | 本人查单成功，另一合成访客查询同一订单得到 not_found。换货预览、明确确认、幂等重试和回执回读通过。 |
+| 真实模型与流式输出 | DeepSeek 生成带 `faq-return-window` 的答复。首阶段 17 ms，首段正文约 2.93 s，正文帧先于终态，两帧在测量时落入同一毫秒。SSE 未出现合成手机号。 |
+| Trace 脱敏抽查 | Langfuse 回查得到政策问答 11 条、查单 7 条观察记录，未发现本轮原问题片段、合成手机号或原始订单号。 |
+| 镜像、内部端口和依赖 | 运行镜像为 Linux amd64，摘要前缀 `5711f8a93ebf`。应用只发布至宿主 `127.0.0.1:3000`，MCP 与 Redis 无宿主端口映射。MCP 两个凭据均符合分离与长度检查。镜像锁文件 SHA-256 与受验锁文件一致，npm 官方源生产审计所有级别均为零。 |
+| 付费预算 | **未通过。** 实例为 `DEMO_ACCESS_MODE=local`。虽然环境中填有并发 4、每日调用 300，local 模式不启用付费预算。真实问答完成后，本日的持久用量表仍无记录。 |
+| 镜像源码定位与回滚 | 运行版本标记为 `b6f3521`，镜像未附源码提交标签。检查识别到当前镜像和命名数据卷，未核到可回退的上一版镜像或备份记录。回滚尚未验证。 |
+
+首次实测留下的预算与回滚证据在下一轮复验。公开 HTTPS 继续按独立发布步骤验收。
+
+## 受限模式预算与回滚补验 · 2026-12-12
+
+| 检查 | 实测及结论 |
+| --- | --- |
+| 受限配置 | 通过 SSH 读取正在运行的容器，确认 `DEMO_ACCESS_MODE=restricted`、`MODEL_CONCURRENT_ROUNDS=4`、`MODEL_DAILY_CALL_LIMIT=300`。当前镜像摘要前缀 `659340029726`，标记版本 `b6f3521`，应用仍绑定宿主 `127.0.0.1:3000`。 |
+| 真实模型与用量 | 经隧道领取合成会话后提交一条退款政策问答。HTTP 200，出现 `generation.answer` 阶段，终态为 `answered` / `generated`，引用 `faq-return-refund`。收到 2 段 SSE 正文，首段 2.66 秒，整轮 3.04 秒，帧中未发现合成手机号。Trace ID `e6e62b3ff2d78930770117697a7ec61f`。当天 SQLite 持久计数从 21 增至 26，确认外部调用实际计入预算。此数为实例级汇总。 |
+| 回滚工件 | 已核对 `shopcare-agent:rollback-20261212-164525` 指向摘要前缀 `5711f8a93ebf`；对应 `.env` 备份非空，SQLite 备份只读 `PRAGMA quick_check` 返回 `ok`。本轮为运行中实例核对工件，未执行停机恢复演练。 |
+
+并发 4 和每日 300 的拒绝边界沿用 3.2 的受控回归，本轮在线验证真实调用计数。旧镜像的依赖审计与完整业务跑测见首次验收。
+
+## 人工验收确认 · 2026-12-12
+
+用户在收到两轮服务器实测结果后确认「行，验收通过吧」。确认范围为 [#71](https://github.com/jimchou-h/shopcare-agent/issues/71) 的受限 HTTP 部署，补验运行镜像摘要为 `sha256:6593400297260bbeb7da49bb9a0f7ab4a385c70888b8e5a48f5547d8acb244fd`，回滚保留镜像 `sha256:5711f8a93ebf38d9273e73cb597c024e31d8be76726e6c7c6918ab23ae4afa8d`。获批规格为 `1d68e572ca20316c24056381f63723faabc6e133` 中本 Change 的 `specs/`，Git tree `7b6c7734853042157cbfe72a0f4494913edd8dea`。公开 HTTPS 随独立发布步骤验收。停机恢复演练未执行。

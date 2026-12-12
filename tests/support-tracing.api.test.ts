@@ -41,6 +41,29 @@ function span(record: TraceRecord, name: string) {
 }
 
 describe('POST /api/chat 追踪', () => {
+  it('交接动作仅记录固定动作、结果、状态与耗时，不泄露标识和凭证', async () => {
+    const { records, tracer } = recordingTracer();
+    const app = buildApp({ config: { chatMode: 'preset', databasePath: ':memory:' }, tracer });
+    try {
+      const claim = await app.inject({ method: 'POST', url: '/api/demo/session' });
+      const raw = claim.headers['set-cookie'];
+      const cookie = (Array.isArray(raw) ? raw[0] : raw)!.split(';')[0]!;
+      const chat = await app.inject({ method: 'POST', url: '/api/chat', headers: { cookie }, payload: { question: '转人工' } });
+      const ticketId = chat.json().ticket.ticketId as string;
+      for (const action of ['claim', 'close', 'resume']) {
+        await app.inject({ method: 'POST', url: `/api/handoff/${ticketId}/actions`, headers: { cookie }, payload: { action } });
+      }
+      const spans = records.flatMap((record) => record.spans).filter((item) => item.name === 'handoff.action');
+      expect(spans.map((item) => item.attributes.handoffAction)).toEqual(['create', 'claim', 'close', 'resume']);
+      expect(spans.every((item) => item.durationMs >= 0 && typeof item.attributes.handoffResult === 'string')).toBe(true);
+      const serialized = JSON.stringify(records);
+      expect(serialized).not.toContain(ticketId);
+      expect(serialized).not.toContain(cookie);
+      expect(serialized).not.toContain('confirmationId');
+      expect(serialized).not.toContain('orderId');
+      expect(sanitizeAttributes({ handoffAction: '13812345678', handoffState: 'HT-private', handoffResult: 'private_data' })).toEqual({});
+    } finally { await app.close(); }
+  });
   it('启用追踪时返回诊断 ID，并在同一 Trace 内给出检索、证据与路由阶段', async () => {
     const { records, tracer } = recordingTracer();
     const app = buildApp({

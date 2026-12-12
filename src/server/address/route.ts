@@ -12,9 +12,12 @@ import type { RateLimiter } from '../http/rate-limit.js';
 import { isTrustedSameOrigin } from '../http/same-origin.js';
 import { ADDRESS_FLOW_MESSAGES } from './messages.js';
 import type { AddressStore } from './store.js';
+import type { HandoffStore } from '../chat/handoff-store.js';
+import { handoffPausedResponse, isHandoffBlocked } from '../chat/handoff-pause.js';
 
 export interface AddressRouteDeps {
   store: AddressStore;
+  handoffStore: HandoffStore;
   rateLimiter: RateLimiter;
   /** 按令牌摘要解析演示会话；未过期才有访客归属。 */
   findSession(tokenHash: string, now: number): DemoSessionRecord | null;
@@ -70,12 +73,25 @@ export function registerAddressRoute(app: FastifyInstance, deps: AddressRouteDep
       return reply.code(200).send(body);
     }
 
-    const result = deps.store.confirmChange({
+    const responseForPause = () => {
+      const ticket = deps.handoffStore.active(visitorId) ?? deps.handoffStore.current(visitorId);
+      return ticket ? handoffPausedResponse(ticket) : null;
+    };
+    let result;
+    try {
+      result = deps.store.confirmChange({
       tokenHash,
       visitorId,
       confirmationId: parsed.data.confirmationId,
       now: now()
-    });
+      });
+    } catch (error) {
+      if (isHandoffBlocked(error)) {
+        const current = responseForPause();
+        if (current) return reply.code(409).send(current);
+      }
+      return reply.code(503).send({ status: 'unavailable', message: '改地址服务暂时不可用，请稍后重试。' });
+    }
 
     let body: AddressConfirmResponse;
     if (result.outcome === 'submitted') {

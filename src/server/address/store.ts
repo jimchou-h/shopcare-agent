@@ -295,6 +295,10 @@ export function createAddressStore(db: DatabaseSync, demoOnly = false): AddressS
             : { outcome: 'invalid_confirmation' };
         }
 
+        // 已完成的幂等回执可回读，新写入必须在本事务检查交接状态。
+        if (db.prepare("SELECT 1 FROM handoff_tickets WHERE visitor_id = ? AND state IN ('waiting', 'in_progress')").get(input.visitorId)) {
+          throw new Error('handoff_active');
+        }
         const summary = findSummary.get(input.confirmationId);
         if (
           !summary ||

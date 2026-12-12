@@ -145,7 +145,12 @@ describe('意图路由反例回归', () => {
       expect((await ask(app, `订单 ${orderId}，你们换货期限是多久？`, cookie)).json()).toMatchObject({
         status: 'answered', source: { id: exchangeWindow.id }
       });
-      expect((await ask(app, `订单 ${orderId}，我要人工客服`, cookie)).json()).toMatchObject({ status: 'handoff' });
+      const handoff = (await ask(app, `订单 ${orderId}，我要人工客服`, cookie)).json();
+      expect(handoff).toMatchObject({ status: 'handoff', outcome: 'ticket' });
+      expect((await ask(app, `订单 ${orderId}，我想看看包裹到哪里了？`, cookie)).json()).toMatchObject({ status: 'handoff', ticket: { ticketId: handoff.ticket.ticketId } });
+      expect(classify).toHaveBeenCalledTimes(2);
+      const withdrawal = await app.inject({ method: 'POST', url: `/api/handoff/${handoff.ticket.ticketId}/actions`, headers: { host: HOST, origin: ORIGIN, cookie }, payload: { action: 'withdraw' } });
+      expect(withdrawal.statusCode).toBe(200);
       expect((await ask(app, `订单 ${orderId}，我想看看包裹到哪里了？`, cookie)).json()).toMatchObject({
         status: 'upstream_error'
       });

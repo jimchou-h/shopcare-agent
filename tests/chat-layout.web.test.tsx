@@ -40,6 +40,7 @@ describe('聊天式页面布局', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
+        if (url === '/api/handoff/current') return { ok: true, status: 200, json: async () => ({ ticket: null }) };
         if (url === '/api/demo/session') {
           return { ok: true, json: async () => claimed };
         }
@@ -89,6 +90,7 @@ describe('聊天式页面布局', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
+        if (url === '/api/handoff/current') return { ok: true, status: 200, json: async () => ({ ticket: null }) };
         if (url === '/api/demo/session') {
           return { ok: true, json: async () => claimed };
         }
@@ -125,6 +127,7 @@ describe('聊天式页面布局', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
+        if (url === '/api/handoff/current') return { ok: true, status: 200, json: async () => ({ ticket: null }) };
         if (url === '/api/demo/session') {
           return { ok: true, json: async () => claimed };
         }

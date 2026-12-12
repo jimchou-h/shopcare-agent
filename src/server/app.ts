@@ -4,6 +4,8 @@ import { trustedRequestProtocol } from './http/same-origin.js';
 import { registerAddressRoute } from './address/route.js';
 import { openDatabase } from './db/database.js';
 import { registerChatRoute } from './chat/route.js';
+import { createHandoffStore } from './chat/handoff-store.js';
+import { registerHandoffReadRoutes } from './chat/handoff-route.js';
 import { createHandoffClassifier } from './chat/handoff-classifier.js';
 import { createModelBudget, DEFAULT_MODEL_BUDGET } from './chat/model-budget.js';
 import type { MultiPolicyRuntime } from './chat/multi-policy.js';
@@ -62,6 +64,8 @@ export interface BuildAppOptions {
   candidateSelectionProfile?: 'current' | 'frozen';
   /** 测试可注入持久化替身；未提供时按配置打开 SQLite。 */
   repository?: DemoRepository;
+  /** 工单存储替身，与注入的演示会话仓储配合使用。 */
+  handoffStore?: import('./chat/handoff-store.js').HandoffStore;
   /** 测试可注入改地址存储；未提供时按配置打开同一 SQLite 文件。 */
   addressStore?: AddressStore;
   /** 可控时钟，用于验证会话过期和容器重建后的恢复。 */
@@ -232,12 +236,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     options.repository ??
     createSqliteDemoRepository({ databasePath });
   // 改地址存储与会话仓储共用同一数据库文件；注入替身时测试自行管理。
-  const addressDb = options.addressStore ? null : openDatabase(databasePath);
+  const sharedMemoryDb = databasePath === ':memory:' ? repository.database : undefined;
+  const addressDb = options.addressStore ? null : sharedMemoryDb ?? openDatabase(databasePath);
+  const handoffDb = options.handoffStore || repository.handoffStore ? null : openDatabase(databasePath);
+  const handoffStore = options.handoffStore ?? repository.handoffStore ?? createHandoffStore(handoffDb!);
+  if (handoffDb) app.addHook('onClose', async () => handoffDb.close());
   let addressStore: AddressStore;
   try {
     addressStore = options.addressStore ?? createAddressStore(addressDb!, serverDemo);
   } catch (error) {
-    addressDb?.close();
+    if (addressDb !== sharedMemoryDb) addressDb?.close();
     modelBudgetDb?.close();
     if (!options.repository) repository.close();
     throw error;
@@ -249,7 +257,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       if (!options.repository) {
         repository.close();
       }
-      addressDb?.close();
+      if (addressDb !== sharedMemoryDb) addressDb?.close();
     });
   }
 
@@ -303,6 +311,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const chatRateLimiter = createRateLimiter(rateLimitOptions);
   const exchangeRateLimiter = createRateLimiter(rateLimitOptions);
   const addressRateLimiter = createRateLimiter(rateLimitOptions);
+  registerHandoffReadRoutes(app, { repository, store: handoffStore, rateLimiter: createRateLimiter(rateLimitOptions), now: options.now, addressDemoOnly: serverDemo, tracer: tracing.tracer });
 
   // 注册领用入口：为浏览器创建或复用演示会话，并绑定一笔练习订单。
   registerDemoSessionRoute(app, {
@@ -348,6 +357,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           : undefined),
     generate,
     repository,
+    handoffStore,
     rateLimiter: chatRateLimiter,
     modelBudget,
     orderToolClient,
@@ -358,6 +368,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 注册换货入口：提供换货预览与确认，资格和归属由服务端复核。
   registerExchangeRoute(app, {
     repository,
+    handoffStore,
     rateLimiter: exchangeRateLimiter,
     tracer: tracing.tracer,
     now: options.now
@@ -365,6 +376,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 注册改地址确认入口：地址摘要绑定访客与会话，写入与幂等同事务完成。
   registerAddressRoute(app, {
     store: addressStore,
+    handoffStore,
     rateLimiter: addressRateLimiter,
     findSession: (tokenHash, currentTime) => repository.findSession(tokenHash, currentTime),
     now: options.now

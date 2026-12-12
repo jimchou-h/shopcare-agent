@@ -62,6 +62,7 @@ async function sendIndexHtml(request: FastifyRequest, reply: FastifyReply) {
 
 app.get('/', sendIndexHtml);
 app.get('/index.html', sendIndexHtml);
+app.get('/agent', sendIndexHtml);
 
 try {
   await app.listen({ port, host });

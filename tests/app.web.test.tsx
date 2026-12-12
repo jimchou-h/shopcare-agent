@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/web/App';
 import type { ChatResponse } from '../src/shared/chat';
+import type { HandoffTicket } from '../src/shared/handoff';
 import type { DemoSessionResponse } from '../src/shared/orders';
 import { sseErrorResponse, sseResponse } from './support/sse-mock';
 
@@ -39,7 +40,7 @@ describe('顾客问答页面', () => {
     expect(panel).toHaveTextContent('HT-completed');
     expect(panel).toHaveTextContent('模拟交接已结束');
     expect(screen.getByRole('button', { name: '继续原办理' })).toBeInTheDocument();
-    expect(screen.queryByTestId('handoff-agent')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '接单' })).not.toBeInTheDocument();
   });
   it('原摘要接续失败后移除旧确认按钮', async () => {
     const ticket = { ticketId: 'HT-expired', state: 'closed', closeReason: 'visitor_withdrew', createdAt: 1, claimedAt: null, closedAt: 2, flowKind: 'exchange', flowStep: 'confirmation' };
@@ -86,37 +87,30 @@ describe('顾客问答页面', () => {
     await userEvent.setup().click(await screen.findByRole('button', { name: '撤回交接' }));
     expect(await screen.findByText('已撤回模拟交接，可以继续使用助手。')).toBeInTheDocument();
   });
-  it('模拟坐席面板可接单和结束交接', async () => {
-    let ticket = { ticketId: 'HT-agent', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null } as Record<string, unknown>;
-    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
-      if (url.endsWith('/actions')) {
-        const action = JSON.parse(String(options?.body)).action;
-        ticket = action === 'claim' ? { ...ticket, state: 'in_progress', claimedAt: 2 } : { ...ticket, state: 'closed', closeReason: 'demo_completed', closedAt: 3 };
-      }
-      return { ok: true, status: 200, json: async () => ({ ticket, message: '模拟交接已更新。' }) };
-    }));
-    render(<App />);
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: '模拟坐席' }));
-    expect(await screen.findByTestId('handoff-agent')).toHaveTextContent('HT-agent');
-    await user.click(screen.getByRole('button', { name: '接单' }));
-    expect(screen.getByTestId('handoff-agent')).toHaveTextContent('处理中');
-    await user.click(screen.getByRole('button', { name: '结束交接' }));
-    expect(screen.getByTestId('handoff-current')).toHaveTextContent('模拟交接已结束');
-    expect(screen.getAllByText('模拟交接已结束，可以返回助手继续咨询。')).toHaveLength(1);
-  });
-  it('刷新页面后恢复模拟人工工单，并可手动刷新状态', async () => {
-    const ticket = { ticketId: 'HT-test', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };
-    const fetchMock = vi.fn(async (url: string) => {
-      if (url === '/api/handoff/current') return { ok: true, status: 200, json: async () => ({ ticket }) };
+  it('顾客可另开坐席页，并在原对话手动刷新接单和结单结果', async () => {
+    let ticket: HandoffTicket = { ticketId: 'HT-test', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/handoff/current') return Response.json({ ticket });
       throw new Error('unexpected request');
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    }));
+
     render(<App />);
-    expect(await screen.findByTestId('handoff-current')).toHaveTextContent('HT-test');
-    expect(screen.getByTestId('handoff-current')).toHaveTextContent('待接单');
-    await userEvent.setup().click(screen.getByRole('button', { name: '刷新状态' }));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const agentLink = screen.getByRole('link', { name: '模拟坐席' });
+    expect(agentLink).toHaveAttribute('href', '/agent');
+    expect(agentLink).toHaveAttribute('target', '_blank');
+    const panel = await screen.findByTestId('handoff-current');
+    expect(panel).toHaveTextContent('HT-test');
+    expect(panel).toHaveTextContent('待接单');
+    const user = userEvent.setup();
+    ticket = { ...ticket, state: 'in_progress', claimedAt: 2 };
+    await user.click(screen.getByRole('button', { name: '刷新状态' }));
+    expect(await screen.findByText('处理中')).toBeInTheDocument();
+    ticket = { ...ticket, state: 'closed', closeReason: 'demo_completed', closedAt: 3 };
+    await user.click(screen.getByRole('button', { name: '刷新状态' }));
+    expect(await screen.findByText('模拟交接已结束，可以返回助手继续咨询。')).toBeInTheDocument();
+    expect(panel).toHaveTextContent('HT-test');
+    expect(screen.queryByRole('button', { name: '撤回交接' })).not.toBeInTheDocument();
   });
   it('聊天回执展示模拟人工编号和待接单状态', async () => {
     const ticket = { ticketId: 'HT-chat', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };

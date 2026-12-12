@@ -300,6 +300,84 @@ body {
   gap: 10px;
 }
 
+.handoff-current {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  padding: 8px clamp(14px, 3vw, 26px);
+  border-bottom: 1px solid var(--sc-line);
+  background: var(--sc-surface);
+  font-size: 13px;
+}
+
+.handoff-current__detail p {
+  margin: 0;
+}
+
+.handoff-current__actions,
+.agent-page__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agent-page {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: clamp(16px, 5vw, 40px);
+}
+
+.agent-page__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.agent-page__header h1 {
+  margin: 0;
+  color: var(--sc-desk);
+  font-size: 26px;
+}
+
+.agent-page__header p {
+  margin: 4px 0 0;
+  color: var(--sc-ink-soft);
+}
+
+.agent-ticket {
+  padding: 20px;
+  border: 1px solid var(--sc-line);
+  border-radius: 12px;
+  background: var(--sc-surface);
+}
+
+.agent-ticket h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.agent-ticket__details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 16px 0;
+}
+
+.agent-ticket__details dt {
+  color: var(--sc-ink-soft);
+}
+
+.agent-ticket__details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .live-badge {
   display: inline-flex;
   align-items: center;
@@ -870,6 +948,13 @@ body {
 
   .chat-header__inner {
     padding: 12px 14px;
+  }
+
+  .chat-header__meta {
+    flex-shrink: 1;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px 8px;
   }
 
   .chat-body {

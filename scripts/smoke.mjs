@@ -44,6 +44,22 @@ await check('问答页面同源可访问', async () => {
   assert.ok(!html.includes('DEEPSEEK_API_KEY'), '页面不应暴露服务端配置变量');
 });
 
+await check('生产坐席页可直达和刷新，使用每次请求的 CSP nonce', async () => {
+  const nonces = [];
+  for (let visit = 0; visit < 2; visit++) {
+    const response = await fetch(`${baseUrl}/agent`);
+    assert.equal(response.status, 200, `坐席页返回 ${response.status}`);
+    const csp = response.headers.get('content-security-policy');
+    const nonce = /style-src-elem 'self' 'nonce-([^']+)'/.exec(csp ?? '')?.[1];
+    assert.ok(nonce, '坐席页缺少 CSP nonce');
+    const html = await response.text();
+    assert.match(html, /<div id="root"><\/div>/, '坐席页缺少应用挂载节点');
+    assert.ok(html.includes(`<meta name="csp-nonce" content="${nonce}" />`), '坐席页 nonce 与响应头不一致');
+    nonces.push(nonce);
+  }
+  assert.notEqual(nonces[0], nonces[1], '刷新坐席页沿用了上次的 nonce');
+});
+
 let demoCookie;
 let demoOrderId;
 

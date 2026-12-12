@@ -14,7 +14,7 @@ import {
 } from 'antd';
 import type { AddressFlowAction, ChatMode, ChatResponse, ExchangeFlowAction } from '../shared/chat';
 import { handoffResumeResponseSchema } from '../shared/chat';
-import { currentHandoffSchema, handoffActionResponseSchema, type HandoffTicket } from '../shared/handoff';
+import { handoffActionResponseSchema, type HandoffTicket } from '../shared/handoff';
 import { AddressFlowMessage } from './address/address-message';
 import { useChat } from './chat/use-chat';
 import { PolicyReply } from './chat/policy-reply';
@@ -26,6 +26,9 @@ import {
   ExchangeSummaryCard,
   SourceList
 } from './exchange/exchange-message';
+import { AgentPage } from './handoff/agent-page';
+import { readCurrentHandoff, submitHandoffAction } from './handoff/handoff-client';
+import { handoffStateLabels } from './handoff/handoff-labels';
 
 const EXAMPLE_QUESTIONS = ['换货期限是多久？', '我收到货以后几天内还能申请换货？'];
 
@@ -384,6 +387,42 @@ function FailureMessage({
 }
 
 export function App() {
+  const cspNonce = readCspNonce();
+  const isAgentPage = typeof window !== 'undefined' && window.location.pathname === '/agent';
+  return (
+    <ConfigProvider
+      button={{ autoInsertSpace: false }}
+      csp={cspNonce ? { nonce: cspNonce } : undefined}
+      theme={{
+        // 主题 token 与 ui-design.md 的六色系统一致，页面 CSS 只负责结构和细节。
+        token: {
+          colorPrimary: '#0E4D45',
+          colorText: '#152635',
+          colorTextSecondary: '#5F7284',
+          colorBgLayout: '#EDF1F4',
+          colorBgContainer: '#FFFFFF',
+          colorBorder: '#D9E2E8',
+          colorBorderSecondary: '#E4EAEF',
+          borderRadius: 8,
+          borderRadiusLG: 14,
+          controlHeight: 40,
+          fontSize: 14,
+          lineHeight: 1.7,
+          fontFamily:
+            "'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif"
+        },
+        components: {
+          Button: { defaultShadow: 'none', primaryShadow: 'none', fontWeight: 600 },
+          Card: { headerBg: '#FFFFFF' }
+        }
+      }}
+    >
+      {isAgentPage ? <AgentPage /> : <CustomerChat />}
+    </ConfigProvider>
+  );
+}
+
+function CustomerChat() {
   // 会话：useChat 管理草稿、消息列表、请求状态以及提交/重试等入口。
   const {
     draft, setDraft, status, messages, submit, retry, send, sendAction,
@@ -397,53 +436,46 @@ export function App() {
   useLayoutEffect(scrollToLatest, [messages, scrollToLatest]);
   // 演示会话：useDemoSession 负责领取示例订单并暴露领取入口与当前状态。
   const demoSession = useDemoSession();
-  // CSP：readCspNonce 读取页面注入的 nonce，供 antd 运行时样式使用。
-  const cspNonce = readCspNonce();
   // 已领取订单：只有 claimed 状态才取出订单，用于查单快捷入口与信息展示。
   const claimedOrder = demoSession.state.kind === 'claimed' ? demoSession.state.order : null;
   const [currentTicket, setCurrentTicket] = useState<HandoffTicket | null>(null);
   const [ticketError, setTicketError] = useState(false);
-  const [agentOpen, setAgentOpen] = useState(false);
-  const [agentPending, setAgentPending] = useState(false);
-  const [agentMessage, setAgentMessage] = useState('');
+  const [ticketActionPending, setTicketActionPending] = useState(false);
+  const [ticketActionMessage, setTicketActionMessage] = useState('');
   const [invalidSummaryThrough, setInvalidSummaryThrough] = useState(0);
   const refreshTicket = useCallback(async () => {
     try {
-      const response = await fetch('/api/handoff/current');
-      if (response.status === 401) { setCurrentTicket(null); setTicketError(false); return; }
-      if (!response.ok) throw new Error('unavailable');
-      setCurrentTicket(currentHandoffSchema.parse(await response.json()).ticket);
+      const result = await readCurrentHandoff();
+      setCurrentTicket(result.kind === 'ready' ? result.ticket : null);
       setTicketError(false);
     } catch { setTicketError(true); }
   }, []);
   useEffect(() => { void refreshTicket(); }, [refreshTicket, claimedOrder]);
-  async function actOnTicket(action: 'claim' | 'close' | 'withdraw' | 'resume') {
-    if (!currentTicket || agentPending) return;
-    setAgentPending(true);
+  async function actOnTicket(action: 'withdraw' | 'resume') {
+    if (!currentTicket || ticketActionPending) return;
+    setTicketActionPending(true);
     try {
-      const response = await fetch(`/api/handoff/${encodeURIComponent(currentTicket.ticketId)}/actions`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action })
-      });
+      const response = await submitHandoffAction(currentTicket.ticketId, action);
       if (response.status === 409) {
-        setAgentMessage('工单状态已变化，请查看刷新后的状态。');
+        setTicketActionMessage('工单状态已变化，请查看刷新后的状态。');
       } else {
         if (!response.ok) throw new Error('unavailable');
         if (action === 'resume') {
           const result = handoffResumeResponseSchema.parse(await response.json());
           if (result.outcome === 'resumed') showResponse(result.response);
           else setInvalidSummaryThrough(Math.max(0, ...messages.map((message) => message.id)));
-          setAgentMessage(result.message);
+          setTicketActionMessage(result.message);
         } else {
           const result = handoffActionResponseSchema.parse(await response.json());
           setCurrentTicket(result.ticket);
-          setAgentMessage(result.message);
+          setTicketActionMessage(result.message);
         }
       }
       await refreshTicket();
     } catch {
-      setAgentMessage('操作暂时无法完成，请刷新状态后重试。');
+      setTicketActionMessage('操作暂时无法完成，请刷新状态后重试。');
     } finally {
-      setAgentPending(false);
+      setTicketActionPending(false);
     }
   }
   useEffect(() => {
@@ -490,33 +522,6 @@ export function App() {
         : '领取示例订单';
 
   return (
-    <ConfigProvider
-      button={{ autoInsertSpace: false }}
-      csp={cspNonce ? { nonce: cspNonce } : undefined}
-      theme={{
-        // 主题 token 与 ui-design.md 的六色系统一致，页面 CSS 只负责结构和细节。
-        token: {
-          colorPrimary: '#0E4D45',
-          colorText: '#152635',
-          colorTextSecondary: '#5F7284',
-          colorBgLayout: '#EDF1F4',
-          colorBgContainer: '#FFFFFF',
-          colorBorder: '#D9E2E8',
-          colorBorderSecondary: '#E4EAEF',
-          borderRadius: 8,
-          borderRadiusLG: 14,
-          controlHeight: 40,
-          fontSize: 14,
-          lineHeight: 1.7,
-          fontFamily:
-            "'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif"
-        },
-        components: {
-          Button: { defaultShadow: 'none', primaryShadow: 'none', fontWeight: 600 },
-          Card: { headerBg: '#FFFFFF' }
-        }
-      }}
-    >
       <div className="chat-page" data-testid="chat-page">
         {/* 左侧工作栏：身份、能力范围与演示订单，操作都指向真实入口。 */}
         <aside className="workbench-rail" aria-label="服务台导航">
@@ -578,30 +583,6 @@ export function App() {
             )}
           </div>
 
-          {(currentTicket || ticketError) && <div className="rail-section" data-testid="handoff-current">
-            <span className="rail-section__label">模拟人工</span>
-            {currentTicket && <p>工单编号：{currentTicket.ticketId}<br />状态：{currentTicket.state === 'waiting' ? '待接单' : currentTicket.state === 'in_progress' ? '处理中' : '已结束'}</p>}
-            {currentTicket && currentTicket.state !== 'closed' && <Button loading={agentPending} onClick={() => void actOnTicket('withdraw')}>撤回交接</Button>}
-            {currentTicket?.closeReason === 'visitor_withdrew' && agentMessage !== '已撤回模拟交接，可以继续使用助手。' && <p>已撤回模拟交接，可以继续使用助手。</p>}
-            {currentTicket?.closeReason === 'demo_completed' && agentMessage !== '模拟交接已结束，可以返回助手继续咨询。' && <p>模拟交接已结束，可以返回助手继续咨询。</p>}
-            {currentTicket?.state === 'closed' && <Button loading={agentPending} onClick={() => void actOnTicket('resume')}>继续原办理</Button>}
-            {agentMessage && <p role="status">{agentMessage}</p>}
-            {ticketError && <p>工单状态暂时无法读取，请重试。</p>}
-            <Button onClick={() => void refreshTicket()}>刷新状态</Button>
-          </div>}
-          <div className="rail-section">
-            <Button onClick={() => { setAgentOpen(!agentOpen); void refreshTicket(); }}>模拟坐席</Button>
-            {agentOpen && <div data-testid="handoff-agent">
-              <p>模拟坐席 · 仅当前访客的演示空间</p>
-              {currentTicket ? <>
-                <p>工单编号：{currentTicket.ticketId}<br />状态：{currentTicket.state === 'waiting' ? '待接单' : currentTicket.state === 'in_progress' ? '处理中' : '已结束'}</p>
-                {currentTicket.flowKind && <p>原办理：{currentTicket.flowKind === 'exchange' ? '换货' : '改地址'} · {currentTicket.flowStep}</p>}
-                {currentTicket.state === 'waiting' && <Button loading={agentPending} onClick={() => void actOnTicket('claim')}>接单</Button>}
-                {currentTicket.state === 'in_progress' && <Button loading={agentPending} onClick={() => void actOnTicket('close')}>结束交接</Button>}
-              </> : <p>暂无工单，请先在对话中请求模拟人工。</p>}
-              <Button onClick={() => void refreshTicket()}>刷新坐席状态</Button>
-            </div>}
-          </div>
           <div className="rail-footnote">
             合成演示数据 · 无需模型 Key
           </div>
@@ -622,9 +603,27 @@ export function App() {
                   合成演示数据
                 </span>
                 {lastAnswer?.mode && <Tag className="mode-tag">{modeLabel(lastAnswer.mode)}</Tag>}
+                <Button size="small" href="/agent" target="_blank" rel="noopener">模拟坐席</Button>
               </div>
             </div>
           </header>
+
+          {(currentTicket || ticketError) && (
+            <section className="handoff-current" aria-label="人工交接" data-testid="handoff-current">
+              <div className="handoff-current__detail">
+                {currentTicket && <p aria-live="polite"><strong>人工工单</strong> <span className="mono">{currentTicket.ticketId}</span> <Tag>{handoffStateLabels[currentTicket.state]}</Tag></p>}
+                {currentTicket?.closeReason === 'visitor_withdrew' && ticketActionMessage !== '已撤回模拟交接，可以继续使用助手。' && <p>已撤回模拟交接，可以继续使用助手。</p>}
+                {currentTicket?.closeReason === 'demo_completed' && ticketActionMessage !== '模拟交接已结束，可以返回助手继续咨询。' && <p>模拟交接已结束，可以返回助手继续咨询。</p>}
+                {ticketActionMessage && <p role="status">{ticketActionMessage}</p>}
+                {ticketError && <p>工单状态暂时无法读取，请重试。</p>}
+              </div>
+              <div className="handoff-current__actions">
+                {currentTicket && currentTicket.state !== 'closed' && <Button size="small" loading={ticketActionPending} onClick={() => void actOnTicket('withdraw')}>撤回交接</Button>}
+                {currentTicket?.state === 'closed' && <Button size="small" loading={ticketActionPending} onClick={() => void actOnTicket('resume')}>继续原办理</Button>}
+                <Button size="small" disabled={ticketActionPending} onClick={() => void refreshTicket()}>刷新状态</Button>
+              </div>
+            </section>
+          )}
 
           <div className="chat-body">
             <div className="chat-sheet">
@@ -822,6 +821,5 @@ export function App() {
           </div>
         </aside>
       </div>
-    </ConfigProvider>
   );
 }

@@ -205,6 +205,33 @@ it('写入前超时可恢复并原样重试，取消或重开发起不会替换�
   expect(counts()).toEqual({ returns: 1, exchanges: 0 });
 });
 
+it.each(['重试确认', '继续退货'])('退货等待结果时换货先提交，%s后可办理改地址', async (entry) => {
+  const owner = await claim();
+  const exchange = (await exchangePreview(owner)).json<{ confirmationId: string }>();
+  expect(exchange.confirmationId).toBeTruthy();
+  const summary = await preview(owner);
+  timeOutBeforeWrite = true;
+  expect((await returnConfirm(owner.cookie, summary.confirmationId)).statusCode).toBe(503);
+
+  const original = (await exchangeConfirm(owner.cookie, exchange.confirmationId)).json();
+  expect(original).toMatchObject({ outcome: 'submitted' });
+  timeOutBeforeWrite = false;
+  if (entry === '重试确认') {
+    const denied = await returnConfirm(owner.cookie, summary.confirmationId);
+    expect(denied.statusCode).toBe(409);
+    expect(denied.json()).toMatchObject({ status: 'rejected', reason: 'exchange_exists' });
+  } else {
+    const recovered = await post('/api/chat', { action: { type: 'return_resume' } }, owner.cookie);
+    expect(recovered.json()).toMatchObject({ status: 'return_flow', outcome: 'ineligible', reason: 'exchange_exists' });
+  }
+
+  expect((await post('/api/chat', { question: '我要改地址' }, owner.cookie)).json()).toMatchObject({
+    status: 'address_flow', outcome: 'step'
+  });
+  expect((await exchangeConfirm(owner.cookie, exchange.confirmationId)).json()).toEqual(original);
+  expect(counts()).toEqual({ returns: 0, exchanges: 1 });
+});
+
 it('写入前超时跨至第 8 天后显示已逾期，原操作也不能首次写入', async () => {
   now = Date.UTC(2026, 11, 12, 15, 59, 59);
   const owner = await claim();

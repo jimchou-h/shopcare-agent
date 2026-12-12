@@ -118,6 +118,11 @@ it('只在顾客点击当前摘要的确认按钮后发送确认标识并显示�
   await user.click(confirm);
   expect(confirm).toBeDisabled();
   expect(within(summary).getByRole('button', { name: '取消退货' })).toBeDisabled();
+  const resume = screen.getByRole('button', { name: '继续退货' });
+  expect(resume).toBeDisabled();
+  await user.click(resume);
+  expect(queue).toHaveLength(0);
+  expect(fetchMock.mock.calls.filter(([url]) => url === '/api/chat/stream')).toHaveLength(2);
   await user.click(confirm);
   expect(confirms()).toHaveLength(1);
   const request = confirms()[0]![1];
@@ -130,6 +135,7 @@ it('只在顾客点击当前摘要的确认按钮后发送确认标识并显示�
   expect(screen.getByTestId('return-receipt')).toHaveTextContent('RT-AB12CD34EF56');
   expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '取消退货' })).not.toBeInTheDocument();
+  expect(resume).toBeEnabled();
 }, 15_000);
 
 it('确认时订单已有换货申请，展示拒绝原因并移除原确认入口', async () => {

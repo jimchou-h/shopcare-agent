@@ -23,7 +23,7 @@ interface AuthorizationInput {
 export interface ReturnSubmissionStore {
   /** 仅原有效会话可回读持久回执，申请期限和当前办理状态不影响只读结果。 */
   findReceipt(tokenHash: string, now: number, applicationId: string): string | null;
-  /** 在同一读取快照中区分已写入结果、仍可重试的原确认和当前资格拒绝。 */
+  /** 区分已写入回执与待核对确认。换货已提交时，只结束仍匹配原确认的退货草稿。 */
   recover(tokenHash: string, now: number): ReturnRecovery | null;
   /**
    * 从当前同源顾客的确认中确定唯一操作。授权事务应在向工具发请求前结束；
@@ -64,7 +64,8 @@ export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionS
   `);
   const applicationForOperation = db.prepare('SELECT application_id FROM return_applications WHERE operation_id = ?');
   const submissionForSession = db.prepare(`
-    SELECT application.application_id, authorization.confirmation_id, demo_order.status, demo_order.signed_at,
+    SELECT application.application_id, authorization.confirmation_id, session.visitor_id, session.order_id,
+      demo_order.status, demo_order.signed_at,
       EXISTS (SELECT 1 FROM exchange_applications WHERE order_id = session.order_id) AS has_exchange
     FROM demo_sessions session
     JOIN demo_orders demo_order ON demo_order.order_id = session.order_id AND demo_order.visitor_id = session.visitor_id
@@ -92,6 +93,16 @@ export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionS
   const clearSummary = db.prepare(`
     DELETE FROM return_flows WHERE visitor_id = ? AND confirmation_id = ?
   `);
+  // 已提交换货使本订单的退货无法首次写入。只清除仍属于此次确认且未暂停的草稿。
+  const clearConflictedSummary = db.prepare(`
+    DELETE FROM return_flows
+    WHERE visitor_id = ? AND order_id = ? AND token_hash = ? AND confirmation_id = ?
+      AND paused_handoff_id IS NULL
+      AND EXISTS (SELECT 1 FROM exchange_applications WHERE order_id = return_flows.order_id)
+      AND NOT EXISTS (
+        SELECT 1 FROM handoff_tickets WHERE visitor_id = return_flows.visitor_id AND state IN ('waiting', 'in_progress')
+      )
+  `);
 
   function write<T>(execute: () => T): T {
     db.exec('BEGIN IMMEDIATE');
@@ -115,10 +126,14 @@ export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionS
       if (!row) return null;
       if (row.application_id !== null) return { status: 'submitted', applicationId: String(row.application_id) };
       // 已写入的回执优先回读，未写入的原确认仍须满足当前订单资格。
+      const hasExchange = Boolean(row.has_exchange);
       const denial = checkReturnOrder({
         status: String(row.status),
         signedAt: row.signed_at === null ? null : Number(row.signed_at)
-      }, now, Boolean(row.has_exchange));
+      }, now, hasExchange);
+      if (hasExchange) {
+        clearConflictedSummary.run(String(row.visitor_id), String(row.order_id), tokenHash, String(row.confirmation_id));
+      }
       return denial
         ? { status: 'ineligible', reason: denial }
         : { status: 'pending', confirmationId: String(row.confirmation_id) };
@@ -185,10 +200,12 @@ export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionS
 
         const order = orderState.get(orderId, visitorId);
         if (!order) return { resultCode: 'confirmation_unavailable' };
+        const hasExchange = Boolean(exchangeForOrder.get(orderId));
         const denial = checkReturnOrder({
           status: String(order.status),
           signedAt: order.signed_at === null ? null : Number(order.signed_at)
-        }, now, Boolean(exchangeForOrder.get(orderId)));
+        }, now, hasExchange);
+        if (hasExchange) clearConflictedSummary.run(visitorId, orderId, tokenHash, confirmationId);
         if (denial) return { resultCode: denial };
         if (Number(authorization.expires_at) <= now) return { resultCode: 'confirmation_unavailable' };
         if (applicationForOrder.get(orderId)) return { resultCode: 'return_exists' };

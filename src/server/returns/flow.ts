@@ -32,7 +32,7 @@ export interface ReturnFlowDeps {
   now: number;
 }
 
-/** 回执和待确认操作属于当前有效会话，读取它们不推进退货草稿。 */
+/** 原有效会话可查看回执、待确认操作或资格变化的结果。 */
 export function recoverReturnFlow({ submissionStore, tokenHash, now }: ReturnFlowDeps): ReturnFlowResponse | null {
   const recovery = tokenHash ? submissionStore.recover(tokenHash, now) : null;
   if (!recovery) return null;

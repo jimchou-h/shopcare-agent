@@ -5,6 +5,7 @@ import { returnConfirmResponseSchema, type ReturnConfirmResponse, type ReturnFlo
 import { SourceList } from '../exchange/exchange-message';
 
 type ReturnConfirmation = Extract<ReturnFlowResponse, { outcome: 'summary' | 'pending' }>;
+export type ReturnSubmissionStatus = 'submitting' | 'result_unknown' | 'settled';
 
 const RESULT_UNKNOWN = {
   status: 'result_unknown',
@@ -22,14 +23,14 @@ export function ReturnReceipt({ applicationId }: { applicationId: string }) {
 
 /** 仅在顾客主动确认或核对时提交该次操作的确认标识。 */
 export function ReturnConfirmationCard({
-  response, current, pending, traceId, onCancel, onSubmissionLockChange
+  response, current, pending, traceId, onCancel, onSubmissionStatusChange
 }: {
   response: ReturnConfirmation;
   current: boolean;
   pending: boolean;
   traceId?: string;
   onCancel: (interactionId: string) => void;
-  onSubmissionLockChange: (locked: boolean) => void;
+  onSubmissionStatusChange: (status: ReturnSubmissionStatus) => void;
 }) {
   const [result, setResult] = useState<ReturnConfirmResponse>();
   const [submitting, setSubmitting] = useState(false);
@@ -38,7 +39,7 @@ export function ReturnConfirmationCard({
   async function confirm() {
     if (!current || busy) return;
     setSubmitting(true);
-    onSubmissionLockChange(true);
+    onSubmissionStatusChange('submitting');
     let nextResult: ReturnConfirmResponse;
     try {
       const headers = new Headers({ 'content-type': 'application/json' });
@@ -55,7 +56,7 @@ export function ReturnConfirmationCard({
     }
     setResult(nextResult);
     setSubmitting(false);
-    onSubmissionLockChange(nextResult.status === 'result_unknown');
+    onSubmissionStatusChange(nextResult.status === 'result_unknown' ? 'result_unknown' : 'settled');
   }
 
   if (result?.status === 'submitted') {

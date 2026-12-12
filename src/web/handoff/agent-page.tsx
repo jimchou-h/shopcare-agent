@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Button, Modal, Tag } from 'antd';
-import { handoffActionResponseSchema } from '../../shared/handoff';
+import { handoffActionResponseSchema, type HandoffTicket } from '../../shared/handoff';
 import { submitHandoffAction } from './handoff-client';
 import { HandoffComposer } from './handoff-composer';
 import { handoffStateLabels } from './handoff-labels';
@@ -8,7 +8,14 @@ import { HandoffTranscript } from './handoff-transcript';
 import { useHandoffConversation } from './use-handoff-conversation';
 import { useHandoffMessageScroll } from './use-handoff-message-scroll';
 
+const flowKindLabels = {
+  exchange: '换货',
+  address: '改地址',
+  return: '退货'
+} satisfies Record<NonNullable<HandoffTicket['flowKind']>, string>;
+
 const flowStepLabels = new Map([
+  ['order', '选择订单'],
   ['reason', '选择原因'],
   ['declaration', '商品状态申报'],
   ['address', '填写新地址'],
@@ -75,7 +82,7 @@ export function AgentPage() {
             <dt>状态</dt><dd><Tag color={ticket.state === 'in_progress' ? 'success' : 'default'}>{handoffStateLabels[ticket.state]}</Tag></dd>
             {ticket.flowKind && <>
               <dt>原办理</dt>
-              <dd>{ticket.flowKind === 'exchange' ? '换货' : '改地址'}{ticket.flowStep ? ` · ${flowStepLabels.get(ticket.flowStep) ?? '步骤待核对'}` : ''}</dd>
+              <dd>{flowKindLabels[ticket.flowKind]}{ticket.flowStep ? ` · ${flowStepLabels.get(ticket.flowStep) ?? '步骤待核对'}` : ''}</dd>
             </>}
             <dt>建单时间</dt><dd>{timeFormat.format(ticket.createdAt)}</dd>
             {ticket.claimedAt !== null && <><dt>接单时间</dt><dd>{timeFormat.format(ticket.claimedAt)}</dd></>}

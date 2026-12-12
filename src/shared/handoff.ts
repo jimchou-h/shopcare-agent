@@ -7,7 +7,7 @@ export const handoffTicketSchema = z.object({
   createdAt: z.number(),
   claimedAt: z.number().nullable(),
   closedAt: z.number().nullable(),
-  flowKind: z.enum(['exchange', 'address']).nullable(),
+  flowKind: z.enum(['exchange', 'address', 'return']).nullable(),
   flowStep: z.string().nullable()
 });
 export type HandoffTicket = z.infer<typeof handoffTicketSchema>;

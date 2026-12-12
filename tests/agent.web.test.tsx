@@ -79,6 +79,19 @@ it('坐席直达可查看当前工单的原办理并接单', async () => {
   expect(await screen.findByText('处理中')).toBeInTheDocument();
 });
 
+it('坐席可查看退货工单正在选择订单', async () => {
+  window.history.replaceState(null, '', '/agent');
+  const ticket = { ...waitingTicket, flowKind: 'return', flowStep: 'order' };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/handoff/conversation') return Response.json({ ticket, messages: [], cursor: 0 });
+    return new Response(null, { status: 404 });
+  }));
+  render(<App />);
+
+  expect(await screen.findByText('退货 · 选择订单')).toBeVisible();
+  expect(screen.getByRole('button', { name: '接单' })).toBeEnabled();
+});
+
 it('坐席接单反馈只显示在发起工单，实时切换到下一张时消失', async () => {
   window.history.replaceState(null, '', '/agent');
   const events = mockHandoffEventSources();

@@ -4,7 +4,8 @@ import type { DemoOrderRecord, DemoRepository } from '../demo-session/repository
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../faq/corpus.js';
 import { runFlow, type FlowContext, type FlowDefinition } from '../flows/runner.js';
 import { checkReturnOrder } from './eligibility.js';
-import type { ReturnProgress, ReturnStore } from './store.js';
+import type { ManualReturnReason, ReturnProgress, ReturnStore } from './store.js';
+import type { ReturnSubmissionStore } from './submission-store.js';
 
 const SUMMARY_TTL_MS = 10 * 60 * 1000;
 const WINDOW_POLICY = 'faq-return-window';
@@ -13,6 +14,7 @@ const CONDITION_POLICY = 'faq-return-condition';
 const COMPLETE_CONDITION = '商品完好，配件、赠品（如有）和原包装齐全';
 const NO_ACTIVE = '没有进行中的退货，请先发起退货。';
 const CONFIRM_HINT = '请使用当前待确认摘要上的按钮提交申请。';
+const HANDOFF_RESUME_HINT = '退货办理已暂停，请在人工接待结束后点击「继续原办理」。';
 
 const INELIGIBLE_MESSAGE: Record<ReturnIneligibleReason, string> = {
   order_unavailable: '该订单不可用于退货，请选择你自己的示例订单。',
@@ -24,9 +26,26 @@ const INELIGIBLE_MESSAGE: Record<ReturnIneligibleReason, string> = {
 
 export interface ReturnFlowDeps {
   store: ReturnStore;
+  submissionStore: Pick<ReturnSubmissionStore, 'recover'>;
   repository: DemoRepository;
   tokenHash?: string;
   now: number;
+}
+
+/** 原有效会话可查看回执、待确认操作或资格变化的结果。 */
+export function recoverReturnFlow({ submissionStore, tokenHash, now }: ReturnFlowDeps): ReturnFlowResponse | null {
+  const recovery = tokenHash ? submissionStore.recover(tokenHash, now) : null;
+  if (!recovery) return null;
+  if (recovery.status === 'ineligible') return ineligible(recovery.reason);
+  return recovery.status === 'submitted'
+    ? {
+      status: 'return_flow', outcome: 'receipt', applicationId: recovery.applicationId,
+      message: '退货申请已提交，仍需等待商家审核。'
+    }
+    : {
+      status: 'return_flow', outcome: 'pending', confirmationId: recovery.confirmationId,
+      message: '退货提交结果待确认，请用原确认重试。'
+    };
 }
 
 function notice(message: string): ReturnFlowResponse {
@@ -39,6 +58,14 @@ function sources(...ids: string[]): FaqSource[] {
     if (!entry) throw new Error(`缺少退货政策语料：${id}`);
     return { id, title: entry.title, excerpt: entry.excerpt, version: FAQ_CORPUS_VERSION };
   });
+}
+
+function manualReasonResponse(reason: ManualReturnReason, interactionId: string): ReturnFlowResponse {
+  return {
+    status: 'return_flow', outcome: 'manual', interactionId,
+    message: reason === 'quality' ? '质量问题可选择转人工处理。' : '这个原因可选择转人工处理。',
+    sources: reason === 'quality' ? sources(SHIPPING_POLICY) : []
+  };
 }
 
 function ineligible(reason: ReturnIneligibleReason): ReturnFlowResponse {
@@ -116,8 +143,11 @@ function summary(
 }
 
 function currentStep(ctx: FlowContext, deps: ReturnFlowDeps, selectionHint?: string): ReturnFlowResponse {
+  const recovered = recoverReturnFlow(deps);
+  if (recovered) return recovered;
   const progress = deps.store.find(ctx.session.visitorId);
   if (!progress) return notice(NO_ACTIVE);
+  if (progress.paused) return notice(HANDOFF_RESUME_HINT);
   if (progress.step === 'order') return chooseOrder({ ...ctx, progress }, deps.repository);
   if (progress.step === 'reason') return reasonStep(progress, selectionHint);
   if (progress.step === 'declaration') return declarationStep(progress, selectionHint);
@@ -126,7 +156,7 @@ function currentStep(ctx: FlowContext, deps: ReturnFlowDeps, selectionHint?: str
   if (!order) return ineligible('order_unavailable');
   const denied = orderEligibility(order, deps);
   if (denied) {
-    deps.store.cancelCurrent(progress);
+    if (!deps.store.cancelCurrent(progress, ctx.now)) return recoverReturnFlow(deps) ?? ineligible(denied);
     return ineligible(denied);
   }
   if (!progress.confirmationId || !progress.expiresAt || progress.expiresAt <= ctx.now || progress.tokenHash !== ctx.tokenHash) {
@@ -143,16 +173,14 @@ function currentStep(ctx: FlowContext, deps: ReturnFlowDeps, selectionHint?: str
 function handleAction(action: ReturnFlowAction, ctx: FlowContext, deps: ReturnFlowDeps): ReturnFlowResponse {
   const progress = ctx.progress;
   if (action.type === 'return_cancel') {
-    if (!deps.store.cancelCurrent(progress)) return currentStep(ctx, deps);
+    if (!deps.store.cancelCurrent(progress, ctx.now)) return currentStep(ctx, deps);
     return { status: 'return_flow', outcome: 'cancelled', message: '已取消退货办理。' };
   }
   if (action.type === 'return_reason') {
     if (action.value !== 'no_reason') {
-      return {
-        status: 'return_flow', outcome: 'manual', interactionId: action.interactionId,
-        message: action.value === 'quality' ? '质量问题可选择转人工处理。' : '这个原因可选择转人工处理。',
-        sources: action.value === 'quality' ? sources(SHIPPING_POLICY) : []
-      };
+      return deps.store.selectManualReason(progress, action.value)
+        ? manualReasonResponse(action.value, action.interactionId)
+        : currentStep(ctx, deps);
     }
     deps.store.advance(progress, { step: 'declaration' }, ctx.now);
     return currentStep(ctx, deps);
@@ -164,7 +192,7 @@ function handleAction(action: ReturnFlowAction, ctx: FlowContext, deps: ReturnFl
   if (!order) return ineligible('order_unavailable');
   const denied = orderEligibility(order, deps);
   if (denied) {
-    deps.store.cancelCurrent(progress);
+    if (!deps.store.cancelCurrent(progress, ctx.now)) return recoverReturnFlow(deps) ?? ineligible(denied);
     return ineligible(denied);
   }
   if (action.type === 'return_order') {
@@ -172,7 +200,7 @@ function handleAction(action: ReturnFlowAction, ctx: FlowContext, deps: ReturnFl
     return currentStep(ctx, deps);
   }
   if (action.value === 'incomplete') {
-    deps.store.cancelCurrent(progress);
+    if (!deps.store.cancelCurrent(progress, ctx.now)) return currentStep(ctx, deps);
     return ineligible('condition_not_met');
   }
   if (!ctx.tokenHash) return notice('请重新领取示例订单。');
@@ -204,6 +232,7 @@ function createReturnDefinition(deps: ReturnFlowDeps): FlowDefinition {
     isConflictingQuery: () => false,
     findCompleted: () => null,
     onStart(ctx) {
+      if (!ctx.progress.interactionId) return currentStep(ctx, deps);
       if (ctx.tokenHash) deps.repository.setPending(ctx.tokenHash, false, ctx.now);
       return chooseOrder(ctx, deps.repository);
     },
@@ -218,11 +247,24 @@ function createReturnDefinition(deps: ReturnFlowDeps): FlowDefinition {
       sessionRequired: () => ({
         status: 'return_flow', outcome: 'session_required', message: '请先领取示例订单，然后办理退货。'
       }),
-      noActiveFlow: () => notice(NO_ACTIVE),
+      noActiveFlow: () => recoverReturnFlow(deps) ?? notice(NO_ACTIVE),
       conflict: () => notice('请先完成或取消当前办理。'),
       confirmHint: () => notice(CONFIRM_HINT)
     }
   };
+}
+
+/** 在原工单事务已解除草稿冻结并轮换标识后，只投影顾客可继续的操作。 */
+export function resumeReturnAfterHandoff(deps: ReturnFlowDeps): ReturnFlowResponse | null {
+  if (!deps.tokenHash) return null;
+  const session = deps.repository.findSession(deps.tokenHash, deps.now);
+  if (!session) return null;
+  const progress = deps.store.find(session.visitorId);
+  if (!progress || progress.paused) return null;
+  if (progress.step === 'reason' && progress.manualReason) {
+    return manualReasonResponse(progress.manualReason, progress.interactionId);
+  }
+  return currentStep({ session, progress, tokenHash: deps.tokenHash, now: deps.now, intent: 'resume' }, deps);
 }
 
 /** 推进已分派的退货步骤。自由文本只重述当前选项，申报与取消均由按钮触发。 */
@@ -232,11 +274,13 @@ export function handleReturnFlow(
 ): ReturnFlowResponse | null {
   const intent = input.command ??
     (input.action?.type === 'return_start' ? 'start' : input.action?.type === 'return_resume' ? 'resume' : undefined);
+  const session = deps.tokenHash ? deps.repository.findSession(deps.tokenHash, deps.now) : null;
+  if (session && deps.store.find(session.visitorId)?.paused) return notice(HANDOFF_RESUME_HINT);
   const result = runFlow(
     intent ? { intent } : { action: input.action, question: input.question },
     {
       ...deps,
-      findSession: () => deps.tokenHash ? deps.repository.findSession(deps.tokenHash, deps.now) : null
+      findSession: () => session
     },
     createReturnDefinition(deps)
   );

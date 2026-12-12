@@ -7,6 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { buildApp } from '../src/server/app';
+import { createReturnToolClient } from '../src/server/orders-mcp/client';
 import { buildOrdersMcpApp } from '../src/server/orders-mcp/server';
 import { signDelegation, signReturnDelegation } from '../src/server/orders-mcp/delegation';
 import { MCP_TOKEN_HEADER, ORDER_DELEGATION_META_KEY } from '../src/shared/order-tool';
@@ -29,6 +30,8 @@ let app: ReturnType<typeof buildApp>;
 let mcp: ReturnType<typeof buildOrdersMcpApp>;
 let httpTraces: TraceRecord[];
 let toolTraces: TraceRecord[];
+let timeOutBeforeWrite: boolean;
+let attemptedOperationIds: string[];
 
 beforeEach(async () => {
   now = START;
@@ -37,6 +40,8 @@ beforeEach(async () => {
   databasePath = join(directory, 'shopcare.sqlite');
   httpTraces = [];
   toolTraces = [];
+  timeOutBeforeWrite = false;
+  attemptedOperationIds = [];
   mcp = buildOrdersMcpApp({
     databasePath, internalToken: TOKEN, delegationSecret: SECRET, now: () => now + toolClockOffset,
     tracer: createRecordingTracer({ sink: { record: (trace) => toolTraces.push(trace) } })
@@ -44,6 +49,22 @@ beforeEach(async () => {
   toolEndpoint = `${await mcp.listen({ host: '127.0.0.1', port: 0 })}/mcp`;
   app = buildApp({
     now: () => now,
+    returnToolClient: createReturnToolClient({
+      endpoint: toolEndpoint,
+      internalToken: TOKEN,
+      delegationSecret: SECRET,
+      now: () => now,
+      async fetchImpl(input, init) {
+        if (typeof init?.body === 'string') {
+          const request = JSON.parse(init.body);
+          if (request.method === 'tools/call' && request.params?.name === 'returns_submit') {
+            attemptedOperationIds.push(request.params.arguments.operationId);
+            if (timeOutBeforeWrite) throw new DOMException('模拟写入前传输超时', 'TimeoutError');
+          }
+        }
+        return fetch(input, init);
+      }
+    }),
     tracer: createRecordingTracer({ sink: { record: (trace) => httpTraces.push(trace) } }),
     config: {
       chatMode: 'preset',
@@ -134,6 +155,130 @@ async function rawReturnTool(operationId: string, delegation: unknown) {
     await client.close();
   }
 }
+
+it('同一有效会话能直接回读已提交回执，其他访客和未知编号收到同样的结果', async () => {
+  const owner = await claim();
+  const other = await claim();
+  const { confirmationId } = await preview(owner);
+  const submitted = (await returnConfirm(owner.cookie, confirmationId)).json<{ status: string; applicationId: string }>();
+  expect(submitted.status).toBe('submitted');
+
+  function readReceipt(applicationId: string, cookie: string) {
+    return app.inject({ url: `/api/returns/receipts/${applicationId}`, headers: { host: HOST, cookie } });
+  }
+
+  const found = await readReceipt(submitted.applicationId, owner.cookie);
+  expect(found.statusCode).toBe(200);
+  expect(found.headers['cache-control']).toBe('private, no-store');
+  expect(found.json()).toEqual(submitted);
+  const missing = await readReceipt('RT-000000000000000000', owner.cookie);
+  const foreign = await readReceipt(submitted.applicationId, other.cookie);
+  expect(foreign.statusCode).toBe(404);
+  expect(foreign.json()).toEqual(missing.json());
+  expect(foreign.json()).toMatchObject({ status: 'receipt_unavailable' });
+  expect(counts()).toEqual({ returns: 1, exchanges: 0 });
+});
+
+it('写入前超时可恢复并原样重试，取消或重开发起不会替换待确认操作', async () => {
+  const owner = await claim();
+  const summary = await preview(owner);
+  timeOutBeforeWrite = true;
+  expect((await returnConfirm(owner.cookie, summary.confirmationId)).json()).toMatchObject({ status: 'result_unknown' });
+  expect(counts()).toEqual({ returns: 0, exchanges: 0 });
+
+  const pending = { status: 'return_flow', outcome: 'pending', confirmationId: summary.confirmationId };
+  for (const action of [
+    { type: 'return_resume' },
+    { type: 'return_cancel', interactionId: summary.interactionId },
+    { type: 'return_start' }
+  ]) {
+    expect((await post('/api/chat', { action }, owner.cookie)).json()).toMatchObject(pending);
+  }
+  expect(attemptedOperationIds).toHaveLength(1);
+  timeOutBeforeWrite = false;
+  const retried = (await returnConfirm(owner.cookie, summary.confirmationId)).json<{ applicationId: string }>();
+  expect(retried).toMatchObject({ status: 'submitted', applicationId: expect.stringMatching(/^RT-/) });
+  expect(attemptedOperationIds).toEqual([attemptedOperationIds[0], attemptedOperationIds[0]]);
+  expect((await post('/api/chat', { action: { type: 'return_resume' } }, owner.cookie)).json()).toMatchObject({
+    status: 'return_flow', outcome: 'receipt', applicationId: retried.applicationId
+  });
+  expect(counts()).toEqual({ returns: 1, exchanges: 0 });
+});
+
+it.each(['重试确认', '继续退货'])('退货等待结果时换货先提交，%s后可办理改地址', async (entry) => {
+  const owner = await claim();
+  const exchange = (await exchangePreview(owner)).json<{ confirmationId: string }>();
+  expect(exchange.confirmationId).toBeTruthy();
+  const summary = await preview(owner);
+  timeOutBeforeWrite = true;
+  expect((await returnConfirm(owner.cookie, summary.confirmationId)).statusCode).toBe(503);
+
+  const original = (await exchangeConfirm(owner.cookie, exchange.confirmationId)).json();
+  expect(original).toMatchObject({ outcome: 'submitted' });
+  timeOutBeforeWrite = false;
+  if (entry === '重试确认') {
+    const denied = await returnConfirm(owner.cookie, summary.confirmationId);
+    expect(denied.statusCode).toBe(409);
+    expect(denied.json()).toMatchObject({ status: 'rejected', reason: 'exchange_exists' });
+  } else {
+    const recovered = await post('/api/chat', { action: { type: 'return_resume' } }, owner.cookie);
+    expect(recovered.json()).toMatchObject({ status: 'return_flow', outcome: 'ineligible', reason: 'exchange_exists' });
+  }
+
+  expect((await post('/api/chat', { question: '我要改地址' }, owner.cookie)).json()).toMatchObject({
+    status: 'address_flow', outcome: 'step'
+  });
+  expect((await exchangeConfirm(owner.cookie, exchange.confirmationId)).json()).toEqual(original);
+  expect(counts()).toEqual({ returns: 0, exchanges: 1 });
+});
+
+it('写入前超时跨至第 8 天后显示已逾期，原操作也不能首次写入', async () => {
+  now = Date.UTC(2026, 11, 12, 15, 59, 59);
+  const owner = await claim();
+  const db = new DatabaseSync(databasePath);
+  try {
+    db.prepare('UPDATE demo_orders SET signed_at = ? WHERE order_id = ?')
+      .run(Date.UTC(2026, 11, 5, 16), owner.orderId);
+  } finally {
+    db.close();
+  }
+  const { confirmationId } = await preview(owner);
+  timeOutBeforeWrite = true;
+  expect((await returnConfirm(owner.cookie, confirmationId)).json()).toMatchObject({ status: 'result_unknown' });
+  now += 1000;
+  expect((await post('/api/chat', { action: { type: 'return_resume' } }, owner.cookie)).json()).toMatchObject({
+    status: 'return_flow', outcome: 'ineligible', reason: 'overdue'
+  });
+  timeOutBeforeWrite = false;
+  expect((await returnConfirm(owner.cookie, confirmationId)).json()).toMatchObject({ status: 'rejected', reason: 'overdue' });
+  expect(attemptedOperationIds).toEqual([attemptedOperationIds[0], attemptedOperationIds[0]]);
+  expect(counts()).toEqual({ returns: 0, exchanges: 0 });
+});
+
+it('结果未知且摘要超过十分钟后须重新申报，旧确认不能写入', async () => {
+  const owner = await claim();
+  const { confirmationId } = await preview(owner);
+  timeOutBeforeWrite = true;
+  expect((await returnConfirm(owner.cookie, confirmationId)).json()).toMatchObject({ status: 'result_unknown' });
+  now += 10 * 60 * 1000;
+  timeOutBeforeWrite = false;
+  const resumed = (await post('/api/chat', { action: { type: 'return_resume' } }, owner.cookie)).json<{
+    interactionId: string;
+  }>();
+  expect(resumed).toMatchObject({ status: 'return_flow', outcome: 'step', step: 'declaration' });
+  expect((await returnConfirm(owner.cookie, confirmationId)).json()).toMatchObject({
+    status: 'rejected', reason: 'confirmation_unavailable'
+  });
+  expect(counts()).toEqual({ returns: 0, exchanges: 0 });
+
+  const freshSummary = (await post('/api/chat', {
+    action: { type: 'return_declaration', interactionId: resumed.interactionId, value: 'complete' }
+  }, owner.cookie)).json<{ confirmationId: string }>();
+  expect(freshSummary).toMatchObject({ outcome: 'summary' });
+  expect(freshSummary.confirmationId).not.toBe(confirmationId);
+  expect((await returnConfirm(owner.cookie, freshSummary.confirmationId)).json()).toMatchObject({ status: 'submitted' });
+  expect(counts()).toEqual({ returns: 1, exchanges: 0 });
+});
 
 it('本人从当前摘要明确确认，经真实内网 MCP 创建一笔退货并返回原回执', async () => {
   const session = await claim();

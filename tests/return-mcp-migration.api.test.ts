@@ -80,14 +80,15 @@ async function seedLegacyRecords(databasePath: string) {
 }
 
 function freezeV10Schema(databasePath: string) {
-  // v11/v12 只新增这三张表；删表会一并删除附属触发器。旧业务数据由上面的公开入口生成。
+  // 还原 v10 的工单列和业务表。旧业务数据由上面的公开入口生成，删表会一并移除附属触发器。
   const volume = new DatabaseSync(databasePath);
   try {
     volume.exec(`
+      ALTER TABLE handoff_tickets DROP COLUMN return_bound;
       DROP TABLE return_applications;
       DROP TABLE return_authorizations;
       DROP TABLE return_flows;
-      DELETE FROM schema_migrations WHERE version IN (11, 12)
+      DELETE FROM schema_migrations WHERE version BETWEEN 11 AND 13
     `);
     expect(volume.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.version).toBe(10);
     const returnObjects = volume.prepare("SELECT name FROM sqlite_schema WHERE tbl_name LIKE 'return_%'").all();
@@ -101,7 +102,7 @@ function readReturnMigrations(databasePath: string) {
   const volume = new DatabaseSync(databasePath, { readOnly: true });
   try {
     return volume.prepare(
-      'SELECT version, applied_at FROM schema_migrations WHERE version IN (11, 12) ORDER BY version'
+      'SELECT version, applied_at FROM schema_migrations WHERE version BETWEEN 11 AND 13 ORDER BY version'
     ).all();
   } finally {
     volume.close();
@@ -125,7 +126,7 @@ it('MCP 先启动时升级 v10 数据卷，保留原订单、换货回执、改�
       try {
         const mcpAddress = await mcp.listen({ host: '127.0.0.1', port: 0 });
         const applied = readReturnMigrations(databasePath);
-        expect(applied.map(({ version }) => version)).toEqual([11, 12]);
+        expect(applied.map(({ version }) => version)).toEqual([11, 12, 13]);
         if (attempt === 'upgrade') firstMigrationLedger = applied;
         else expect(applied).toEqual(firstMigrationLedger);
 

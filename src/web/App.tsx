@@ -35,6 +35,7 @@ import { HandoffTranscript } from './handoff/handoff-transcript';
 import { useHandoffConversation } from './handoff/use-handoff-conversation';
 import { useHandoffMessageScroll } from './handoff/use-handoff-message-scroll';
 import { ReturnFlowMessage } from './returns/return-message';
+import type { ReturnSubmissionStatus } from './returns/return-summary-card';
 
 const EXAMPLE_QUESTIONS = ['换货期限是多久？', '我收到货以后几天内还能申请换货？'];
 
@@ -218,6 +219,7 @@ function AssistantMessage({
   claimPending,
   returnCurrent,
   returnPending,
+  onReturnSubmissionStatusChange,
   traceId,
   onProcess
 }: {
@@ -233,6 +235,7 @@ function AssistantMessage({
   claimPending: boolean;
   returnCurrent: boolean;
   returnPending: boolean;
+  onReturnSubmissionStatusChange: (status: ReturnSubmissionStatus) => void;
   traceId?: string;
   onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
 }) {
@@ -352,7 +355,8 @@ function AssistantMessage({
   if (response.status === 'return_flow') {
     return (
       <ReturnFlowMessage response={response} current={returnCurrent} pending={returnPending} traceId={traceId}
-        onAction={onAction} onClaim={onClaim} claimPending={claimPending} onHandoff={() => onSend('转人工')} />
+        onAction={onAction} onClaim={onClaim} claimPending={claimPending} onHandoff={() => onSend('转人工')}
+        onSubmissionStatusChange={onReturnSubmissionStatusChange} />
     );
   }
 
@@ -463,11 +467,14 @@ function CustomerChat() {
   const QuestionInput = handoffClosed ? Input.TextArea : Input;
   const [handoffAnchor, setHandoffAnchor] = useState<{ ticketId: string; afterMessageId: number } | null>(null);
   const displayTicketId = currentTicket?.ticketId;
+  const displayedTicket = useRef(displayTicketId);
   const lastChatMessageId = messages.at(-1)?.id ?? 0;
   useLayoutEffect(() => {
+    displayedTicket.current = displayTicketId;
     setHandoffAnchor((anchor) => {
-      if (anchor?.ticketId === displayTicketId) return anchor;
-      return displayTicketId ? { ticketId: displayTicketId, afterMessageId: lastChatMessageId } : null;
+      // 工单暂不可见时保留边界，已进入人工接待的历史退货卡片继续只读。
+      if (!displayTicketId || anchor?.ticketId === displayTicketId) return anchor;
+      return { ticketId: displayTicketId, afterMessageId: lastChatMessageId };
     });
   }, [displayTicketId, lastChatMessageId]);
   const handoffBeforeIndex = handoffAnchor ? messages.findIndex((message) => message.id > handoffAnchor.afterMessageId) : -1;
@@ -482,9 +489,11 @@ function CustomerChat() {
       : '模拟交接已结束，可以返回助手继续咨询。'}</p>}
   </>;
   useLayoutEffect(scrollToLatest, [messages, scrollToLatest]);
-  const [ticketActionPending, setTicketActionPending] = useState(false);
+  const [pendingTicketActionId, setPendingTicketActionId] = useState<string>();
+  const ticketActionPending = pendingTicketActionId !== undefined && pendingTicketActionId === displayTicketId;
   const [ticketActionFeedback, setTicketActionFeedback] = useState<{ ticketId: string; message: string } | null>(null);
   const [invalidSummaryThrough, setInvalidSummaryThrough] = useState(0);
+  const [returnSubmission, setReturnSubmission] = useState<{ messageId: number; status: ReturnSubmissionStatus }>();
   useEffect(() => {
     // 领取可能把无效 Cookie 换成新会话，需重新订阅该访客的事件。
     if (claimedOrder) refreshTicket();
@@ -492,30 +501,35 @@ function CustomerChat() {
   async function actOnTicket(action: 'withdraw' | 'resume') {
     if (!currentTicket || ticketActionPending) return;
     const { ticketId } = currentTicket;
-    setTicketActionPending(true);
+    const isCurrentTicket = () => displayedTicket.current === ticketId;
+    setPendingTicketActionId(ticketId);
     try {
       const response = await submitHandoffAction(ticketId, action);
+      if (!isCurrentTicket()) return;
       if (response.status === 409) {
         setTicketActionFeedback({ ticketId, message: '工单状态已变化，请查看刷新后的状态。' });
       } else {
         if (!response.ok) throw new Error('unavailable');
         if (action === 'resume') {
           const result = handoffResumeResponseSchema.parse(await response.json());
+          if (!isCurrentTicket()) return;
           if (result.outcome === 'resumed') showResponse(result.response);
           else setInvalidSummaryThrough(Math.max(0, ...messages.map((message) => message.id)));
           setTicketActionFeedback({ ticketId, message: result.message });
         } else {
           const result = handoffActionResponseSchema.parse(await response.json());
+          if (!isCurrentTicket()) return;
           applyTicketAction(result.ticket);
           setTicketActionFeedback(null);
         }
       }
       if (response.status === 409) refreshTicket();
     } catch {
+      if (!isCurrentTicket()) return;
       setTicketActionFeedback({ ticketId, message: '操作暂时无法完成，请刷新状态后重试。' });
       refreshTicket();
     } finally {
-      setTicketActionPending(false);
+      setPendingTicketActionId((current) => current === ticketId ? undefined : current);
     }
   }
   // 领取中：pending 状态让领取按钮显示加载并禁止重复点击。
@@ -524,6 +538,14 @@ function CustomerChat() {
   const currentReturnMessage = [...messages].reverse().find((message) =>
     message.role === 'assistant' && message.response?.status === 'return_flow' && message.response.outcome !== 'notice'
   );
+  const currentSubmissionStatus = returnSubmission?.messageId === currentReturnMessage?.id
+    ? returnSubmission?.status
+    : undefined;
+  // 等本页的确认回包后再恢复，避免迟到的回执显示在更新的待核对卡片之前。
+  const returnSubmitting = currentSubmissionStatus === 'submitting';
+  const returnStartLocked = returnSubmitting || currentSubmissionStatus === 'result_unknown' ||
+    (currentSubmissionStatus === undefined && currentReturnMessage?.role === 'assistant' &&
+      currentReturnMessage.response?.status === 'return_flow' && currentReturnMessage.response.outcome === 'pending');
 
   // 右侧上下文：取最近一条带出处的答复，避免重复渲染测试选择器。
   let lastAnswer: Extract<ChatResponse, { status: 'answered' }> | undefined;
@@ -731,8 +753,13 @@ function CustomerChat() {
                             onAction={sendAction}
                             onClaim={demoSession.claim}
                             claimPending={claimPending}
-                            returnCurrent={!handoffActive && message.id === currentReturnMessage?.id}
+                            returnCurrent={!handoffActive && message.id === currentReturnMessage?.id &&
+                              message.id > (handoffAnchor?.afterMessageId ?? 0)}
                             returnPending={status === 'pending'}
+                            onReturnSubmissionStatusChange={(status) => setReturnSubmission((previous) =>
+                              // 旧摘要的迟到结果不改变后续退货消息的入口状态。
+                              previous && previous.messageId > message.id ? previous : { messageId: message.id, status }
+                            )}
                             traceId={message.process?.traceId}
                             onProcess={(updater) => updateMessageProcess(message.id, updater)}
                           />}
@@ -828,11 +855,11 @@ function CustomerChat() {
                         {example}
                       </Button>
                     ))}
-                    <Button size="small" className="prompt-chip" disabled={status === 'pending'}
+                    <Button size="small" className="prompt-chip" disabled={status === 'pending' || returnStartLocked}
                       onClick={() => sendAction({ type: 'return_start' }, '发起退货')}>
                       发起退货
                     </Button>
-                    <Button size="small" className="prompt-chip" disabled={status === 'pending'}
+                    <Button size="small" className="prompt-chip" disabled={status === 'pending' || returnSubmitting}
                       onClick={() => sendAction({ type: 'return_resume' }, '继续退货')}>
                       继续退货
                     </Button>

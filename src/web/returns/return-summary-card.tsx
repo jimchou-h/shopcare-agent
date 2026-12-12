@@ -4,7 +4,8 @@ import { TRACE_HEADER } from '../../shared/chat-stream';
 import { returnConfirmResponseSchema, type ReturnConfirmResponse, type ReturnFlowResponse } from '../../shared/returns';
 import { SourceList } from '../exchange/exchange-message';
 
-type ReturnSummary = Extract<ReturnFlowResponse, { outcome: 'summary' }>;
+type ReturnConfirmation = Extract<ReturnFlowResponse, { outcome: 'summary' | 'pending' }>;
+export type ReturnSubmissionStatus = 'submitting' | 'result_unknown' | 'settled';
 
 const RESULT_UNKNOWN = {
   status: 'result_unknown',
@@ -20,15 +21,16 @@ export function ReturnReceipt({ applicationId }: { applicationId: string }) {
   );
 }
 
-/** 顾客主动确认时，仅发送当前摘要的不透明确认标识。 */
-export function ReturnSummaryCard({
-  response, current, pending, traceId, onCancel
+/** 仅在顾客主动确认或核对时提交该次操作的确认标识。 */
+export function ReturnConfirmationCard({
+  response, current, pending, traceId, onCancel, onSubmissionStatusChange
 }: {
-  response: ReturnSummary;
+  response: ReturnConfirmation;
   current: boolean;
   pending: boolean;
   traceId?: string;
-  onCancel: () => void;
+  onCancel: (interactionId: string) => void;
+  onSubmissionStatusChange: (status: ReturnSubmissionStatus) => void;
 }) {
   const [result, setResult] = useState<ReturnConfirmResponse>();
   const [submitting, setSubmitting] = useState(false);
@@ -37,6 +39,8 @@ export function ReturnSummaryCard({
   async function confirm() {
     if (!current || busy) return;
     setSubmitting(true);
+    onSubmissionStatusChange('submitting');
+    let nextResult: ReturnConfirmResponse;
     try {
       const headers = new Headers({ 'content-type': 'application/json' });
       if (traceId) headers.set(TRACE_HEADER, traceId);
@@ -46,12 +50,13 @@ export function ReturnSummaryCard({
         body: JSON.stringify({ confirmationId: response.confirmationId })
       });
       const parsed = returnConfirmResponseSchema.parse(await reply.json());
-      setResult(reply.ok || parsed.status !== 'submitted' ? parsed : RESULT_UNKNOWN);
+      nextResult = reply.ok || parsed.status !== 'submitted' ? parsed : RESULT_UNKNOWN;
     } catch {
-      setResult(RESULT_UNKNOWN);
-    } finally {
-      setSubmitting(false);
+      nextResult = RESULT_UNKNOWN;
     }
+    setResult(nextResult);
+    setSubmitting(false);
+    onSubmissionStatusChange(nextResult.status === 'result_unknown' ? 'result_unknown' : 'settled');
   }
 
   if (result?.status === 'submitted') {
@@ -62,9 +67,11 @@ export function ReturnSummaryCard({
     return <Alert className="notice-card" type="warning" showIcon title={result.message} />;
   }
 
-  if (result?.status === 'result_unknown') {
+  if (result?.status === 'result_unknown' || response.outcome === 'pending') {
+    const restoredMessage = response.outcome === 'pending' ? response.message : undefined;
     return (
-      <Alert className="notice-card" type="warning" showIcon title={result.message}
+      <Alert className="notice-card" type="warning" showIcon
+        title={result?.message ?? restoredMessage}
         action={current && (
           <Button size="small" loading={submitting} disabled={busy} onClick={() => void confirm()}>
             核对提交结果
@@ -93,7 +100,7 @@ export function ReturnSummaryCard({
               onClick={() => void confirm()}>
               确认提交
             </Button>
-            <Button size="small" disabled={busy} onClick={onCancel}>取消退货</Button>
+            <Button size="small" disabled={busy} onClick={() => onCancel(response.interactionId)}>取消退货</Button>
           </Space>
         )}
       </Flex>

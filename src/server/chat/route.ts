@@ -28,8 +28,9 @@ import {
   isStepAnswer as isAddressStepAnswer
 } from '../address/flow.js';
 import type { AddressStore } from '../address/store.js';
-import { handleReturnFlow } from '../returns/flow.js';
+import { handleReturnFlow, recoverReturnFlow } from '../returns/flow.js';
 import type { ReturnStore } from '../returns/store.js';
+import type { ReturnSubmissionStore } from '../returns/submission-store.js';
 import {
   handleExchangeFlow,
   isStepAnswer as isExchangeStepAnswer
@@ -125,6 +126,7 @@ export interface ChatRouteDeps {
   /** 改地址持久化；未提供时不启用改地址流程。 */
   addressStore?: AddressStore;
   returnStore?: ReturnStore;
+  returnSubmissionStore?: Pick<ReturnSubmissionStore, 'recover'>;
   addressDemoOnly?: boolean;
   now?: () => number;
 }
@@ -483,23 +485,25 @@ async function runChatRequest(
     input: Parameters<typeof handleReturnFlow>[0],
     activeFlow: FlowState
   ): ChatResponse | null => {
-    if (!deps.returnStore) return null;
+    if (!deps.returnStore || !deps.returnSubmissionStore) return null;
+    const returnDeps = {
+      repository: deps.repository, store: deps.returnStore, submissionStore: deps.returnSubmissionStore,
+      tokenHash, now: currentTime
+    };
     let response: ReturnFlowResponse | null;
-    if (activeFlow === 'exchange' || activeFlow === 'address') {
-      const current = activeFlow === 'exchange' ? '换货' : '改地址';
-      response = { status: 'return_flow', outcome: 'notice', message: `正在办理${current}，请先完成或取消后再办理退货。` };
-    } else {
-      try {
-        response = handleReturnFlow(input, {
-          repository: deps.repository, store: deps.returnStore, tokenHash, now: currentTime
-        });
-      } catch (error) {
-        if (isHandoffBlocked(error)) {
-          const paused = currentHandoff(request, deps.repository, deps.handoffStore, now(), true);
-          if (paused) { onResult?.(200, paused); return paused; }
-        }
-        throw error;
+    try {
+      response = recoverReturnFlow(returnDeps);
+      if (!response && (activeFlow === 'exchange' || activeFlow === 'address')) {
+        const current = activeFlow === 'exchange' ? '换货' : '改地址';
+        response = { status: 'return_flow', outcome: 'notice', message: `正在办理${current}，请先完成或取消后再办理退货。` };
       }
+      response ??= handleReturnFlow(input, returnDeps);
+    } catch (error) {
+      if (isHandoffBlocked(error)) {
+        const paused = currentHandoff(request, deps.repository, deps.handoffStore, now(), true);
+        if (paused) { onResult?.(200, paused); return paused; }
+      }
+      throw error;
     }
     if (response) {
       const attributes = { outcome: response.outcome, ...('step' in response ? { step: response.step } : {}) };

@@ -9,6 +9,9 @@ import { handoffActionSchema } from '../../shared/handoff.js';
 import { handleExchangeFlow } from '../exchange/flow.js';
 import { handleAddressFlow } from '../address/flow.js';
 import { createAddressStore } from '../address/store.js';
+import { resumeReturnAfterHandoff } from '../returns/flow.js';
+import { createReturnStore } from '../returns/store.js';
+import { createReturnSubmissionStore } from '../returns/submission-store.js';
 import { NOOP_REQUEST_TRACE, type SupportTracer } from '../tracing/index.js';
 import { registerHandoffConversationRoutes } from './handoff-conversation-route.js';
 
@@ -62,6 +65,13 @@ export function registerHandoffReadRoutes(app: FastifyInstance, deps: {
           if (kind === 'exchange') {
             if (deps.repository.database !== db) return null;
             return handleExchangeFlow({ question: '继续换货' }, { repository: deps.repository, tokenHash: hashSessionToken(token!), now });
+          }
+          if (kind === 'return') {
+            if (deps.repository.database !== db) return null;
+            return resumeReturnAfterHandoff({
+              repository: deps.repository, store: createReturnStore(db), submissionStore: createReturnSubmissionStore(db),
+              tokenHash: hashSessionToken(token!), now
+            });
           }
           return handleAddressFlow({ question: '继续改地址' }, { store: createAddressStore(db, deps.addressDemoOnly), visitorId: session.visitorId, tokenHash: hashSessionToken(token!), now, demoOnly: deps.addressDemoOnly });
         });

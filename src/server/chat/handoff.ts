@@ -26,10 +26,10 @@ export const CLASSIFY_RETRY_MESSAGE =
 export type HandoffClassification = 'handoff' | 'continue_route' | 'clarify';
 
 /** 统一单轮意图，分类器只返回业务标签。 */
-export type IntentName = 'policy' | 'exchange' | 'address' | 'handoff' | 'order_query' | 'clarify';
+export type IntentName = 'policy' | 'exchange' | 'address' | 'return_request' | 'handoff' | 'order_query' | 'clarify';
 
 /** 当前办理状态枚举，不含订单号、姓名或地址原文。 */
-export type FlowState = 'none' | 'exchange' | 'address';
+export type FlowState = 'none' | 'exchange' | 'address' | 'return_request';
 
 export interface IntentClassifierInput {
   question: string;

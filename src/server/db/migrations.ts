@@ -235,6 +235,36 @@ const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX idx_handoff_events_ticket ON handoff_events(ticket_id);
       CREATE INDEX idx_handoff_events_message ON handoff_events(message_id);
     `
+  },
+  {
+    version: 11,
+    sql: `
+      CREATE TABLE return_flows (
+        visitor_id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES demo_orders(order_id) ON DELETE CASCADE,
+        step TEXT NOT NULL CHECK (step IN ('order', 'reason', 'declaration', 'confirmation')),
+        interaction_id TEXT NOT NULL,
+        reason TEXT CHECK (reason = 'no_reason'),
+        condition TEXT CHECK (condition = 'complete'),
+        token_hash TEXT,
+        confirmation_id TEXT UNIQUE,
+        expires_at INTEGER,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+      ${['INSERT', 'UPDATE'].map((operation) => `
+        CREATE TRIGGER handoff_guard_return_flows_${operation.toLowerCase()}
+        BEFORE ${operation} ON return_flows
+        WHEN EXISTS (
+          SELECT 1 FROM handoff_tickets WHERE visitor_id = NEW.visitor_id AND state IN ('waiting', 'in_progress')
+        )
+        BEGIN SELECT RAISE(ABORT, 'handoff_active'); END;
+      `).join('\n')}
+      CREATE TRIGGER handoff_guard_return_flows_delete BEFORE DELETE ON return_flows
+      WHEN EXISTS (
+        SELECT 1 FROM handoff_tickets WHERE visitor_id = OLD.visitor_id AND state IN ('waiting', 'in_progress')
+      ) AND EXISTS (SELECT 1 FROM demo_orders WHERE order_id = OLD.order_id)
+      BEGIN SELECT RAISE(ABORT, 'handoff_active'); END;
+    `
   }
 ];
 

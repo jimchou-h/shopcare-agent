@@ -12,11 +12,11 @@ import {
   Tag,
   Typography
 } from 'antd';
-import type { AddressFlowAction, ChatMode, ChatResponse, ExchangeFlowAction } from '../shared/chat';
+import type { ChatMode, ChatResponse, ExchangeFlowAction } from '../shared/chat';
 import { handoffResumeResponseSchema } from '../shared/chat';
 import { handoffActionResponseSchema } from '../shared/handoff';
 import { AddressFlowMessage } from './address/address-message';
-import { useChat } from './chat/use-chat';
+import { useChat, type ChatFlowAction } from './chat/use-chat';
 import { PolicyReply } from './chat/policy-reply';
 import { ProcessPanel } from './chat/process-panel';
 import type { TurnProcess } from './chat/stream-decoder';
@@ -34,6 +34,7 @@ import { handoffStateLabels } from './handoff/handoff-labels';
 import { HandoffTranscript } from './handoff/handoff-transcript';
 import { useHandoffConversation } from './handoff/use-handoff-conversation';
 import { useHandoffMessageScroll } from './handoff/use-handoff-message-scroll';
+import { ReturnFlowMessage } from './returns/return-message';
 
 const EXAMPLE_QUESTIONS = ['换货期限是多久？', '我收到货以后几天内还能申请换货？'];
 
@@ -78,7 +79,7 @@ function ExchangeFlowMessage({
 }: {
   response: ExchangeFlow;
   onSend: (question: string) => void;
-  onAction: (action: ExchangeFlowAction | AddressFlowAction, label: string) => void;
+  onAction: (action: ExchangeFlowAction, label: string) => void;
   onClaim: () => void;
   claimPending: boolean;
   traceId?: string;
@@ -215,6 +216,8 @@ function AssistantMessage({
   onAction,
   onClaim,
   claimPending,
+  returnCurrent,
+  returnPending,
   traceId,
   onProcess
 }: {
@@ -225,9 +228,11 @@ function AssistantMessage({
   onScrollToLatest: () => void;
   onCancel: () => void;
   onSend: (question: string) => void;
-  onAction: (action: ExchangeFlowAction | AddressFlowAction, label: string) => void;
+  onAction: (action: ChatFlowAction, label: string) => void;
   onClaim: () => void;
   claimPending: boolean;
+  returnCurrent: boolean;
+  returnPending: boolean;
   traceId?: string;
   onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
 }) {
@@ -341,6 +346,13 @@ function AssistantMessage({
   if (response.status === 'address_flow') {
     return (
       <AddressFlowMessage response={response} onClaim={onClaim} claimPending={claimPending} onAction={onAction} />
+    );
+  }
+
+  if (response.status === 'return_flow') {
+    return (
+      <ReturnFlowMessage response={response} current={returnCurrent} pending={returnPending}
+        onAction={onAction} onClaim={onClaim} claimPending={claimPending} onHandoff={() => onSend('转人工')} />
     );
   }
 
@@ -508,6 +520,10 @@ function CustomerChat() {
   }
   // 领取中：pending 状态让领取按钮显示加载并禁止重复点击。
   const claimPending = demoSession.state.kind === 'pending';
+  // 插问政策和普通提示保留退货步骤，新步骤与终态替换历史消息中的办理按钮。
+  const currentReturnMessage = [...messages].reverse().find((message) =>
+    message.role === 'assistant' && message.response?.status === 'return_flow' && message.response.outcome !== 'notice'
+  );
 
   // 右侧上下文：取最近一条带出处的答复，避免重复渲染测试选择器。
   let lastAnswer: Extract<ChatResponse, { status: 'answered' }> | undefined;
@@ -674,7 +690,7 @@ function CustomerChat() {
                   <div className="welcome">
                     <span className="welcome__eyebrow">售后柜台 · 在线</span>
                     <h2>有售后问题？直接问。</h2>
-                    <p>回答会附上政策依据；查单和换货先领取示例订单。</p>
+                    <p>回答会附上政策依据。查单与办理需先领取示例订单。</p>
                     <span className="welcome__rule" aria-hidden="true" />
                   </div>
                 )}
@@ -700,7 +716,8 @@ function CustomerChat() {
                       {message.role === 'assistant' && (
                         <>
                           {message.id <= invalidSummaryThrough && message.response &&
-                            (message.response.status === 'exchange_flow' || message.response.status === 'address_flow') &&
+                            (message.response.status === 'exchange_flow' || message.response.status === 'address_flow' ||
+                              message.response.status === 'return_flow') &&
                             message.response.outcome === 'summary' ? (
                               <Alert type="warning" title="原摘要已失效，请重新核对办理信息。" />
                           ) : <AssistantMessage
@@ -714,6 +731,8 @@ function CustomerChat() {
                             onAction={sendAction}
                             onClaim={demoSession.claim}
                             claimPending={claimPending}
+                            returnCurrent={!handoffActive && message.id === currentReturnMessage?.id}
+                            returnPending={status === 'pending'}
                             traceId={message.process?.traceId}
                             onProcess={(updater) => updateMessageProcess(message.id, updater)}
                           />}
@@ -809,6 +828,14 @@ function CustomerChat() {
                         {example}
                       </Button>
                     ))}
+                    <Button size="small" className="prompt-chip" disabled={status === 'pending'}
+                      onClick={() => sendAction({ type: 'return_start' }, '发起退货')}>
+                      发起退货
+                    </Button>
+                    <Button size="small" className="prompt-chip" disabled={status === 'pending'}
+                      onClick={() => sendAction({ type: 'return_resume' }, '继续退货')}>
+                      继续退货
+                    </Button>
                   </div>
                 </form>}
               </div>

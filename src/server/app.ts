@@ -46,6 +46,7 @@ import { DEFAULT_RATE_LIMIT, createRateLimiter } from './http/rate-limit.js';
 import { createOrderToolClient, type OrderToolClient } from './orders-mcp/client.js';
 import { createLocalOrderToolClient } from './orders-mcp/local-client.js';
 import { createTracing, type SupportTracer } from './tracing/index.js';
+import { createReturnStore } from './returns/store.js';
 
 export interface BuildAppOptions {
   /** 部署模式；测试可直接注入，生产由 index.ts 从环境变量解析。 */
@@ -238,6 +239,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 改地址存储与会话仓储共用同一数据库文件；注入替身时测试自行管理。
   const sharedMemoryDb = databasePath === ':memory:' ? repository.database : undefined;
   const addressDb = options.addressStore ? null : sharedMemoryDb ?? openDatabase(databasePath);
+  const returnDb = repository.database ?? addressDb ?? openDatabase(databasePath);
+  const returnStore = createReturnStore(returnDb);
+  if (returnDb !== repository.database && returnDb !== addressDb) {
+    app.addHook('onClose', async () => returnDb.close());
+  }
   const handoffDb = options.handoffStore || repository.handoffStore ? null : openDatabase(databasePath);
   const handoffStore = options.handoffStore ?? repository.handoffStore ?? createHandoffStore(handoffDb!);
   if (handoffDb) app.addHook('onClose', async () => handoffDb.close());
@@ -362,6 +368,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     modelBudget,
     orderToolClient,
     addressStore,
+    returnStore,
     addressDemoOnly: serverDemo,
     now: options.now
   });

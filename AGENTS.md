@@ -40,6 +40,7 @@ src/
   server/    Fastify 启动、路由装配、业务用例和外部服务接入
     chat/    站内问答路由
     exchange/ 换货资格、确认提交与幂等申请
+    returns/ 退货资格、办理进度与待确认摘要
     faq/     政策语料、检索与引用证据
   shared/    网页和本站 API 共同使用的请求、响应类型与校验
 tests/       通过 HTTP 或界面行为验证业务路径
@@ -49,6 +50,7 @@ openspec/    进行中的 Change 和归档后的行为规格
 - `src/web/` 经同源 HTTP 使用服务端。`src/shared/` 收录双方实际使用的站内契约。供应商协议和凭证配置属于服务端。
 - `src/server/index.ts` 负责启动，`src/server/app.ts` 负责应用装配。复杂问答、查单、换货和转人工按业务能力就近组织，路由负责把 HTTP 请求交给对应业务入口。
 - 改问答时，从 `src/web/App.tsx` 或 `POST /api/chat` 开始，沿站内契约找到服务端用例，再看 FAQ 或模型接入，最后对照对应测试。改换货时，从 `src/web/exchange/exchange-panel.tsx` 或 `POST /api/exchange/preview` 开始，沿 `src/shared/exchange.ts` 找到 `src/server/exchange/` 的资格与幂等用例，最后对照换货测试。新增业务目录时同步更新这里的实际导航。
+- 改退货时，从 `src/web/App.tsx` 的退货入口或 `POST /api/chat` 开始，沿 `src/shared/returns.ts` 找到 `src/server/returns/` 的办理步骤和资格判断，用 `tests/return-flow.api.test.ts` 核对 HTTP 与 SSE 行为。
 - 改人工接待时，从 `src/web/handoff/agent-page.tsx` 或 `GET /api/handoff/conversation` 开始。沿 `src/shared/handoff.ts` 找到 `src/server/chat/handoff-conversation-route.ts` 和工单存储。用 `tests/handoff-chat.api.test.ts` 验证消息和状态，用 `tests/handoff-intent.api.test.ts` 验证原办理接续。
 
 ## 注释与代码回读

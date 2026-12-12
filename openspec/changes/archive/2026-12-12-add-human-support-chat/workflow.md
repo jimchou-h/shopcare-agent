@@ -12,7 +12,7 @@
 
 ## 旧行为基线
 
-2026-12-12，在 `600e572` 的当前工作区以 Node 24.9.0、pnpm 10.28.2 运行 6 个相关测试文件，共 84 项通过（去重）。[基础交接的归档验收](../archive/2026-12-12-add-support-handoff/verification.md)提供原版本的浏览器和独立留出集证据。
+2026-12-12，在 `600e572` 的当前工作区以 Node 24.9.0、pnpm 10.28.2 运行 6 个相关测试文件，共 84 项通过（去重）。[基础交接的归档验收](../2026-12-12-add-support-handoff/verification.md)提供原版本的浏览器和独立留出集证据。
 
 | 任务 | 从公开入口保留的旧行为 | 可复跑证据 |
 | --- | --- | --- |
@@ -99,9 +99,9 @@
 
 | 需求 | 行为入口 | 对照证据 |
 | --- | --- | --- |
-| 已接单工单支持双向人工消息 | 访客快照、消息路由、工单事件和分页历史。[服务端路由](../../../src/server/chat/handoff-conversation-route.ts) · [事务存储](../../../src/server/chat/handoff-conversation-store.ts) | `handoff-chat.api.test.ts`、`handoff-chat.web.test.tsx`、`handoff-history.web.test.tsx`、`handoff-message-scroll.web.test.tsx` 和 #89、#90 生产双页实测 |
-| 模拟坐席可接单并结束交接 | 生产同源页面、模拟坐席和工单动作。[生产入口](../../../src/server/index.ts) · [坐席页](../../../src/web/handoff/agent-page.tsx) · [工单动作](../../../src/server/chat/handoff-route.ts) | `agent.web.test.tsx`、`handoff-intent.api.test.ts` 和 #88 生产双页实测 |
-| 顾客可从交接返回原售后流程 | 顾客收件方、人工草稿、聊天暂停和原流程接续。[顾客页](../../../src/web/App.tsx) · [人工输入](../../../src/web/handoff/handoff-composer.tsx) · [聊天暂停](../../../src/server/chat/handoff-pause.ts) | `handoff-exit.web.test.tsx`、`handoff-intent.api.test.ts` 和 #91 换货、改址生产双页实测 |
+| 已接单工单支持双向人工消息 | 访客快照、消息路由、工单事件和分页历史。[服务端路由](../../../../src/server/chat/handoff-conversation-route.ts) · [事务存储](../../../../src/server/chat/handoff-conversation-store.ts) | `handoff-chat.api.test.ts`、`handoff-chat.web.test.tsx`、`handoff-history.web.test.tsx`、`handoff-message-scroll.web.test.tsx` 和 #89、#90 生产双页实测 |
+| 模拟坐席可接单并结束交接 | 生产同源页面、模拟坐席和工单动作。[生产入口](../../../../src/server/index.ts) · [坐席页](../../../../src/web/handoff/agent-page.tsx) · [工单动作](../../../../src/server/chat/handoff-route.ts) | `agent.web.test.tsx`、`handoff-intent.api.test.ts` 和 #88 生产双页实测 |
+| 顾客可从交接返回原售后流程 | 顾客收件方、人工草稿、聊天暂停和原流程接续。[顾客页](../../../../src/web/App.tsx) · [人工输入](../../../../src/web/handoff/handoff-composer.tsx) · [聊天暂停](../../../../src/server/chat/handoff-pause.ts) | `handoff-exit.web.test.tsx`、`handoff-intent.api.test.ts` 和 #91 换货、改址生产双页实测 |
 
 实现采用同源 HTTP 提交、独立 SSE 订阅和 SQLite 事务内的消息及事件写入。顾客历史按已结束工单分页读取，坐席工作台默认当前或最近一张工单。确认与写操作沿用原服务端资格校验。
 
@@ -119,4 +119,10 @@
 
 本轮的类型检查、OpenSpec 严格校验及 52 项受影响 Web 回归通过。相较首轮，运行代码差异为顾客与坐席组件的反馈绑定，两份关联测试补齐回归。服务端行为、模型评测配置和冻结题组的边界沿用首轮证据。供人工验收的代码版本为 `26fed7e1f35f91edf5f7d2db1cc3fbc6ebc05eb5`，行为规格 Git blob 为 `27a811faf7e990b2e549c398d18af36910796199`。
 
-最终全量 `pnpm test --reporter=dot --maxWorkers=6` 通过 1,150 项，默认跳过 2 项 Redis 集成测试。待用户对上述候选及两轮验收结果确认。
+最终全量 `pnpm test --reporter=dot --maxWorkers=6` 通过 1,150 项，默认跳过 2 项 Redis 集成测试。
+
+## 人工签收与归档
+
+2026-12-12，用户在本会话试用本地预置演示后回复「可以，验收通过吧」，确认最终候选 `26fed7e1f35f91edf5f7d2db1cc3fbc6ebc05eb5`。签收对应本文两轮验收及最终复验，对应[行为规格快照](specs/support-handoff/spec.md)的 Git blob 为 `27a811faf7e990b2e549c398d18af36910796199`。本地试用使用端口 5175。
+
+归档前核对 4/4 项任务及 GitHub #88–#91 关闭状态。活动变更与同步后的主规格均通过 OpenSpec 严格校验。[主规格](../../../specs/support-handoff/spec.md)新增 1 项要求、更新 2 项要求，同步后共 4 项要求、20 个场景。

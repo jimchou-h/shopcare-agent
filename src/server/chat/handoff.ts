@@ -9,11 +9,7 @@ import { DIRECT_ANSWER_SET, matchDirectAnswer } from '../faq/direct-answers.js';
  *
  * 规则层只保留审核通过的肯定整句短指令，用来省一次分类调用；句中有分隔标点、
  * 否定、问号，或只是转述/复合诉求时，一律返回「未判定」交给模型看整轮。
- * 当前部署没有人工交接能力，明确请求时给出固定提示。
  */
-export const HANDOFF_MESSAGE =
-  '当前部署未提供人工交接服务，无法为你转接人工客服。你可以继续描述问题，我会尽力为你解答。';
-
 /** 分类不可用或结果仍不确定时的澄清文案；不携带政策结论或订单详情。 */
 export const HANDOFF_CLARIFY_MESSAGE =
   '请问你希望办理什么？可以查询订单、办理换货或咨询售后政策。';

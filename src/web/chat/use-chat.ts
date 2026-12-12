@@ -341,6 +341,11 @@ export function useChat() {
     status,
     messages,
     updateMessageProcess,
+    showResponse(response: ChatResponse) {
+      nextId.current += 1;
+      const id = nextId.current;
+      setMessages((current) => [...current, { id, role: 'assistant', question: '继续原办理', response }]);
+    },
     cancel() {
       // 取消当前请求：已到阶段立即落到本轮消息，输入区同步恢复。
       activeRequest.current?.abort();

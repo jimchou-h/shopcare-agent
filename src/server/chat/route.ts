@@ -51,13 +51,14 @@ import {
   hasExplicitStart,
   hasMultipleBusinessIntents,
   hasSelectedAddressInstruction,
-  HANDOFF_MESSAGE,
   isAuditedExchangeInstruction,
   MULTI_INTENT_CLARIFY_MESSAGE,
   type FlowState,
   type HandoffClassifier,
   type IntentName
 } from './handoff.js';
+import type { HandoffStore } from './handoff-store.js';
+import { currentHandoff, handoffPausedResponse, isHandoffBlocked } from './handoff-pause.js';
 import type { EmbeddingClient } from '../faq/vector.js';
 import type { RerankClient } from '../faq/hybrid.js';
 import type { RouteObserver } from './retrieval-route.js';
@@ -113,6 +114,7 @@ export interface ChatRouteDeps {
   handoffClassifier?: HandoffClassifier;
   generate?: DeepSeekGenerator;
   repository: DemoRepository;
+  handoffStore: HandoffStore;
   rateLimiter: RateLimiter;
   modelBudget?: ModelBudget;
   /** 只读订单工具客户端；查单经 MCP 协议调用。 */
@@ -400,20 +402,21 @@ async function runChatRequest(
     return reply.code(400).send(error);
   }
 
-  // 输入护栏：文本在读取或推进业务流程前校验。命中即返回稳定拦截结果，
-  // 不读订单、不推进换货、不调用模型；结构化按钮动作不带 question，不受文本规则影响。
+  // 提示注入必须先拦截；普通跑题延迟到交接状态检查之后决定。
+  let deferredOffTopic = false;
+  let guardrailDuration = 0;
   if (parsed.data.question) {
     // 注入识别：classifyInputGuardrail 返回注入/跑题原因，null 表示放行；
     // 话题不明确时不拦，交给澄清路径，避免误伤正常售后问法。
     const guardrailStarted = performance.now();
     trace.startSpan('chat.guardrail', {});
     const reason = classifyInputGuardrail(parsed.data.question);
-    trace.addSpan(
-      'chat.guardrail',
-      { decision: reason ? 'blocked' : 'allow', ...(reason ? { guardrailReason: reason } : {}) },
-      performance.now() - guardrailStarted
-    );
-    if (reason) {
+    guardrailDuration = performance.now() - guardrailStarted;
+    deferredOffTopic = reason === 'off_topic';
+    if (!deferredOffTopic) {
+      trace.addSpan('chat.guardrail', { decision: reason ? 'blocked' : 'allow', ...(reason ? { guardrailReason: reason } : {}) }, guardrailDuration);
+    }
+    if (reason && !deferredOffTopic) {
       startRoute('guardrail', { guardrailReason: reason });
       routed('guardrail', { guardrailReason: reason });
       const blocked: ChatBlockedResponse = {
@@ -435,6 +438,28 @@ async function runChatRequest(
   const currentTime = now();
 
   const session = tokenHash ? deps.repository.findSession(tokenHash, currentTime) : null;
+  let activeTicket;
+  try {
+    activeTicket = session ? deps.handoffStore.active(session.visitorId) : null;
+  } catch {
+    const error: ChatErrorResponse = { status: 'upstream_error', message: '交接服务暂时不可用，请稍后重试。' };
+    onResult?.(503, error);
+    return reply.code(503).send(error);
+  }
+  if (activeTicket) {
+    if (deferredOffTopic) trace.addSpan('chat.guardrail', { decision: 'allow' }, guardrailDuration);
+    const response = handoffPausedResponse(activeTicket);
+    onResult?.(200, response);
+    return response;
+  }
+  if (deferredOffTopic) {
+    trace.addSpan('chat.guardrail', { decision: 'blocked', guardrailReason: 'off_topic' }, guardrailDuration);
+    startRoute('guardrail', { guardrailReason: 'off_topic' });
+    routed('guardrail', { guardrailReason: 'off_topic' });
+    const blocked: ChatBlockedResponse = { status: 'blocked', reason: 'off_topic', message: GUARDRAIL_BLOCKED_MESSAGE };
+    onResult?.(200, blocked);
+    return reply.code(200).send(blocked);
+  }
   const flowState: FlowState =
     session && deps.repository.findFlow(session.visitorId)
       ? 'exchange'
@@ -690,7 +715,24 @@ async function runChatRequest(
       trace.setAttribute('intent', 'handoff');
       startRoute('handoff');
       routed('handoff');
-      const response = { status: 'handoff' as const, message: HANDOFF_MESSAGE };
+      if (!session) {
+        const response = { status: 'handoff' as const, outcome: 'session_required' as const, message: '请先领取示例订单，然后重新请求模拟人工。' };
+        onResult?.(200, response);
+        return response;
+      }
+      let response;
+      const handoffStarted = performance.now();
+      try {
+        const ticket = deps.handoffStore.create(session.visitorId, session.orderId, currentTime);
+        trace.addSpan('handoff.action', { handoffAction: 'create', handoffResult: 'ok', handoffState: ticket.state }, performance.now() - handoffStarted);
+        const stateLabel = ticket.state === 'waiting' ? '待接单' : ticket.state === 'in_progress' ? '处理中' : '已结束';
+        response = { status: 'handoff' as const, outcome: 'ticket' as const, message: `模拟人工 · ${stateLabel}`, ticket };
+      } catch {
+        trace.addSpan('handoff.action', { handoffAction: 'create', handoffResult: 'error' }, performance.now() - handoffStarted);
+        const error: ChatErrorResponse = { status: 'upstream_error', message: '交接服务暂时不可用，请稍后重试。' };
+        onResult?.(503, error);
+        return reply.code(503).send(error);
+      }
       onResult?.(reply.statusCode, response);
       return response;
     }
@@ -803,14 +845,23 @@ async function runChatRequest(
   // handleExchangeFlow 只认当前步骤能解析的输入，认领时返回响应，否则返回 null 继续往下。
   // 追踪开启时先记下办理关联标识：本轮的「开始换货」会生成新标识，取消或提交后进度又被清掉。
   const exchangeFlowBefore = trace.enabled ? readFlowId(deps, tokenHash, currentTime) : undefined;
-  const exchangeResult = handleExchangeFlow(
+  let exchangeResult;
+  try {
+    exchangeResult = handleExchangeFlow(
     { question: flowQuestion, action: parsed.data.action },
     {
       repository: deps.repository,
       tokenHash,
       now: currentTime
     }
-  );
+    );
+  } catch (error) {
+    if (isHandoffBlocked(error)) {
+      const paused = currentHandoff(request, deps.repository, deps.handoffStore, now(), true);
+      if (paused) { onResult?.(200, paused); return paused; }
+    }
+    throw error;
+  }
   if (exchangeResult) {
     const flowId =
       (trace.enabled ? readFlowId(deps, tokenHash, currentTime) : undefined) ?? exchangeFlowBefore;
@@ -835,7 +886,9 @@ async function runChatRequest(
   // 改地址：与换货并列的第二条流程，共用运行器；全程不调用模型。
   // 只有配置了地址存储且本轮有会话或地址命令时才可能认领，否则继续分发。
   if (deps.addressStore) {
-    const addressResult = handleAddressFlow(
+    let addressResult;
+    try {
+      addressResult = handleAddressFlow(
       { question: flowQuestion, action: parsed.data.action },
       {
         store: deps.addressStore,
@@ -844,7 +897,14 @@ async function runChatRequest(
         tokenHash,
         now: currentTime
       }
-    );
+      );
+    } catch (error) {
+      if (isHandoffBlocked(error)) {
+        const paused = currentHandoff(request, deps.repository, deps.handoffStore, now(), true);
+        if (paused) { onResult?.(200, paused); return paused; }
+      }
+      throw error;
+    }
     if (addressResult) {
       trace.setAttribute('intent', 'address');
       startRoute('address', {

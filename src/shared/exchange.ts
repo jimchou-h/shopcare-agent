@@ -202,7 +202,7 @@ export type ExchangeConfirmResponse = z.infer<typeof exchangeConfirmResponseSche
 
 /** 换货接口的稳定错误码，与业务结果分开表示。 */
 export const exchangeErrorResponseSchema = z.object({
-  status: z.enum(['invalid_request', 'forbidden', 'rate_limited', 'unavailable']),
+  status: z.enum(['invalid_request', 'forbidden', 'rate_limited', 'unavailable', 'handoff']),
   message: z.string()
 });
 

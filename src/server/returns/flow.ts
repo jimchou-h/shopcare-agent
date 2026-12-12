@@ -1,13 +1,12 @@
 import type { FaqSource } from '../../shared/faq.js';
 import type { ReturnFlowAction, ReturnFlowResponse, ReturnIneligibleReason } from '../../shared/returns.js';
 import type { DemoOrderRecord, DemoRepository } from '../demo-session/repository.js';
-import { shanghaiDay } from '../exchange/eligibility.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../faq/corpus.js';
 import { runFlow, type FlowContext, type FlowDefinition } from '../flows/runner.js';
+import { checkReturnOrder } from './eligibility.js';
 import type { ReturnProgress, ReturnStore } from './store.js';
 
 const SUMMARY_TTL_MS = 10 * 60 * 1000;
-const WINDOW_DAYS = 7;
 const WINDOW_POLICY = 'faq-return-window';
 const SHIPPING_POLICY = 'faq-return-shipping';
 const CONDITION_POLICY = 'faq-return-condition';
@@ -52,17 +51,6 @@ function ineligible(reason: ReturnIneligibleReason): ReturnFlowResponse {
     status: 'return_flow', outcome: 'ineligible', reason, message: INELIGIBLE_MESSAGE[reason],
     sources: policy ? sources(policy) : []
   };
-}
-
-/** 按东八区自然日检查当前订单资格，签收当日计为第 1 天。 */
-export function checkReturnOrder(
-  order: DemoOrderRecord,
-  now: number,
-  hasExchange: boolean
-): ReturnIneligibleReason | null {
-  if (order.status !== '已签收' || order.signedAt === null || order.signedAt > now) return 'not_signed';
-  if (shanghaiDay(now) - shanghaiDay(order.signedAt) >= WINDOW_DAYS) return 'overdue';
-  return hasExchange ? 'exchange_exists' : null;
 }
 
 function chooseOrder(ctx: FlowContext, repository: DemoRepository): ReturnFlowResponse {

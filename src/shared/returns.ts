@@ -83,3 +83,28 @@ export const returnFlowResponseSchema = z.discriminatedUnion('outcome', [
   })
 ]);
 export type ReturnFlowResponse = z.infer<typeof returnFlowResponseSchema>;
+
+/** 同源确认只接受当前摘要标识。订单、会话和申报由服务端读取。 */
+export const returnConfirmRequestSchema = z.strictObject({
+  confirmationId: z.uuid()
+});
+export type ReturnConfirmRequest = z.infer<typeof returnConfirmRequestSchema>;
+
+export const returnSubmissionDenialSchema = z.enum([
+  'confirmation_unavailable', 'session_required', 'handoff_active',
+  'not_signed', 'overdue', 'exchange_exists', 'return_exists'
+]);
+
+export const returnConfirmResponseSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('submitted'), applicationId: z.string() }),
+  z.object({ status: z.literal('result_unknown'), message: z.string() }),
+  z.object({
+    status: z.literal('rejected'),
+    reason: z.union([
+      returnSubmissionDenialSchema,
+      z.enum(['origin_not_allowed', 'invalid_request', 'rate_limited'])
+    ]),
+    message: z.string()
+  })
+]);
+export type ReturnConfirmResponse = z.infer<typeof returnConfirmResponseSchema>;

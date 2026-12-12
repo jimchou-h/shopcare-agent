@@ -4,6 +4,7 @@ import {
   orderDelegationSchema,
   type OrderDelegation
 } from '../../shared/order-tool.js';
+import { RETURN_TOOL_PURPOSE, returnDelegationSchema, type ReturnDelegation } from './return-tool.js';
 
 /** 委托默认有效期；单次查单足够，过期后需要聊天服务重新签发。 */
 export const DEFAULT_DELEGATION_TTL_MS = 60_000;
@@ -17,6 +18,39 @@ function canonicalInput(value: UnsignedDelegation): string {
 
 function hmac(secret: string, value: UnsignedDelegation): string {
   return createHmac('sha256', secret).update(canonicalInput(value)).digest('hex');
+}
+
+type UnsignedReturnDelegation = Omit<ReturnDelegation, 'signature'>;
+
+function returnHmac(secret: string, value: UnsignedReturnDelegation): string {
+  return createHmac('sha256', secret)
+    .update([value.purpose, value.visitorId, value.orderId, value.operationId, value.fingerprint, value.expiresAt].join('\n'))
+    .digest('hex');
+}
+
+/** 签发独立用途的写委托。摘要指纹绑定当前会话，原始会话令牌不跨服务。 */
+export function signReturnDelegation(
+  binding: Pick<ReturnDelegation, 'visitorId' | 'orderId' | 'operationId' | 'fingerprint'>,
+  options: { secret: string; now: number; ttlMs?: number }
+): ReturnDelegation {
+  const unsigned: UnsignedReturnDelegation = {
+    ...binding,
+    purpose: RETURN_TOOL_PURPOSE,
+    expiresAt: options.now + (options.ttlMs ?? DEFAULT_DELEGATION_TTL_MS)
+  };
+  return { ...unsigned, signature: returnHmac(options.secret, unsigned) };
+}
+
+/** 过期、签名失配、不同操作或只读查单委托均不可执行退货。 */
+export function verifyReturnDelegation(
+  value: unknown,
+  options: { secret: string; operationId: string; now: number }
+): ReturnDelegation | null {
+  const parsed = returnDelegationSchema.safeParse(value);
+  if (!parsed.success || !options.secret) return null;
+  const delegation = parsed.data;
+  if (delegation.operationId !== options.operationId || delegation.expiresAt <= options.now) return null;
+  return verifyServiceToken(delegation.signature, returnHmac(options.secret, delegation)) ? delegation : null;
 }
 
 /**

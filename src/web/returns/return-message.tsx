@@ -1,6 +1,7 @@
-import { Alert, Button, Card, Descriptions, Flex, Space, Typography } from 'antd';
+import { Alert, Button, Card, Flex, Space, Typography } from 'antd';
 import type { ReturnFlowAction, ReturnFlowResponse } from '../../shared/returns';
 import { SourceList } from '../exchange/exchange-message';
+import { ReturnSummaryCard } from './return-summary-card';
 
 type ReturnStep = Extract<ReturnFlowResponse, { outcome: 'step' }>;
 
@@ -25,11 +26,12 @@ function stepOptions(step: ReturnStep): Array<{ label: string; action: ReturnFlo
 
 /** 订单归属与资格由服务端确认，页面只回传当前步骤的标识和已列出的选项。 */
 export function ReturnFlowMessage({
-  response, current, pending, onAction, onClaim, claimPending, onHandoff
+  response, current, pending, traceId, onAction, onClaim, claimPending, onHandoff
 }: {
   response: ReturnFlowResponse;
   current: boolean;
   pending: boolean;
+  traceId?: string;
   onAction: (action: ReturnFlowAction, label: string) => void;
   onClaim: () => void;
   claimPending: boolean;
@@ -67,23 +69,10 @@ export function ReturnFlowMessage({
   }
 
   if (response.outcome === 'summary') {
-    const summary = response.summary;
     return (
-      <Card size="small" className="flow-card summary-card"
-        title={current ? '待确认的退货摘要' : '退货资格摘要'} data-testid="return-summary">
-        <Flex vertical gap={12}>
-          <Descriptions size="small" column={1} items={[
-            { key: 'order', label: '订单号', children: <span className="mono">{summary.orderId}</span> },
-            { key: 'product', label: '商品', children: summary.productName },
-            { key: 'reason', label: '原因', children: summary.reasonLabel },
-            { key: 'condition', label: '商品现状', children: summary.condition },
-            { key: 'shipping', label: '寄回运费', children: summary.shipping }
-          ]} />
-          <Typography.Text type="secondary">{summary.submissionNotice}</Typography.Text>
-          <SourceList sources={summary.sources} />
-          {current && <div>{cancel(response.interactionId)}</div>}
-        </Flex>
-      </Card>
+      <ReturnSummaryCard key={response.confirmationId} response={response} current={current}
+        pending={pending} traceId={traceId}
+        onCancel={() => onAction({ type: 'return_cancel', interactionId: response.interactionId }, '取消退货')} />
     );
   }
 

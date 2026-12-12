@@ -265,6 +265,30 @@ const MIGRATIONS: readonly Migration[] = [
       ) AND EXISTS (SELECT 1 FROM demo_orders WHERE order_id = OLD.order_id)
       BEGIN SELECT RAISE(ABORT, 'handoff_active'); END;
     `
+  },
+  {
+    version: 12,
+    sql: `
+      CREATE TABLE return_authorizations (
+        operation_id TEXT PRIMARY KEY,
+        confirmation_id TEXT NOT NULL UNIQUE,
+        visitor_id TEXT NOT NULL,
+        order_id TEXT NOT NULL REFERENCES demo_orders(order_id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL,
+        reason TEXT NOT NULL CHECK (reason = 'no_reason'),
+        condition TEXT NOT NULL CHECK (condition = 'complete'),
+        expires_at INTEGER NOT NULL,
+        fingerprint TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE return_applications (
+        application_id TEXT PRIMARY KEY,
+        operation_id TEXT NOT NULL UNIQUE REFERENCES return_authorizations(operation_id) ON DELETE CASCADE,
+        visitor_id TEXT NOT NULL,
+        order_id TEXT NOT NULL UNIQUE REFERENCES demo_orders(order_id) ON DELETE CASCADE,
+        status TEXT NOT NULL CHECK (status = 'submitted'),
+        created_at INTEGER NOT NULL
+      ) STRICT;
+    `
   }
 ];
 
@@ -291,6 +315,11 @@ export function runMigrations(db: DatabaseSync): void {
 
     db.exec('BEGIN IMMEDIATE');
     try {
+      // 另一个进程可能在等锁期间完成这一版，锁内再次确认后才执行升级。
+      if (db.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(migration.version)) {
+        db.exec('COMMIT');
+        continue;
+      }
       db.exec(migration.sql);
       db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(
         migration.version,

@@ -10,14 +10,10 @@ export interface OrderLookup {
 /**
  * 建立只读订单查询。
  *
- * openDatabase 同时负责初始化表结构，因此工具服务先于聊天服务启动时也能工作；
- * 查询始终以访客与单号共同定位，越界访问与不存在返回相同结果。
+ * 服务启动先在独立写连接上应用迁移。这个连接只读，查询始终以访客与单号共同定位，
+ * 越界访问与不存在返回相同结果。
  */
 export function createOrderLookup(options: { databasePath: string }): OrderLookup {
-  // 首次启动时先按应用约定初始化表结构，随后换成只读连接：
-  // 工具进程从此没有写库能力，即使卷本身以读写方式挂载。
-  const bootstrap = openDatabase(options.databasePath);
-  bootstrap.close();
   const db = openDatabase(options.databasePath, { readOnly: true });
   const findOrder = db.prepare(`
     SELECT order_id, product_name, status

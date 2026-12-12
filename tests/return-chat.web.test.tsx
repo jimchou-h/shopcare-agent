@@ -12,6 +12,15 @@ const sources = [
   { id: 'faq-return-shipping', title: '退货运费承担', excerpt: '由顾客承担', version: 'fixture' },
   { id: 'faq-return-condition', title: '退货商品条件', excerpt: '齐全', version: 'fixture' }
 ];
+const confirmationId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const summaryResponse: ChatResponse = {
+  status: 'return_flow', outcome: 'summary', interactionId: 'summary-step',
+  confirmationId, expiresAt: 1_900_000_000_000,
+  summary: {
+    ...order, reason: 'no_reason', reasonLabel: '无理由退货', condition: '商品完好且齐全',
+    shipping: '寄回运费由顾客承担。', submissionNotice: '申请已提交表示已收到申请。', sources
+  }
+};
 
 afterEach(() => {
   cleanup();
@@ -34,14 +43,7 @@ it('顾客使用结构化按钮查看和取消退货摘要', async () => {
       orderId: order.orderId, message: '请申报商品现状。',
       options: [{ value: 'complete', label: '商品完好，配件、赠品（如有）和原包装齐全' }]
     },
-    {
-      status: 'return_flow', outcome: 'summary', interactionId: 'summary-step',
-      confirmationId: 'confirmation', expiresAt: 1_900_000_000_000,
-      summary: {
-        ...order, reason: 'no_reason', reasonLabel: '无理由退货', condition: '商品完好且齐全',
-        shipping: '寄回运费由顾客承担。', submissionNotice: '申请已提交表示已收到申请。', sources
-      }
-    },
+    summaryResponse,
     { status: 'return_flow', outcome: 'cancelled', message: '已取消退货办理。' }
   ];
   const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
@@ -81,6 +83,73 @@ it('顾客使用结构化按钮查看和取消退货摘要', async () => {
     { action: { type: 'return_cancel', interactionId: 'summary-step' } }
   ]);
   expect(fetchMock.mock.calls.some(([url]) => url.startsWith('/api/returns'))).toBe(false);
+}, 15_000);
+
+it('只在顾客点击当前摘要的确认按钮后发送确认标识并显示退货回执', async () => {
+  const queue: ChatResponse[] = [
+    summaryResponse,
+    { status: 'return_flow', outcome: 'notice', message: '请点击摘要中的确认按钮。' }
+  ];
+  let receiveConfirmation: (response: Response) => void = () => {};
+  const confirmResponse = new Promise<Response>((resolve) => { receiveConfirmation = resolve; });
+  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url === '/api/chat/stream') {
+      const result = queue.shift();
+      if (!result) throw new Error('多余的聊天请求');
+      return sseResponse(result);
+    }
+    if (url === '/api/returns/confirm') return confirmResponse;
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  render(<App />);
+  const user = userEvent.setup();
+
+  await user.click(screen.getByRole('button', { name: '继续退货' }));
+  const summary = await screen.findByTestId('return-summary');
+  await user.type(screen.getByRole('textbox', { name: '你的问题' }), '确认');
+  await user.click(screen.getByRole('button', { name: '查询' }));
+  expect(await screen.findByText('请点击摘要中的确认按钮。')).toBeVisible();
+  const confirms = () => fetchMock.mock.calls.filter(([url]) => url === '/api/returns/confirm');
+  expect(confirms()).toHaveLength(0);
+
+  const confirm = within(summary).getByRole('button', { name: '确认提交' });
+  await user.click(confirm);
+  expect(confirm).toBeDisabled();
+  expect(within(summary).getByRole('button', { name: '取消退货' })).toBeDisabled();
+  await user.click(confirm);
+  expect(confirms()).toHaveLength(1);
+  const request = confirms()[0]![1];
+  expect(request?.method).toBe('POST');
+  expect(JSON.parse(String(request?.body))).toEqual({ confirmationId });
+  expect(new Headers(request?.headers).get('x-shopcare-trace-id')).toBe('a'.repeat(32));
+
+  receiveConfirmation(Response.json({ status: 'submitted', applicationId: 'RT-AB12CD34EF56' }));
+  expect(await screen.findByTestId('return-receipt')).toHaveTextContent('退货申请已提交');
+  expect(screen.getByTestId('return-receipt')).toHaveTextContent('RT-AB12CD34EF56');
+  expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '取消退货' })).not.toBeInTheDocument();
+}, 15_000);
+
+it('确认时订单已有换货申请，展示拒绝原因并移除原确认入口', async () => {
+  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url === '/api/chat/stream') return sseResponse(summaryResponse);
+    if (url === '/api/returns/confirm') {
+      return Response.json({
+        status: 'rejected', reason: 'exchange_exists', message: '这笔订单已有换货申请。'
+      }, { status: 409 });
+    }
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  render(<App />);
+  const user = userEvent.setup();
+
+  await user.click(screen.getByRole('button', { name: '继续退货' }));
+  await user.click(await screen.findByRole('button', { name: '确认提交' }));
+  expect(await screen.findByText('这笔订单已有换货申请。')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
+  expect(screen.queryByTestId('return-receipt')).not.toBeInTheDocument();
 }, 15_000);
 
 it('刷新后可继续退货，质量问题由顾客选择转人工', async () => {

@@ -58,5 +58,6 @@ export function exchangeEligibilitySources(reason: ExchangeIneligibleReason): Fa
   if (reason === 'condition_not_met') {
     return [findPolicy(CONDITION_POLICY_ID)];
   }
+  if (reason === 'return_exists') return [];
   return [findPolicy(WINDOW_POLICY_ID)];
 }

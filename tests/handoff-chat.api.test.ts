@@ -426,10 +426,17 @@ describe('人工记录与重连', () => {
       expect((await actOnTicket(app, cookie, ticketId, 'claim')).statusCode).toBe(200);
       await app.close();
 
-      // 保留真实迁移 1–9 和工单数据，移除只在 v10 新增的两张表及迁移记录。
+      // 保留真实迁移 1–9 和工单数据，移除目前所有较新版本新增的表及迁移记录。
       const legacy = new DatabaseSync(databasePath);
       try {
-        legacy.exec('DROP TABLE handoff_events; DROP TABLE handoff_messages; DELETE FROM schema_migrations WHERE version = 10');
+        legacy.exec(`
+          DROP TABLE return_applications;
+          DROP TABLE return_authorizations;
+          DROP TABLE return_flows;
+          DROP TABLE handoff_events;
+          DROP TABLE handoff_messages;
+          DELETE FROM schema_migrations WHERE version > 9;
+        `);
         expect(legacy.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.version).toBe(9);
       } finally {
         legacy.close();

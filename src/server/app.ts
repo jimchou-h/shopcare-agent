@@ -43,10 +43,12 @@ import type { ShadowIntentOptions } from './policy-intent/shadow.js';
 import { findCorpusProblems } from './faq/validate.js';
 import { buildContentSecurityPolicy, createCspNonce } from './http/csp.js';
 import { DEFAULT_RATE_LIMIT, createRateLimiter } from './http/rate-limit.js';
-import { createOrderToolClient, type OrderToolClient } from './orders-mcp/client.js';
+import { createOrderToolClient, createReturnToolClient, type OrderToolClient, type ReturnToolClient } from './orders-mcp/client.js';
 import { createLocalOrderToolClient } from './orders-mcp/local-client.js';
 import { createTracing, type SupportTracer } from './tracing/index.js';
 import { createReturnStore } from './returns/store.js';
+import { createReturnSubmissionStore } from './returns/submission-store.js';
+import { registerReturnRoute } from './returns/route.js';
 
 export interface BuildAppOptions {
   /** 部署模式；测试可直接注入，生产由 index.ts 从环境变量解析。 */
@@ -79,6 +81,8 @@ export interface BuildAppOptions {
   handoffClassifier?: import('./chat/handoff.js').HandoffClassifier;
   /** 订单工具客户端替身；未提供时按配置构造真实 MCP 客户端。 */
   orderToolClient?: OrderToolClient;
+  /** 退货写工具替身，未配置真实 MCP 时不回退到本地写入。 */
+  returnToolClient?: ReturnToolClient;
   /** 缓存存储替身；未提供且配置启用时构造单一 Redis 连接。 */
   answerCacheStore?: AnswerCacheStore;
   /** 历史拆分回放只用于测试和离线评测，必须显式注入分类替身。 */
@@ -241,6 +245,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const addressDb = options.addressStore ? null : sharedMemoryDb ?? openDatabase(databasePath);
   const returnDb = repository.database ?? addressDb ?? openDatabase(databasePath);
   const returnStore = createReturnStore(returnDb);
+  const returnSubmissionStore = createReturnSubmissionStore(returnDb);
   if (returnDb !== repository.database && returnDb !== addressDb) {
     app.addHook('onClose', async () => returnDb.close());
   }
@@ -278,6 +283,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           ...(config.orderToolTimeoutMs ? { timeoutMs: config.orderToolTimeoutMs } : {})
         })
       : createLocalOrderToolClient(repository));
+  const returnToolClient = options.returnToolClient ??
+    (config.orderMcpUrl && config.mcpInternalToken && config.delegationSecret
+      ? createReturnToolClient({
+          endpoint: config.orderMcpUrl,
+          internalToken: config.mcpInternalToken,
+          delegationSecret: config.delegationSecret,
+          timeoutMs: config.orderToolTimeoutMs,
+          now: options.now
+        })
+      : undefined);
 
   // 每个响应使用独立 nonce；页面 HTML 会写入同一值供 antd 注入运行时样式。
   app.decorateRequest('cspNonce', '');
@@ -316,6 +331,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const sessionRateLimiter = createRateLimiter(rateLimitOptions);
   const chatRateLimiter = createRateLimiter(rateLimitOptions);
   const exchangeRateLimiter = createRateLimiter(rateLimitOptions);
+  const returnRateLimiter = createRateLimiter(rateLimitOptions);
   const addressRateLimiter = createRateLimiter(rateLimitOptions);
   registerHandoffReadRoutes(app, { repository, store: handoffStore, rateLimiter: createRateLimiter(rateLimitOptions), now: options.now, addressDemoOnly: serverDemo, tracer: tracing.tracer });
 
@@ -377,6 +393,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     repository,
     handoffStore,
     rateLimiter: exchangeRateLimiter,
+    tracer: tracing.tracer,
+    now: options.now
+  });
+  registerReturnRoute(app, {
+    store: returnSubmissionStore,
+    tool: returnToolClient,
+    rateLimiter: returnRateLimiter,
     tracer: tracing.tracer,
     now: options.now
   });

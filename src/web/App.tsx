@@ -351,7 +351,7 @@ function AssistantMessage({
 
   if (response.status === 'return_flow') {
     return (
-      <ReturnFlowMessage response={response} current={returnCurrent} pending={returnPending}
+      <ReturnFlowMessage response={response} current={returnCurrent} pending={returnPending} traceId={traceId}
         onAction={onAction} onClaim={onClaim} claimPending={claimPending} onHandoff={() => onSend('转人工')} />
     );
   }

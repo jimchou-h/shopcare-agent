@@ -75,3 +75,8 @@
 固定开发对照和独立留出真机对照均达到预设判据。2026-12-11 确定在公开演示与正式部署的简化版 C 中默认启用政策快路径，服务端显式设置 `POLICY_PRECLASSIFICATION_ENABLED=false` 可恢复原有分流。默认值接入沿用独立评测中开启时的同一分流实现和审核清单。新路由基于安全加固候选 `056a808` 的外发脱敏契约开发。
 
 默认值复验覆盖配置缺省、Compose 空值和显式关闭时的 HTTP/SSE 分流，以及原有业务状态边界。配置与路由定向回归 87 项通过。首轮全量回归受 Windows 沙箱回环限制影响，放通本机回环后相关 6 个文件的 32 项测试通过。类型检查、构建、Compose 配置检查和 OpenSpec 严格校验均通过。
+
+
+## 主分支交付与关票
+
+2026-12-12，[整合 PR #85](https://github.com/jimchou-h/shopcare-agent/pull/85) 合入 main，提交为 32ffaa1。整合后的代码树与已验收版本 b6f3521 一致。[整合 CI](https://github.com/jimchou-h/shopcare-agent/actions/runs/48939108651) 的类型检查、全量测试、构建、Docker Compose 冒烟及开发集回归通过。沿用本页冻结留出结果，#73–#78 均已关闭。

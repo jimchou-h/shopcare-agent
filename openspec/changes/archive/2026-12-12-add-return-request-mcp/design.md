@@ -2,7 +2,7 @@
 
 ## Context
 
-[复用 Flow 的主规格](../../specs/reusable-support-flows/spec.md)及 [Flow runner](../../../src/server/flows/runner.ts)已覆盖换货与改地址的步骤、交互标识、暂停和重开。[聊天路由](../../../src/server/chat/route.ts)编排政策问答、查单和办理。[订单 MCP](../../../src/server/orders-mcp/server.ts)目前只暴露 `orders_get_status`，[查询仓储](../../../src/server/orders-mcp/store.ts)的运行连接为只读。[换货仓储](../../../src/server/exchange/store.ts)已经在 SQLite 事务中复核确认和写入。受影响的旧行为见 [基线与验收记录](workflow.md#旧行为基线)。
+[复用 Flow 的主规格](../../../specs/reusable-support-flows/spec.md)及 [Flow runner](../../../../src/server/flows/runner.ts)已覆盖换货与改地址的步骤、交互标识、暂停和重开。[聊天路由](../../../../src/server/chat/route.ts)编排政策问答、查单和办理。[订单 MCP](../../../../src/server/orders-mcp/server.ts)目前只暴露 `orders_get_status`，[查询仓储](../../../../src/server/orders-mcp/store.ts)的运行连接为只读。[换货仓储](../../../../src/server/exchange/store.ts)已经在 SQLite 事务中复核确认和写入。受影响的旧行为见 [基线与验收记录](workflow.md#旧行为基线)。
 
 ## Goals / Non-Goals
 
@@ -16,8 +16,8 @@
 
 - 由业务分类器新增 `return_request`。自由文本走现有单次分类，模型输出业务类别。结构化开始入口、订单选择、原因选项、商品选择、取消和恢复由服务端直接处理。首版沿用现有整句快路径边界，不为退货扩充自由文本正则。混合诉求交给模型按本轮主诉处理，明确选择转人工优先。分类结果有误时仍过订单、申报、确认三层业务约束。
 - 接入现有 Flow runner。退货草稿按访客保存，同一时间推进一个售后流程。状态依次为选择订单、选择原因、申报商品现状、预览。等待选择时仍可插问政策。只有结构化操作才能提交申报，示例「应该差不多齐全吧」保持当前步骤。
-- 以[退货政策](../../../content/policies/02-return.md)作为首版规则来源。校验有效会话、本人的合成订单、已签收、东八区签收第 1 至第 7 自然日、无理由退货、商品完好且配件、赠品（如有）和原包装齐全。可以复用自然日计算，但退货和换货分别维护规则与出处。摘要含 `faq-return-window`、`faq-return-shipping` 和 `faq-return-condition` 对应的说明及运费。缺条件与质量问题提供相应解释，质量问题的页内按钮由顾客自行发起现有人工交接。
-- 顾客 chat composer 中的「确认」作为说明路径。确权只接受当前摘要的结构化按钮请求。开始新流程、修改已摘要的选项、取消或过期会使未确认的旧摘要失效。人工接待期间冻结提交与草稿推进。结束后显式恢复退货，重新核对摘要适用性；已经提交的回执仍可查看。延伸现有 [handoff 暂停检查](../../../src/server/chat/handoff-pause.ts)与恢复入口，原有换货、改地址继续通过同一规则接续。
+- 以[退货政策](../../../../content/policies/02-return.md)作为首版规则来源。校验有效会话、本人的合成订单、已签收、东八区签收第 1 至第 7 自然日、无理由退货、商品完好且配件、赠品（如有）和原包装齐全。可以复用自然日计算，但退货和换货分别维护规则与出处。摘要含 `faq-return-window`、`faq-return-shipping` 和 `faq-return-condition` 对应的说明及运费。缺条件与质量问题提供相应解释，质量问题的页内按钮由顾客自行发起现有人工交接。
+- 顾客 chat composer 中的「确认」作为说明路径。确权只接受当前摘要的结构化按钮请求。开始新流程、修改已摘要的选项、取消或过期会使未确认的旧摘要失效。人工接待期间冻结提交与草稿推进。结束后显式恢复退货，重新核对摘要适用性；已经提交的回执仍可查看。延伸现有 [handoff 暂停检查](../../../../src/server/chat/handoff-pause.ts)与恢复入口，原有换货、改地址继续通过同一规则接续。
 
 ### 2. 确认授权与 MCP 写工具
 

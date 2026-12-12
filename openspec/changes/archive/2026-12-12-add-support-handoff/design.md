@@ -2,7 +2,7 @@
 
 ## Context
 
-[`handleChatRequest`](../../../src/server/chat/route.ts) 是 HTTP 与 SSE 的共用入口，已有 `handoff` 分类结果和访客会话。换货与改地址都使用[现有 Flow 运行器](../../../src/server/flows/runner.ts)及各自的 SQLite 持久化进度。参考项目的 TypeScript 版本在 `handoff-handler.ts` 生成票据并由 `sse-chat-service.ts` 发出交接事件，飞书渠道负责暂停和切回 AI。ShopCare 将这些动作放进同源演示页和现有数据库，支持重启后继续。
+[`handleChatRequest`](../../../../src/server/chat/route.ts) 是 HTTP 与 SSE 的共用入口，已有 `handoff` 分类结果和访客会话。换货与改地址都使用[现有 Flow 运行器](../../../../src/server/flows/runner.ts)及各自的 SQLite 持久化进度。参考项目的 TypeScript 版本在 `handoff-handler.ts` 生成票据并由 `sse-chat-service.ts` 发出交接事件，飞书渠道负责暂停和切回 AI。ShopCare 将这些动作放进同源演示页和现有数据库，支持重启后继续。
 
 ## Goals / Non-Goals
 

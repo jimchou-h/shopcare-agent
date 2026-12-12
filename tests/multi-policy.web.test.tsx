@@ -9,8 +9,8 @@ import { sseResponse } from './support/sse-mock';
 
 function stubChatFetch(handler: (...args: any[]) => any) {
   vi.stubGlobal('fetch', (url: string, options?: RequestInit) =>
-    url === '/api/handoff/current'
-      ? Promise.resolve(new Response(JSON.stringify({ ticket: null }), { status: 200 }))
+    url === '/api/handoff/conversation'
+      ? Promise.resolve(new Response(null, { status: 401 }))
       : handler(url, options));
 }
 

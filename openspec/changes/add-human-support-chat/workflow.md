@@ -23,12 +23,12 @@
 
 ## 工单与分诊
 
-2026-12-12，四张工单按已确认的切片发布。已回读开放状态、`needs-triage` 标签、验收条目和 GitHub 依赖关系。交付进度 0/4。
+2026-12-12，四张工单按已确认的切片发布。已回读验收条目和 GitHub 依赖关系。交付进度 1/4。
 
-| 任务 | 工单 | 前置任务 | 拟分诊 |
+| 任务 | 工单 | 前置任务 | 状态 |
 | --- | --- | --- | --- |
-| 1.1 | [#88 独立坐席页](https://github.com/jimchou-h/shopcare-agent/issues/88) | 基础交接已归档 | 放行后标为 `ready-for-agent` |
-| 2.1 | [#89 实时状态和双向收发](https://github.com/jimchou-h/shopcare-agent/issues/89) | #88 | 保持 `needs-triage`，依赖交付后由 Agent 开发 |
+| 1.1 | [#88 独立坐席页](https://github.com/jimchou-h/shopcare-agent/issues/88) | 基础交接已归档 | 已推送并关闭 |
+| 2.1 | [#89 实时状态和双向收发](https://github.com/jimchou-h/shopcare-agent/issues/89) | #88 | `ready-for-agent`，开发中 |
 | 2.2 | [#90 断线恢复与历史回读](https://github.com/jimchou-h/shopcare-agent/issues/90) | #89 | 保持 `needs-triage`，依赖交付后由 Agent 开发 |
 | 3.1 | [#91 回到 AI 与售后接续](https://github.com/jimchou-h/shopcare-agent/issues/91) | #89 | 保持 `needs-triage`，依赖交付后由 Agent 开发 |
 
@@ -43,7 +43,17 @@
 - 在独立工作树的生产构建上，用 Chromium 实测同源 `/` 与 `/agent`。坐席无会话时可回顾客页，领取后刷新显示无单。顾客建单后坐席刷新看到同编号的待接单工单，接单后顾客手动刷新看到处理中。确认结单后刷新，两端均显示已结束，坐席历史只读。再建一单并由顾客撤回，坐席刷新核对撤回原因。
 - `tests/agent.web.test.tsx` 和 `tests/app.web.test.tsx` 记录从页面入口到状态反馈的红绿测试。README 的模拟人工交接章节可依此重新演示两页操作。
 - 独立工作树通过 `pnpm typecheck`、`pnpm build`、`pnpm smoke` 和 `openspec validate add-human-support-chat --strict`。全量 `pnpm test --reporter=dot` 通过 1,117 项，默认跳过 2 项 Redis 集成测试。
+- 交付提交 `c5aa5c19976fd85a2957d16a10de4739198056b4` 已读回远端功能分支及任务勾选，GitHub #88 已确认以 `COMPLETED` 关闭，随后放行 #89。
+- 对该提交的 GitHub 草稿 PR 构建、测试、受限容器冒烟和固定政策回归均成功。 [GitHub CI](https://github.com/jimchou-h/shopcare-agent/actions/runs/48969462010/job/150616706573)
+
+### #89 实时状态与人工消息
+
+- `tests/handoff-chat.api.test.ts` 从真实 HTTP/SSE 入口核对快照、空坐席订阅之后建单、接单前权限、两角色收发、幂等、越界与来源拒绝、过期关流和服务关闭。分流、模型、检索、MCP 计数均为零，原售后数据无需随人工消息写入。页面红绿回归见 `tests/handoff-chat.web.test.tsx`、`tests/agent.web.test.tsx` 和 `tests/app.web.test.tsx`。
+- 在独立工作树的生产构建运行真实同源双标签页。空坐席自动收到建单，顾客无需刷新即可见接单与终止。待接单时两端输入禁用，接单后发送的带标签文本以纯文本显示且合成手机号已掩码。顾客和坐席各发一条，双方按同一顺序各看到一次。终止后坐席消息可读，顾客输入自动回到助手。
+- 独立工作树的类型检查、生产构建和 OpenSpec 严格校验通过，8 个相关测试文件共 82 项通过。交付候选使用 Node 24.9.0 和 pnpm 10.28.2。本轮真实浏览器使用预置模型，真实模型结果由独立评测流程记录。
 
 ## 独立留出集准备
 
 独立评测方已冻结 `human-support-chat/v001`。24 案涵盖双页状态、人工收发、消息与结单顺序、恢复、会话隔离、脱敏及售后接续。候选须通过全部 24 案，基线 `600e5729d07322bf252d76ce092862f5f9ee8869` 须通过其中 6 项旧行为回归。题集 SHA-256 `8acd65ef336bceb841efc37e9bc3428cbcde043652bac1d6560ca7f1795c4fad`，判分 SHA-256 `f8169f52c99682d6d95f049b25d77044c43a09c1fdf158ef450a4e8978dfa002`。既有统一留出集继续使用原冻结版本。
+
+基线隔离源码快照经真实回环 HTTP/SSE 和 Chromium 验证，使用独立 SQLite、受控时钟与模型流替身。保留行为通过 6/6，失败与未验证均为 0。原始观察由独立评测方私下保管，候选待复验。

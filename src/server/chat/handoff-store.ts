@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { handoffTicketSchema, type HandoffTicket } from '../../shared/handoff.js';
 import { evaluateExchangeEligibility, isWithinExchangeWindow } from '../exchange/eligibility.js';
 import type { ChatResponse } from '../../shared/chat.js';
+import { createHandoffConversationStore } from './handoff-conversation-store.js';
 
 function flowBinding(visitorId: string, kind: string, flow: Record<string, unknown>): string {
   return createHash('sha256').update(JSON.stringify([visitorId, kind, flow.order_id, flow.step, flow.interaction_id, flow.confirmation_id])).digest('hex');
@@ -19,17 +20,25 @@ export function createHandoffStore(db: DatabaseSync) {
   const latest = db.prepare('SELECT * FROM handoff_tickets WHERE visitor_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1');
   const byId = db.prepare('SELECT * FROM handoff_tickets WHERE visitor_id = ? AND ticket_id = ?');
   const open = db.prepare("SELECT * FROM handoff_tickets WHERE visitor_id = ? AND state IN ('waiting', 'in_progress')");
+  function current(visitorId: string) {
+    const row = open.get(visitorId) ?? latest.get(visitorId);
+    return row ? publicTicket(row) : null;
+  }
+  function find(visitorId: string, id: string) {
+    const row = byId.get(visitorId, id);
+    return row ? publicTicket(row) : null;
+  }
+  const conversation = createHandoffConversationStore(db, { current, find });
   return {
-    current(visitorId: string) {
-      const row = latest.get(visitorId);
-      return row ? publicTicket(row) : null;
-    },
+    current,
+    find,
+    sendMessage: conversation.send,
+    snapshot: conversation.snapshot,
+    eventCursor: conversation.cursor,
+    eventsAfter: conversation.eventsAfter,
+    subscribe: conversation.subscribe,
     active(visitorId: string) {
       const row = open.get(visitorId);
-      return row ? publicTicket(row) : null;
-    },
-    find(visitorId: string, id: string) {
-      const row = byId.get(visitorId, id);
       return row ? publicTicket(row) : null;
     },
     /** 同一写事务核对绑定并投影恢复结果，防止旧工单推进已替换的流程。 */
@@ -130,7 +139,9 @@ export function createHandoffStore(db: DatabaseSync) {
           }
         }
         const ticket = publicTicket(byId.get(visitorId, id)!);
+        if (!repeat) conversation.recordTicket(visitorId, ticket);
         db.exec('COMMIT');
+        if (!repeat) conversation.notify(visitorId);
         return { outcome: 'ok' as const, ticket };
       } catch (error) {
         db.exec('ROLLBACK');
@@ -156,7 +167,9 @@ export function createHandoffStore(db: DatabaseSync) {
         db.prepare('INSERT INTO handoff_tickets (ticket_id, visitor_id, order_id, state, created_at, flow_kind, flow_step, flow_binding) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .run(id, visitorId, orderId, 'waiting', now, kind, flow ? String(flow.step) : null, binding);
         const ticket = publicTicket(byId.get(visitorId, id)!);
+        conversation.recordTicket(visitorId, ticket);
         db.exec('COMMIT');
+        conversation.notify(visitorId);
         return ticket;
       } catch (error) {
         db.exec('ROLLBACK');

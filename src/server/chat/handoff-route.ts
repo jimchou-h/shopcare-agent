@@ -10,12 +10,14 @@ import { handleExchangeFlow } from '../exchange/flow.js';
 import { handleAddressFlow } from '../address/flow.js';
 import { createAddressStore } from '../address/store.js';
 import { NOOP_REQUEST_TRACE, type SupportTracer } from '../tracing/index.js';
+import { registerHandoffConversationRoutes } from './handoff-conversation-route.js';
 
 /** 两个读取入口均按有效会话校验归属，未知编号与越界编号不可区分。 */
 export function registerHandoffReadRoutes(app: FastifyInstance, deps: {
   repository: DemoRepository; store: HandoffStore; rateLimiter: RateLimiter; now?: () => number;
   addressDemoOnly?: boolean; tracer?: SupportTracer;
 }) {
+  registerHandoffConversationRoutes(app, deps);
   app.get<{ Params: { ticketId: string } }>('/api/handoff/:ticketId', async (request, reply) => {
     reply.header('cache-control', 'no-store');
     if (!deps.rateLimiter.consume(request.ip)) {

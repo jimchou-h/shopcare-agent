@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../src/web/App';
 import type { HandoffTicket } from '../src/shared/handoff';
+import { mockHandoffEventSources } from './support/handoff-events-mock';
 
 const waitingTicket: HandoffTicket = {
   ticketId: 'HT-current', state: 'waiting', closeReason: null, createdAt: 1,
   claimedAt: null, closedAt: null, flowKind: 'exchange', flowStep: 'declaration'
 };
+
+beforeEach(() => { mockHandoffEventSources(); });
 
 afterEach(() => {
   cleanup();
@@ -31,7 +34,7 @@ it('直接打开坐席页，未领取演示订单时可返回顾客页领取', a
 
 it('有效会话暂无工单时，可返回顾客页发起转人工', async () => {
   window.history.replaceState(null, '', '/agent');
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ticket: null })));
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ticket: null, messages: [], cursor: 0 })));
 
   render(<App />);
 
@@ -40,11 +43,25 @@ it('有效会话暂无工单时，可返回顾客页发起转人工', async () =
   expect(screen.queryByRole('button', { name: '接单' })).not.toBeInTheDocument();
 });
 
+it('已有有效会话的空坐席页无需刷新即可看到新工单', async () => {
+  window.history.replaceState(null, '', '/agent');
+  const events = mockHandoffEventSources();
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ticket: null, messages: [], cursor: 0 })));
+
+  render(<App />);
+  expect(await screen.findByText('暂无工单，请在顾客页发起转人工。')).toBeInTheDocument();
+
+  act(() => events.emit({ type: 'ticket', sequence: 1, ticket: waitingTicket }));
+  expect(await screen.findByText('HT-current')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '接单' })).toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: '发给顾客' })).toBeDisabled();
+});
+
 it('坐席直达可查看当前工单的原办理并接单', async () => {
   window.history.replaceState(null, '', '/agent');
   let ticket = waitingTicket;
   vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
-    if (url === '/api/handoff/current') return Response.json({ ticket });
+    if (url === '/api/handoff/conversation') return Response.json({ ticket, messages: [], cursor: 0 });
     if (url === '/api/handoff/HT-current/actions' && options?.method === 'POST' &&
       JSON.parse(String(options.body)).action === 'claim') {
       ticket = { ...ticket, state: 'in_progress', claimedAt: 2 };
@@ -73,7 +90,7 @@ it('结束交接要经过确认，结单后工单只读', async () => {
     return Response.json({ ticket, message: '模拟交接已结束，可以返回助手继续咨询。' });
   });
   vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
-    if (url === '/api/handoff/current') return Response.json({ ticket });
+    if (url === '/api/handoff/conversation') return Response.json({ ticket, messages: [], cursor: 0 });
     if (url === '/api/handoff/HT-current/actions' && options?.method === 'POST' &&
       JSON.parse(String(options.body)).action === 'close') return close();
     throw new Error('未知工单请求');

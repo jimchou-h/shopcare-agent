@@ -14,7 +14,7 @@ import {
 } from 'antd';
 import type { AddressFlowAction, ChatMode, ChatResponse, ExchangeFlowAction } from '../shared/chat';
 import { handoffResumeResponseSchema } from '../shared/chat';
-import { handoffActionResponseSchema, type HandoffTicket } from '../shared/handoff';
+import { handoffActionResponseSchema } from '../shared/handoff';
 import { AddressFlowMessage } from './address/address-message';
 import { useChat } from './chat/use-chat';
 import { PolicyReply } from './chat/policy-reply';
@@ -27,8 +27,11 @@ import {
   SourceList
 } from './exchange/exchange-message';
 import { AgentPage } from './handoff/agent-page';
-import { readCurrentHandoff, submitHandoffAction } from './handoff/handoff-client';
+import { submitHandoffAction } from './handoff/handoff-client';
+import { HandoffComposer } from './handoff/handoff-composer';
 import { handoffStateLabels } from './handoff/handoff-labels';
+import { HandoffMessages } from './handoff/handoff-messages';
+import { useHandoffConversation } from './handoff/use-handoff-conversation';
 
 const EXAMPLE_QUESTIONS = ['换货期限是多久？', '我收到货以后几天内还能申请换货？'];
 
@@ -433,24 +436,22 @@ function CustomerChat() {
     const conversation = conversationRef.current;
     if (conversation) conversation.scrollTop = conversation.scrollHeight;
   }, []);
-  useLayoutEffect(scrollToLatest, [messages, scrollToLatest]);
   // 演示会话：useDemoSession 负责领取示例订单并暴露领取入口与当前状态。
   const demoSession = useDemoSession();
   // 已领取订单：只有 claimed 状态才取出订单，用于查单快捷入口与信息展示。
   const claimedOrder = demoSession.state.kind === 'claimed' ? demoSession.state.order : null;
-  const [currentTicket, setCurrentTicket] = useState<HandoffTicket | null>(null);
-  const [ticketError, setTicketError] = useState(false);
+  const {
+    ticket: currentTicket, messages: humanMessages, loadFailed: ticketError, reconnecting,
+    refresh: refreshTicket, applyTicketAction, acceptMessage
+  } = useHandoffConversation();
+  useLayoutEffect(scrollToLatest, [messages, humanMessages, scrollToLatest]);
   const [ticketActionPending, setTicketActionPending] = useState(false);
   const [ticketActionMessage, setTicketActionMessage] = useState('');
   const [invalidSummaryThrough, setInvalidSummaryThrough] = useState(0);
-  const refreshTicket = useCallback(async () => {
-    try {
-      const result = await readCurrentHandoff();
-      setCurrentTicket(result.kind === 'ready' ? result.ticket : null);
-      setTicketError(false);
-    } catch { setTicketError(true); }
-  }, []);
-  useEffect(() => { void refreshTicket(); }, [refreshTicket, claimedOrder]);
+  useEffect(() => {
+    // 领取可能把无效 Cookie 换成新会话，需重新订阅该访客的事件。
+    if (claimedOrder) refreshTicket();
+  }, [refreshTicket, claimedOrder]);
   async function actOnTicket(action: 'withdraw' | 'resume') {
     if (!currentTicket || ticketActionPending) return;
     setTicketActionPending(true);
@@ -467,20 +468,18 @@ function CustomerChat() {
           setTicketActionMessage(result.message);
         } else {
           const result = handoffActionResponseSchema.parse(await response.json());
-          setCurrentTicket(result.ticket);
+          applyTicketAction(result.ticket);
           setTicketActionMessage(result.message);
         }
       }
-      await refreshTicket();
+      if (response.status === 409) refreshTicket();
     } catch {
       setTicketActionMessage('操作暂时无法完成，请刷新状态后重试。');
+      refreshTicket();
     } finally {
       setTicketActionPending(false);
     }
   }
-  useEffect(() => {
-    if (messages.some((message) => message.role === 'assistant' && message.response?.status === 'handoff' && message.response.outcome === 'ticket')) void refreshTicket();
-  }, [messages, refreshTicket]);
   // 领取中：pending 状态让领取按钮显示加载并禁止重复点击。
   const claimPending = demoSession.state.kind === 'pending';
 
@@ -608,19 +607,20 @@ function CustomerChat() {
             </div>
           </header>
 
-          {(currentTicket || ticketError) && (
+          {(currentTicket || ticketError || reconnecting) && (
             <section className="handoff-current" aria-label="人工交接" data-testid="handoff-current">
               <div className="handoff-current__detail">
                 {currentTicket && <p aria-live="polite"><strong>人工工单</strong> <span className="mono">{currentTicket.ticketId}</span> <Tag>{handoffStateLabels[currentTicket.state]}</Tag></p>}
                 {currentTicket?.closeReason === 'visitor_withdrew' && ticketActionMessage !== '已撤回模拟交接，可以继续使用助手。' && <p>已撤回模拟交接，可以继续使用助手。</p>}
                 {currentTicket?.closeReason === 'demo_completed' && ticketActionMessage !== '模拟交接已结束，可以返回助手继续咨询。' && <p>模拟交接已结束，可以返回助手继续咨询。</p>}
                 {ticketActionMessage && <p role="status">{ticketActionMessage}</p>}
+                {reconnecting && <p role="status">正在重新连接人工会话…</p>}
                 {ticketError && <p>工单状态暂时无法读取，请重试。</p>}
               </div>
               <div className="handoff-current__actions">
                 {currentTicket && currentTicket.state !== 'closed' && <Button size="small" loading={ticketActionPending} onClick={() => void actOnTicket('withdraw')}>撤回交接</Button>}
                 {currentTicket?.state === 'closed' && <Button size="small" loading={ticketActionPending} onClick={() => void actOnTicket('resume')}>继续原办理</Button>}
-                <Button size="small" disabled={ticketActionPending} onClick={() => void refreshTicket()}>刷新状态</Button>
+                <Button size="small" disabled={ticketActionPending} onClick={refreshTicket}>刷新状态</Button>
               </div>
             </section>
           )}
@@ -642,7 +642,7 @@ function CustomerChat() {
                 aria-live="polite"
               >
                 {/* 空会话：用可行动的引导替代默认空图标，示例问题只在输入区出现一次。 */}
-                {messages.length === 0 && status === 'idle' && (
+                {messages.length === 0 && !currentTicket && status === 'idle' && (
                   <div className="welcome">
                     <span className="welcome__eyebrow">售后柜台 · 在线</span>
                     <h2>有售后问题？直接问。</h2>
@@ -717,10 +717,20 @@ function CustomerChat() {
                     </div>
                   </div>
                 ))}
+                <HandoffMessages messages={humanMessages} />
               </div>
 
               <div className="chat-composer" data-testid="composer">
-                <form onSubmit={handleSubmit} aria-label="售后问题表单">
+                {currentTicket && currentTicket.state !== 'closed' ? (
+                  <HandoffComposer
+                    key={currentTicket.ticketId}
+                    sender="customer"
+                    ticketId={currentTicket.ticketId}
+                    waiting={currentTicket.state === 'waiting'}
+                    onSent={acceptMessage}
+                    onTicketChanged={refreshTicket}
+                  />
+                ) : <form onSubmit={handleSubmit} aria-label="售后问题表单">
                   <div className="composer-row">
                     {/* 校验：status 为 invalid 时输入框标红并关联下方错误提示。 */}
                     <Input
@@ -769,7 +779,7 @@ function CustomerChat() {
                       </Button>
                     ))}
                   </div>
-                </form>
+                </form>}
               </div>
             </div>
           </div>

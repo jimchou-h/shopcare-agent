@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Button, Modal, Tag } from 'antd';
 import { handoffActionResponseSchema } from '../../shared/handoff';
-import { readCurrentHandoff, submitHandoffAction } from './handoff-client';
+import { submitHandoffAction } from './handoff-client';
+import { HandoffComposer } from './handoff-composer';
 import { handoffStateLabels } from './handoff-labels';
+import { HandoffMessages } from './handoff-messages';
+import { useHandoffConversation } from './use-handoff-conversation';
 
 const flowStepLabels = new Map([
   ['reason', '选择原因'],
@@ -13,56 +16,30 @@ const flowStepLabels = new Map([
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 
 export function AgentPage() {
-  const [current, setCurrent] = useState<Awaited<ReturnType<typeof readCurrentHandoff>> | null>(null);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const {
+    ticket, messages, sessionRequired, loading, loadFailed, reconnecting, refresh, applyTicketAction, acceptMessage
+  } = useHandoffConversation();
   const [actionPending, setActionPending] = useState(false);
   const [actionMessage, setActionMessage] = useState('');
   const [closingTicketId, setClosingTicketId] = useState<string | null>(null);
-  const activeRead = useRef<AbortController | null>(null);
-  const ticket = current?.kind === 'ready' ? current.ticket : null;
-
-  const refreshTicket = useCallback(async () => {
-    activeRead.current?.abort();
-    const controller = new AbortController();
-    activeRead.current = controller;
-    try {
-      const result = await readCurrentHandoff(controller.signal);
-      if (controller.signal.aborted) return;
-      setCurrent(result);
-      setLoadFailed(false);
-    } catch {
-      if (!controller.signal.aborted) setLoadFailed(true);
-    } finally {
-      if (activeRead.current === controller) activeRead.current = null;
-    }
-  }, []);
-
-  useEffect(() => {
-    void refreshTicket();
-    return () => activeRead.current?.abort();
-  }, [refreshTicket]);
-
   async function actOnTicket(action: 'claim' | 'close') {
     if (!ticket || actionPending) return;
-    // 作废动作发起前的读取，避免迟到的旧状态覆盖操作结果。
-    activeRead.current?.abort();
     setActionPending(true);
     setActionMessage('');
     try {
       const response = await submitHandoffAction(ticket.ticketId, action);
       if (response.status === 409) {
         setActionMessage('工单状态已变化，请查看刷新后的状态。');
-        await refreshTicket();
+        refresh();
         return;
       }
       if (!response.ok) throw new Error('工单操作失败');
       const result = handoffActionResponseSchema.parse(await response.json());
-      setCurrent({ kind: 'ready', ticket: result.ticket });
-      setLoadFailed(false);
+      applyTicketAction(result.ticket);
       setActionMessage(result.message);
     } catch {
       setActionMessage('操作暂时无法完成，请查看状态后重试。');
-      await refreshTicket();
+      refresh();
     } finally {
       setClosingTicketId(null);
       setActionPending(false);
@@ -78,15 +55,16 @@ export function AgentPage() {
         </div>
         <div className="agent-page__actions">
           <Button href="/">返回顾客页</Button>
-          <Button disabled={actionPending} onClick={() => { setActionMessage(''); void refreshTicket(); }}>刷新状态</Button>
+          <Button disabled={actionPending} onClick={() => { setActionMessage(''); refresh(); }}>刷新状态</Button>
         </div>
       </header>
       {loadFailed && <p role="alert">工单状态暂时无法读取。</p>}
-      {!current && !loadFailed && <p role="status">正在读取工单…</p>}
-      {current?.kind === 'session_required' && <p>请先在顾客页领取示例订单。</p>}
-      {current?.kind === 'ready' && !current.ticket && <p>暂无工单，请在顾客页发起转人工。</p>}
-      {ticket && (
-        <section className="agent-ticket" aria-labelledby="agent-ticket-title">
+      {reconnecting && <p role="status">正在重新连接人工会话…</p>}
+      {loading && <p role="status">正在读取工单…</p>}
+      {sessionRequired && <p>请先在顾客页领取示例订单。</p>}
+      {!ticket && !loading && !loadFailed && !sessionRequired && <p>暂无工单，请在顾客页发起转人工。</p>}
+      {ticket && <div className="agent-workspace">
+        <section className="agent-ticket agent-workspace__ticket" aria-labelledby="agent-ticket-title">
           <h2 id="agent-ticket-title">工单详情</h2>
           <dl className="agent-ticket__details">
             <dt>工单编号</dt><dd className="mono">{ticket.ticketId}</dd>
@@ -106,7 +84,23 @@ export function AgentPage() {
           {ticket.state === 'waiting' && <Button type="primary" loading={actionPending} onClick={() => void actOnTicket('claim')}>接单</Button>}
           {ticket.state === 'in_progress' && <Button onClick={() => setClosingTicketId(ticket.ticketId)}>结束交接</Button>}
         </section>
-      )}
+        <section className="agent-ticket agent-workspace__chat" aria-labelledby="agent-chat-title">
+          <h2 id="agent-chat-title">人工对话</h2>
+          <div role="log" aria-live="polite">
+            {messages.length ? <HandoffMessages messages={messages} /> : <p>暂无人工消息。</p>}
+          </div>
+          {ticket.state !== 'closed' && (
+            <HandoffComposer
+              key={ticket.ticketId}
+              sender="agent"
+              ticketId={ticket.ticketId}
+              waiting={ticket.state === 'waiting'}
+              onSent={acceptMessage}
+              onTicketChanged={refresh}
+            />
+          )}
+        </section>
+      </div>}
       {actionMessage && <p role="status">{actionMessage}</p>}
       <Modal
         title="结束这次交接？"

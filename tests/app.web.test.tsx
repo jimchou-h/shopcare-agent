@@ -1,16 +1,17 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/web/App';
 import type { ChatResponse } from '../src/shared/chat';
 import type { HandoffTicket } from '../src/shared/handoff';
 import type { DemoSessionResponse } from '../src/shared/orders';
 import { sseErrorResponse, sseResponse } from './support/sse-mock';
+import { mockHandoffEventSources } from './support/handoff-events-mock';
 
 function stubGlobal(name: string, handler: (...args: any[]) => any) {
   vi.stubGlobal(name, (url: string, options?: RequestInit) =>
-    url === '/api/handoff/current'
+    url === '/api/handoff/conversation'
       ? Promise.resolve({ ok: false, status: 401 })
       : handler(url, options));
 }
@@ -26,6 +27,10 @@ const answered: ChatResponse = {
   }
 };
 
+const snapshot = (ticket: unknown) => Response.json({ ticket, messages: [], cursor: 0 });
+
+beforeEach(() => { mockHandoffEventSources(); });
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -34,7 +39,7 @@ afterEach(() => {
 describe('顾客问答页面', () => {
   it('顾客刷新后直接看到模拟坐席完成回执及继续入口', async () => {
     const ticket = { ticketId: 'HT-completed', state: 'closed', closeReason: 'demo_completed', createdAt: 1, claimedAt: 2, closedAt: 3, flowKind: 'exchange', flowStep: 'declaration' };
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ticket }) })));
+    vi.stubGlobal('fetch', vi.fn(async () => snapshot(ticket)));
     render(<App />);
     const panel = await screen.findByTestId('handoff-current');
     expect(panel).toHaveTextContent('HT-completed');
@@ -46,7 +51,7 @@ describe('顾客问答页面', () => {
     const ticket = { ticketId: 'HT-expired', state: 'closed', closeReason: 'visitor_withdrew', createdAt: 1, claimedAt: null, closedAt: 2, flowKind: 'exchange', flowStep: 'confirmation' };
     const summary = { status: 'exchange_flow', outcome: 'summary', confirmationId: 'confirm-abcdefghijklmnop', expiresAt: 100, summary: { orderId: 'SC-AB12CD34EF56', productName: '演示商品', reason: 'quality', reasonLabel: '质量问题', shipping: { borneBy: 'merchant', note: '商家承担' }, sources: [] } };
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/handoff/current') return { ok: true, status: 200, json: async () => ({ ticket }) };
+      if (url === '/api/handoff/conversation') return snapshot(ticket);
       if (url.endsWith('/actions')) return { ok: true, status: 200, json: async () => ({ outcome: 'needs_review', message: '原办理需要重新核对' }) };
       return sseResponse(summary);
     }));
@@ -66,7 +71,7 @@ describe('顾客问答页面', () => {
       if (url.endsWith('/actions')) return { ok: true, status: 200, json: async () => valid
         ? { outcome: 'resumed', message: '已继续原办理', response: { status: 'exchange_flow', outcome: 'step', step: 'declaration', orderId: 'SC-AB12CD34EF56', interactionId: 'interaction-1', reason: 'quality', message: '请申报商品状态', options: ['齐全', '不齐全'] } }
         : { outcome: 'needs_review', message: '原办理需要重新核对' } };
-      return { ok: true, status: 200, json: async () => ({ ticket }) };
+      return snapshot(ticket);
     }));
     render(<App />);
     const user = userEvent.setup();
@@ -80,8 +85,11 @@ describe('顾客问答页面', () => {
   it('顾客可撤回交接并看到助手可用提示', async () => {
     let ticket = { ticketId: 'HT-withdraw', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null } as Record<string, unknown>;
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url.endsWith('/actions')) ticket = { ...ticket, state: 'closed', closeReason: 'visitor_withdrew', closedAt: 2 };
-      return { ok: true, status: 200, json: async () => ({ ticket, message: '已撤回模拟交接，可以继续使用助手。' }) };
+      if (url.endsWith('/actions')) {
+        ticket = { ...ticket, state: 'closed', closeReason: 'visitor_withdrew', closedAt: 2 };
+        return Response.json({ ticket, message: '已撤回模拟交接，可以继续使用助手。' });
+      }
+      return snapshot(ticket);
     }));
     render(<App />);
     await userEvent.setup().click(await screen.findByRole('button', { name: '撤回交接' }));
@@ -90,7 +98,7 @@ describe('顾客问答页面', () => {
   it('顾客可另开坐席页，并在原对话手动刷新接单和结单结果', async () => {
     let ticket: HandoffTicket = { ticketId: 'HT-test', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/handoff/current') return Response.json({ ticket });
+      if (url === '/api/handoff/conversation') return snapshot(ticket);
       throw new Error('unexpected request');
     }));
 
@@ -112,10 +120,32 @@ describe('顾客问答页面', () => {
     expect(panel).toHaveTextContent('HT-test');
     expect(screen.queryByRole('button', { name: '撤回交接' })).not.toBeInTheDocument();
   });
+  it('顾客待接单时不能发送，并可随远端状态启用人工输入或返回 AI', async () => {
+    const ticket: HandoffTicket = { ticketId: 'HT-live', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };
+    const events = mockHandoffEventSources();
+    const submit = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/handoff/conversation') return Response.json({ ticket, messages: [], cursor: 1 });
+      return submit(url);
+    }));
+
+    render(<App />);
+
+    expect(await screen.findByRole('textbox', { name: '发给人工客服' })).toBeDisabled();
+    await userEvent.setup().click(screen.getByRole('button', { name: '发送' }));
+    expect(submit).not.toHaveBeenCalled();
+    expect(screen.queryByRole('textbox', { name: '你的问题' })).not.toBeInTheDocument();
+
+    act(() => events.emit({ type: 'ticket', sequence: 2, ticket: { ...ticket, state: 'in_progress', claimedAt: 2 } }));
+    expect(screen.getByRole('textbox', { name: '发给人工客服' })).toBeEnabled();
+    act(() => events.emit({ type: 'ticket', sequence: 3, ticket: { ...ticket, state: 'closed', closeReason: 'demo_completed', claimedAt: 2, closedAt: 3 } }));
+    expect(screen.getByRole('textbox', { name: '你的问题' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: '发给人工客服' })).not.toBeInTheDocument();
+  });
   it('聊天回执展示模拟人工编号和待接单状态', async () => {
     const ticket = { ticketId: 'HT-chat', state: 'waiting', closeReason: null, createdAt: 1, claimedAt: null, closedAt: null, flowKind: null, flowStep: null };
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/handoff/current'
-      ? { ok: true, status: 200, json: async () => ({ ticket: null }) }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/handoff/conversation'
+      ? snapshot(null)
       : sseResponse({ status: 'handoff', outcome: 'ticket', message: '模拟人工 · 待接单', ticket })));
     render(<App />);
     const user = userEvent.setup();

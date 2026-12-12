@@ -325,7 +325,7 @@ body {
 }
 
 .agent-page {
-  max-width: 48rem;
+  max-width: 72rem;
   margin: 0 auto;
   padding: clamp(16px, 5vw, 40px);
 }
@@ -348,6 +348,22 @@ body {
 .agent-page__header p {
   margin: 4px 0 0;
   color: var(--sc-ink-soft);
+}
+
+.agent-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem);
+  grid-template-areas: 'chat ticket';
+  align-items: start;
+  gap: 16px;
+}
+
+.agent-workspace__ticket {
+  grid-area: ticket;
+}
+
+.agent-workspace__chat {
+  grid-area: chat;
 }
 
 .agent-ticket {
@@ -376,6 +392,74 @@ body {
 .agent-ticket__details dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.handoff-composer__label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--sc-desk);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.handoff-composer__row {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+
+.handoff-composer__row textarea {
+  max-height: 11rem;
+}
+
+.handoff-composer__hint {
+  margin: 6px 0 0;
+  color: var(--sc-ink-soft);
+  font-size: 12px;
+}
+
+.handoff-messages {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-workspace__chat .handoff-messages {
+  margin: 16px 0;
+}
+
+.handoff-message {
+  display: flex;
+}
+
+.handoff-message--customer {
+  justify-content: flex-end;
+}
+
+.handoff-message__body {
+  max-width: min(38rem, 92%);
+  padding: 8px 12px;
+  border: 1px solid var(--sc-line);
+  border-radius: 10px;
+  background: var(--sc-surface);
+}
+
+.handoff-message--customer .handoff-message__body {
+  background: #eef6f4;
+}
+
+.handoff-message__sender {
+  color: var(--sc-desk);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.handoff-message__body p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .live-badge {
@@ -933,6 +1017,11 @@ body {
 }
 
 @media (max-width: 860px) {
+  .agent-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'ticket' 'chat';
+  }
+
   .chat-page {
     display: flex;
     flex-direction: column;

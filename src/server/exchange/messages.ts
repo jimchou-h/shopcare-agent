@@ -6,6 +6,7 @@ export const EXCHANGE_MESSAGES = {
   overdue: '该订单已超过签收后 7 天的换货申请期限。',
   conditionNotMet:
     '商品需保持完好，配件、赠品及原包装齐全且不影响二次销售才能申请换货。',
+  returnExists: '该订单已有退货申请，无法再办理换货。',
   invalidConfirmation: '确认信息已失效，请重新核对换货信息。',
   expired: '确认已超过有效期，请重新核对换货信息。',
   superseded: '换货信息已重新生成，请使用最新的确认提交。',

@@ -96,7 +96,8 @@ function stripCommandPrefixes(command: string): string {
 const INELIGIBLE_MESSAGES: Record<ExchangeIneligibleReason, string> = {
   not_signed: EXCHANGE_MESSAGES.notSigned,
   overdue: EXCHANGE_MESSAGES.overdue,
-  condition_not_met: EXCHANGE_MESSAGES.conditionNotMet
+  condition_not_met: EXCHANGE_MESSAGES.conditionNotMet,
+  return_exists: EXCHANGE_MESSAGES.returnExists
 };
 
 type Intent = 'start' | 'resume' | 'cancel' | 'confirm' | null;
@@ -458,6 +459,10 @@ function completeDeclaration(
     deps.repository.cancelFlow(session.visitorId, deps.now);
     return notice(EXCHANGE_MESSAGES.notFound);
   }
+  if (deps.repository.hasSubmittedReturn(session.visitorId, order.orderId)) {
+    deps.repository.cancelFlow(session.visitorId, deps.now);
+    return ineligible('return_exists');
+  }
 
   // 用服务端签收时间与顾客申报重新判定资格，不沿用此前步骤的结论。
   const eligibility = evaluateExchangeEligibility({
@@ -483,6 +488,10 @@ function completeDeclaration(
     // 摘要继承办理的关联标识：确认请求无需再读进度也能回查到同一办理。
     ...(flow.flowId ? { flowId: flow.flowId } : {})
   });
+  if (!preview) {
+    deps.repository.cancelFlow(session.visitorId, deps.now);
+    return ineligible('return_exists');
+  }
   // 进度推进到确认步骤，恢复时可据此重新展示摘要。
   deps.repository.setFlowConfirmation(
     session.visitorId,

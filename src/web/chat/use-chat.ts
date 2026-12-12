@@ -6,6 +6,7 @@ import {
   type AddressFlowAction,
   type ExchangeFlowAction
 } from '../../shared/chat';
+import type { ReturnFlowAction } from '../../shared/returns';
 import {
   CHAT_ANSWER_STREAM_HEADER,
   CHAT_STREAM_ACCEPT,
@@ -18,10 +19,12 @@ import {
   type TurnProcess
 } from './stream-decoder';
 
+export type ChatFlowAction = ExchangeFlowAction | AddressFlowAction | ReturnFlowAction;
+
 /** 一次请求要么是文本问题，要么是绑定当前步骤的结构化动作。 */
 export type ChatRequestPayload =
   | { question: string; policyResponseVersion?: 2 }
-  | { action: ExchangeFlowAction | AddressFlowAction };
+  | { action: ChatFlowAction };
 
 /** 会话区按消息顺序展示；失败消息保留原请求，便于只重试这一轮。 */
 export type ChatMessage =
@@ -366,7 +369,7 @@ export function useChat() {
       void ask({ question, policyResponseVersion: 2 }, question, { appendUser: true });
     },
     /** 步骤按钮提交结构化动作；显示文本只用于会话记录。 */
-    sendAction(action: ExchangeFlowAction | AddressFlowAction, label: string) {
+    sendAction(action: ChatFlowAction, label: string) {
       void ask({ action }, label, { appendUser: true });
     },
     // 重试：找到最后一条失败消息，移除它后按原 payload 重新发起，不重复追加用户气泡。

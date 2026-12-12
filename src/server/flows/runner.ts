@@ -111,6 +111,8 @@ export interface RunFlowDeps {
 export interface RunFlowInput {
   question?: string;
   action?: unknown;
+  /** 路由校验过的生命周期操作，例如无需旧交互标识的开始入口。 */
+  intent?: Exclude<FlowIntent, null>;
 }
 
 function context(
@@ -185,12 +187,13 @@ export function runFlow(
   }
 
   // 文本为空且没有动作：本流程无事可做，交回路由。
-  if (!input.question) {
+  const question = input.question ?? '';
+  if (!question && !input.intent) {
     return null;
   }
 
   // 命令识别：只有整句命令才算开始/恢复/取消/确认，普通文本留给当前步骤处理。
-  const intent = definition.detectIntent(input.question);
+  const intent = input.intent ?? definition.detectIntent(question);
 
   // 发起办理：有会话且未完成时建新进度，从首步开始。
   if (intent === 'start') {
@@ -274,13 +277,13 @@ export function runFlow(
 
   const ctx = context(session, progress, deps, intent);
   // 补问冲突：办理中又发起缺单号的查单时提示先结束当前办理，避免两个补问争抢下一轮输入。
-  if (definition.isConflictingQuery(input.question)) {
+  if (definition.isConflictingQuery(question)) {
     return definition.messages.conflict();
   }
   // 让路：政策等其它能力的问题返回 null，由路由继续分发；进度不动，下轮接着办。
-  if (definition.yieldsToOtherCapability(input.question)) {
+  if (definition.yieldsToOtherCapability(question)) {
     return null;
   }
   // 普通文本：交给业务按当前步骤解析，例如记录原因或申报。
-  return definition.onText(input.question, ctx);
+  return definition.onText(question, ctx);
 }

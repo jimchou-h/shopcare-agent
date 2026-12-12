@@ -852,6 +852,14 @@ body {
   border-radius: 8px;
 }
 
+.return-flow-option.ant-btn {
+  height: auto;
+  min-height: 24px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .chat-composer {
   flex: none;
   padding: 14px 20px 16px;

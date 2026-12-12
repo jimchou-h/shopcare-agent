@@ -1,4 +1,4 @@
-import type { ExchangeDeclaration } from '../../shared/exchange.js';
+import type { ExchangeDeclaration, ExchangeIneligibleReason } from '../../shared/exchange.js';
 
 /** 演示统一按东八区自然日计算，签收日与当前时刻都不使用服务器本地时区。 */
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
@@ -6,7 +6,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** 签收日算第 1 天，第 7 天全天可提交。 */
 const EXCHANGE_WINDOW_DAYS = 7;
 
-export type ExchangeIneligibleReason = 'not_signed' | 'overdue' | 'condition_not_met';
+export type { ExchangeIneligibleReason } from '../../shared/exchange.js';
 
 export type ExchangeEligibility =
   | { eligible: true }

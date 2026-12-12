@@ -53,11 +53,12 @@ export const exchangeConfirmRequestSchema = z.object({
     .regex(/^[A-Za-z0-9_-]{16,64}$/, { message: '确认标识格式不正确。' })
 });
 
-/** 不符合换货资格的三类原因：not_signed 未签收、overdue 超出期限、condition_not_met 商品状态不符。 */
+/** 换货资格原因包含签收、期限、商品状态及已提交退货冲突。 */
 export const exchangeIneligibleReasonSchema = z.enum([
   'not_signed',
   'overdue',
-  'condition_not_met'
+  'condition_not_met',
+  'return_exists'
 ]);
 
 export type ExchangeIneligibleReason = z.infer<typeof exchangeIneligibleReasonSchema>;

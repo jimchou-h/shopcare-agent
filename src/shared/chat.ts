@@ -13,6 +13,7 @@ import {
 import { faqSourceSchema } from './faq.js';
 import { demoOrderSchema } from './orders.js';
 import { handoffTicketSchema } from './handoff.js';
+import { returnFlowActionSchema, returnFlowResponseSchema } from './returns.js';
 
 export { faqSourceSchema };
 
@@ -74,7 +75,7 @@ export const chatRequestSchema = z
       .trim()
       .min(1, { message: '请输入售后问题。' })
       .optional(),
-    action: z.union([exchangeFlowActionSchema, addressFlowActionSchema]).optional(),
+    action: z.union([exchangeFlowActionSchema, addressFlowActionSchema, returnFlowActionSchema]).optional(),
     policyResponseVersion: policyResponseVersionSchema.optional()
   })
   // 至少提供一项：纯动作（换货按钮）或纯文本都合法，但两者皆空必须拒绝，
@@ -369,6 +370,7 @@ export const chatResponseSchema = z.union([
   orderQueryResponseSchema,
   exchangeFlowResponseSchema,
   addressFlowResponseSchema,
+  returnFlowResponseSchema,
   chatBlockedResponseSchema,
   handoffResponseSchema,
   multiPolicyResponseSchema

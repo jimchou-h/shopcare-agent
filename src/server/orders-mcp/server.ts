@@ -10,7 +10,10 @@ import {
   type OrderToolResultCode
 } from '../../shared/order-tool.js';
 import { NOOP_REQUEST_TRACE, TRACE_HEADER, type SupportTracer } from '../tracing/index.js';
-import { verifyDelegation, verifyServiceToken } from './delegation.js';
+import { openDatabase } from '../db/database.js';
+import { createReturnSubmissionStore } from '../returns/submission-store.js';
+import { verifyDelegation, verifyReturnDelegation, verifyServiceToken } from './delegation.js';
+import { RETURN_TOOL_NAME, returnToolArgumentsSchema, returnToolOutputSchema, type ReturnToolResult } from './return-tool.js';
 import { createOrderLookup } from './store.js';
 
 /** SDK 的请求头可能是 Headers 或普通对象；两端都归一成单值字符串。 */
@@ -38,18 +41,21 @@ export interface OrdersMcpServerOptions {
 }
 
 /**
- * 构造只提供订单只读工具的 MCP 服务。
+ * 构造提供只读查单和受委托退货提交的 MCP 服务。
  *
  * 传输使用无状态 Streamable HTTP：每次请求新建协议连接，Web 会话状态始终留在
- * 聊天服务，工具进程只处理单次委托查询。
+ * SQLite，工具进程每次独立校验委托和授权。
  */
 export function buildOrdersMcpApp(options: OrdersMcpServerOptions): FastifyInstance {
   const app = Fastify({ logger: false, bodyLimit: 16 * 1024 });
+  const submissionDb = openDatabase(options.databasePath);
   const lookup = createOrderLookup({ databasePath: options.databasePath });
+  const submission = createReturnSubmissionStore(submissionDb);
   const now = options.now ?? Date.now;
 
   app.addHook('onClose', async () => {
     lookup.close();
+    submissionDb.close();
   });
 
   app.get('/healthz', async () => ({ status: 'ok' }));
@@ -128,6 +134,44 @@ export function buildOrdersMcpApp(options: OrdersMcpServerOptions): FastifyInsta
           // 双键查询：跨访客与不存在的订单对外都是 not_found。
           const order = lookup.findOrder(delegation.visitorId, parsed.data.orderId);
           return finish(order ? 'ok' : 'not_found', order);
+        }
+      );
+
+      server.registerTool(
+        RETURN_TOOL_NAME,
+        {
+          title: '提交已确认的退货',
+          description: '提交当前访客已确认的退货操作',
+          inputSchema: returnToolArgumentsSchema,
+          outputSchema: returnToolOutputSchema
+        },
+        async (args, extra) => {
+          const started = performance.now();
+          const headers = extra.requestInfo?.headers;
+          const traceId = readHeader(headers, TRACE_HEADER);
+          const trace = options.tracer?.start({ route: 'mcp_tool', traceId }) ?? NOOP_REQUEST_TRACE;
+          const finish = (result: ReturnToolResult) => {
+            trace.addSpan('tool.returns_submit', { toolName: RETURN_TOOL_NAME, resultCode: result.resultCode }, performance.now() - started);
+            trace.end();
+            return {
+              content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+              structuredContent: result
+            };
+          };
+          if (!verifyServiceToken(readHeader(headers, MCP_TOKEN_HEADER), options.internalToken)) {
+            return finish({ resultCode: 'forbidden' });
+          }
+          const currentTime = now();
+          const delegation = verifyReturnDelegation(
+            (extra._meta as Record<string, unknown> | undefined)?.[ORDER_DELEGATION_META_KEY],
+            { secret: options.delegationSecret, operationId: args.operationId, now: currentTime }
+          );
+          if (!delegation) return finish({ resultCode: 'invalid_delegation' });
+          try {
+            return finish(submission.submit(delegation, now));
+          } catch {
+            return finish({ resultCode: 'unavailable' });
+          }
         }
       );
 

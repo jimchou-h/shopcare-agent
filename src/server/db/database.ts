@@ -20,6 +20,8 @@ export function openDatabase(
   if (options.readOnly) {
     return db;
   }
+  // 应用与内网工具可能同时启动短写事务。给 SQLite 有界等待时间，仍小于工具请求预算。
+  db.exec('PRAGMA busy_timeout = 2000');
   // 订单清理依赖级联删除，连同其换货摘要和申请一起回收。
   db.exec('PRAGMA foreign_keys = ON');
   // WAL 提升并发读写；内存库不涉及跨进程持久化，无需开启。

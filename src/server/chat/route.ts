@@ -7,6 +7,7 @@ import {
   type ChatResponse,
   type ChatErrorResponse
 } from '../../shared/chat.js';
+import { isReturnFlowAction, type ReturnFlowResponse } from '../../shared/returns.js';
 import type {
   DeploymentMode,
   DirectAnswerConfig,
@@ -27,6 +28,8 @@ import {
   isStepAnswer as isAddressStepAnswer
 } from '../address/flow.js';
 import type { AddressStore } from '../address/store.js';
+import { handleReturnFlow } from '../returns/flow.js';
+import type { ReturnStore } from '../returns/store.js';
 import {
   handleExchangeFlow,
   isStepAnswer as isExchangeStepAnswer
@@ -121,6 +124,7 @@ export interface ChatRouteDeps {
   orderToolClient: OrderToolClient;
   /** 改地址持久化；未提供时不启用改地址流程。 */
   addressStore?: AddressStore;
+  returnStore?: ReturnStore;
   addressDemoOnly?: boolean;
   now?: () => number;
 }
@@ -174,12 +178,14 @@ function readFlowId(
   return deps.repository.findFlow(session.visitorId)?.flowId ?? undefined;
 }
 
+type BusinessFlow = Exclude<FlowState, 'none'>;
+
 interface IntentResolution {
   intent: IntentName | 'continue';
   source: 'none' | 'rule' | 'model';
   reason: string;
   /** 分类选中的办理入口：流程本身仍负责参数、归属和确认。 */
-  forcedFlow?: 'exchange' | 'address';
+  forcedFlow?: BusinessFlow;
   /** 多意图澄清等特殊文案；缺省由流程状态决定。 */
   message?: string;
   /** 分类服务超时或不可用时只提示重试，不臆造澄清结论。 */
@@ -194,6 +200,7 @@ function normalizeIntent(value: unknown): IntentName | undefined {
     value === 'policy' ||
     value === 'exchange' ||
     value === 'address' ||
+    value === 'return_request' ||
     value === 'handoff' ||
     value === 'order_query' ||
     value === 'clarify'
@@ -312,7 +319,7 @@ async function resolveIntent(
     reason,
     ...(multiIntent ? { message: MULTI_INTENT_CLARIFY_MESSAGE } : {}),
     ...(failed ? { error: true } : {}),
-    ...(intent === 'exchange' || intent === 'address' ? { forcedFlow: intent } : {}),
+    ...(intent === 'exchange' || intent === 'address' || intent === 'return_request' ? { forcedFlow: intent } : {}),
     ...(multiPlan ? { multiPlan } : {})
   };
 }
@@ -460,16 +467,53 @@ async function runChatRequest(
     onResult?.(200, blocked);
     return reply.code(200).send(blocked);
   }
-  const flowState: FlowState =
-    session && deps.repository.findFlow(session.visitorId)
-      ? 'exchange'
-      : session && deps.addressStore?.findFlow(session.visitorId)
-        ? 'address'
-        : 'none';
-  let forcedFlow: 'exchange' | 'address' | undefined;
+  const readActiveFlow = (): FlowState => {
+    if (!session) return 'none';
+    if (deps.repository.findFlow(session.visitorId)) return 'exchange';
+    if (deps.addressStore?.findFlow(session.visitorId)) return 'address';
+    if (deps.returnStore?.find(session.visitorId)) return 'return_request';
+    return 'none';
+  };
+  let flowState = readActiveFlow();
+  let forcedFlow: BusinessFlow | undefined;
   let routedSource: 'rule' | 'model' | undefined;
   let forcedPolicy = false;
   let deferOrderToExchange = false;
+  const runReturn = (
+    input: Parameters<typeof handleReturnFlow>[0],
+    activeFlow: FlowState
+  ): ChatResponse | null => {
+    if (!deps.returnStore) return null;
+    let response: ReturnFlowResponse | null;
+    if (activeFlow === 'exchange' || activeFlow === 'address') {
+      const current = activeFlow === 'exchange' ? '换货' : '改地址';
+      response = { status: 'return_flow', outcome: 'notice', message: `正在办理${current}，请先完成或取消后再办理退货。` };
+    } else {
+      try {
+        response = handleReturnFlow(input, {
+          repository: deps.repository, store: deps.returnStore, tokenHash, now: currentTime
+        });
+      } catch (error) {
+        if (isHandoffBlocked(error)) {
+          const paused = currentHandoff(request, deps.repository, deps.handoffStore, now(), true);
+          if (paused) { onResult?.(200, paused); return paused; }
+        }
+        throw error;
+      }
+    }
+    if (response) {
+      const attributes = { outcome: response.outcome, ...('step' in response ? { step: response.step } : {}) };
+      trace.setAttribute('intent', 'return_request');
+      startRoute('return_request', attributes);
+      routed('return_request', attributes);
+      onResult?.(reply.statusCode, response);
+    }
+    return response;
+  };
+  if (parsed.data.action && isReturnFlowAction(parsed.data.action)) {
+    const response = runReturn({ action: parsed.data.action }, flowState);
+    if (response) return response;
+  }
   // 只有离线评测的分类替身可以提供旧版计划，正式配置下始终按整句处理。
   const replayPlan = Boolean(
     deps.policyPlanReplay?.enabled &&
@@ -677,11 +721,10 @@ async function runChatRequest(
   // 当前流程的步骤补答不是新的单轮意图：只有流程自身能明确解析的答案才走这条入口。
   // 「质量问题可以换货吗？」虽然含步骤词，但属于政策插问，必须交给一次分类。
   const inFlowStepAnswer =
-    flowState !== 'none' &&
     !!parsed.data.question &&
     (flowState === 'exchange'
       ? isExchangeStepAnswer(parsed.data.question)
-      : isAddressStepAnswer(parsed.data.question)) &&
+      : flowState === 'address' && isAddressStepAnswer(parsed.data.question)) &&
     classifyHandoffByRule(parsed.data.question) === 'no_signal' &&
     !isAuditedExchangeInstruction(parsed.data.question) &&
     !hasSelectedAddressInstruction(parsed.data.question) &&
@@ -696,6 +739,8 @@ async function runChatRequest(
       replayPlan,
       policyText
     });
+    // 模型等待期间另一个请求可能已启动或取消办理，写入前重新读取持久进度。
+    flowState = readActiveFlow();
     if (decision.source !== 'none') {
       trace.setAttribute('routeSource', decision.source);
     }
@@ -737,6 +782,10 @@ async function runChatRequest(
       return response;
     }
     if (decision.intent === 'clarify') {
+      if (flowState === 'return_request' && !decision.message) {
+        const response = runReturn({ question: parsed.data.question }, flowState);
+        if (response) return response;
+      }
       trace.setAttribute('intent', 'clarify');
       startRoute('handoff', { outcome: 'clarify' });
       routed('handoff', { outcome: 'clarify' });
@@ -769,7 +818,8 @@ async function runChatRequest(
         routed('policy', { outcome: 'multi_policy' });
       }
     }
-    if (decision.intent === 'policy') {
+    if (decision.intent === 'policy' ||
+        (flowState === 'return_request' && (decision.reason === 'policy_fallback' || decision.reason === 'direct_rule'))) {
       trace.setAttribute('intent', 'policy');
       forcedPolicy = true;
     }
@@ -784,6 +834,11 @@ async function runChatRequest(
     return await runPolicy();
   }
 
+  if (forcedFlow === 'return_request') {
+    const response = runReturn({ command: 'start' }, flowState);
+    if (response) return response;
+  }
+
   // 分类选中的办理入口用规范启动语句进入既有流程；参数、归属、确认仍由流程处理。
   const flowQuestion =
     forcedFlow === 'exchange'
@@ -793,6 +848,23 @@ async function runChatRequest(
         : deferOrderToExchange
           ? '查订单'
           : parsed.data.question;
+
+  if (flowState === 'return_request' && flowQuestion) {
+    if (hasExplicitStart(flowQuestion, 'exchange') || hasExplicitStart(flowQuestion, 'address')) {
+      const response = {
+        status: 'return_flow' as const, outcome: 'notice' as const,
+        message: '正在办理退货，请先完成或取消后再发起其他办理。'
+      };
+      startRoute('return_request', { outcome: 'cross_flow_block' });
+      routed('return_request', { outcome: 'cross_flow_block' });
+      onResult?.(reply.statusCode, response);
+      return response;
+    }
+    if (!containsOrderToken(flowQuestion) && !isExplicitOrderRequest(flowQuestion)) {
+      const response = runReturn({ question: flowQuestion }, flowState);
+      if (response) return response;
+    }
+  }
 
   // 换货办理中明确切换改地址：沿用跨流程互斥，先提示结束当前办理，保留原进度。
   if (

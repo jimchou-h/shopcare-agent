@@ -39,8 +39,16 @@ export interface ExchangeRouteDeps {
 const INELIGIBLE_MESSAGES: Record<ExchangeIneligibleReason, string> = {
   not_signed: EXCHANGE_MESSAGES.notSigned,
   overdue: EXCHANGE_MESSAGES.overdue,
-  condition_not_met: EXCHANGE_MESSAGES.conditionNotMet
+  condition_not_met: EXCHANGE_MESSAGES.conditionNotMet,
+  return_exists: EXCHANGE_MESSAGES.returnExists
 };
+
+function previewDenied(reason: ExchangeIneligibleReason): ExchangePreviewResponse {
+  return {
+    status: 'exchange_preview', outcome: 'ineligible', reason,
+    message: INELIGIBLE_MESSAGES[reason], sources: exchangeEligibilitySources(reason)
+  };
+}
 
 const CONFIRM_MESSAGES = {
   expired: EXCHANGE_MESSAGES.expired,
@@ -128,6 +136,9 @@ export function registerExchangeRoute(
         };
         return body;
       }
+      if (deps.repository.hasSubmittedReturn(session.visitorId, order.orderId)) {
+        return previewDenied('return_exists');
+      }
 
       // 以服务端签收时间和顾客申报判定资格，不信任页面对期限或商品状态的描述。
       const eligibility = evaluateExchangeEligibility({
@@ -136,14 +147,7 @@ export function registerExchangeRoute(
         declaration: parsed.data.declaration
       });
       if (!eligibility.eligible) {
-        const body: ExchangePreviewResponse = {
-          status: 'exchange_preview',
-          outcome: 'ineligible',
-          reason: eligibility.reason,
-          message: INELIGIBLE_MESSAGES[eligibility.reason],
-          sources: exchangeEligibilitySources(eligibility.reason)
-        };
-        return body;
+        return previewDenied(eligibility.reason);
       }
 
       // 资格通过后生成待确认摘要，旧摘要作废，返回确认标识与有效期供提交使用。
@@ -155,6 +159,7 @@ export function registerExchangeRoute(
         declaration: parsed.data.declaration,
         now: currentTime
       });
+      if (!preview) return previewDenied('return_exists');
 
       const body: ExchangePreviewResponse = {
         status: 'exchange_preview',

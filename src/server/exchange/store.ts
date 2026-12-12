@@ -89,7 +89,9 @@ export interface ExchangeStore {
    *
    * 旧摘要会被标记为已替换，即使顾客拿到过旧标识也无法继续提交。
    */
-  replacePreview(input: ExchangePreviewInput): ExchangePreviewRecord;
+  replacePreview(input: ExchangePreviewInput): ExchangePreviewRecord | null;
+  /** 当前访客的同一订单已有退货申请时，换货预览和首次提交在写事务内复核。 */
+  hasSubmittedReturn(visitorId: string, orderId: string): boolean;
   /** 按访客与订单共同定位已受理的申请，越界访问与不存在返回相同结果。 */
   findExchangeApplication(visitorId: string, orderId: string): ExchangeApplicationRecord | null;
   /**
@@ -237,7 +239,12 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
     WHERE visitor_id = ?
   `);
 
+  const submittedReturn = db.prepare('SELECT 1 FROM return_applications WHERE order_id = ? AND visitor_id = ?');
+
   return {
+    hasSubmittedReturn(visitorId, orderId) {
+      return Boolean(submittedReturn.get(orderId, visitorId));
+    },
     replacePreview(input) {
       // 24 位 base64url 随机串，不含业务含义，只作为摘要与幂等键。
       const confirmationId = randomBytes(18).toString('base64url');
@@ -245,6 +252,10 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
 
       db.exec('BEGIN IMMEDIATE');
       try {
+        if (submittedReturn.get(input.orderId, input.visitorId)) {
+          db.exec('COMMIT');
+          return null;
+        }
         // 先把该订单尚未使用或替换的旧摘要标记为替换，凭旧标识提交时即告失效。
         db.prepare(
           `UPDATE exchange_summaries
@@ -358,6 +369,16 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
             application: toApplication(applicationForOrder),
             firstWrite: false,
             ...(flowId ? { flowId } : {})
+          };
+        }
+
+        // 已验证摘要归属且没有原换货结果时，先说明已经提交的退货冲突。
+        // 退货工具在同一数据库用写事务复核换货申请；先提交的一方才会写入。
+        if (submittedReturn.get(orderId, input.visitorId)) {
+          db.exec('COMMIT');
+          return {
+            outcome: 'ineligible', reason: 'return_exists',
+            ...(summaryFlowId ? { flowId: summaryFlowId } : {})
           };
         }
 

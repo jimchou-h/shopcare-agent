@@ -108,8 +108,17 @@ describe('loadDeploymentConfig', () => {
       deepseekApiKey: 'sk-test',
       policyAnswerChain: 'simplified',
       retrievalStrategy: 'rrf-rerank',
-      rerankEnabled: true
+      rerankEnabled: true,
+      policyPreclassificationEnabled: true
     });
+  });
+
+  it('历史回答链缺省沿用原分流', () => {
+    const config = loadDeploymentConfig({
+      DEEPSEEK_API_KEY: 'sk-test',
+      POLICY_ANSWER_CHAIN: 'legacy'
+    });
+    expect(config.policyPreclassificationEnabled).toBeUndefined();
   });
 
   it('显式无 Key 排障仍可回到 preset + legacy + rule', () => {

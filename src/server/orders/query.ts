@@ -2,10 +2,11 @@ import type { ChatResponse } from '../../shared/chat.js';
 import type { OrderToolClient } from '../orders-mcp/client.js';
 import type { DemoRepository, DemoSessionRecord } from '../demo-session/repository.js';
 
+import { extractOrderTokens } from './order-id.js';
+export { containsOrderToken } from './order-id.js';
+
 /** 只接受 SC- 加 12 位英文字母或数字；查询前统一转大写。 */
 const VALID_ORDER_ID = /^SC-[A-Z0-9]{12}$/i;
-/** 宽松提取单号形态，便于区分「格式错误」和与订单无关的新话题。 */
-const ORDER_TOKEN = /\bSC-[A-Za-z0-9]*/gi;
 /** 明确查单问法；单独的合法单号只有在等待补单号时才消费。 */
 const QUERY_PHRASES = [
   '帮我查一下订单',
@@ -41,21 +42,15 @@ export interface OrderQuestionDeps {
   traceId?: string;
   /** 用例认领本轮请求时调用；政策问答不会收到这个回调。 */
   onStart?: () => void;
+  /** 分类结果只授权进入只读用例。单号、待补状态和身份仍从本地读取。 */
+  selectedByModel?: boolean;
+  /** 本地预置模式对带单号的复合句给出分开提交提示。 */
+  promptForMixed?: boolean;
 }
 
 // 提示构造：把结果码统一包装成查单响应，文案集中在 ORDER_NOTICE_MESSAGES，避免各处硬编码。
 function notice(outcome: NoticeOutcome): ChatResponse {
   return { status: 'order_query', outcome, message: ORDER_NOTICE_MESSAGES[outcome] };
-}
-
-/** 去掉查单用语、单号本身和标点后，判断是否还混有其他内容。 */
-function residualText(question: string, orderToken: string): string {
-  let rest = question;
-  for (const phrase of QUERY_PHRASES) {
-    rest = rest.replaceAll(phrase, '');
-  }
-  rest = rest.replace(orderToken, '');
-  return rest.replace(/[\s，。,.!?！？:：、；;－—-]/g, '');
 }
 
 function findSession(deps: OrderQuestionDeps): DemoSessionRecord | null {
@@ -67,40 +62,27 @@ export function hasOrderQueryPhrase(question: string): boolean {
   return QUERY_PHRASES.some((phrase) => question.includes(phrase));
 }
 
-/** 是否包含演示单号形态；带单号的查单可以和换货办理同时进行。 */
-export function containsOrderToken(question: string): boolean {
-  return /\bSC-[A-Za-z0-9]*/i.test(question);
-}
-
 /** 只归一陈述句末标点；问号属于疑问语义，绝不剥离。 */
 const ORDER_COMMAND_TAIL = /[。！!~～\s]+$/u;
-const ORDER_NEGATION =
-  /(?:不用|不要|不需要|不必|无需|别|不|非|不是|我没|我没有|没有|用不着|犯不着)/u;
 const ORDER_POLITE_PREFIX =
   /^(?:请帮我|麻烦帮我|请|麻烦你|麻烦|帮我|我想|我要)/u;
 
 /**
  * 查单零分类快路径：只认整句审核短指令或明确单号。
  *
- * 「不用查订单，帮我转人工」这类否定、分隔或并列诉求不再抢先认领，交给一次分类
- * 判断当前诉求。带单号的文本仍交给查单用例，由其自身的残余文本校验做互斥判断。
+ * 混合句里的单号可以是背景。只有独立单号，或整条审核指令后紧跟单号，才跳过分类。
  */
 export function isExplicitOrderRequest(question: string): boolean {
-  if (containsOrderToken(question)) {
-    return true;
-  }
   const text = question.trim().replace(ORDER_COMMAND_TAIL, '');
-  if (!text || ORDER_NEGATION.test(text) || /[？?]/u.test(text)) {
-    return false;
-  }
-  // 无单号时只接受审核过的整句查单指令；复合句一律交给模型按整轮判断。
-  return isAuditedOrderClause(text);
+  const tokens = extractOrderTokens(text);
+  if (tokens.length === 0) return isAuditedOrderClause(text);
+  const token = tokens[0];
+  if (tokens.length !== 1 || !token || !text.endsWith(token)) return false;
+  const prefix = text.slice(0, -token.length).trim();
+  return prefix === '' || isAuditedOrderClause(prefix.replace(/[:：]$/u, '').trimEnd());
 }
 
 function isAuditedOrderClause(text: string): boolean {
-  if (!text || ORDER_NEGATION.test(text) || /[？?]/u.test(text)) {
-    return false;
-  }
   let normalized = text;
   for (let index = 0; index < 3; index += 1) {
     if (QUERY_PHRASES.includes(normalized)) {
@@ -119,18 +101,17 @@ function isAuditedOrderClause(text: string): boolean {
  * 识别并处理一轮查单意图。
  *
  * 返回 `null` 表示本轮与查单无关，交由 FAQ 或模型路径处理。意图识别、待补状态和
- * 会话归属由本服务处理，订单读取交给 MCP 工具；即使部署启用模型也不会进入模型请求。
+ * 会话归属由本服务处理，订单读取交给 MCP 工具。工具参数使用本地提取的单号。
  */
 export async function handleOrderQuestion(
   question: string,
   deps: OrderQuestionDeps
 ): Promise<ChatResponse | null> {
-  // 单号提取：ORDER_TOKEN 宽松扫出所有 SC- 片段；一次报多个说明混了多笔订单，要求分开提交。
-  const tokens = Array.from(question.matchAll(ORDER_TOKEN), (match) => match[0]);
-  const hasQueryPhrase = QUERY_PHRASES.some((phrase) => question.includes(phrase));
-  // 只有确实进入查单用例时才发开始事件；政策问句只做识别，不应留下进行中阶段。
-  if (tokens.length === 0 && !hasQueryPhrase) {
-    return null;
+  const tokens = extractOrderTokens(question);
+  if (!deps.selectedByModel && !isExplicitOrderRequest(question)) {
+    if (!deps.promptForMixed || tokens.length === 0) return null;
+    deps.onStart?.();
+    return notice('ask_separately');
   }
   deps.onStart?.();
   if (tokens.length > 1) {
@@ -138,7 +119,7 @@ export async function handleOrderQuestion(
     return notice('ask_separately');
   }
 
-  // 带单号路径：依次校验格式、是否夹带其它内容、会话是否存在，再按问法决定是否消费单号。
+  // 带单号路径：先校验格式和会话，再按查单意图或待补状态决定是否消费单号。
   if (tokens.length === 1) {
     const token = tokens[0]!;
 
@@ -148,11 +129,6 @@ export async function handleOrderQuestion(
       return notice('invalid_number');
     }
 
-    // 夹带校验：residualText 去掉问法、单号和标点后仍有内容，说明把查单和别的诉求混在一起，要求拆开。
-    if (residualText(question, token).length > 0) {
-      return notice('ask_separately');
-    }
-
     // 会话校验：findSession 只认未过期令牌；没有演示会话就没有可查的订单，先提示领取。
     const session = findSession(deps);
     if (!session) {
@@ -160,7 +136,7 @@ export async function handleOrderQuestion(
     }
 
     // 消费判定：明确查单问法或上一轮留下的待补状态，才把这段文本当查单提交；否则只给问法提示。
-    const explicitQuery = hasQueryPhrase;
+    const explicitQuery = deps.selectedByModel || hasOrderQueryPhrase(question);
     if (!explicitQuery && !session.pendingOrderQuery) {
       // 没有待补流程时，单独的合法单号不直接被视为查单提交。
       return notice('query_hint');

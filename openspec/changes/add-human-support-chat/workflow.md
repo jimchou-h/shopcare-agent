@@ -23,13 +23,13 @@
 
 ## 工单与分诊
 
-2026-12-12，四张工单按已确认的切片发布。已回读验收条目和 GitHub 依赖关系。交付进度 3/4。
+2026-12-12，四张工单按已确认的切片交付。已回读验收条目和 GitHub 依赖关系。第二轮发现跨工单提示缺陷，重开 #89，当前交付进度 3/4。 [草稿 PR #92](https://github.com/jimchou-h/shopcare-agent/pull/92)
 
 | 任务 | 工单 | 前置任务 | 状态 |
 | --- | --- | --- | --- |
 | 1.1 | [#88 独立坐席页](https://github.com/jimchou-h/shopcare-agent/issues/88) | 基础交接已归档 | 已推送并关闭 |
-| 2.1 | [#89 实时状态和双向收发](https://github.com/jimchou-h/shopcare-agent/issues/89) | #88 | 已推送并关闭 |
-| 2.2 | [#90 断线恢复与历史回读](https://github.com/jimchou-h/shopcare-agent/issues/90) | #89 | `ready-for-agent`，开发中 |
+| 2.1 | [#89 实时状态和双向收发](https://github.com/jimchou-h/shopcare-agent/issues/89) | #88 | 已重开，修复跨工单反馈 |
+| 2.2 | [#90 断线恢复与历史回读](https://github.com/jimchou-h/shopcare-agent/issues/90) | #89 | 已推送并关闭 |
 | 3.1 | [#91 回到 AI 与售后接续](https://github.com/jimchou-h/shopcare-agent/issues/91) | #89 | 已推送并关闭 |
 
 2026-12-12，用户在看到上表后回复「放行」，确认分诊和[任务中列出的公开验证边界](tasks.md)。#88 已回读为 `ready-for-agent`，其余工单按依赖顺序推进。开发由 Agent 按票执行，整合后由独立验收方跑两轮验收和统一留出集，最终候选交用户确认。
@@ -60,6 +60,7 @@
 - `tests/handoff-history.web.test.tsx` 与 `tests/handoff-message-scroll.web.test.tsx` 共 6 项通过。覆盖加载较早页、重试、过期后清空和历史阅读位置。打开旧工单后无需等到滚动事件才停止跟随，读取较早消息的操作也触发同一规则。
 - 生产构建的 Chromium 双标签页验证工单 A 结单、B 建立，再刷新顾客页。坐席在 B 收发，顾客可在原对话打开 A 的只读消息和结束原因。查阅 A 时，B 的新回复到达且会话滚动位置保持 `0 px`。点击「跳到最新消息」后抵达底部 `391 px`。同一构建通过完整生产冒烟。
 - 独立工作树完成类型检查、OpenSpec 严格校验及交接相关的 56 项定向测试。
+- 交付提交 `8f160fcee406a13ffc374fcb794e0f2124ec3d43` 已读回远端功能分支及四项任务勾选，GitHub #90 已确认以 `COMPLETED` 关闭。
 
 ### #91 退出人工并接续办理
 
@@ -73,3 +74,37 @@
 独立评测方已冻结 `human-support-chat/v001`。24 案涵盖双页状态、人工收发、消息与结单顺序、恢复、会话隔离、脱敏及售后接续。候选须通过全部 24 案，基线 `600e5729d07322bf252d76ce092862f5f9ee8869` 须通过其中 6 项旧行为回归。题集 SHA-256 `8acd65ef336bceb841efc37e9bc3428cbcde043652bac1d6560ca7f1795c4fad`，判分 SHA-256 `f8169f52c99682d6d95f049b25d77044c43a09c1fdf158ef450a4e8978dfa002`。既有统一留出集继续使用原冻结版本。
 
 基线隔离源码快照经真实回环 HTTP/SSE 和 Chromium 验证，使用独立 SQLite、受控时钟与模型流替身。保留行为通过 6/6，失败与未验证均为 0。原始观察由独立评测方私下保管，候选待复验。
+
+## 整体候选
+
+代码候选为 `8f160fcee406a13ffc374fcb794e0f2124ec3d43`。两轮独立验收以该版本的行为规格、构建和任务为依据。
+
+候选在独立工作树通过 `pnpm typecheck`、`pnpm build`、`pnpm smoke`、`openspec validate add-human-support-chat --strict`。`pnpm test --reporter=dot --maxWorkers=6` 通过 1,145 项，默认跳过 2 项 Redis 集成测试。OpenSpec 回读确认四项任务均已完成，三项需求共十六个场景。
+
+候选的行为规格 Git blob 为 `27a811faf7e990b2e549c398d18af36910796199`，设计为 `cb1103aa99975fe98281657c0cac64d8315f8b88`，任务为 `f214f0617ce9a991f3d7718b84751941f73016e0`。远端 Linux 验证、Docker 构建、受限部署冒烟和固定政策回归通过。 [GitHub CI](https://github.com/jimchou-h/shopcare-agent/actions/runs/48972476249/job/150626220662)
+
+## 第一轮独立规格验收
+
+独立评测者在固定候选上实测 `human-support-chat/v001` 24/24 通过，既有 `support-handoff/v001` 状态回归 6/6 通过。使用真实回环 HTTP/SSE、生产构建的 Chromium、独立 SQLite 和可控模型替身。生产直达和 CSP 场景使用仓库支持的预置运行配置复验通过。独立评测覆盖两角色操作、线程状态与消息顺序、旧卷和新工单、输入去向、脱敏与零模型/售后操作。完整题目与观测留在私有评测目录。
+
+本地新增题组评分摘要 SHA-256 `6a74fea267c3224b48c77897cc9e94c9572a4db2551988a287774329364b629e`，既有状态组摘要 `725742e46510d8c49023c2f6f810300c913a96b6e160bc800998bca882cd243c`。补充实测通过 5/5，包含独立生产进程重启、独立访客界面、窄屏坐席、普通日志边界和零检索观测。
+
+真实模型组启动前的自动审批要求两组私有合成留出集获得明确外发授权。2026-12-12，用户回复「授权本次发送这两组合成题」，授权本次仅向 DeepSeek 与硅基流动官方接口发送 `after-sales-routing/v001` 和 `support-handoff/v001` 的合成输入。原始结果保存在本地私有评测目录。
+
+真实模型的 `support-handoff/v001` 语义组通过 30/30，分类 30 次，生成 3 次，候选端到端 P95 为 1,393 ms。同一冻结口径的等价基线 P95 为 1,656 ms。基线保留既有运行记录，独立评测方核对了基线运行代码、语料、脚本和锁文件。
+
+真实模型的 `after-sales-routing/v001` 使用 DeepSeek Chat、`rrf-rerank` 和语料 `2026-12-02.1`。分类前分流开关关闭与开启各 48 轮成对复测，冻结判分均通过。分类为 38/32 次，生成均为 26 次，误分流均为 0，出处两组均为 31/31。候选 P95 为 2,274/2,265 ms，历史等价基线为 1,783/1,748 ms，本轮分别多 491/517 ms。冻结判分记录 P95 指标，判定以已冻结的标准为准。聚合 SHA-256 `6015399defe6e54e38e2a886ab2821b351a20ba5413eaa9f6427c0edb266494a`。
+
+## OpenSpec 实现核查
+
+| 需求 | 行为入口 | 对照证据 |
+| --- | --- | --- |
+| 已接单工单支持双向人工消息 | 访客快照、消息路由、工单事件和分页历史。[服务端路由](../../../src/server/chat/handoff-conversation-route.ts) · [事务存储](../../../src/server/chat/handoff-conversation-store.ts) | `handoff-chat.api.test.ts`、`handoff-chat.web.test.tsx`、`handoff-history.web.test.tsx`、`handoff-message-scroll.web.test.tsx` 和 #89、#90 生产双页实测 |
+| 模拟坐席可接单并结束交接 | 生产同源页面、模拟坐席和工单动作。[生产入口](../../../src/server/index.ts) · [坐席页](../../../src/web/handoff/agent-page.tsx) · [工单动作](../../../src/server/chat/handoff-route.ts) | `agent.web.test.tsx`、`handoff-intent.api.test.ts` 和 #88 生产双页实测 |
+| 顾客可从交接返回原售后流程 | 顾客收件方、人工草稿、聊天暂停和原流程接续。[顾客页](../../../src/web/App.tsx) · [人工输入](../../../src/web/handoff/handoff-composer.tsx) · [聊天暂停](../../../src/server/chat/handoff-pause.ts) | `handoff-exit.web.test.tsx`、`handoff-intent.api.test.ts` 和 #91 换货、改址生产双页实测 |
+
+实现采用同源 HTTP 提交、独立 SSE 订阅和 SQLite 事务内的消息及事件写入。顾客历史按已结束工单分页读取，坐席工作台默认当前或最近一张工单。确认与写操作沿用原服务端资格校验。
+
+## 第二轮独立对抗验收
+
+在候选 `8f160fc` 的真实浏览器中，坐席接单 A，顾客撤回 A 并立刻建立 B。坐席工作台正确切到待接单的 B，但同一画面仍显示 A 的「模拟坐席已接单」提示。该提示与 B 的权威状态矛盾，已重开 #89 并撤销对应任务勾选，修复后复验两端反馈及晚到动作回执。

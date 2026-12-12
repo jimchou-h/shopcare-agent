@@ -22,6 +22,7 @@
     "eval": "tsx scripts/eval/index.ts",
     "eval:release": "tsx scripts/eval/release.ts",
     "eval:direct-answer-compare": "tsx scripts/eval/direct-answer-compare.ts",
+    "eval:after-sales-routing": "tsx scripts/eval/after-sales-routing.ts",
     "eval:release-holdout": "tsx scripts/eval/release-holdout.ts",
     "eval:three-way": "tsx scripts/eval/three-way.ts",
     "eval:three-way-release": "tsx scripts/eval/three-way-release.ts",

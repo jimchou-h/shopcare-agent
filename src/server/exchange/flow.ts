@@ -134,15 +134,19 @@ export function detectIntent(question: string): Intent {
   return COMMAND_INTENTS.get(stripCommandPrefixes(command)) ?? null;
 }
 
-/** 只把顾客明确表达的选项映射为结构化原因，其余内容留给 FAQ 或重问。 */
+const REASON_ANSWERS = new Map<string, ExchangeReason>([
+  ['质量问题', 'quality'],
+  ['商品坏了', 'quality'],
+  ['商品破损', 'quality'],
+  ['其他原因', 'other'],
+  ['买错了', 'other'],
+  ['拍错了', 'other'],
+  ['不想要了', 'other']
+]);
+
+/** 原因决定运费。只接受整条明确选项，冲突或描述留在当前步骤供顾客选择。 */
 function parseReason(question: string): ExchangeReason | null {
-  if (/质量|损坏|破损|故障|坏了/.test(question)) {
-    return 'quality';
-  }
-  if (/其他|不想要|不喜欢|拍错|买错/.test(question)) {
-    return 'other';
-  }
-  return null;
+  return REASON_ANSWERS.get(question.trim().replace(/[。！!]+$/u, '')) ?? null;
 }
 
 /**

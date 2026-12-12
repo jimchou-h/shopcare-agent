@@ -380,8 +380,9 @@ describe('POST /api/chat 查询自己的示例订单', () => {
 });
 
 describe('查单的模型边界', () => {
-  it('启用 DeepSeek 时查单和混合提问都不调用模型', async () => {
+  it('明确查单零分类，带单号的人工请求分类后不读单', async () => {
     const generate = { generate: vi.fn() };
+    const classify = vi.fn(async () => 'handoff' as const);
     await withApp(
       async (app) => {
         const { cookie, orderId } = await claimCookie(app);
@@ -389,12 +390,16 @@ describe('查单的模型边界', () => {
         const orderResult = await ask(app, `查订单 ${orderId}`, { cookie });
         expect(orderResult.json()).toMatchObject({ status: 'order_query', outcome: 'found' });
 
-        const mixed = await ask(app, '换货期限多久，订单号 SC-AB12CD34EF56', { cookie });
-        expect(mixed.json()).toMatchObject({ status: 'order_query', outcome: 'ask_separately' });
-
+        expect(classify).not.toHaveBeenCalled();
+        const mixed = await ask(app, `订单号 ${orderId}，我现在想找人工客服`, { cookie });
+        expect(mixed.json()).toMatchObject({ status: 'handoff' });
+        expect(classify).toHaveBeenCalledTimes(1);
+        expect(classify.mock.calls).not.toEqual(expect.arrayContaining([
+          [expect.objectContaining({ question: expect.stringContaining(orderId) })]
+        ]));
         expect(generate.generate).not.toHaveBeenCalled();
       },
-      { config: { chatMode: 'deepseek', deepseekApiKey: 'sk-test' }, generate }
+      { config: { chatMode: 'deepseek', deepseekApiKey: 'sk-test' }, generate, handoffClassifier: { classify } }
     );
   });
 });
@@ -518,5 +523,57 @@ describe('POST /api/chat 查单缺单号时补充', () => {
       const bare = await ask(app, orderId, { cookie });
       expect(bare.json()).toMatchObject({ status: 'order_query', outcome: 'query_hint' });
     });
+  });
+});
+
+it('口语查单保留归属校验，并在服务故障后保留待补进度', async () => {
+  const classify = vi.fn(async () => 'order_query' as const);
+  await withApp(async (app) => {
+    const own = await claimCookie(app);
+    const other = await claimCookie(app);
+    const readOrder = async (question: string) => (await ask(app, question, { cookie: own.cookie })).json();
+    expect(await readOrder('能帮我看看那件货送到哪里了吗')).toMatchObject({
+      outcome: 'number_required'
+    });
+    expect(await readOrder(`我想知道 ${other.orderId} 的包裹到哪里了`)).toMatchObject({
+      outcome: 'not_found'
+    });
+    expect(await readOrder(`${own.orderId} 和 ${other.orderId} 分别送到哪里了`)).toMatchObject({
+      outcome: 'ask_separately'
+    });
+    expect(await readOrder('我的包裹 SC-OOPS 送到哪里了')).toMatchObject({
+      outcome: 'invalid_number'
+    });
+    expect(await readOrder(own.orderId)).toMatchObject({
+      outcome: 'found', order: { orderId: own.orderId }
+    });
+    expect(classify).toHaveBeenCalledTimes(4);
+    expect(await readOrder('我要换货')).toMatchObject({ step: 'reason' });
+    expect(await readOrder('能帮我看一下包裹到哪里了吗')).toMatchObject({
+      status: 'exchange_flow', outcome: 'notice', message: expect.stringContaining('取消换货')
+    });
+    expect(await readOrder('其他原因')).toMatchObject({ step: 'declaration', reason: 'other' });
+  }, {
+    config: { chatMode: 'deepseek', deepseekApiKey: 'sk-test' },
+    handoffClassifier: { classify }
+  });
+
+  const getStatus = vi.fn()
+    .mockResolvedValueOnce({ status: 'error', reason: 'timeout' })
+    .mockImplementationOnce(async ({ orderId }) => ({
+      status: 'ok', order: { orderId, productName: SEED_PRODUCT, status: '已签收' }
+    }));
+  await withApp(async (app) => {
+    const { cookie, orderId } = await claimCookie(app);
+    expect((await ask(app, '我买的东西送到哪了', { cookie })).json()).toMatchObject({
+      outcome: 'number_required'
+    });
+    expect((await ask(app, orderId, { cookie })).json()).toMatchObject({ outcome: 'tool_unavailable' });
+    expect((await ask(app, orderId, { cookie })).json()).toMatchObject({ outcome: 'found' });
+    expect(getStatus).toHaveBeenCalledTimes(2);
+  }, {
+    config: { chatMode: 'deepseek', deepseekApiKey: 'sk-test' },
+    handoffClassifier: { classify },
+    orderToolClient: { getStatus, close: async () => {} }
   });
 });

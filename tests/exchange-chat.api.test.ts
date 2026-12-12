@@ -1071,3 +1071,26 @@ describe('换货办理的指令否定与按钮边界', () => {
     });
   });
 });
+
+it.each(['preset', 'deepseek'] as const)('冲突换货原因在 %s 保留选择，摘要采用顾客明确选择的运费', async (mode) => {
+  const classify = vi.fn(async () => 'policy' as const);
+  await withHarness(async (harness) => {
+    const { cookie } = await harness.claim();
+    expect((await harness.ask('我想换货', { cookie })).json()).toMatchObject({ step: 'reason' });
+    expect((await harness.ask('不是质量问题，是我买错了', { cookie })).json()).toMatchObject({
+      status: 'exchange_flow', step: 'reason', options: ['质量问题', '其他原因']
+    });
+    expect((await harness.ask('其他原因', { cookie })).json()).toMatchObject({
+      step: 'declaration', reason: 'other'
+    });
+    expect((await harness.ask('齐全', { cookie })).json()).toMatchObject({
+      outcome: 'summary',
+      summary: { reason: 'other', shipping: { borneBy: 'customer' } }
+    });
+    expect(harness.readAll('SELECT * FROM exchange_applications')).toEqual([]);
+    expect(classify).not.toHaveBeenCalled();
+  }, {
+    config: mode === 'deepseek' ? { chatMode: 'deepseek', deepseekApiKey: 'test-key' } : undefined,
+    handoffClassifier: { classify }
+  });
+});

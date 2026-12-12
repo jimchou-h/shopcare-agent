@@ -235,6 +235,7 @@ describe('重复政策单问复用近期答复（#54）', () => {
         policyAnswerChain: 'simplified',
         rerankEnabled: true,
         directAnswer: { enabled: true },
+        policyPreclassificationEnabled: true,
         databasePath: ':memory:',
         answerCache: { enabled: true, url: 'redis://test', ttlMs: 600000, timeoutMs: 50, namespace: 'test' }
       },
@@ -256,4 +257,46 @@ describe('重复政策单问复用近期答复（#54）', () => {
       await app.close();
     }
   });
+});
+
+it('审核问法在冷、暖、过期、载荷损坏和 Redis 故障下遵循调用预算', async () => {
+  const { store, map } = memoryStore();
+  const generate = generator();
+  const classify = vi.fn(async () => 'policy' as const);
+  let now = Date.UTC(2026, 11, 11);
+  const app = buildApp({
+    config: {
+      chatMode: 'deepseek', deepseekApiKey: 'sk-test', retrievalStrategy: 'rule',
+      policyAnswerChain: 'simplified', policyPreclassificationEnabled: true,
+      databasePath: ':memory:',
+      answerCache: { enabled: true, url: 'redis://test', ttlMs: 1000, timeoutMs: 20, namespace: 'test' }
+    },
+    now: () => now,
+    generate,
+    handoffClassifier: { classify },
+    answerCacheStore: store
+  });
+  try {
+    const cold = await ask(app, cachedQuestion);
+    expect(cold.body).toMatchObject({ status: 'answered', source: { id: returnWindow.id } });
+    expect(generate.generate).toHaveBeenCalledTimes(1);
+    expect((await ask(app, cachedQuestion)).body).toEqual(cold.body);
+    expect(generate.generate).toHaveBeenCalledTimes(1);
+
+    now += 1001;
+    expect((await ask(app, cachedQuestion)).body).toEqual(cold.body);
+    expect(generate.generate).toHaveBeenCalledTimes(2);
+
+    const key = [...map.keys()][0]!;
+    map.set(key, '{invalid');
+    expect((await ask(app, cachedQuestion)).body).toEqual(cold.body);
+    vi.mocked(store.get).mockRejectedValueOnce(new Error('redis offline'));
+    expect((await ask(app, cachedQuestion)).body).toEqual(cold.body);
+    vi.mocked(store.get).mockImplementationOnce(() => new Promise(() => {}));
+    expect((await ask(app, cachedQuestion)).body).toEqual(cold.body);
+    expect(generate.generate).toHaveBeenCalledTimes(5);
+    expect(classify).not.toHaveBeenCalled();
+  } finally {
+    await app.close();
+  }
 });

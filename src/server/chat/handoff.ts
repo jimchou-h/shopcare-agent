@@ -29,8 +29,8 @@ export const CLASSIFY_RETRY_MESSAGE =
 /** 三分类结果的稳定标识；保留给既有替身与 1.4 用例。 */
 export type HandoffClassification = 'handoff' | 'continue_route' | 'clarify';
 
-/** 统一单轮意图；分类结果只能取这五个固定值。 */
-export type IntentName = 'policy' | 'exchange' | 'address' | 'handoff' | 'clarify';
+/** 统一单轮意图，分类器只返回业务标签。 */
+export type IntentName = 'policy' | 'exchange' | 'address' | 'handoff' | 'order_query' | 'clarify';
 
 /** 当前办理状态枚举，不含订单号、姓名或地址原文。 */
 export type FlowState = 'none' | 'exchange' | 'address';

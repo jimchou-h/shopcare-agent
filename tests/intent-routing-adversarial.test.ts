@@ -125,6 +125,39 @@ describe('意图路由反例回归', () => {
     );
   });
 
+  it('带单号的政策或人工请求分类一次，分类失败时保留查单补问', async () => {
+    const classify = vi.fn()
+      .mockResolvedValueOnce('policy')
+      .mockResolvedValueOnce('handoff')
+      .mockRejectedValueOnce(new Error('classifier timeout'));
+    const generate: DeepSeekGenerator = {
+      generate: vi.fn(async () => ({
+        status: 'answered' as const,
+        faqId: exchangeWindow.id,
+        evidenceQuote: exchangeWindow.excerpt,
+        answer: exchangeWindow.answer
+      }))
+    };
+    await withApp({ classifier: { classify }, generate }, async (app) => {
+      const cookie = await claim(app);
+      const orderId = 'SC-AB12CD34EF56';
+      expect((await ask(app, '查订单', cookie)).json()).toMatchObject({ outcome: 'number_required' });
+      expect((await ask(app, `订单 ${orderId}，你们换货期限是多久？`, cookie)).json()).toMatchObject({
+        status: 'answered', source: { id: exchangeWindow.id }
+      });
+      expect((await ask(app, `订单 ${orderId}，我要人工客服`, cookie)).json()).toMatchObject({ status: 'handoff' });
+      expect((await ask(app, `订单 ${orderId}，我想看看包裹到哪里了？`, cookie)).json()).toMatchObject({
+        status: 'upstream_error'
+      });
+      expect((await ask(app, orderId, cookie)).json()).toMatchObject({ outcome: 'not_found' });
+      expect(classify).toHaveBeenCalledTimes(3);
+      expect(classify.mock.calls.every(([input]) =>
+        input.question.includes('[订单号]') && !input.question.includes(orderId)
+      )).toBe(true);
+      expect(generate.generate).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('复合查单句无单号时不走快路径，交给模型按整轮判断一次', async () => {
     const classifier = classifierReturning('address');
     await withApp({ classifier }, async (app) => {

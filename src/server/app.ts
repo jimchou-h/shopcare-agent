@@ -319,6 +319,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     rerankEnabled: config.rerankEnabled,
     rerankClient,
     directAnswer: config.directAnswer,
+    policyPreclassificationEnabled: config.policyPreclassificationEnabled,
     answerCache: answerCacheRuntime,
     policyPlanReplay: options.handoffClassifier && !options.production ? options.policyPlanReplay : undefined,
     observeRoute: options.observeRoute,

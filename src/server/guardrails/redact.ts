@@ -1,3 +1,5 @@
+import { maskOrderTokens } from '../orders/order-id.js';
+
 /**
  * 个人信息脱敏：手机号、身份证号、邮箱。
  *
@@ -78,13 +80,11 @@ export function redactAddressInfo(text: string): string {
 const STREET_PATTERN =
   /(?:[\u4e00-\u9fa5]{2,8}(?:省|市|自治区|区|县))?[\u4e00-\u9fa5]{2,12}(?:路|街|道|巷|弄)\s*[0-9]+\s*号?/gu;
 
-const POLICY_ORDER_PATTERN = /\bSC-(?:[A-Z0-9]{12}|1[3-9]\d{9})\b/giu;
-
 /**
  * 供应商请求、政策正文和缓存共用此隐私边界。
  * 查单等站内业务应读取本地请求值，归属校验需要保留原单号。
  */
 export function redactPolicyText(text: string): string {
-  const withoutOrders = text.replace(POLICY_ORDER_PATTERN, '[订单号]');
+  const withoutOrders = maskOrderTokens(text);
   return redactPii(redactAddressInfo(withoutOrders)).replace(STREET_PATTERN, '[地址]');
 }

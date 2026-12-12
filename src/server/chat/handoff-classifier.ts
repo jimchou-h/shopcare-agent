@@ -14,7 +14,7 @@ import type {
 /** 只接受固定意图；旧三分类结构仍可识别，额外字段和自由文本不放行。 */
 const classificationSchema = z
   .object({
-    intent: z.enum(['policy', 'exchange', 'address', 'handoff', 'clarify']).optional(),
+    intent: z.enum(['policy', 'exchange', 'address', 'handoff', 'order_query', 'clarify']).optional(),
     decision: z.enum(['handoff', 'continue_route', 'clarify']).optional()
   })
   .strict();
@@ -26,13 +26,13 @@ const completionSchema = z.object({
 });
 
 const SYSTEM_PROMPT = [
-  '你是售后意图分类器。只输出 JSON：{"intent":"policy|exchange|address|handoff|clarify"}。',
+  '你是售后意图分类器。只输出 JSON：{"intent":"policy|exchange|address|handoff|order_query|clarify"}。',
   'policy 是咨询政策；exchange 是办理换货；address 是修改收货地址；handoff 是当前明确要求转人工客服。',
   '当前诉求明确要求转人工时一律输出 handoff，即使句首有政策背景、换货或改地址的问法，例如「换货期限是多久？帮我转人工」。',
   '「不用转人工」等否定、转述、只把人工当背景，以及「办完再转人工」等未来时序都不算当前请求。',
   '询问政策规则、条件、时限或费用归属时输出 policy，即使句中提到换货、改地址；只有明确要求现在开始办理才输出 exchange 或 address。',
   '同一轮包含多个纯政策问题时仍输出 policy。',
-  '仍要查询订单、办理换货、改地址或咨询政策的，按当前诉求输出对应意图。',
+  'order_query 是查询某笔订单的状态或物流进度，例如「我的商品现在送到哪里了？」。单号可能只是顾客背景，按实际提出的问题分类。',
   '只能依据当前诉求选一个意图；无法判断、有多项诉求且主诉不明时输出 clarify。',
   '当前正在办理的流程只用于理解上下文，不代表顾客本轮一定继续该流程。不要输出其它文字。'
 ].join('');

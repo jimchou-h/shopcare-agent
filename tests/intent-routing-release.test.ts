@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
+import { loadDeploymentConfig } from '../src/server/config';
 import type { DeepSeekGenerator } from '../src/server/deepseek/client';
 import {
   classifyHandoffByRule,
@@ -462,5 +463,83 @@ describe('1.5 HTTP 与 SSE 复验', () => {
       expect((await harness.ask('齐全？', cookie)).status).toBe('exchange_flow');
       expect(classifier.classify).not.toHaveBeenCalled();
     });
+  });
+});
+it.each([
+  { label: '缺省开启', env: {}, classificationCalls: 0, generationCalls: 2 },
+  { label: 'Compose 传入空值', env: { POLICY_PRECLASSIFICATION_ENABLED: '' }, classificationCalls: 0, generationCalls: 2 },
+  { label: '显式关闭', env: { POLICY_PRECLASSIFICATION_ENABLED: 'false' }, classificationCalls: 2, generationCalls: 0 }
+])('审核单问在 HTTP 和 SSE 共用无缓存部署分流：$label', async ({ env, classificationCalls, generationCalls }) => {
+  const classifier = classifierReturning('handoff');
+  const generate = generatorReturning();
+  const expected = classificationCalls === 0
+    ? { status: 'answered', source: { id: returnWindow.id } }
+    : { status: 'handoff' };
+  await withHarness({
+    config: { ...loadDeploymentConfig({ DEEPSEEK_API_KEY: 'sk-test', RETRIEVAL_STRATEGY: 'rule', ...env }) },
+    classifier, generate
+  }, async ({ ask, askSse }) => {
+    expect(await ask('退货期限是多久？')).toMatchObject(expected);
+    expect(finalResponse(await askSse('退货期限是多久？'))).toMatchObject(expected);
+    expect(classifier.classify).toHaveBeenCalledTimes(classificationCalls);
+    expect(generate.generate).toHaveBeenCalledTimes(generationCalls);
+  });
+});
+
+it.each([
+  '退货期限是多久？顺便帮我转人工',
+  '退货期限是多久？退款什么时候到账？',
+  '退货期限是多久？我 12 月 1 日签收',
+  '退货期限是多久？电话 13812345678',
+  '签收后几天内可以申请退货？',
+  '如果已经拆封，退货期限是多久？',
+  '那退货期限是多久？'
+])('审核问法的相邻话术仍分类一次：%s', async (question) => {
+  const classifier = classifierReturning('policy');
+  const generate = generatorReturning();
+  await withHarness({
+    config: { policyPreclassificationEnabled: true },
+    classifier,
+    generate
+  }, async ({ ask }) => {
+    await ask(question);
+    expect(classifier.classify).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('同一句审核问法在待补单号或换货中仍分类，政策插问保留进度', async () => {
+  const classifier = classifierReturning('policy');
+  await withHarness({
+    config: { policyPreclassificationEnabled: true },
+    classifier,
+    generate: generatorReturning()
+  }, async ({ ask, claim }) => {
+    const { cookie, orderId } = await claim();
+    expect(await ask('查订单', cookie)).toMatchObject({ outcome: 'number_required' });
+    expect(await ask('退货期限是多久？', cookie)).toMatchObject({ status: 'answered' });
+    expect(await ask(orderId, cookie)).toMatchObject({ outcome: 'found' });
+    expect(await ask('我要换货', cookie)).toMatchObject({ step: 'reason' });
+    expect(await ask('退货期限是多久？', cookie)).toMatchObject({ status: 'answered' });
+    expect(await ask('质量问题', cookie)).toMatchObject({ step: 'declaration' });
+    expect(classifier.classify).toHaveBeenCalledTimes(2);
+  });
+});
+
+it('口语查单在 HTTP 和 SSE 分类一次，补号轮调用原有查单入口', async () => {
+  const classifier = classifierReturning('order_query');
+  const generate = generatorReturning();
+  await withHarness({ classifier, generate }, async ({ ask, askSse, claim }) => {
+    expect(await ask('那件商品现在送到哪里了？')).toMatchObject({
+      status: 'order_query', outcome: 'session_required'
+    });
+    const { cookie, orderId } = await claim();
+    expect(finalResponse(await askSse('我那件商品到哪儿了？', cookie))).toMatchObject({
+      status: 'order_query', outcome: 'number_required'
+    });
+    expect(await ask(orderId, cookie)).toMatchObject({
+      status: 'order_query', outcome: 'found', order: { orderId }
+    });
+    expect(classifier.classify).toHaveBeenCalledTimes(2);
+    expect(generate.generate).not.toHaveBeenCalled();
   });
 });

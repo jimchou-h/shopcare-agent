@@ -47,6 +47,18 @@ export const handoffConversationSchema = z.object({
 });
 export type HandoffConversation = z.infer<typeof handoffConversationSchema>;
 
+export const handoffHistorySchema = z.object({
+  tickets: z.array(handoffTicketSchema),
+  nextCursor: z.string().nullable()
+});
+export type HandoffHistory = z.infer<typeof handoffHistorySchema>;
+
+export const handoffMessageHistorySchema = z.object({
+  messages: z.array(handoffMessageSchema),
+  nextCursor: handoffSequenceSchema.nullable()
+});
+export type HandoffMessageHistory = z.infer<typeof handoffMessageHistorySchema>;
+
 export const handoffEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ticket'), sequence: handoffSequenceSchema, ticket: handoffTicketSchema }),
   z.object({ type: z.literal('message'), sequence: handoffSequenceSchema, message: handoffMessageSchema }),

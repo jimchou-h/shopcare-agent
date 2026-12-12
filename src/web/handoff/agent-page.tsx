@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button, Modal, Tag } from 'antd';
 import { handoffActionResponseSchema } from '../../shared/handoff';
 import { submitHandoffAction } from './handoff-client';
 import { HandoffComposer } from './handoff-composer';
 import { handoffStateLabels } from './handoff-labels';
-import { HandoffMessages } from './handoff-messages';
+import { HandoffTranscript } from './handoff-transcript';
 import { useHandoffConversation } from './use-handoff-conversation';
+import { useHandoffMessageScroll } from './use-handoff-message-scroll';
 
 const flowStepLabels = new Map([
   ['reason', '选择原因'],
@@ -19,6 +20,8 @@ export function AgentPage() {
   const {
     ticket, messages, closeConfirmed, sessionRequired, loading, loadFailed, reconnecting, refresh, applyTicketAction, acceptMessage
   } = useHandoffConversation();
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const transcriptScroll = useHandoffMessageScroll(transcriptRef, ticket?.ticketId, messages.at(-1)?.sequence);
   const [actionPending, setActionPending] = useState(false);
   const [actionMessage, setActionMessage] = useState('');
   const [closingTicketId, setClosingTicketId] = useState<string | null>(null);
@@ -86,8 +89,10 @@ export function AgentPage() {
         </section>
         <section className="agent-ticket agent-workspace__chat" aria-labelledby="agent-chat-title">
           <h2 id="agent-chat-title">人工对话</h2>
-          <div role="log" aria-live="polite">
-            {messages.length ? <HandoffMessages messages={messages} /> : <p>暂无人工消息。</p>}
+          {transcriptScroll.showNewMessages && <Button size="small" onClick={transcriptScroll.jumpToLatest}>跳到最新消息</Button>}
+          <div className="handoff-transcript-scroll" ref={transcriptRef} onScroll={transcriptScroll.onScroll} role="log" aria-live="polite">
+            <HandoffTranscript ticketId={ticket.ticketId} liveMessages={messages} onSessionExpired={refresh} onReadHistory={transcriptScroll.holdPosition} />
+            {messages.length === 0 && <p>暂无人工消息。</p>}
             {closeConfirmed && <p className="handoff-end-receipt">{ticket.closeReason === 'visitor_withdrew'
               ? '顾客已撤回交接。'
               : '模拟交接已结束，可以返回助手继续咨询。'}</p>}

@@ -29,9 +29,11 @@ import {
 import { AgentPage } from './handoff/agent-page';
 import { submitHandoffAction } from './handoff/handoff-client';
 import { HandoffComposer } from './handoff/handoff-composer';
+import { HandoffHistory } from './handoff/handoff-history';
 import { handoffStateLabels } from './handoff/handoff-labels';
-import { HandoffMessages } from './handoff/handoff-messages';
+import { HandoffTranscript } from './handoff/handoff-transcript';
 import { useHandoffConversation } from './handoff/use-handoff-conversation';
+import { useHandoffMessageScroll } from './handoff/use-handoff-message-scroll';
 
 const EXAMPLE_QUESTIONS = ['换货期限是多久？', '我收到货以后几天内还能申请换货？'];
 
@@ -457,13 +459,17 @@ function CustomerChat() {
     });
   }, [displayTicketId, lastChatMessageId]);
   const handoffBeforeIndex = handoffAnchor ? messages.findIndex((message) => message.id > handoffAnchor.afterMessageId) : -1;
+  const humanScroll = useHandoffMessageScroll(conversationRef, displayTicketId, humanMessages.at(-1)?.sequence);
   const handoffTranscript = <>
-    <HandoffMessages messages={humanMessages} />
+    {currentTicket && <>
+      <HandoffHistory currentTicketId={currentTicket.ticketId} onSessionExpired={refreshTicket} onReadHistory={humanScroll.holdPosition} />
+      <HandoffTranscript ticketId={currentTicket.ticketId} liveMessages={humanMessages} onSessionExpired={refreshTicket} onReadHistory={humanScroll.holdPosition} />
+    </>}
     {closeConfirmed && <p className="handoff-end-receipt">{currentTicket?.closeReason === 'visitor_withdrew'
       ? '已撤回模拟交接，可以继续使用助手。'
       : '模拟交接已结束，可以返回助手继续咨询。'}</p>}
   </>;
-  useLayoutEffect(scrollToLatest, [messages, humanMessages, closeConfirmed, scrollToLatest]);
+  useLayoutEffect(scrollToLatest, [messages, scrollToLatest]);
   const [ticketActionPending, setTicketActionPending] = useState(false);
   const [ticketActionMessage, setTicketActionMessage] = useState('');
   const [invalidSummaryThrough, setInvalidSummaryThrough] = useState(0);
@@ -647,6 +653,7 @@ function CustomerChat() {
               <div className="chat-sheet__status">
                 <span className="chat-sheet__status-index">01</span>
                 <span>对话记录</span>
+                {humanScroll.showNewMessages && <Button size="small" onClick={humanScroll.jumpToLatest}>跳到最新消息</Button>}
                 <span className="chat-sheet__status-right">
                   {answeredCount > 0 ? `${answeredCount} 条带依据答复` : '等待提问'}
                 </span>
@@ -654,6 +661,7 @@ function CustomerChat() {
               <div
                 className="chat-messages"
                 ref={conversationRef}
+                onScroll={humanScroll.onScroll}
                 data-testid="conversation"
                 role="log"
                 aria-live="polite"

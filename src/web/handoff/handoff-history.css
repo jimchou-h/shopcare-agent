@@ -1,0 +1,40 @@
+.handoff-history {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  color: var(--sc-ink-soft);
+}
+
+.handoff-history > div {
+  width: 100%;
+}
+
+.handoff-history__tickets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  margin: 0 0 8px;
+  list-style: none;
+}
+
+.handoff-history__transcript {
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--sc-line);
+  border-radius: 10px;
+}
+
+.handoff-history__transcript > p:last-child {
+  margin-bottom: 0;
+}
+
+.handoff-transcript__earlier {
+  margin-bottom: 8px;
+}
+
+.handoff-transcript-scroll {
+  max-block-size: min(52vh, 32rem);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}

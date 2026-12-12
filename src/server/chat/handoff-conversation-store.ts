@@ -5,6 +5,7 @@ import {
   handoffTicketSchema,
   type HandoffConversation,
   type HandoffEvent,
+  type HandoffMessageHistory,
   type HandoffSender,
   type HandoffSendMessage,
   type HandoffTicket
@@ -34,6 +35,9 @@ export function createHandoffConversationStore(
 ) {
   const cursorQuery = db.prepare('SELECT COALESCE(MAX(sequence), 0) AS cursor FROM handoff_events WHERE visitor_id = ?');
   const recentMessages = db.prepare('SELECT * FROM handoff_messages WHERE ticket_id = ? ORDER BY sequence DESC LIMIT ?');
+  const messagesBefore = db.prepare(`
+    SELECT * FROM handoff_messages WHERE ticket_id = ? AND sequence < ? ORDER BY sequence DESC LIMIT ?
+  `);
   const insertTicketEvent = db.prepare(`
     INSERT INTO handoff_events (visitor_id, sequence, ticket_id, ticket_snapshot) VALUES (?, ?, ?, ?)
   `);
@@ -65,6 +69,18 @@ export function createHandoffConversationStore(
   return {
     cursor,
     notify,
+    /** 消息查询始终先验证对应工单属于访客。游标前取一页，页内沿保存顺序返回。 */
+    messageHistory(visitorId: string, ticketId: string, before?: number): HandoffMessageHistory | null {
+      if (!tickets.find(visitorId, ticketId)) return null;
+      const rows = before === undefined
+        ? recentMessages.all(ticketId, RECENT_MESSAGE_LIMIT + 1)
+        : messagesBefore.all(ticketId, before, RECENT_MESSAGE_LIMIT + 1);
+      const messages = rows.slice(0, RECENT_MESSAGE_LIMIT).reverse().map(publicMessage);
+      return {
+        messages,
+        nextCursor: rows.length > RECENT_MESSAGE_LIMIT ? messages[0]!.sequence : null
+      };
+    },
     /** 订阅用于唤醒，连接只从持久游标读取已提交事件。返回函数释放监听。 */
     subscribe(visitorId: string, notify: () => void): () => void {
       const listeners = subscribers.get(visitorId) ?? new Set<() => void>();

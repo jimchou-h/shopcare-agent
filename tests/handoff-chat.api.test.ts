@@ -1,11 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createAddressStore } from '../src/server/address/store';
 import { buildApp } from '../src/server/app';
 import { createSqliteDemoRepository } from '../src/server/demo-session/repository';
 import { hashSessionToken } from '../src/server/demo-session/token';
 import { DEMO_SESSION_COOKIE, readCookie } from '../src/server/http/cookies';
 import type { HandoffEvent } from '../src/shared/handoff';
+import { removeTempDir } from './support/temp';
 
 const ORIGIN = 'http://shopcare.test';
 const HOST = 'shopcare.test';
@@ -35,9 +40,9 @@ function actOnTicket(app: FastifyInstance, cookie: string, ticketId: string, act
   });
 }
 
-async function readEvents(address: string, cookie: string, signal: AbortSignal, suffix = '?cursor=0') {
+async function readEvents(address: string, cookie: string, signal: AbortSignal, suffix = '?cursor=0', lastEventId?: string) {
   const response = await fetch(`${address}/api/handoff/events${suffix}`, {
-    headers: { cookie, accept: 'text/event-stream' }, signal
+    headers: { cookie, accept: 'text/event-stream', ...(lastEventId === undefined ? {} : { 'last-event-id': lastEventId }) }, signal
   });
   expect(response.status).toBe(200);
   expect(response.headers.get('content-type')).toContain('text/event-stream');
@@ -255,4 +260,216 @@ describe('人工接待消息', () => {
       repository.close();
     }
   }, 6000);
+});
+
+describe('人工记录与重连', () => {
+  it('新工单打开后仅同一有效访客能查看旧工单和脱敏历史', async () => {
+    let time = Date.now();
+    const app = buildApp({ now: () => time, config: { chatMode: 'preset', databasePath: ':memory:' } });
+    try {
+      const cookie = await claim(app);
+      const otherCookie = await claim(app);
+      const address = await app.listen({ host: '127.0.0.1', port: 0 });
+      const oldTicket = await createTicket(app, cookie);
+      expect((await actOnTicket(app, cookie, oldTicket.ticketId, 'claim')).statusCode).toBe(200);
+      const sent = await sendMessage(address, cookie, oldTicket.ticketId, 'customer', {
+        clientMessageId: 'customer-local-id', text: '订单 SC-ABCDEFGHJKLM，手机号 13812345678。'
+      });
+      expect(sent.status).toBe(200);
+      const { message } = await sent.json();
+      expect((await actOnTicket(app, cookie, oldTicket.ticketId, 'close')).statusCode).toBe(200);
+      const newTicket = await createTicket(app, cookie);
+      const get = (path: string, session = cookie) => fetch(`${address}${path}`, {
+        headers: { cookie: session }, signal: AbortSignal.timeout(4000)
+      });
+
+      const history = await get('/api/handoff/history');
+      expect(history.status).toBe(200);
+      expect(await history.json()).toMatchObject({ tickets: [{ ticketId: oldTicket.ticketId, state: 'closed' }], nextCursor: null });
+      const messages = await get(`/api/handoff/${oldTicket.ticketId}/messages`);
+      expect(messages.status).toBe(200);
+      const raw = await messages.text();
+      expect(JSON.parse(raw)).toEqual({ messages: [message], nextCursor: null });
+      expect(raw).toContain('138****5678');
+      expect(raw).not.toMatch(/13812345678|SC-ABCDEFGHJKLM|customer-local-id|flowBinding|visitorId/u);
+      expect(await (await get('/api/handoff/conversation')).json()).toMatchObject({ ticket: { ticketId: newTicket.ticketId } });
+
+      const foreign = await get(`/api/handoff/${oldTicket.ticketId}/messages`, otherCookie);
+      const unknown = await get('/api/handoff/HT-unknown/messages', otherCookie);
+      expect([foreign.status, unknown.status]).toEqual([404, 404]);
+      expect(await foreign.json()).toEqual(await unknown.json());
+      expect(await (await get('/api/handoff/history', otherCookie)).json()).toEqual({ tickets: [], nextCursor: null });
+      expect((await get(`/api/handoff/history?before=${oldTicket.ticketId}`, otherCookie)).status).toBe(404);
+      expect((await get(`/api/handoff/history?before=${newTicket.ticketId}`)).status).toBe(404);
+
+      time += 24 * 60 * 60 * 1000 + 1;
+      expect((await get('/api/handoff/history')).status).toBe(401);
+      expect((await get(`/api/handoff/${oldTicket.ticketId}/messages`)).status).toBe(401);
+      expect((await get(`/api/handoff/${oldTicket.ticketId}/messages`, await claim(app))).status).toBe(404);
+    } finally {
+      await app.close();
+    }
+  }, 7000);
+
+  it('工单和消息翻页在相同时间下仍按写入顺序补齐且没有重复', async () => {
+    const time = Date.now();
+    const app = buildApp({
+      now: () => time, rateLimit: { limit: 500 }, config: { chatMode: 'preset', databasePath: ':memory:' }
+    });
+    try {
+      const cookie = await claim(app);
+      const first = await createTicket(app, cookie);
+      expect((await actOnTicket(app, cookie, first.ticketId, 'claim')).statusCode).toBe(200);
+      for (let index = 1; index <= 51; index += 1) {
+        const response = await app.inject({
+          method: 'POST', url: `/api/handoff/${first.ticketId}/messages`, headers: { host: HOST, origin: ORIGIN, cookie },
+          payload: { clientMessageId: `page-${index}`, text: `消息 ${index}` }
+        });
+        expect(response.statusCode).toBe(200);
+      }
+      expect((await actOnTicket(app, cookie, first.ticketId, 'close')).statusCode).toBe(200);
+      const ordered = [first.ticketId];
+      for (let index = 2; index <= 21; index += 1) {
+        const ticket = await createTicket(app, cookie);
+        ordered.push(ticket.ticketId);
+        expect((await actOnTicket(app, cookie, ticket.ticketId, 'withdraw')).statusCode).toBe(200);
+      }
+      const get = (url: string) => app.inject({ url, headers: { host: HOST, cookie } });
+
+      const history = (await get('/api/handoff/history')).json<{ tickets: { ticketId: string }[]; nextCursor: string }>();
+      expect(history.tickets.map(({ ticketId }) => ticketId)).toEqual(ordered.slice(1).reverse());
+      expect(history.nextCursor).toBe(ordered[1]);
+      const olderTickets = (await get(`/api/handoff/history?before=${history.nextCursor}`)).json();
+      expect(olderTickets).toMatchObject({ tickets: [{ ticketId: first.ticketId }], nextCursor: null });
+
+      const messagesPath = `/api/handoff/${first.ticketId}/messages`;
+      const recent = (await get(messagesPath)).json<{ messages: { sequence: number; text: string }[]; nextCursor: number }>();
+      expect(recent.messages.map(({ text }) => text)).toEqual(Array.from({ length: 50 }, (_, index) => `消息 ${index + 2}`));
+      expect(recent.nextCursor).toBe(4);
+      const olderMessages = (await get(`${messagesPath}?before=${recent.nextCursor}`)).json();
+      expect(olderMessages).toMatchObject({ messages: [{ text: '消息 1', sequence: 3 }], nextCursor: null });
+      expect((await get(`${messagesPath}?before=0`)).statusCode).toBe(400);
+      expect((await get('/api/handoff/history?before=x&before=y')).statusCode).toBe(400);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('真实 SSE 从快照游标补交界事件，断线重启后优先接续 Last-Event-ID', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-handoff-events-'));
+    const config = { chatMode: 'preset' as const, databasePath: join(directory, 'shopcare.sqlite') };
+    const first = buildApp({ config });
+    let second: FastifyInstance | undefined;
+    const beforeDisconnect = new AbortController();
+    const afterRestart = new AbortController();
+    try {
+      const cookie = await claim(first);
+      const { ticketId } = await createTicket(first, cookie);
+      const address = await first.listen({ host: '127.0.0.1', port: 0 });
+      const snapshot = await fetch(`${address}/api/handoff/conversation`, { headers: { cookie }, signal: AbortSignal.timeout(4000) });
+      expect(await snapshot.json()).toMatchObject({ cursor: 1, ticket: { ticketId, state: 'waiting' } });
+      expect((await actOnTicket(first, cookie, ticketId, 'claim')).statusCode).toBe(200);
+      const initial = await readEvents(address, cookie, AbortSignal.any([beforeDisconnect.signal, AbortSignal.timeout(6500)]), '?cursor=1');
+      expect(await initial()).toMatchObject({ id: '2', event: { type: 'ticket', ticket: { state: 'in_progress' } } });
+
+      const firstSend = await sendMessage(address, cookie, ticketId, 'customer', { clientMessageId: 'before', text: '连接时的消息' });
+      expect(firstSend.status).toBe(200);
+      const { message: firstMessage } = await firstSend.json();
+      expect(await initial()).toMatchObject({ id: '3', event: { type: 'message', message: firstMessage } });
+      beforeDisconnect.abort();
+
+      const payload = { clientMessageId: 'while-away', text: '断线期间的回复' };
+      const offlineSend = await sendMessage(address, cookie, ticketId, 'agent', payload);
+      expect(offlineSend.status).toBe(200);
+      const { message: offlineMessage } = await offlineSend.json();
+      expect(await (await sendMessage(address, cookie, ticketId, 'agent', payload)).json()).toEqual({ message: offlineMessage });
+      expect((await actOnTicket(first, cookie, ticketId, 'close')).statusCode).toBe(200);
+      await first.close();
+
+      second = buildApp({ config });
+      const restarted = await second.listen({ host: '127.0.0.1', port: 0 });
+      const signal = AbortSignal.any([afterRestart.signal, AbortSignal.timeout(6500)]);
+      const resumed = await readEvents(restarted, cookie, signal, '?cursor=1', '3');
+      expect(await resumed()).toEqual({ id: '4', event: { type: 'message', sequence: 4, message: offlineMessage } });
+      expect(await resumed()).toMatchObject({ id: '5', event: { type: 'ticket', ticket: { ticketId, state: 'closed' } } });
+      const current = await fetch(`${restarted}/api/handoff/conversation`, { headers: { cookie }, signal });
+      expect(await current.json()).toMatchObject({ cursor: 5, messages: [firstMessage, offlineMessage], ticket: { ticketId, state: 'closed' } });
+
+      for (const invalid of [String(Number.MAX_SAFE_INTEGER), 'malformed']) {
+        const reset = await readEvents(restarted, cookie, signal, '?cursor=5', invalid);
+        expect(await reset()).toEqual({ id: undefined, event: { type: 'reset' } });
+        expect(await reset()).toBeNull();
+      }
+      const fresh = await readEvents(restarted, cookie, signal, '?cursor=5');
+      const newTicket = await createTicket(second, cookie);
+      for (const next of [resumed, fresh]) {
+        expect(await next()).toMatchObject({ id: '6', event: { type: 'ticket', ticket: { ticketId: newTicket.ticketId, state: 'waiting' } } });
+      }
+    } finally {
+      beforeDisconnect.abort();
+      afterRestart.abort();
+      await first.close();
+      await second?.close();
+      removeTempDir(directory);
+    }
+  }, 10000);
+
+  it('实际 v9 数据卷可增量迁移并重复启动，到期领取后回收工单消息与事件', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-handoff-v9-'));
+    const databasePath = join(directory, 'shopcare.sqlite');
+    const config = { chatMode: 'preset' as const, databasePath };
+    let time = Date.now();
+    let app = buildApp({ config, now: () => time });
+    try {
+      const cookie = await claim(app);
+      const { ticketId } = await createTicket(app, cookie);
+      expect((await actOnTicket(app, cookie, ticketId, 'claim')).statusCode).toBe(200);
+      await app.close();
+
+      // 保留真实迁移 1–9 和工单数据，移除只在 v10 新增的两张表及迁移记录。
+      const legacy = new DatabaseSync(databasePath);
+      try {
+        legacy.exec('DROP TABLE handoff_events; DROP TABLE handoff_messages; DELETE FROM schema_migrations WHERE version = 10');
+        expect(legacy.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.version).toBe(9);
+      } finally {
+        legacy.close();
+      }
+
+      app = buildApp({ config, now: () => time });
+      const get = (url: string, session = cookie) => app.inject({ url, headers: { host: HOST, cookie: session } });
+      expect((await get('/api/handoff/conversation')).json()).toMatchObject({ cursor: 0, messages: [], ticket: { ticketId, state: 'in_progress' } });
+      const sent = await app.inject({
+        method: 'POST', url: `/api/agent/handoff/${ticketId}/messages`, headers: { host: HOST, origin: ORIGIN, cookie },
+        payload: { clientMessageId: 'after-migration', text: '旧工单继续接待' }
+      });
+      expect(sent.statusCode).toBe(200);
+      const { message } = sent.json();
+      expect((await actOnTicket(app, cookie, ticketId, 'close')).statusCode).toBe(200);
+      await app.close();
+
+      app = buildApp({ config, now: () => time });
+      expect((await get('/api/handoff/conversation')).json()).toMatchObject({ cursor: 2, messages: [message], ticket: { ticketId, state: 'closed' } });
+      expect((await get(`/api/handoff/${ticketId}/messages`)).json()).toEqual({ messages: [message], nextCursor: null });
+      time += 24 * 60 * 60 * 1000 + 1;
+      expect((await get(`/api/handoff/${ticketId}/messages`)).statusCode).toBe(401);
+      expect((await get('/api/handoff/history', await claim(app))).json()).toEqual({ tickets: [], nextCursor: null });
+      await app.close();
+
+      const volume = new DatabaseSync(databasePath, { readOnly: true });
+      try {
+        const state = volume.prepare(`
+          SELECT (SELECT COUNT(*) FROM handoff_tickets) AS tickets,
+            (SELECT COUNT(*) FROM handoff_messages) AS messages,
+            (SELECT COUNT(*) FROM handoff_events) AS events,
+            (SELECT COUNT(*) FROM schema_migrations WHERE version = 10) AS migration
+        `).get();
+        expect(state).toMatchObject({ tickets: 0, messages: 0, events: 0, migration: 1 });
+      } finally {
+        volume.close();
+      }
+    } finally {
+      await app.close();
+      removeTempDir(directory);
+    }
+  });
 });

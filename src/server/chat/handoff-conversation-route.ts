@@ -27,6 +27,14 @@ function sendUnavailable(reply: FastifyReply) {
   return reply.code(503).send({ status: 'upstream_error', message: '交接服务暂时不可用，请稍后重试。' });
 }
 
+function sendNotFound(reply: FastifyReply) {
+  return reply.code(404).send({ status: 'not_found', message: '工单不存在。' });
+}
+
+function sendInvalidCursor(reply: FastifyReply) {
+  return reply.code(400).send({ status: 'invalid_request', message: '分页游标格式不正确。' });
+}
+
 function parseCursor(value: unknown): number | null {
   if (value === undefined) return 0;
   if (typeof value !== 'string' || !/^(?:0|[1-9]\d*)$/u.test(value)) return null;
@@ -76,6 +84,32 @@ export function registerHandoffConversationRoutes(app: FastifyInstance, deps: Ha
     }
   });
 
+  app.get<{ Querystring: { before?: unknown } }>('/api/handoff/history', async (request, reply) => {
+    try {
+      const authorized = authorize(request, reply);
+      if (!authorized) return;
+      const { before } = request.query;
+      if (before !== undefined && (typeof before !== 'string' || before.length === 0 || before.length > 128)) {
+        return sendInvalidCursor(reply);
+      }
+      return deps.store.history(authorized.session.visitorId, before) ?? sendNotFound(reply);
+    } catch {
+      return sendUnavailable(reply);
+    }
+  });
+
+  app.get<{ Params: { ticketId: string }; Querystring: { before?: unknown } }>('/api/handoff/:ticketId/messages', async (request, reply) => {
+    try {
+      const authorized = authorize(request, reply);
+      if (!authorized) return;
+      const before = request.query.before === undefined ? undefined : parseCursor(request.query.before);
+      if (before === null || before === 0) return sendInvalidCursor(reply);
+      return deps.store.messageHistory(authorized.session.visitorId, request.params.ticketId, before) ?? sendNotFound(reply);
+    } catch {
+      return sendUnavailable(reply);
+    }
+  });
+
   function registerMessageRoute(path: string, sender: HandoffSender): void {
     app.post<{ Params: { ticketId: string } }>(path, {
       errorHandler(error, _request, reply) {
@@ -94,9 +128,7 @@ export function registerHandoffConversationRoutes(app: FastifyInstance, deps: Ha
 
         const result = deps.store.sendMessage(authorized.session.visitorId, request.params.ticketId, sender, input.data, authorized.time);
         if (result.outcome === 'ok') return { message: result.message };
-        if (result.outcome === 'not_found') {
-          return reply.code(404).send({ status: 'not_found', message: '工单不存在。' });
-        }
+        if (result.outcome === 'not_found') return sendNotFound(reply);
         return reply.code(409).send({
           status: 'conflict', reason: result.outcome,
           message: result.outcome === 'client_message_conflict' ? '该消息标识已用于其他内容。' : '工单当前无法接收消息。'

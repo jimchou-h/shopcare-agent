@@ -4,7 +4,7 @@ import type { DemoOrderRecord, DemoRepository } from '../demo-session/repository
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../faq/corpus.js';
 import { runFlow, type FlowContext, type FlowDefinition } from '../flows/runner.js';
 import { checkReturnOrder } from './eligibility.js';
-import type { ReturnProgress, ReturnStore } from './store.js';
+import type { ManualReturnReason, ReturnProgress, ReturnStore } from './store.js';
 import type { ReturnSubmissionStore } from './submission-store.js';
 
 const SUMMARY_TTL_MS = 10 * 60 * 1000;
@@ -14,6 +14,7 @@ const CONDITION_POLICY = 'faq-return-condition';
 const COMPLETE_CONDITION = '商品完好，配件、赠品（如有）和原包装齐全';
 const NO_ACTIVE = '没有进行中的退货，请先发起退货。';
 const CONFIRM_HINT = '请使用当前待确认摘要上的按钮提交申请。';
+const HANDOFF_RESUME_HINT = '退货办理已暂停，请在人工接待结束后点击「继续原办理」。';
 
 const INELIGIBLE_MESSAGE: Record<ReturnIneligibleReason, string> = {
   order_unavailable: '该订单不可用于退货，请选择你自己的示例订单。',
@@ -57,6 +58,14 @@ function sources(...ids: string[]): FaqSource[] {
     if (!entry) throw new Error(`缺少退货政策语料：${id}`);
     return { id, title: entry.title, excerpt: entry.excerpt, version: FAQ_CORPUS_VERSION };
   });
+}
+
+function manualReasonResponse(reason: ManualReturnReason, interactionId: string): ReturnFlowResponse {
+  return {
+    status: 'return_flow', outcome: 'manual', interactionId,
+    message: reason === 'quality' ? '质量问题可选择转人工处理。' : '这个原因可选择转人工处理。',
+    sources: reason === 'quality' ? sources(SHIPPING_POLICY) : []
+  };
 }
 
 function ineligible(reason: ReturnIneligibleReason): ReturnFlowResponse {
@@ -138,6 +147,7 @@ function currentStep(ctx: FlowContext, deps: ReturnFlowDeps, selectionHint?: str
   if (recovered) return recovered;
   const progress = deps.store.find(ctx.session.visitorId);
   if (!progress) return notice(NO_ACTIVE);
+  if (progress.paused) return notice(HANDOFF_RESUME_HINT);
   if (progress.step === 'order') return chooseOrder({ ...ctx, progress }, deps.repository);
   if (progress.step === 'reason') return reasonStep(progress, selectionHint);
   if (progress.step === 'declaration') return declarationStep(progress, selectionHint);
@@ -168,11 +178,9 @@ function handleAction(action: ReturnFlowAction, ctx: FlowContext, deps: ReturnFl
   }
   if (action.type === 'return_reason') {
     if (action.value !== 'no_reason') {
-      return {
-        status: 'return_flow', outcome: 'manual', interactionId: action.interactionId,
-        message: action.value === 'quality' ? '质量问题可选择转人工处理。' : '这个原因可选择转人工处理。',
-        sources: action.value === 'quality' ? sources(SHIPPING_POLICY) : []
-      };
+      return deps.store.selectManualReason(progress, action.value)
+        ? manualReasonResponse(action.value, action.interactionId)
+        : currentStep(ctx, deps);
     }
     deps.store.advance(progress, { step: 'declaration' }, ctx.now);
     return currentStep(ctx, deps);
@@ -246,6 +254,19 @@ function createReturnDefinition(deps: ReturnFlowDeps): FlowDefinition {
   };
 }
 
+/** 在原工单事务已解除草稿冻结并轮换标识后，只投影顾客可继续的操作。 */
+export function resumeReturnAfterHandoff(deps: ReturnFlowDeps): ReturnFlowResponse | null {
+  if (!deps.tokenHash) return null;
+  const session = deps.repository.findSession(deps.tokenHash, deps.now);
+  if (!session) return null;
+  const progress = deps.store.find(session.visitorId);
+  if (!progress || progress.paused) return null;
+  if (progress.step === 'reason' && progress.manualReason) {
+    return manualReasonResponse(progress.manualReason, progress.interactionId);
+  }
+  return currentStep({ session, progress, tokenHash: deps.tokenHash, now: deps.now, intent: 'resume' }, deps);
+}
+
 /** 推进已分派的退货步骤。自由文本只重述当前选项，申报与取消均由按钮触发。 */
 export function handleReturnFlow(
   input: { action?: ReturnFlowAction; command?: 'start' | 'resume'; question?: string },
@@ -253,11 +274,13 @@ export function handleReturnFlow(
 ): ReturnFlowResponse | null {
   const intent = input.command ??
     (input.action?.type === 'return_start' ? 'start' : input.action?.type === 'return_resume' ? 'resume' : undefined);
+  const session = deps.tokenHash ? deps.repository.findSession(deps.tokenHash, deps.now) : null;
+  if (session && deps.store.find(session.visitorId)?.paused) return notice(HANDOFF_RESUME_HINT);
   const result = runFlow(
     intent ? { intent } : { action: input.action, question: input.question },
     {
       ...deps,
-      findSession: () => deps.tokenHash ? deps.repository.findSession(deps.tokenHash, deps.now) : null
+      findSession: () => session
     },
     createReturnDefinition(deps)
   );

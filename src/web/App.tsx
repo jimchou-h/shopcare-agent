@@ -466,11 +466,14 @@ function CustomerChat() {
   const QuestionInput = handoffClosed ? Input.TextArea : Input;
   const [handoffAnchor, setHandoffAnchor] = useState<{ ticketId: string; afterMessageId: number } | null>(null);
   const displayTicketId = currentTicket?.ticketId;
+  const displayedTicket = useRef(displayTicketId);
   const lastChatMessageId = messages.at(-1)?.id ?? 0;
   useLayoutEffect(() => {
+    displayedTicket.current = displayTicketId;
     setHandoffAnchor((anchor) => {
-      if (anchor?.ticketId === displayTicketId) return anchor;
-      return displayTicketId ? { ticketId: displayTicketId, afterMessageId: lastChatMessageId } : null;
+      // 工单暂不可见时保留边界，已进入人工接待的历史退货卡片继续只读。
+      if (!displayTicketId || anchor?.ticketId === displayTicketId) return anchor;
+      return { ticketId: displayTicketId, afterMessageId: lastChatMessageId };
     });
   }, [displayTicketId, lastChatMessageId]);
   const handoffBeforeIndex = handoffAnchor ? messages.findIndex((message) => message.id > handoffAnchor.afterMessageId) : -1;
@@ -485,7 +488,8 @@ function CustomerChat() {
       : '模拟交接已结束，可以返回助手继续咨询。'}</p>}
   </>;
   useLayoutEffect(scrollToLatest, [messages, scrollToLatest]);
-  const [ticketActionPending, setTicketActionPending] = useState(false);
+  const [pendingTicketActionId, setPendingTicketActionId] = useState<string>();
+  const ticketActionPending = pendingTicketActionId !== undefined && pendingTicketActionId === displayTicketId;
   const [ticketActionFeedback, setTicketActionFeedback] = useState<{ ticketId: string; message: string } | null>(null);
   const [invalidSummaryThrough, setInvalidSummaryThrough] = useState(0);
   const [returnSubmissionLock, setReturnSubmissionLock] = useState<{ messageId: number; locked: boolean }>();
@@ -496,30 +500,35 @@ function CustomerChat() {
   async function actOnTicket(action: 'withdraw' | 'resume') {
     if (!currentTicket || ticketActionPending) return;
     const { ticketId } = currentTicket;
-    setTicketActionPending(true);
+    const isCurrentTicket = () => displayedTicket.current === ticketId;
+    setPendingTicketActionId(ticketId);
     try {
       const response = await submitHandoffAction(ticketId, action);
+      if (!isCurrentTicket()) return;
       if (response.status === 409) {
         setTicketActionFeedback({ ticketId, message: '工单状态已变化，请查看刷新后的状态。' });
       } else {
         if (!response.ok) throw new Error('unavailable');
         if (action === 'resume') {
           const result = handoffResumeResponseSchema.parse(await response.json());
+          if (!isCurrentTicket()) return;
           if (result.outcome === 'resumed') showResponse(result.response);
           else setInvalidSummaryThrough(Math.max(0, ...messages.map((message) => message.id)));
           setTicketActionFeedback({ ticketId, message: result.message });
         } else {
           const result = handoffActionResponseSchema.parse(await response.json());
+          if (!isCurrentTicket()) return;
           applyTicketAction(result.ticket);
           setTicketActionFeedback(null);
         }
       }
       if (response.status === 409) refreshTicket();
     } catch {
+      if (!isCurrentTicket()) return;
       setTicketActionFeedback({ ticketId, message: '操作暂时无法完成，请刷新状态后重试。' });
       refreshTicket();
     } finally {
-      setTicketActionPending(false);
+      setPendingTicketActionId((current) => current === ticketId ? undefined : current);
     }
   }
   // 领取中：pending 状态让领取按钮显示加载并禁止重复点击。
@@ -741,7 +750,8 @@ function CustomerChat() {
                             onAction={sendAction}
                             onClaim={demoSession.claim}
                             claimPending={claimPending}
-                            returnCurrent={!handoffActive && message.id === currentReturnMessage?.id}
+                            returnCurrent={!handoffActive && message.id === currentReturnMessage?.id &&
+                              message.id > (handoffAnchor?.afterMessageId ?? 0)}
                             returnPending={status === 'pending'}
                             onReturnSubmissionLockChange={(locked) => setReturnSubmissionLock((previous) =>
                               // 旧摘要的迟到结果不改变后续退货消息的入口状态。

@@ -45,7 +45,7 @@ export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionS
     SELECT 1 FROM handoff_tickets WHERE visitor_id = ? AND state IN ('waiting', 'in_progress')
   `);
   const activeSummary = db.prepare(`
-    SELECT expires_at FROM return_flows
+    SELECT expires_at, paused_handoff_id FROM return_flows
     WHERE confirmation_id = ? AND token_hash = ? AND visitor_id = ? AND order_id = ?
       AND step = 'confirmation' AND reason = 'no_reason' AND condition = 'complete'
   `);
@@ -76,7 +76,9 @@ export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionS
       AND flow.order_id = session.order_id AND flow.visitor_id = session.visitor_id AND flow.token_hash = session.token_hash
     WHERE session.token_hash = ? AND session.expires_at > ?
       AND (? IS NULL OR application.application_id = ?)
-      AND (application.application_id IS NOT NULL OR (flow.step = 'confirmation' AND authorization.expires_at > ?))
+      AND (application.application_id IS NOT NULL OR (
+        flow.step = 'confirmation' AND flow.paused_handoff_id IS NULL AND authorization.expires_at > ?
+      ))
     ORDER BY application.application_id IS NULL
     LIMIT 1
   `);
@@ -137,6 +139,7 @@ export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionS
         }
         if (activeHandoff.get(visitorId)) return { status: 'rejected', reason: 'handoff_active' };
         const summary = activeSummary.get(confirmationId, tokenHash, visitorId, orderId);
+        if (summary?.paused_handoff_id) return { status: 'rejected', reason: 'handoff_active' };
         // 已授权操作的真正期限由工具在写入时复核；有效的原操作仍用同一个 ID。
         if (!summary || (!previous && Number(summary.expires_at) <= now)) {
           return { status: 'rejected', reason: 'confirmation_unavailable' };
@@ -175,6 +178,7 @@ export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionS
         if (existing) return { resultCode: 'submitted', applicationId: String(existing.application_id) };
         if (activeHandoff.get(visitorId)) return { resultCode: 'handoff_active' };
         const summary = activeSummary.get(confirmationId, tokenHash, visitorId, orderId);
+        if (summary?.paused_handoff_id) return { resultCode: 'handoff_active' };
         if (!summary || Number(summary.expires_at) !== Number(authorization.expires_at)) {
           return { resultCode: 'confirmation_unavailable' };
         }

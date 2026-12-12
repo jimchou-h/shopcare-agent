@@ -18,7 +18,7 @@ type Rejection = Extract<ReturnConfirmResponse, { status: 'rejected' }>['reason'
 const REJECTIONS: Record<Rejection, { http: number; message: string }> = {
   confirmation_unavailable: { http: 409, message: '当前退货确认已失效。请重新核对退货摘要。' },
   session_required: { http: 401, message: '演示会话已失效，请重新领取示例订单。' },
-  handoff_active: { http: 409, message: '人工接待期间暂停办理，结束后可继续退货。' },
+  handoff_active: { http: 409, message: '退货办理已暂停，请在人工接待结束后点击「继续原办理」。' },
   not_signed: { http: 409, message: '订单尚未签收。请在签收后重新核对退货资格。' },
   overdue: { http: 409, message: '已超过签收日起 7 天的无理由退货期限。' },
   exchange_exists: { http: 409, message: '这笔订单已有换货申请，无法再提交退货。' },

@@ -289,6 +289,15 @@ const MIGRATIONS: readonly Migration[] = [
         created_at INTEGER NOT NULL
       ) STRICT;
     `
+  },
+  {
+    version: 13,
+    // 保留原工单表、历史游标与外键，退货使用独立的绑定标记。
+    sql: `
+      ALTER TABLE handoff_tickets ADD COLUMN return_bound INTEGER NOT NULL DEFAULT 0 CHECK (return_bound IN (0, 1));
+      ALTER TABLE return_flows ADD COLUMN manual_reason TEXT CHECK (manual_reason IN ('quality', 'other'));
+      ALTER TABLE return_flows ADD COLUMN paused_handoff_id TEXT;
+    `
   }
 ];
 

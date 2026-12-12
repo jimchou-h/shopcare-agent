@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { handoffTicketSchema, type HandoffHistory, type HandoffTicket } from '../../shared/handoff.js';
 import { evaluateExchangeEligibility, isWithinExchangeWindow } from '../exchange/eligibility.js';
@@ -6,15 +6,23 @@ import type { ChatResponse } from '../../shared/chat.js';
 import { createHandoffConversationStore } from './handoff-conversation-store.js';
 
 const HISTORY_PAGE_SIZE = 20;
+type HandoffFlowKind = NonNullable<HandoffTicket['flowKind']>;
 
-function flowBinding(visitorId: string, kind: string, flow: Record<string, unknown>): string {
-  return createHash('sha256').update(JSON.stringify([visitorId, kind, flow.order_id, flow.step, flow.interaction_id, flow.confirmation_id])).digest('hex');
+function flowBinding(visitorId: string, kind: HandoffFlowKind, flow: Record<string, unknown>): string {
+  const binding = [visitorId, kind, flow.order_id, flow.step, flow.interaction_id, flow.confirmation_id];
+  if (kind === 'return') binding.push(flow.manual_reason);
+  return createHash('sha256').update(JSON.stringify(binding)).digest('hex');
+}
+
+function flowKind(row: Record<string, unknown>): HandoffTicket['flowKind'] {
+  if (row.return_bound === 1) return 'return';
+  return row.flow_kind === 'exchange' || row.flow_kind === 'address' ? row.flow_kind : null;
 }
 
 function publicTicket(row: Record<string, unknown>): HandoffTicket {
   return handoffTicketSchema.parse({ ticketId: row.ticket_id, state: row.state, closeReason: row.close_reason,
     createdAt: row.created_at, claimedAt: row.claimed_at, closedAt: row.closed_at,
-    flowKind: row.flow_kind, flowStep: row.flow_step });
+    flowKind: flowKind(row), flowStep: row.flow_step });
 }
 
 /** 工单归属由服务端访客标识确定；公开结果不含内部绑定。 */
@@ -22,6 +30,21 @@ export function createHandoffStore(db: DatabaseSync) {
   const latest = db.prepare('SELECT * FROM handoff_tickets WHERE visitor_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1');
   const byId = db.prepare('SELECT * FROM handoff_tickets WHERE visitor_id = ? AND ticket_id = ?');
   const open = db.prepare("SELECT * FROM handoff_tickets WHERE visitor_id = ? AND state IN ('waiting', 'in_progress')");
+  const returnFlow = db.prepare(`
+    SELECT order_id, step, interaction_id, confirmation_id, manual_reason, paused_handoff_id
+    FROM return_flows WHERE visitor_id = ?
+  `);
+  const pauseReturn = db.prepare('UPDATE return_flows SET paused_handoff_id = ? WHERE visitor_id = ?');
+  const resumeReturn = db.prepare(`
+    UPDATE return_flows SET paused_handoff_id = NULL, interaction_id = ?, updated_at = ?,
+      confirmation_id = CASE
+        WHEN confirmation_id IS NULL OR EXISTS (
+          SELECT 1 FROM return_authorizations WHERE confirmation_id = return_flows.confirmation_id
+        ) THEN confirmation_id
+        ELSE ?
+      END
+    WHERE visitor_id = ? AND paused_handoff_id = ?
+  `);
   const history = db.prepare(`
     SELECT * FROM handoff_tickets WHERE visitor_id = ? AND state = 'closed'
     ORDER BY created_at DESC, rowid DESC LIMIT ?
@@ -71,7 +94,7 @@ export function createHandoffStore(db: DatabaseSync) {
       return row ? publicTicket(row) : null;
     },
     /** 同一写事务核对绑定并投影恢复结果，防止旧工单推进已替换的流程。 */
-    resume(visitorId: string, id: string, now: number, project: (kind: 'exchange' | 'address', db: DatabaseSync) => ChatResponse | null) {
+    resume(visitorId: string, id: string, now: number, project: (kind: HandoffFlowKind, db: DatabaseSync) => ChatResponse | null) {
       db.exec('BEGIN IMMEDIATE');
       try {
         const ticket = byId.get(visitorId, id);
@@ -83,8 +106,24 @@ export function createHandoffStore(db: DatabaseSync) {
           db.exec('COMMIT');
           return { outcome: 'conflict' as const };
         }
-        const kind = ticket.flow_kind;
-        if (kind !== 'exchange' && kind !== 'address') {
+        const kind = flowKind(ticket);
+        if (kind === 'return') {
+          const flow = returnFlow.get(visitorId);
+          if (!flow || flow.paused_handoff_id !== id || flowBinding(visitorId, kind, flow) !== ticket.flow_binding) {
+            db.exec('COMMIT');
+            return { outcome: 'chat_only' as const };
+          }
+          // 旧按钮失效。已经授权但尚无结果的提交继续使用原操作编号与确认。
+          resumeReturn.run(randomUUID(), now, randomUUID(), visitorId, id);
+          const response = project(kind, db);
+          if (response?.status !== 'return_flow' || response.outcome === 'notice' || response.outcome === 'session_required') {
+            db.exec('ROLLBACK');
+            return { outcome: 'needs_review' as const };
+          }
+          db.exec('COMMIT');
+          return { outcome: 'resumed' as const, response };
+        }
+        if (!kind) {
           db.exec('COMMIT');
           return { outcome: 'chat_only' as const };
         }
@@ -189,12 +228,16 @@ export function createHandoffStore(db: DatabaseSync) {
         // 同事务读取原步骤，避免交接绑定并发变化后的流程。
         const exchange = db.prepare('SELECT order_id, step, interaction_id, confirmation_id FROM exchange_flows WHERE visitor_id = ?').get(visitorId);
         const address = exchange ? undefined : db.prepare('SELECT order_id, step, interaction_id, confirmation_id FROM address_flows WHERE visitor_id = ?').get(visitorId);
-        const flow = exchange ?? address;
-        const kind = exchange ? 'exchange' : address ? 'address' : null;
+        const returnDraft = exchange || address ? undefined : returnFlow.get(visitorId);
+        const returned = returnDraft?.order_id === orderId ? returnDraft : undefined;
+        const flow = exchange ?? address ?? returned;
+        const kind = exchange ? 'exchange' : address ? 'address' : returned ? 'return' : null;
         const binding = flow && kind ? flowBinding(visitorId, kind, flow) : null;
         const id = `HT-${randomBytes(12).toString('hex')}`;
-        db.prepare('INSERT INTO handoff_tickets (ticket_id, visitor_id, order_id, state, created_at, flow_kind, flow_step, flow_binding) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(id, visitorId, orderId, 'waiting', now, kind, flow ? String(flow.step) : null, binding);
+        // 先冻结草稿再写入待接单工单，整笔写入和 MCP 首次提交按锁顺序生效。
+        if (returned) pauseReturn.run(id, visitorId);
+        db.prepare('INSERT INTO handoff_tickets (ticket_id, visitor_id, order_id, state, created_at, flow_kind, flow_step, flow_binding, return_bound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(id, visitorId, orderId, 'waiting', now, kind === 'return' ? null : kind, flow ? String(flow.step) : null, binding, kind === 'return' ? 1 : 0);
         const ticket = publicTicket(byId.get(visitorId, id)!);
         conversation.recordTicket(visitorId, ticket);
         db.exec('COMMIT');

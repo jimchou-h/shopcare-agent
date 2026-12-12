@@ -430,6 +430,7 @@ describe('人工记录与重连', () => {
       const legacy = new DatabaseSync(databasePath);
       try {
         legacy.exec(`
+          ALTER TABLE handoff_tickets DROP COLUMN return_bound;
           DROP TABLE return_applications;
           DROP TABLE return_authorizations;
           DROP TABLE return_flows;

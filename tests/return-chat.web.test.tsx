@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from '../src/web/App';
 import type { ChatResponse } from '../src/shared/chat';
 import { sseResponse } from './support/sse-mock';
+import { mockHandoffEventSources } from './support/handoff-events-mock';
 
 const order = { orderId: 'SC-AB12CD34EF56', productName: '轻量通勤双肩包', status: '已签收' };
 const sources = [
@@ -274,4 +275,116 @@ it('刷新后可继续退货，质量问题由顾客选择转人工', async () =
   await user.click(screen.getByRole('button', { name: '转人工' }));
   expect(await screen.findByTestId('handoff-text')).toHaveTextContent('已为你发起人工交接。');
   expect(requests().at(-1)).toEqual({ question: '转人工', policyResponseVersion: 2 });
+}, 15_000);
+
+it('原退货摘要在人工交接和结单后保持失效，主动继续才展示重新核对步骤', async () => {
+  const events = mockHandoffEventSources();
+  const ticket = {
+    ticketId: 'HT-return', state: 'waiting', closeReason: null, createdAt: 1,
+    claimedAt: null, closedAt: null, flowKind: 'return', flowStep: 'confirmation'
+  };
+  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url === '/api/handoff/conversation') return Response.json({ ticket: null, messages: [], cursor: 0 });
+    if (url === '/api/chat/stream') return sseResponse(summaryResponse);
+    if (url === '/api/handoff/HT-return/actions') {
+      return Response.json({
+        outcome: 'resumed', message: '已继续原办理。',
+        response: {
+          status: 'return_flow', outcome: 'step', step: 'declaration', orderId: order.orderId,
+          interactionId: 'renewed-step', message: '原摘要已失效，请重新核对商品现状。',
+          options: [{ value: 'complete', label: '商品完好且原包装齐全' }]
+        }
+      });
+    }
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  render(<App />);
+  const user = userEvent.setup();
+
+  await user.click(screen.getByRole('button', { name: '继续退货' }));
+  expect(await screen.findByRole('button', { name: '确认提交' })).toBeVisible();
+
+  act(() => events.emit({ type: 'ticket', sequence: 1, ticket }));
+  expect(await screen.findByText('待接单')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
+  act(() => events.emit({ type: 'ticket', sequence: 2, ticket: { ...ticket, state: 'in_progress', claimedAt: 2 } }));
+  expect(await screen.findByText('处理中')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '取消退货' })).not.toBeInTheDocument();
+
+  act(() => events.emit({
+    type: 'ticket', sequence: 3, ticket: { ...ticket, state: 'closed', closeReason: 'demo_completed', claimedAt: 2, closedAt: 3 }
+  }));
+  const resume = await screen.findByRole('button', { name: '继续原办理' });
+  expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '取消退货' })).not.toBeInTheDocument();
+
+  await user.click(resume);
+  expect(await screen.findByText('原摘要已失效，请重新核对商品现状。')).toBeVisible();
+  expect(screen.getByRole('button', { name: '商品完好且原包装齐全' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
+  expect(fetchMock.mock.calls.filter(([url]) => url === '/api/returns/confirm')).toHaveLength(0);
+  const actions = fetchMock.mock.calls.filter(([url]) => url === '/api/handoff/HT-return/actions');
+  expect(actions).toHaveLength(1);
+  expect(JSON.parse(String(actions[0]![1]?.body))).toEqual({ action: 'resume' });
+}, 15_000);
+
+it('换到新工单后不把旧工单迟到的退货接续结果插入对话', async () => {
+  const events = mockHandoffEventSources();
+  const original = {
+    ticketId: 'HT-original-return', state: 'closed', closeReason: 'demo_completed',
+    createdAt: 1, claimedAt: 2, closedAt: 3, flowKind: 'return', flowStep: 'confirmation'
+  };
+  let finishResume: (response: Response) => void = () => {};
+  const pendingResume = new Promise<Response>((resolve) => { finishResume = resolve; });
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/handoff/conversation') return Response.json({ ticket: original, messages: [], cursor: 0 });
+    if (url === '/api/handoff/HT-original-return/actions') return pendingResume;
+    return new Response(null, { status: 404 });
+  }));
+  render(<App />);
+  await userEvent.setup().click(await screen.findByRole('button', { name: '继续原办理' }));
+
+  act(() => events.emit({
+    type: 'ticket', sequence: 1,
+    ticket: {
+      ticketId: 'HT-new', state: 'waiting', closeReason: null, createdAt: 4,
+      claimedAt: null, closedAt: null, flowKind: null, flowStep: null
+    }
+  }));
+  expect(await screen.findByText('HT-new')).toBeVisible();
+  await act(async () => {
+    finishResume(Response.json({
+      outcome: 'resumed', message: '旧退货已继续。',
+      response: { status: 'return_flow', outcome: 'receipt', applicationId: 'RT-AB12CD34EF56', message: '退货申请已提交。' }
+    }));
+  });
+  expect(screen.queryByText('旧退货已继续。')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('return-receipt')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '撤回交接' })).toBeEnabled();
+}, 15_000);
+
+it('继续已结单的原办理能回读已提交的退货，且不再次确认', async () => {
+  mockHandoffEventSources();
+  const ticket = {
+    ticketId: 'HT-submitted-return', state: 'closed', closeReason: 'demo_completed',
+    createdAt: 1, claimedAt: 2, closedAt: 3, flowKind: 'return', flowStep: 'confirmation'
+  };
+  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url === '/api/handoff/conversation') return Response.json({ ticket, messages: [], cursor: 0 });
+    if (url === '/api/handoff/HT-submitted-return/actions') {
+      return Response.json({
+        outcome: 'resumed', message: '已继续原办理。',
+        response: { status: 'return_flow', outcome: 'receipt', applicationId: 'RT-AB12CD34EF56', message: '退货申请已提交。' }
+      });
+    }
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  render(<App />);
+
+  await userEvent.setup().click(await screen.findByRole('button', { name: '继续原办理' }));
+  expect(await screen.findByTestId('return-receipt')).toHaveTextContent('RT-AB12CD34EF56');
+  expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
+  expect(fetchMock.mock.calls.some(([url]) => url === '/api/returns/confirm')).toBe(false);
 }, 15_000);

@@ -221,6 +221,16 @@ function normalizeModel(text: string): string {
   return text.replace(/\s+/gu, '').toLocaleLowerCase();
 }
 
+/** 型号内部字符：命中后若紧邻字母或数字，说明仍在同一型号里（如 L10、L1 Pro Max）。 */
+const MODEL_CHAR = /[a-z0-9]/u;
+
+/** 完整边界：命中两侧都不能紧接型号内部字符，避免短型号吃掉更长型号的前缀。 */
+function atModelBoundary(text: string, start: number, end: number): boolean {
+  const before = start > 0 ? text[start - 1]! : '';
+  const after = end < text.length ? text[end]! : '';
+  return !(before && MODEL_CHAR.test(before)) && !(after && MODEL_CHAR.test(after));
+}
+
 interface AliasHit {
   owners: readonly string[];
   start: number;
@@ -229,6 +239,7 @@ interface AliasHit {
 
 /**
  * 按完整型号边界匹配，长型号优先：`L1 Pro` 命中时不再把 `L1` 当独立命中。
+ * 命中必须落在完整边界的型号上，`L10`、`L1 Pro Max` 这类目录里没有的名称不算命中。
  * 独占别名命中优先于共享别名；只有命中共享别名时才把它归属的全部商品列为候选。
  * 只做身份匹配，不推断订单里买了哪款，也不给自由文本任何业务写权限。
  */
@@ -249,24 +260,44 @@ export function resolveProductModel(question: string, index: ProductIndex): Prod
       const at = text.indexOf(key, from);
       if (at < 0) break;
       const end = at + key.length;
-      // 长命中覆盖的区间不再重复计短型号，避免 L1 Pro 同时命中 L1。
-      if (!hits.some((hit) => hit.start <= at && hit.end >= end)) {
+      // 完整边界命中才算识别；否则 L10 会被 L1 命中，L1 Pro Max 会被 L1 Pro 命中。
+      if (
+        atModelBoundary(text, at, end) &&
+        // 长命中覆盖的区间不再重复计短型号，避免 L1 Pro 同时命中 L1。
+        !hits.some((hit) => hit.start <= at && hit.end >= end)
+      ) {
         hits.push({ owners, start: at, end });
       }
-      from = at + key.length;
+      from = at + 1;
     }
   }
 
   const modelOf = (productId: string): string =>
     index.products.find((product) => product.productId === productId)?.model ?? productId;
 
-  // 独占型号/别名命中优先：只按这些命中判定 resolved 或 ambiguous multiple。
+  // 独占型号/别名命中；共享别名单独汇总，避免被同句里的其它独占型号顶掉。
   const unique = new Map<string, string>();
+  const sharedIds = new Set<string>();
   for (const hit of hits) {
     if (hit.owners.length === 1) {
-      const productId = hit.owners[0]!;
-      unique.set(productId, modelOf(productId));
+      unique.set(hit.owners[0]!, modelOf(hit.owners[0]!));
+    } else {
+      for (const productId of hit.owners) sharedIds.add(productId);
     }
+  }
+
+  // 共享别名的全部归属都已被独占命中覆盖时，它没有带来新的范围不足，按独占结果处理。
+  const sharedUncovered = [...sharedIds].filter((productId) => !unique.has(productId));
+  if (sharedUncovered.length > 0) {
+    // 范围不足时列出本轮涉及的全部型号（含命中该别名的其它归属），请顾客补充具体型号。
+    const candidates = new Map<string, string>();
+    for (const productId of unique.keys()) candidates.set(productId, modelOf(productId));
+    for (const productId of sharedIds) candidates.set(productId, modelOf(productId));
+    if (candidates.size === 1) {
+      const [productId, model] = [...candidates.entries()][0]!;
+      return { status: 'resolved', productId, model };
+    }
+    return { status: 'ambiguous', candidates: [...candidates.values()], reason: 'alias' };
   }
   if (unique.size === 1) {
     const [productId, model] = [...unique.entries()][0]!;
@@ -276,27 +307,19 @@ export function resolveProductModel(question: string, index: ProductIndex): Prod
     return { status: 'ambiguous', candidates: [...unique.values()], reason: 'multiple' };
   }
 
-  // 没有独占命中，才看共享别名：把全部归属作为候选，请顾客补充具体型号。
-  const shared = new Map<string, string>();
-  for (const hit of hits) {
-    if (hit.owners.length > 1) {
-      for (const productId of hit.owners) {
-        shared.set(productId, modelOf(productId));
-      }
+  // 没有明确型号时，只有唯一系列名可给出候选；跨系列不混用。同样要求完整边界。
+  const seriesMatches = index.products.filter((product) => {
+    if (!product.series) return false;
+    const key = normalizeModel(product.series);
+    let from = 0;
+    while (from <= text.length - key.length) {
+      const at = text.indexOf(key, from);
+      if (at < 0) return false;
+      if (atModelBoundary(text, at, at + key.length)) return true;
+      from = at + 1;
     }
-  }
-  if (shared.size === 1) {
-    const [productId, model] = [...shared.entries()][0]!;
-    return { status: 'resolved', productId, model };
-  }
-  if (shared.size > 1) {
-    return { status: 'ambiguous', candidates: [...shared.values()], reason: 'alias' };
-  }
-
-  // 没有明确型号时，只有唯一系列名可给出候选；跨系列不混用。
-  const seriesMatches = index.products.filter(
-    (product) => product.series && text.includes(normalizeModel(product.series))
-  );
+    return false;
+  });
   if (seriesMatches.length > 0) {
     const candidates = [...new Set(seriesMatches.map((product) => product.model))];
     return candidates.length === 1
@@ -308,20 +331,51 @@ export function resolveProductModel(question: string, index: ProductIndex): Prod
 
 const DEFAULT_CONTENT_ROOT = resolve(process.cwd(), 'content/products');
 
-/** 读取仓库 `content/products/` 下的目录 JSON 与各型号 Markdown。 */
+/**
+ * 读取仓库 `content/products/` 下的目录 JSON 与各型号 Markdown。
+ *
+ * 单个资料文件不可读时不抛异常：索引会把该商品记为断链，其余商品与政策问答继续可用。
+ * 只有目录本身无法解析时才会抛出，由 `loadProductIndex` 统一降级。
+ */
 export function loadProductSources(root: string = DEFAULT_CONTENT_ROOT): ProductCatalogSources {
   const catalog = JSON.parse(readFileSync(resolve(root, 'catalog.json'), 'utf8')) as {
     version: string;
     products: ProductCatalogEntry[];
   };
-  const documents = catalog.products.map((product) => ({
-    path: product.path,
-    content: readFileSync(resolve(root, product.path), 'utf8')
-  }));
+  const documents: ProductDocument[] = [];
+  for (const product of catalog.products) {
+    try {
+      documents.push({
+        path: product.path,
+        content: readFileSync(resolve(root, product.path), 'utf8')
+      });
+    } catch {
+      // 断链由 buildProductIndex 写入 problems；这里只跳过读取失败的文件，
+      // 避免一个缺失资料把应用启动和其它商品一起拖垮。
+    }
+  }
   return { version: catalog.version, products: catalog.products, documents };
+}
+
+/** 商品目录整体不可用时的降级索引；商品问答据此说明资料暂不可用，政策问答不受影响。 */
+function unavailableIndex(problem: string): ProductIndex {
+  return {
+    version: 'unavailable',
+    fingerprint: 'unavailable',
+    products: [],
+    sections: [],
+    problems: [problem],
+    aliasOwners: new Map()
+  };
 }
 
 /** 从仓库资料加载索引；一致性检查留给调用方（构建期或启动期）。 */
 export function loadProductIndex(root?: string): ProductIndex {
-  return buildProductIndex(loadProductSources(root));
+  let sources: ProductCatalogSources;
+  try {
+    sources = loadProductSources(root);
+  } catch {
+    return unavailableIndex('商品目录不可用（catalog.json 无法读取或解析）');
+  }
+  return buildProductIndex(sources);
 }

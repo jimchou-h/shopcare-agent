@@ -68,7 +68,7 @@ import type { RerankClient } from '../faq/hybrid.js';
 import type { RouteObserver } from './retrieval-route.js';
 import { answerProductQuestion } from '../products/answer.js';
 import { answerProductPolicyQuestion } from '../products/joint-answer.js';
-import { PRODUCT_INDEX } from '../products/corpus.js';
+import { productIndex } from '../products/corpus.js';
 import type { ShadowIntentOptions } from '../policy-intent/shadow.js';
 import { verifyModelPolicyPlan, type VerifiedMultiPlan } from '../policy-intent/multi-plan.js';
 import { runMultiPolicy, type MultiPolicyRuntime } from './multi-policy.js';
@@ -817,7 +817,8 @@ async function runChatRequest(
       trace.setAttribute('intent', 'product_qa');
       const started = performance.now();
       trace.startSpan('chat.route', { capability: 'product_qa' });
-      const response = answerProductQuestion(policyText, deps.productIndex ?? PRODUCT_INDEX);
+      // 索引按需加载：资料故障只让这一路说明暂不可用，不影响启动与其它能力。
+      const response = answerProductQuestion(policyText, deps.productIndex ?? productIndex());
       trace.addSpan('chat.route', { capability: 'product_qa', status: response.status }, performance.now() - started);
       trace.setAttribute('capability', 'product_qa');
       routed('product_qa', { status: response.status });
@@ -825,16 +826,34 @@ async function runChatRequest(
       return response;
     }
     if (decision.intent === 'product_policy_qa') {
-      // 联合问答：商品事实读版本化资料，政策侧复用一次生成与引文校验；全程只读。
+      // 联合问答：商品与政策证据进入同一次生成，正文分段核验后发布；全程只读。
       trace.setAttribute('intent', 'product_policy_qa');
       const started = performance.now();
       trace.startSpan('chat.route', { capability: 'product_policy_qa' });
-      const response = await answerProductPolicyQuestion(policyText, deps.productIndex ?? PRODUCT_INDEX, deps);
-      trace.addSpan('chat.route', { capability: 'product_policy_qa', status: response.status }, performance.now() - started);
-      trace.setAttribute('capability', 'product_policy_qa');
-      routed('product_policy_qa', { status: response.status });
-      onResult?.(reply.statusCode, response);
-      return response;
+      try {
+        const response = await answerProductPolicyQuestion(
+          policyText,
+          deps.productIndex ?? productIndex(),
+          { ...deps, trace, policyReply }
+        );
+        trace.addSpan('chat.route', { capability: 'product_policy_qa', status: response.status }, performance.now() - started);
+        trace.setAttribute('capability', 'product_policy_qa');
+        routed('product_policy_qa', { status: response.status });
+        onResult?.(reply.statusCode, response);
+        return response;
+      } catch (error) {
+        trace.addSpan('chat.route', { capability: 'product_policy_qa', status: 'error' }, performance.now() - started);
+        routed('product_policy_qa', { status: 'error' });
+        if (error instanceof ChatUpstreamError) {
+          const body: ChatErrorResponse = {
+            status: 'upstream_error',
+            message: '生成服务暂时不可用，请稍后重试。'
+          };
+          onResult?.(502, body);
+          return reply.code(502).send(body);
+        }
+        throw error;
+      }
     }
     if (decision.multiPlan && deps.policyPlanReplay) {
       trace.setAttribute('intent', 'policy');

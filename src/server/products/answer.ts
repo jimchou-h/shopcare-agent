@@ -2,22 +2,69 @@ import type { ChatResponse } from '../../shared/chat.js';
 import type { FaqSource } from '../../shared/faq.js';
 import { resolveProductModel, type ProductIndex, type ProductSection } from './build.js';
 
-/** 章节选择的确定性信号：只用于挑选本轮要展示的已核实片段，不决定是否可办理。 */
+/**
+ * 问句里的疑问短语与虚词，只用于取出「所问属性」的短语。
+ *
+ * 刻意不枚举属性名称（防水、尺寸、价格…）：属性清单不可能穷举，逐项补正则会
+ * 让缺项判断永远慢资料一步。这里只剥掉不承载事实的疑问与连接成分，
+ * 并且按整词优先剥除（「多久」先于单字），避免把「续航多久」拆出无意义的残字。
+ */
+const QUESTION_PHRASES =
+  /请问|帮我|查一下|想了解|想知道|现在|目前|当前|最近|平时|通常|一般|多久|多长时间|多少|哪些|什么|怎么样|怎么|如何|是否|有没有|能不能|可不可以|可以|支持|具备|带有/gu;
+const QUESTION_NOISE =
+  /[的了呢吗嘛呀吧是有无几个这那个们我你他她它？?！!。，,、；;：:（）()【】「」\s]/gu;
+
+/** 按型号与别名剥掉身份后，问句里承载属性的短语。 */
+function askedAttributes(question: string, aliases: readonly string[]): string[] {
+  let text = question;
+  for (const alias of [...aliases].filter(Boolean).sort((a, b) => b.length - a.length)) {
+    text = text.split(alias).join(' ');
+  }
+  return text
+    .replace(QUESTION_PHRASES, ' ')
+    .replace(QUESTION_NOISE, ' ')
+    .split(/\s+/u)
+    .map((part) => part.replace(/^[-·+]+|[-·+]+$/gu, ''))
+    .filter((part) => part.length > 0 && !/^\d+$/u.test(part));
+}
+
+/**
+ * 所问属性是否在本轮选中的原文里有依据。
+ *
+ * 命中规则是词面覆盖：整段命中，或长短语里任意相邻两字命中。允许两字命中是为了
+ * 放过「续航时间」这类同义描述，同时不把整章原文当成答案给出。
+ */
+function uncoveredAttribute(
+  question: string,
+  aliases: readonly string[],
+  sections: readonly ProductSection[]
+): string | undefined {
+  // 章节标题也是资料的组成部分：「原装配件」问法由章节本身作答，
+  // 因此覆盖范围包含标题与原文，避免因清单句式不同而误判缺项。
+  const material = sections
+    .map((section) => `${section.title}\n${section.excerpt}`)
+    .join('\n')
+    .replace(/\s+/gu, '')
+    .toLocaleLowerCase();
+  for (const part of askedAttributes(question, aliases)) {
+    const term = part.replace(/\s+/gu, '').toLocaleLowerCase();
+    if (material.includes(term)) continue;
+    const grams = term.length > 2
+      ? Array.from({ length: term.length - 1 }, (_, index) => term.slice(index, index + 2))
+      : [term];
+    if (grams.some((gram) => material.includes(gram))) continue;
+    return part;
+  }
+  return undefined;
+}
+
 const ACCESSORY_HINTS = /配件|原装|充电线|充电盒|耳塞|清单|包含|附带/u;
 const SPEC_HINTS = /规格|参数|续航|型号|蓝牙|尺寸|重量|容量|面料|降噪|多久|多长时间/u;
 
 /**
- * 所问事实与可引用原文之间的对照。命中问句信号但章节原文没有相应事实时，
- * 只说明资料未覆盖，不把相邻章节的原文包装成该事实的答案。
+ * 商品资料问答用例：先确定型号，再只取该型号的可引用片段。
+ * 型号歧义、缺项或资料不可用时返回引导文案，不借用其它型号资料，也不产生业务写入。
  */
-const FACT_PROBES: ReadonlyArray<{ ask: RegExp; evidence: RegExp }> = [
-  { ask: /尺寸|大小|长宽|几厘米/u, evidence: /尺寸|大小|长宽|厘米|mm|英寸/u },
-  { ask: /重量|多重|克重/u, evidence: /重量|克重|克|g\b/u },
-  { ask: /库存|有货|现货|发货|什么时候到/u, evidence: /库存|现货|有货|发货|送达/u },
-  { ask: /价格|多少钱|售价|费用/u, evidence: /价格|售价|元|费用/u }
-];
-
-/** 把已核实的商品片段组装成一条答复；正文只来自本型号的原文，不引入跨型号事实。 */
 function composeAnswer(model: string, sections: readonly ProductSection[]): string {
   if (sections.length === 1) {
     const section = sections[0]!;
@@ -87,12 +134,15 @@ export function answerProductQuestion(question: string, index: ProductIndex): Ch
   }
 
   // 问句点名的事实必须在选中原文中确有依据，否则只说明当前公开资料未覆盖。
-  const selectedText = selected.map((section) => section.excerpt).join('\n');
-  const uncovered = FACT_PROBES.find((probe) => probe.ask.test(question) && !probe.evidence.test(selectedText));
+  const product = index.products.find((entry) => entry.productId === resolution.productId);
+  const identities = [resolution.model, ...(product?.aliases ?? [])];
+  const uncovered = uncoveredAttribute(question, identities, selected);
   if (uncovered) {
     return {
       status: 'insufficient_evidence',
-      message: `${resolution.model} 的公开资料未覆盖所问信息或当前暂无相关资料，请提供具体型号或咨询人工。`
+      message: uncovered.length > 1
+        ? `${resolution.model} 的公开资料未列出所问的「${uncovered}」，请核对型号或咨询人工。`
+        : `${resolution.model} 的公开资料未覆盖所问信息，请核对型号或咨询人工。`
     };
   }
 

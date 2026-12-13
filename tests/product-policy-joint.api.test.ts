@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import type { DeepSeekGeneration, DeepSeekGenerator } from '../src/server/deepseek/client';
 import type { ChatResponse } from '../src/shared/chat';
+import { buildProductIndex, type ProductCatalogSources } from '../src/server/products/build';
 
 const HEADERS = { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test' };
 const QUESTION = 'L1 的原配充电线丢了，还能申请无理由退货吗？';
@@ -75,6 +76,77 @@ describe('商品与政策联合答复', () => {
       const sources = result.body.sources ?? [result.body.source];
       expect(sources.some((source) => source.kind === 'product')).toBe(true);
       expect(sources.some((source) => (source.kind ?? 'faq') === 'faq')).toBe(true);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('同类型但不同描述的部件跨型号不互认（P1）', async () => {
+    const app = jointApp();
+    try {
+      const cases = [
+        'L1 Pro 的 USB-C 充电线丢了，还能申请无理由退货吗？',
+        'L1 的磁吸充电线丢了，还能申请无理由退货吗？',
+        'L1 的记忆海绵耳塞丢了，还能申请无理由退货吗？'
+      ];
+      for (const question of cases) {
+        const result = await ask(app, question);
+        expect(result.body.status).toBe('answered');
+        if (result.body.status !== 'answered') continue;
+        expect(result.body.answer).toMatch(/无法确认|未列出|不能据此判断/u);
+      }
+      // 本型号确实列出的部件仍给确定答复，不误伤。
+      const listed = await ask(app, 'L1 的 USB-C 充电线丢了，还能申请无理由退货吗？');
+      expect(listed.body.status).toBe('answered');
+      if (listed.body.status !== 'answered') return;
+      expect(listed.body.answer).not.toMatch(/无法确认.*充电线/u);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('索引版本不一致时商品问答不可用（P2）', async () => {
+    const sources: ProductCatalogSources = {
+      version: '2026-12-13.1',
+      products: [{ productId: 'l1', model: 'L1', aliases: [], path: 'l1.md' }],
+      documents: [{ path: 'l1.md', content: '# L1\n\n## 规格\n- 型号：L1\n\n## 原装配件\nL1 原装配件包括：充电线 1 根。\n' }]
+    };
+    const stale = { ...buildProductIndex(sources), version: '2020-01-01' };
+    const app = buildApp({
+      config: { chatMode: 'deepseek', deepseekApiKey: 'sk-server-test', policyAnswerChain: 'simplified', retrievalStrategy: 'rrf-rerank' },
+      handoffClassifier: { classify: vi.fn(async () => 'product_qa' as const) },
+      productIndex: stale
+    });
+    try {
+      const result = await ask(app, 'L1 的原装配件有哪些？');
+      expect(result.body.status).toBe('insufficient_evidence');
+      if (result.body.status !== 'insufficient_evidence') return;
+      expect(result.body.message).toMatch(/暂不可用/u);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('两侧证据都缺时返回证据不足终态，不返回无出处答复（P4）', async () => {
+    const sources: ProductCatalogSources = {
+      version: '2026-12-13.1',
+      products: [{ productId: 'l1', model: 'L1', aliases: [], path: 'l1.md' }],
+      documents: [{ path: 'l1.md', content: '# L1\n\n## 规格\n- 型号：L1\n' }]
+    };
+    const emptySections = { ...buildProductIndex(sources), sections: [] };
+    const noPolicy = vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }));
+    const app = buildApp({
+      config: { chatMode: 'deepseek', deepseekApiKey: 'sk-server-test', policyAnswerChain: 'simplified', retrievalStrategy: 'rrf-rerank' },
+      handoffClassifier: { classify: vi.fn(async () => 'product_policy_qa' as const) },
+      generate: { generate: noPolicy },
+      productIndex: emptySections
+    });
+    try {
+      const result = await ask(app, QUESTION);
+      expect(result.body.status).toBe('insufficient_evidence');
+      if (result.body.status !== 'insufficient_evidence') return;
+      expect(result.body).not.toHaveProperty('answer');
+      expect(result.body).not.toHaveProperty('source');
     } finally {
       await app.close();
     }

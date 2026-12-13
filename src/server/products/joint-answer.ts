@@ -11,12 +11,32 @@ const PART_TOKENS =
   /充电器|充电头|充电线|充电盒|数据线|耳塞|耳帽|收纳袋|收纳包|说明书|保护壳|保护套|贴膜|钢化膜|电池|麦克风|挂绳|支架/u;
 
 /**
- * 找出问句中点名、但本型号资料未列出的部件类型。
- * 只做可核验的清单对照；命中的部件不据此认定原装，也不推断个案资格。
+ * 找出问句点名、但本型号资料未列出的完整部件描述。
+ *
+ * 只比对「部件类型 + 紧邻前缀」组成的完整短语（如「USB-C 充电线」），
+ * 而不是单独的类型词：L1 Pro 只有磁吸充电线时，问 USB-C 充电线不能算命中。
+ * 清单明确列全时可对照是否属于该型号，未列出的部件不据此认定原装或推断资格。
  */
-function unlistedPart(question: string, sections: readonly ProductSection[]): string | undefined {
+function unlistedPart(
+  question: string,
+  sections: readonly ProductSection[],
+  aliases: readonly string[]
+): string | undefined {
   const material = sections.map((section) => section.excerpt).join('\n');
-  return (question.match(PART_TOKENS) ?? []).find((token) => !material.includes(token));
+  const mentions = question.match(PART_TOKENS) ?? [];
+  for (const token of mentions) {
+    const at = question.indexOf(token);
+    if (at < 0) continue;
+    // 取类型词前紧邻的描述（到标点/空白/型号名为止），组成被点名的完整部件。
+    const prefix = question.slice(Math.max(0, at - 12), at);
+    const segments = prefix.split(/[\s，,。、；;？?！!]/u).filter(Boolean);
+    const cleaned = segments.at(-1) ?? '';
+    const named = !cleaned || aliases.some((alias) => cleaned === alias || cleaned.endsWith(alias))
+      ? token
+      : `${cleaned}${token}`;
+    if (!material.includes(named)) return named;
+  }
+  return undefined;
 }
 
 function productFacts(question: string, index: ProductIndex, model: string, productId: string): ProductSection[] {
@@ -50,7 +70,9 @@ export async function answerProductPolicyQuestion(
   index: ProductIndex,
   deps: AnswerChatDeps
 ): Promise<ChatResponse> {
-  if (index.problems.length > 0) {
+  // 索引声明版本与各片段版本不一致时按资料不可用处理，不混用旧版本出处。
+  const versionMismatch = index.sections.some((section) => section.version !== index.version);
+  if (index.problems.length > 0 || versionMismatch) {
     return {
       status: 'insufficient_evidence',
       message: '商品资料暂不可用，请稍后重试；其它售后政策问题仍可咨询。'
@@ -75,6 +97,13 @@ export async function answerProductPolicyQuestion(
     .join('\n');
 
   if (policy.status !== 'answered') {
+    // 两侧都没有可核验证据时返回证据不足终态，不给无出处的答复。
+    if (productSections.length === 0) {
+      return {
+        status: 'insufficient_evidence',
+        message: '商品资料与相关政策依据均不足，请提供具体型号或稍后重试。'
+      };
+    }
     // 政策没有可核验证据时只陈述商品事实，并明确联合结论不可给出。
     return {
       status: 'answered',
@@ -87,7 +116,10 @@ export async function answerProductPolicyQuestion(
   const policySources: readonly FaqSource[] = policy.sources ?? [policy.source];
   const sources = [...productSources, ...policySources];
   // 点名的部件不在该型号清单里时，不给确定的合并结论：只陈述有据事实并说明限制。
-  const missingPart = unlistedPart(question, productSections);
+  const modelAliases = index.products
+    .filter((product) => product.productId === resolution.productId)
+    .flatMap((product) => [product.model, ...product.aliases]);
+  const missingPart = unlistedPart(question, productSections, modelAliases);
   const limitation = missingPart
     ? `\n资料未列出「${missingPart}」，无法确认它是否为${resolution.model}的原装配件，因此不能据此判断退货资格。`
     : '';

@@ -44,8 +44,9 @@ function toSource(section: ProductSection): FaqSource {
  * 型号歧义、缺项或资料不可用时返回引导文案，不借用其它型号资料，也不产生业务写入。
  */
 export function answerProductQuestion(question: string, index: ProductIndex): ChatResponse {
-  // 索引自身不可用时先报告资料暂不可用；政策问答走另一条链路，不受影响。
-  if (index.problems.length > 0) {
+  // 索引声明版本与各片段版本不一致时按资料不可用处理，不混用旧版本出处。
+  const versionMismatch = index.sections.some((section) => section.version !== index.version);
+  if (index.problems.length > 0 || versionMismatch) {
     return {
       status: 'insufficient_evidence',
       message: '商品资料暂不可用，请稍后重试；其它售后政策问题仍可咨询。'

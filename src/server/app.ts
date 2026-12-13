@@ -67,6 +67,8 @@ export interface BuildAppOptions {
   candidateSelectionProfile?: 'current' | 'frozen';
   /** 测试可注入持久化替身；未提供时按配置打开 SQLite。 */
   repository?: DemoRepository;
+  /** 测试可注入商品资料索引；未提供时用仓库版本化语料。 */
+  productIndex?: import('./products/build.js').ProductIndex;
   /** 工单存储替身，与注入的演示会话仓储配合使用。 */
   handoffStore?: import('./chat/handoff-store.js').HandoffStore;
   /** 测试可注入改地址存储；未提供时按配置打开同一 SQLite 文件。 */
@@ -378,6 +380,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           ? createHandoffClassifier({ apiKey: config.deepseekApiKey, fetchImpl: budgetedFetch })
           : undefined),
     generate,
+    productIndex: options.productIndex,
     repository,
     handoffStore,
     rateLimiter: chatRateLimiter,

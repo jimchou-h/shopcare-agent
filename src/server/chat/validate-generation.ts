@@ -24,6 +24,33 @@ export type GenerationValidation =
     }
   | { ok: false; problem: GenerationProblem };
 
+/**
+ * 一条可引用证据：政策条款或商品资料章节。
+ *
+ * 联合回答把两类证据放进同一次生成，校验只依赖 id / 标题 / 原文与出处，
+ * 因此这里不绑定 FaqEntry，避免为了商品另写一套引文校验。
+ */
+export interface EvidenceUnit {
+  id: string;
+  title: string;
+  excerpt: string;
+  /** 出站引用的完整字段，含来源类型与版本。 */
+  source: {
+    id: string;
+    title: string;
+    excerpt: string;
+    version: string;
+    kind?: 'faq' | 'product';
+    productId?: string;
+    model?: string;
+    sectionId?: string;
+  };
+}
+
+export type EvidenceValidation =
+  | { ok: true; unit: EvidenceUnit; answer: string; source: EvidenceUnit['source']; diagnostics?: GenerationProblem[] }
+  | { ok: false; problem: GenerationProblem };
+
 const NUMBER_PATTERN = /\d+(?:\.\d+)?\s*(?:天|日|个工作日|小时|元|%|折)/gu;
 const DAY_PATTERN = /\d+(?:天|日|个工作日)/u;
 const CONDITION_TERMS = ['完好', '配件', '包装', '赠品', '二次销售'];
@@ -57,12 +84,12 @@ function extractFeeAssignments(text: string): FeeAssignment[] {
     }));
 }
 
-/** 复验模型正文中的数字、起算点和费用归属是否与同一政策摘录一致。 */
-function factsAreSupported(entry: FaqEntry, answer: string): boolean {
-  const excerpt = stripSpaces(entry.excerpt);
+/** 复验模型正文中的数字、起算点和费用归属是否与同一证据原文一致。 */
+function factsAreSupported(id: string, excerptSource: string, answer: string): boolean {
+  const excerpt = stripSpaces(excerptSource);
   const text = stripSpaces(answer);
 
-  const excerptNumbers = new Set(extractNumbers(entry.excerpt));
+  const excerptNumbers = new Set(extractNumbers(excerptSource));
   // 正文里每个数字都必须能在原文找到，杜绝模型编造期限或金额。
   for (const number of extractNumbers(answer)) {
     if (!excerptNumbers.has(number)) {
@@ -86,7 +113,7 @@ function factsAreSupported(entry: FaqEntry, answer: string): boolean {
     if (!text.includes('承担')) {
       return false;
     }
-    const allowed = extractFeeAssignments(entry.excerpt);
+    const allowed = extractFeeAssignments(excerptSource);
     const claimed = extractFeeAssignments(answer);
     // 原文有承担关系却提取不出正文的对应表述，视为漏答。
     if (claimed.length === 0) {
@@ -106,7 +133,7 @@ function factsAreSupported(entry: FaqEntry, answer: string): boolean {
   }
 
   // 条件类政策必须落到具体商品状态，不能只给一句泛泛的「可以换货」。
-  if (entry.id === 'faq-exchange-condition') {
+  if (id === 'faq-exchange-condition') {
     if (!CONDITION_TERMS.some((term) => text.includes(term))) {
       return false;
     }
@@ -127,21 +154,65 @@ export function validateGeneration(
   /** 能回答本题诉求的条款白名单；缺省时只按候选取范围。 */
   allowedEntryIds?: readonly string[]
 ): GenerationValidation {
+  const result = validateEvidenceGeneration(generation, candidates.map(toEvidenceUnit), allowedEntryIds);
+  if (!result.ok) return result;
+  const entry = candidates.find((candidate) => candidate.id === result.unit.id);
+  if (!entry) return { ok: false, problem: 'unknown_candidate' };
+  return {
+    ok: true,
+    entry,
+    answer: result.answer,
+    ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}),
+    source: {
+      id: entry.id,
+      title: entry.title,
+      excerpt: entry.excerpt,
+      version: FAQ_CORPUS_VERSION
+    }
+  };
+}
+
+/** 政策条款转成通用证据单元，供政策与商品共用的引文校验使用。 */
+export function toEvidenceUnit(entry: FaqEntry): EvidenceUnit {
+  return {
+    id: entry.id,
+    title: entry.title,
+    excerpt: entry.excerpt,
+    source: {
+      id: entry.id,
+      title: entry.title,
+      excerpt: entry.excerpt,
+      version: FAQ_CORPUS_VERSION
+    }
+  };
+}
+
+/**
+ * 通用证据引文校验：同一次生成里可以同时出现政策条款与商品章节。
+ *
+ * 硬规则与政策校验一致：引用必须落在本轮候选内，引文必须是非空连续的原文子串，
+ * 正文不能为空或超长。数字与费用的词面核对仍只作诊断。
+ */
+export function validateEvidenceGeneration(
+  generation: DeepSeekGeneration,
+  units: readonly EvidenceUnit[],
+  allowedUnitIds?: readonly string[]
+): EvidenceValidation {
   // 模型自认证据不足或状态异常，不能当答案展示。
   if (generation.status !== 'answered') {
     return { ok: false, problem: 'answer_invalid' };
   }
 
-  // 引用的 faqId 必须在本轮候选里，防止模型指向语料外的条目。
-  const entry = candidates.find((candidate) => candidate.id === generation.faqId);
-  if (!entry) {
+  // 引用的 faqId 必须在本轮候选里，防止模型指向语料外的条目或其它型号。
+  const unit = units.find((candidate) => candidate.id === generation.faqId);
+  if (!unit) {
     return { ok: false, problem: 'unknown_candidate' };
   }
 
   // 规则意图冲突只作诊断：词面或背景词推导出的诉求白名单不能否决引用合法、
   // 引文可追溯且契约有效的答复；正式质量由评测衡量。
   const diagnostics: GenerationProblem[] = [];
-  if (allowedEntryIds && !allowedEntryIds.includes(entry.id)) {
+  if (allowedUnitIds && !allowedUnitIds.includes(unit.id)) {
     diagnostics.push('topic_mismatch');
   }
 
@@ -149,7 +220,7 @@ export function validateGeneration(
   // 只含标点的引文会被规范化成空串，不能让它匹配任意条款。
   const quote = generation.evidenceQuote.trim();
   const normalizedQuote = normalizeQuestion(quote);
-  if (!normalizedQuote || !normalizeQuestion(entry.excerpt).includes(normalizedQuote)) {
+  if (!normalizedQuote || !normalizeQuestion(unit.excerpt).includes(normalizedQuote)) {
     return { ok: false, problem: 'quote_mismatch' };
   }
 
@@ -160,21 +231,16 @@ export function validateGeneration(
   }
 
   // 数字、起算点与费用归属的词面核对同样只作诊断；它不能替代评测判分。
-  if (!factsAreSupported(entry, answer)) {
+  if (!factsAreSupported(unit.id, unit.excerpt, answer)) {
     diagnostics.push('fact_mismatch');
   }
 
   // 契约、候选范围、引文与脱敏相关的硬校验通过后才放行正文。
   return {
     ok: true,
-    entry,
+    unit,
     answer,
-    ...(diagnostics.length > 0 ? { diagnostics } : {}),
-    source: {
-      id: entry.id,
-      title: entry.title,
-      excerpt: entry.excerpt,
-      version: FAQ_CORPUS_VERSION
-    }
+    source: unit.source,
+    ...(diagnostics.length > 0 ? { diagnostics } : {})
   };
 }

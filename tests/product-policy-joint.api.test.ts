@@ -99,7 +99,8 @@ describe('商品与政策联合答复', () => {
       const listed = await ask(app, 'L1 的 USB-C 充电线丢了，还能申请无理由退货吗？');
       expect(listed.body.status).toBe('answered');
       if (listed.body.status !== 'answered') return;
-      expect(listed.body.answer).not.toMatch(/无法确认.*充电线/u);
+      // 列出的部件不应触发任何「未列出/无法确认」限制，包括词序颠倒的写法。
+      expect(listed.body.answer).not.toMatch(/资料未列出|无法确认/u);
     } finally {
       await app.close();
     }

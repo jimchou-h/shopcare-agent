@@ -66,6 +66,8 @@ import { currentHandoff, handoffPausedResponse, isHandoffBlocked } from './hando
 import type { EmbeddingClient } from '../faq/vector.js';
 import type { RerankClient } from '../faq/hybrid.js';
 import type { RouteObserver } from './retrieval-route.js';
+import { answerProductQuestion } from '../products/answer.js';
+import { PRODUCT_INDEX } from '../products/corpus.js';
 import type { ShadowIntentOptions } from '../policy-intent/shadow.js';
 import { verifyModelPolicyPlan, type VerifiedMultiPlan } from '../policy-intent/multi-plan.js';
 import { runMultiPolicy, type MultiPolicyRuntime } from './multi-policy.js';
@@ -117,6 +119,8 @@ export interface ChatRouteDeps {
   /** 否定或转述场景的模型分类器；缺省时按分类不可用处理。 */
   handoffClassifier?: HandoffClassifier;
   generate?: DeepSeekGenerator;
+  /** 商品资料索引；缺省用仓库版本化语料，测试可注入临时索引。 */
+  productIndex?: import('../products/build.js').ProductIndex;
   repository: DemoRepository;
   handoffStore: HandoffStore;
   rateLimiter: RateLimiter;
@@ -205,6 +209,7 @@ function normalizeIntent(value: unknown): IntentName | undefined {
     value === 'return_request' ||
     value === 'handoff' ||
     value === 'order_query' ||
+    value === 'product_qa' ||
     value === 'clarify'
   ) {
     return value;
@@ -804,6 +809,18 @@ async function runChatRequest(
       // 缺单号的查单会开启补号步骤。正在换货时交给既有互斥处理。
       deferOrderToExchange = flowState === 'exchange' && !containsOrderToken(parsed.data.question);
       if (!deferOrderToExchange) return await runOrder(parsed.data.question, true);
+    }
+    if (decision.intent === 'product_qa') {
+      // 商品问答只读版本化资料：型号解析与片段引用都在服务端完成，不进入办理或生成。
+      trace.setAttribute('intent', 'product_qa');
+      const started = performance.now();
+      trace.startSpan('chat.route', { capability: 'product_qa' });
+      const response = answerProductQuestion(policyText, deps.productIndex ?? PRODUCT_INDEX);
+      trace.addSpan('chat.route', { capability: 'product_qa', status: response.status }, performance.now() - started);
+      trace.setAttribute('capability', 'product_qa');
+      routed('product_qa', { status: response.status });
+      onResult?.(reply.statusCode, response);
+      return response;
     }
     if (decision.multiPlan && deps.policyPlanReplay) {
       trace.setAttribute('intent', 'policy');

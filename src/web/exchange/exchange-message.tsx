@@ -56,7 +56,9 @@ export function SourceList({ sources }: { sources: FaqSource[] }) {
           </p>
           <div className="source-stub__meta">
             <span className="stamp-dot" aria-hidden="true" />
-            FAQ {source.id} · 语料版本 {source.version}
+            {source.kind === 'product'
+              ? `商品资料 ${source.model ?? source.productId ?? source.id} · 版本 ${source.version}`
+              : `FAQ ${source.id} · 语料版本 ${source.version}`}
           </div>
         </Card>
       ))}

@@ -45,6 +45,8 @@ export interface ProductIndex {
   products: readonly ProductCatalogEntry[];
   sections: readonly ProductSection[];
   problems: string[];
+  /** 归一化别名 → 归属 productId 列表；共享别名保留全部归属，供查询时消歧。 */
+  aliasOwners: ReadonlyMap<string, readonly string[]>;
 }
 
 /** 章节标题到稳定 ID 的映射；未登记的标题按序降级为 section-N，不进全局榜单。 */
@@ -129,7 +131,8 @@ export function buildProductIndex(sources: ProductCatalogSources): ProductIndex 
   const problems: string[] = [];
   const byPath = new Map(sources.documents.map((document) => [document.path, document]));
   const seenProductIds = new Set<string>();
-  const aliasOwners = new Map<string, string>();
+  // 归一化别名 → 归属 ID 列表：与查询共用 normalizeModel；共享别名只保留归属，不算故障。
+  const aliasOwners = new Map<string, string[]>();
   const sections: ProductSection[] = [];
 
   for (const product of sources.products) {
@@ -138,13 +141,15 @@ export function buildProductIndex(sources: ProductCatalogSources): ProductIndex 
       continue;
     }
     seenProductIds.add(product.productId);
-    for (const alias of [product.model, ...product.aliases]) {
-      const key = alias.trim().toLocaleLowerCase();
-      const owner = aliasOwners.get(key);
-      if (owner && owner !== product.productId) {
-        problems.push(`${key}: 型号别名冲突（${owner} / ${product.productId}）`);
+    // 同一商品内重复别名按一个归属处理；不同商品共用别名则累加全部归属。
+    for (const alias of new Set([product.model, ...product.aliases])) {
+      const key = normalizeModel(alias);
+      if (!key) continue;
+      const owners = aliasOwners.get(key);
+      if (owners) {
+        if (!owners.includes(product.productId)) owners.push(product.productId);
       } else {
-        aliasOwners.set(key, product.productId);
+        aliasOwners.set(key, [product.productId]);
       }
     }
     const document = byPath.get(product.path);
@@ -188,7 +193,8 @@ export function buildProductIndex(sources: ProductCatalogSources): ProductIndex 
     fingerprint: fingerprintOf(sources.version, sources.products, sections),
     products: [...sources.products],
     sections,
-    problems
+    problems,
+    aliasOwners
   };
 }
 
@@ -215,8 +221,15 @@ function normalizeModel(text: string): string {
   return text.replace(/\s+/gu, '').toLocaleLowerCase();
 }
 
+interface AliasHit {
+  owners: readonly string[];
+  start: number;
+  end: number;
+}
+
 /**
  * 按完整型号边界匹配，长型号优先：`L1 Pro` 命中时不再把 `L1` 当独立命中。
+ * 独占别名命中优先于共享别名；只有命中共享别名时才把它归属的全部商品列为候选。
  * 只做身份匹配，不推断订单里买了哪款，也不给自由文本任何业务写权限。
  */
 export function resolveProductModel(question: string, index: ProductIndex): ProductResolution {
@@ -224,39 +237,60 @@ export function resolveProductModel(question: string, index: ProductIndex): Prod
     return { status: 'unresolved' };
   }
   const text = normalizeModel(question);
-  const names = index.products
-    .flatMap((product) => [product.model, ...product.aliases].map((alias) => ({ product, alias })))
-    .sort((a, b) => normalizeModel(b.alias).length - normalizeModel(a.alias).length);
+  // 建索引与查询共用归一化；长别名先匹配，保证 L1 Pro 不被截断为 L1。
+  const entries = [...index.aliasOwners.entries()]
+    .filter(([key]) => key.length > 0)
+    .sort((a, b) => b[0].length - a[0].length);
 
-  const hits: Array<{ productId: string; model: string; start: number; end: number }> = [];
-  for (const { product, alias } of names) {
-    const needle = normalizeModel(alias);
-    if (!needle) continue;
+  const hits: AliasHit[] = [];
+  for (const [key, owners] of entries) {
     let from = 0;
-    while (from <= text.length - needle.length) {
-      const at = text.indexOf(needle, from);
+    while (from <= text.length - key.length) {
+      const at = text.indexOf(key, from);
       if (at < 0) break;
-      const end = at + needle.length;
+      const end = at + key.length;
       // 长命中覆盖的区间不再重复计短型号，避免 L1 Pro 同时命中 L1。
-      const covered = hits.some((hit) => hit.start <= at && hit.end >= end);
-      if (!covered && !hits.some((hit) => hit.productId === product.productId)) {
-        hits.push({ productId: product.productId, model: product.model, start: at, end });
+      if (!hits.some((hit) => hit.start <= at && hit.end >= end)) {
+        hits.push({ owners, start: at, end });
       }
-      from = at + needle.length;
+      from = at + key.length;
     }
   }
 
-  const distinctProducts = new Map(hits.map((hit) => [hit.productId, hit.model]));
-  if (distinctProducts.size === 1) {
-    const [productId, model] = [...distinctProducts.entries()][0]!;
+  const modelOf = (productId: string): string =>
+    index.products.find((product) => product.productId === productId)?.model ?? productId;
+
+  // 独占型号/别名命中优先：只按这些命中判定 resolved 或 ambiguous multiple。
+  const unique = new Map<string, string>();
+  for (const hit of hits) {
+    if (hit.owners.length === 1) {
+      const productId = hit.owners[0]!;
+      unique.set(productId, modelOf(productId));
+    }
+  }
+  if (unique.size === 1) {
+    const [productId, model] = [...unique.entries()][0]!;
     return { status: 'resolved', productId, model };
   }
-  if (distinctProducts.size > 1) {
-    return {
-      status: 'ambiguous',
-      candidates: [...distinctProducts.values()],
-      reason: 'multiple'
-    };
+  if (unique.size > 1) {
+    return { status: 'ambiguous', candidates: [...unique.values()], reason: 'multiple' };
+  }
+
+  // 没有独占命中，才看共享别名：把全部归属作为候选，请顾客补充具体型号。
+  const shared = new Map<string, string>();
+  for (const hit of hits) {
+    if (hit.owners.length > 1) {
+      for (const productId of hit.owners) {
+        shared.set(productId, modelOf(productId));
+      }
+    }
+  }
+  if (shared.size === 1) {
+    const [productId, model] = [...shared.entries()][0]!;
+    return { status: 'resolved', productId, model };
+  }
+  if (shared.size > 1) {
+    return { status: 'ambiguous', candidates: [...shared.values()], reason: 'alias' };
   }
 
   // 没有明确型号时，只有唯一系列名可给出候选；跨系列不混用。

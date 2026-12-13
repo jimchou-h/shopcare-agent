@@ -22,7 +22,8 @@ function unlistedPart(
   sections: readonly ProductSection[],
   aliases: readonly string[]
 ): string | undefined {
-  const material = sections.map((section) => section.excerpt).join('\n');
+  const normalize = (text: string): string => text.replace(/\s+/gu, '');
+  const material = normalize(sections.map((section) => section.excerpt).join('\n'));
   const mentions = question.match(PART_TOKENS) ?? [];
   for (const token of mentions) {
     const at = question.indexOf(token);
@@ -34,7 +35,7 @@ function unlistedPart(
     const named = !cleaned || aliases.some((alias) => cleaned === alias || cleaned.endsWith(alias))
       ? token
       : `${cleaned}${token}`;
-    if (!material.includes(named)) return named;
+    if (!material.includes(normalize(named))) return named;
   }
   return undefined;
 }

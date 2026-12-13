@@ -85,7 +85,7 @@ export function PolicyReply({
         <div className="policy-reply__footer">
           {sources.length > 0 && (
             <details className="policy-sources" data-testid={final.status === 'answered' ? 'answer-source' : 'multi-sources'}>
-              <summary>政策依据</summary>
+              <summary>{sources.every((source) => source.kind === 'product') ? '商品资料' : '政策依据'}</summary>
               <SourceList sources={sources} />
             </details>
           )}

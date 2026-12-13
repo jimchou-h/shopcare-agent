@@ -67,6 +67,7 @@ import type { EmbeddingClient } from '../faq/vector.js';
 import type { RerankClient } from '../faq/hybrid.js';
 import type { RouteObserver } from './retrieval-route.js';
 import { answerProductQuestion } from '../products/answer.js';
+import { answerProductPolicyQuestion } from '../products/joint-answer.js';
 import { PRODUCT_INDEX } from '../products/corpus.js';
 import type { ShadowIntentOptions } from '../policy-intent/shadow.js';
 import { verifyModelPolicyPlan, type VerifiedMultiPlan } from '../policy-intent/multi-plan.js';
@@ -210,6 +211,7 @@ function normalizeIntent(value: unknown): IntentName | undefined {
     value === 'handoff' ||
     value === 'order_query' ||
     value === 'product_qa' ||
+    value === 'product_policy_qa' ||
     value === 'clarify'
   ) {
     return value;
@@ -819,6 +821,18 @@ async function runChatRequest(
       trace.addSpan('chat.route', { capability: 'product_qa', status: response.status }, performance.now() - started);
       trace.setAttribute('capability', 'product_qa');
       routed('product_qa', { status: response.status });
+      onResult?.(reply.statusCode, response);
+      return response;
+    }
+    if (decision.intent === 'product_policy_qa') {
+      // 联合问答：商品事实读版本化资料，政策侧复用一次生成与引文校验；全程只读。
+      trace.setAttribute('intent', 'product_policy_qa');
+      const started = performance.now();
+      trace.startSpan('chat.route', { capability: 'product_policy_qa' });
+      const response = await answerProductPolicyQuestion(policyText, deps.productIndex ?? PRODUCT_INDEX, deps);
+      trace.addSpan('chat.route', { capability: 'product_policy_qa', status: response.status }, performance.now() - started);
+      trace.setAttribute('capability', 'product_policy_qa');
+      routed('product_policy_qa', { status: response.status });
       onResult?.(reply.statusCode, response);
       return response;
     }

@@ -6,6 +6,19 @@ import { resolveProductModel, type ProductIndex, type ProductSection } from './b
 /** 与单型号问答共享的配件关键词，只用于挑出本轮要展示的已核实片段。 */
 const ACCESSORY_HINTS = /配件|原装|充电线|充电盒|耳塞|充电|丢了|缺少/u;
 
+/** 可被点名的部件类型；清单明确列全时可据此对照是否属于该型号。 */
+const PART_TOKENS =
+  /充电器|充电头|充电线|充电盒|数据线|耳塞|耳帽|收纳袋|收纳包|说明书|保护壳|保护套|贴膜|钢化膜|电池|麦克风|挂绳|支架/u;
+
+/**
+ * 找出问句中点名、但本型号资料未列出的部件类型。
+ * 只做可核验的清单对照；命中的部件不据此认定原装，也不推断个案资格。
+ */
+function unlistedPart(question: string, sections: readonly ProductSection[]): string | undefined {
+  const material = sections.map((section) => section.excerpt).join('\n');
+  return (question.match(PART_TOKENS) ?? []).find((token) => !material.includes(token));
+}
+
 function productFacts(question: string, index: ProductIndex, model: string, productId: string): ProductSection[] {
   const own = index.sections.filter((section) => section.productId === productId);
   if (ACCESSORY_HINTS.test(question)) {
@@ -73,9 +86,14 @@ export async function answerProductPolicyQuestion(
 
   const policySources: readonly FaqSource[] = policy.sources ?? [policy.source];
   const sources = [...productSources, ...policySources];
+  // 点名的部件不在该型号清单里时，不给确定的合并结论：只陈述有据事实并说明限制。
+  const missingPart = unlistedPart(question, productSections);
+  const limitation = missingPart
+    ? `\n资料未列出「${missingPart}」，无法确认它是否为${resolution.model}的原装配件，因此不能据此判断退货资格。`
+    : '';
   return {
     status: 'answered',
-    answer: `${facts}\n${policy.answer}`,
+    answer: `${facts}\n${policy.answer}${limitation}`,
     source: sources[0]!,
     sources
   };

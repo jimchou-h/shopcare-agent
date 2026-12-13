@@ -62,6 +62,24 @@ describe('商品与政策联合答复', () => {
     }
   });
 
+  it('未列入资料的配件不做原装认定，也不得出确定退货结论', async () => {
+    const app = jointApp();
+    try {
+      const result = await ask(app, 'L1 的陨石充电器丢了，还能申请无理由退货吗？');
+      expect(result.statusCode).toBe(200);
+      expect(result.body.status).toBe('answered');
+      if (result.body.status !== 'answered') return;
+      // 不把未列出的部件说成原装配件，也不给确定的合并结论。
+      expect(result.body.answer).toMatch(/无法确认|不能确认|未列出|不属于/u);
+      expect(result.body.answer).not.toMatch(/陨石充电器(属于|是)L1 原装/u);
+      const sources = result.body.sources ?? [result.body.source];
+      expect(sources.some((source) => source.kind === 'product')).toBe(true);
+      expect(sources.some((source) => (source.kind ?? 'faq') === 'faq')).toBe(true);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('政策侧证据不足时仍说明已核实的商品事实与限制', async () => {
     const noPolicy = vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }));
     const app = jointApp({ generate: noPolicy });

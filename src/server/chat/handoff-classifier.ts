@@ -14,7 +14,7 @@ import type {
 /** 只接受固定意图；旧三分类结构仍可识别，额外字段和自由文本不放行。 */
 const classificationSchema = z
   .object({
-    intent: z.enum(['policy', 'exchange', 'address', 'return_request', 'handoff', 'order_query', 'product_qa', 'clarify']).optional(),
+    intent: z.enum(['policy', 'exchange', 'address', 'return_request', 'handoff', 'order_query', 'product_qa', 'product_policy_qa', 'clarify']).optional(),
     decision: z.enum(['handoff', 'continue_route', 'clarify']).optional()
   })
   .strict();
@@ -26,7 +26,7 @@ const completionSchema = z.object({
 });
 
 const SYSTEM_PROMPT = [
-  '你是售后意图分类器。只输出 JSON：{"intent":"policy|exchange|address|return_request|handoff|order_query|product_qa|clarify"}。',
+  '你是售后意图分类器。只输出 JSON：{"intent":"policy|exchange|address|return_request|handoff|order_query|product_qa|product_policy_qa|clarify"}。',
   'policy 是咨询政策；exchange 是办理换货；address 是修改收货地址；return_request 是办理退货；handoff 是当前明确要求转人工客服；product_qa 是询问具体型号商品的规格或原装配件。',
   '当前诉求明确要求转人工时一律输出 handoff，即使句首有政策背景、换货或改地址的问法，例如「换货期限是多久？帮我转人工」。',
   '「不用转人工」等否定、转述、只把人工当背景，以及「办完再转人工」等未来时序都不算当前请求。',
@@ -34,7 +34,7 @@ const SYSTEM_PROMPT = [
   '「帮我申请退货」是 return_request；「怎么申请退货？」和「我先不退，退货的期限是多久？」是 policy。',
   '同一轮包含多个纯政策问题时仍输出 policy。',
   'order_query 是查询某笔订单的状态或物流进度，例如「我的商品现在送到哪里了？」。单号可能只是顾客背景，按实际提出的问题分类。',
-  'product_qa 是问明确型号商品的静态规格或原装配件，例如「L1 的原装配件有哪些？」。只问通用售后规则仍输出 policy；型号只到系列或多个型号时仍输出 product_qa，由业务层提示补充。',
+  'product_qa 是只问明确型号商品的静态规格或原装配件，例如「L1 的原装配件有哪些？」。product_policy_qa 是同时问该型号商品事实与售后政策条件，例如「L1 的原配充电线丢了还能无理由退货吗？」。只问通用售后规则仍输出 policy；型号只到系列或多个型号时按是否同时问政策选对应商品类别，由业务层提示补充。',
   '只能依据当前诉求选一个意图；无法判断、有多项诉求且主诉不明时输出 clarify。',
   '当前正在办理的流程只用于理解上下文，不代表顾客本轮一定继续该流程。不要输出其它文字。'
 ].join('');

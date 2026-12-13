@@ -34,6 +34,7 @@ export type IntentName =
   | 'handoff'
   | 'order_query'
   | 'product_qa'
+  | 'product_policy_qa'
   | 'clarify';
 
 /** 当前办理状态枚举，不含订单号、姓名或地址原文。 */

@@ -1,0 +1,13 @@
+﻿sku_id,accessory_key,name,quantity,unit,details,display_order
+commuter-backpack,shoulder-strap,肩带,2,根,,1
+commuter-backpack,rain-cover,防雨罩,1,个,,2
+commuter-backpack,hang-tag,吊牌,1,个,,3
+l1,charging-case,充电盒,1,个,,1
+l1,usb-c-cable,USB-C 充电线,1,根,,2
+l1,silicone-ear-tips,硅胶耳塞,3,副,S/M/L,3
+l1,manual,说明书,1,份,,4
+l1-pro,charging-case,充电盒,1,个,,1
+l1-pro,magnetic-cable,磁吸充电线,1,根,,2
+l1-pro,memory-foam-ear-tips,记忆海绵耳塞,3,副,S/M/L,3
+l1-pro,portable-pouch,便携收纳袋,1,个,,4
+l1-pro,manual,说明书,1,份,,5

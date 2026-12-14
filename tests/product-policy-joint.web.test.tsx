@@ -34,18 +34,29 @@ describe('商品与政策联合答复的对话呈现', () => {
   it('一条消息同时展开商品资料与政策依据两类出处', async () => {
     const response: ChatResponse = {
       status: 'answered',
-      answer: 'L1的原装配件：USB-C 充电线。退货需保持配件齐全。',
+      answer:
+        'L1的规格：型号：L1；单次续航：6 小时\nL1的原装配件：USB-C 充电线 1 根。退货需保持配件齐全。',
       source: {
         kind: 'product',
-        id: 'product:l1:accessories',
-        title: 'L1 · 原装配件',
-        excerpt: 'L1 原装配件包括：USB-C 充电线 1 根。',
+        id: 'product:l1:spec',
+        title: 'L1 · 规格',
+        excerpt: '型号：L1\n单次续航：6 小时',
         version: '2026-12-13.1',
         productId: 'l1',
         model: 'L1',
-        sectionId: 'accessories'
+        sectionId: 'spec'
       },
       sources: [
+        {
+          kind: 'product',
+          id: 'product:l1:spec',
+          title: 'L1 · 规格',
+          excerpt: '型号：L1\n单次续航：6 小时',
+          version: '2026-12-13.1',
+          productId: 'l1',
+          model: 'L1',
+          sectionId: 'spec'
+        },
         {
           kind: 'product',
           id: 'product:l1:accessories',
@@ -77,6 +88,7 @@ describe('商品与政策联合答复的对话呈现', () => {
     const references = within(message).getByTestId('answer-source');
     expect(references).toHaveTextContent('政策依据');
     const items = within(references).getAllByTestId('source-title');
+    expect(items.map((item) => item.textContent).join(' ')).toContain('L1 · 规格');
     expect(items.map((item) => item.textContent).join(' ')).toContain('L1 · 原装配件');
     expect(items.map((item) => item.textContent).join(' ')).toContain('退货商品条件');
   });

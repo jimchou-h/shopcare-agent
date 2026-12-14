@@ -14,14 +14,15 @@ import {
 } from '../chat/validate-generation.js';
 import type { ChatResponse } from '../../shared/chat.js';
 import type { FaqSource } from '../../shared/faq.js';
-import { resolveProductModel, type ProductIndex, type ProductSection } from './build.js';
+import {
+  resolveProductModel,
+  type ProductCatalog,
+  type ProductSection
+} from './catalog.js';
 
 /** 两类证据各留预算：商品最多 2 片、政策最多 3 片，单轮总量不超过 5。 */
 const PRODUCT_UNIT_LIMIT = 2;
 const POLICY_UNIT_LIMIT = 3;
-
-/** 与单型号问答共享的配件关键词，只用于挑出本轮要展示的已核实片段。 */
-const ACCESSORY_HINTS = /配件|原装|充电线|充电盒|耳塞|充电|丢了|缺少/u;
 
 /** 可被点名的部件类型；清单明确列全时可据此对照是否属于该型号。 */
 const PART_TOKENS =
@@ -85,14 +86,25 @@ function toProductUnit(section: ProductSection): EvidenceUnit {
   };
 }
 
-/** 商品事实原文：只来自本型号的版本化资料。 */
-function productFacts(question: string, index: ProductIndex, productId: string): ProductSection[] {
-  const own = index.sections.filter((section) => section.productId === productId);
-  if (ACCESSORY_HINTS.test(question)) {
-    const accessories = own.filter((section) => section.sectionId === 'accessories');
-    if (accessories.length > 0) return accessories;
-  }
-  return own;
+/** 商品事实原文：固定从本型号的版本化资料取规格与配件两片。 */
+function productFacts(
+  catalog: ProductCatalog,
+  productId: string
+): readonly ProductSection[] {
+  return catalog.sections(productId).slice(0, PRODUCT_UNIT_LIMIT);
+}
+
+/**
+ * 正文中的商品事实行：规格逐项用分号连成一行，配件去掉章节自带的前缀。
+ *
+ * 两行都在资料原文范围内换行/去前缀，不改写值、单位与数量。
+ */
+function productFactLine(section: ProductSection): string {
+  const body =
+    section.sectionId === 'spec'
+      ? section.excerpt.replace(/\s*\r?\n\s*/gu, '；')
+      : section.excerpt.replace(/^原装配件[：:]\s*/u, '');
+  return `${section.model}的${section.title}：${body}`;
 }
 
 /** 把模型返回的一句正文压成单行并补句号，保证流式增量与终态文本逐字一致。 */
@@ -212,19 +224,18 @@ async function generateJoint(
  */
 export async function answerProductPolicyQuestion(
   question: string,
-  index: ProductIndex,
+  catalog: ProductCatalog,
   deps: AnswerChatDeps
 ): Promise<ChatResponse> {
-  // 索引声明版本与各片段版本不一致时按资料不可用处理，不混用旧版本出处。
-  const versionMismatch = index.sections.some((section) => section.version !== index.version);
-  if (index.problems.length > 0 || versionMismatch) {
+  // 目录不可用（缺失、损坏或版本失配）时按资料不可用处理，不混用旧版本出处。
+  if (catalog.problems.length > 0) {
     return {
       status: 'insufficient_evidence',
       message: '商品资料暂不可用，请稍后重试；其它售后政策问题仍可咨询。'
     };
   }
 
-  const resolution = resolveProductModel(question, index);
+  const resolution = resolveProductModel(question, catalog);
   if (resolution.status !== 'resolved') {
     const message =
       resolution.status === 'ambiguous'
@@ -233,7 +244,7 @@ export async function answerProductPolicyQuestion(
     return { status: 'insufficient_evidence', message };
   }
 
-  const sections = productFacts(question, index, resolution.productId).slice(0, PRODUCT_UNIT_LIMIT);
+  const sections = productFacts(catalog, resolution.productId);
   const productUnits = sections.map(toProductUnit);
   const productSources = productUnits.map((unit) => unit.source as FaqSource);
 
@@ -292,10 +303,8 @@ export async function answerProductPolicyQuestion(
     deps.policyReply?.onText(text);
   };
 
-  // 商品事实先于政策条件陈述：原装部件由本型号资料确认，政策只解释适用条件。
-  const facts = sections
-    .map((section) => `${section.model}的${section.title}：${section.excerpt}`)
-    .join('\n');
+  // 商品事实先于政策条件陈述：规格与配件都来自本型号同一目录版本。
+  const facts = sections.map(productFactLine).join('\n');
   if (facts) emit(facts);
 
   const started = performance.now();
@@ -332,8 +341,8 @@ export async function answerProductPolicyQuestion(
   }
 
   // 点名的部件不在该型号清单里时，不给确定的合并结论：只陈述有据事实并说明限制。
-  const modelAliases = index.products
-    .filter((product) => product.productId === resolution.productId)
+  const modelAliases = [catalog.product(resolution.productId)]
+    .filter((product): product is NonNullable<typeof product> => Boolean(product))
     .flatMap((product) => [product.model, ...product.aliases]);
   const missingPart = unlistedPart(question, sections, modelAliases);
   if (missingPart) {

@@ -68,7 +68,7 @@ import type { RerankClient } from '../faq/hybrid.js';
 import type { RouteObserver } from './retrieval-route.js';
 import { answerProductQuestion } from '../products/answer.js';
 import { answerProductPolicyQuestion } from '../products/joint-answer.js';
-import { productIndex } from '../products/corpus.js';
+import { productCatalog } from '../products/corpus.js';
 import type { ShadowIntentOptions } from '../policy-intent/shadow.js';
 import { verifyModelPolicyPlan, type VerifiedMultiPlan } from '../policy-intent/multi-plan.js';
 import { runMultiPolicy, type MultiPolicyRuntime } from './multi-policy.js';
@@ -120,8 +120,8 @@ export interface ChatRouteDeps {
   /** 否定或转述场景的模型分类器；缺省时按分类不可用处理。 */
   handoffClassifier?: HandoffClassifier;
   generate?: DeepSeekGenerator;
-  /** 商品资料索引；缺省用仓库版本化语料，测试可注入临时索引。 */
-  productIndex?: import('../products/build.js').ProductIndex;
+  /** 版本化商品目录；缺省用仓库 SQLite 快照，测试可注入临时目录。 */
+  productCatalog?: import('../products/catalog.js').ProductCatalog;
   repository: DemoRepository;
   handoffStore: HandoffStore;
   rateLimiter: RateLimiter;
@@ -818,7 +818,7 @@ async function runChatRequest(
       const started = performance.now();
       trace.startSpan('chat.route', { capability: 'product_qa' });
       // 索引按需加载：资料故障只让这一路说明暂不可用，不影响启动与其它能力。
-      const response = answerProductQuestion(policyText, deps.productIndex ?? productIndex());
+      const response = answerProductQuestion(policyText, deps.productCatalog ?? productCatalog());
       trace.addSpan('chat.route', { capability: 'product_qa', status: response.status }, performance.now() - started);
       trace.setAttribute('capability', 'product_qa');
       routed('product_qa', { status: response.status });
@@ -833,7 +833,7 @@ async function runChatRequest(
       try {
         const response = await answerProductPolicyQuestion(
           policyText,
-          deps.productIndex ?? productIndex(),
+          deps.productCatalog ?? productCatalog(),
           { ...deps, trace, policyReply }
         );
         trace.addSpan('chat.route', { capability: 'product_policy_qa', status: response.status }, performance.now() - started);

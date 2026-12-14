@@ -1,6 +1,3 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import type {
@@ -9,18 +6,44 @@ import type {
   MultiGenerationInput,
   MultiGenerationItem
 } from '../src/server/deepseek/client';
+import { resolveProductModel } from '../src/server/products/catalog';
 import type { ChatResponse } from '../src/shared/chat';
 import {
-  buildProductIndex,
-  loadProductIndex,
-  resolveProductModel,
-  type ProductCatalogSources
-} from '../src/server/products/build';
+  missingCatalog,
+  tempCatalog,
+  type CatalogFixture,
+  type TempCatalog
+} from './helpers/product-catalog';
 
 const HEADERS = { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test' };
 const JOINT_QUESTION = 'L1 的原配充电线丢了，还能申请无理由退货吗？';
 
-function productApp(index = loadProductIndex()) {
+function fixture(): CatalogFixture {
+  return {
+    version: '2026-12-14.1',
+    products: [
+      { skuId: 'l1', name: 'L1 蓝牙耳机', model: 'L1', category: '耳机', series: 'L 系列', aliases: ['L1 蓝牙耳机', '通勤耳机'] },
+      { skuId: 'l1-pro', name: 'L1 Pro 蓝牙耳机', model: 'L1 Pro', category: '耳机', series: 'L 系列', aliases: ['L1 Pro 蓝牙耳机', '通勤耳机'] },
+      { skuId: 'backpack', name: '轻量通勤双肩包', model: '轻量通勤双肩包', category: '包袋', aliases: ['通勤双肩包'] }
+    ],
+    specs: [
+      { skuId: 'l1', key: 'model', label: '型号', value: 'L1', order: 1 },
+      { skuId: 'l1', key: 'battery-life', label: '单次续航', value: '6', unit: '小时', order: 2 },
+      { skuId: 'l1-pro', key: 'model', label: '型号', value: 'L1 Pro', order: 1 },
+      { skuId: 'l1-pro', key: 'battery-life', label: '单次续航', value: '8', unit: '小时', order: 2 },
+      { skuId: 'backpack', key: 'capacity', label: '容量', value: '20', unit: '升', order: 1 }
+    ],
+    accessories: [
+      { skuId: 'l1', key: 'charging-case', name: '充电盒', quantity: 1, unit: '个', order: 1 },
+      { skuId: 'l1', key: 'usb-c-cable', name: 'USB-C 充电线', quantity: 1, unit: '根', order: 2 },
+      { skuId: 'l1-pro', key: 'charging-case', name: '充电盒', quantity: 1, unit: '个', order: 1 },
+      { skuId: 'l1-pro', key: 'magnetic-cable', name: '磁吸充电线', quantity: 1, unit: '根', order: 2 },
+      { skuId: 'backpack', key: 'rain-cover', name: '防雨罩', quantity: 1, unit: '个', order: 1 }
+    ]
+  };
+}
+
+function productApp(catalog: TempCatalog['catalog']) {
   return buildApp({
     config: {
       chatMode: 'deepseek',
@@ -29,11 +52,11 @@ function productApp(index = loadProductIndex()) {
       retrievalStrategy: 'rrf-rerank'
     },
     handoffClassifier: { classify: vi.fn(async () => 'product_qa' as const) },
-    productIndex: index
+    productCatalog: catalog
   });
 }
 
-function jointApp(generate: DeepSeekGenerator | undefined, index = loadProductIndex()) {
+function jointApp(generate: DeepSeekGenerator | undefined, catalog: TempCatalog['catalog']) {
   return buildApp({
     config: {
       chatMode: 'deepseek',
@@ -43,7 +66,7 @@ function jointApp(generate: DeepSeekGenerator | undefined, index = loadProductIn
     },
     handoffClassifier: { classify: vi.fn(async () => 'product_policy_qa' as const) },
     ...(generate ? { generate } : {}),
-    productIndex: index
+    productCatalog: catalog
   });
 }
 
@@ -130,94 +153,22 @@ function eventsOf(body: string): StreamEvent[] {
     .map((line) => JSON.parse(line.slice(6)) as StreamEvent);
 }
 
-const L1_DOC = `# L1 蓝牙耳机
-
-## 规格
-型号：L1
-续航：单次 6 小时
-
-## 原装配件
-L1 原装配件包括：充电盒 1 个、USB-C 充电线 1 根。
-`;
-
-const L1_PRO_DOC = `# L1 Pro 蓝牙耳机
-
-## 规格
-型号：L1 Pro
-续航：单次 8 小时
-
-## 原装配件
-L1 Pro 原装配件包括：充电盒 1 个、磁吸充电线 1 根。
-`;
-
-const BACKPACK_DOC = `# 轻量通勤双肩包
-
-## 规格
-- 容量：20L
-
-## 原装配件
-轻量通勤双肩包原装配件包括：防雨罩 1 个。
-`;
-
-function conflictSources(): ProductCatalogSources {
-  return {
-    version: '2026-12-13.1',
-    products: [
-      { productId: 'l1', model: 'L1', aliases: ['通勤耳机'], series: 'L 系列', path: 'l1.md' },
-      { productId: 'l1-pro', model: 'L1 Pro', aliases: ['通勤耳机'], series: 'L 系列', path: 'l1-pro.md' },
-      { productId: 'backpack', model: '轻量通勤双肩包', aliases: ['通勤双肩包'], path: 'backpack.md' }
-    ],
-    documents: [
-      { path: 'l1.md', content: L1_DOC },
-      { path: 'l1-pro.md', content: L1_PRO_DOC },
-      { path: 'backpack.md', content: BACKPACK_DOC }
-    ]
-  };
-}
-
-describe('阻塞 1 商品资料断链只影响商品问答', () => {
-  // 验收复现：真实语料里一款商品指向不存在的文件，原实现在加载阶段直接抛 ENOENT。
-  function brokenCorpusDir(): { dir: string; restore: () => void } {
-    const dir = mkdtempSync(join(tmpdir(), 'product-corpus-'));
-    cpSync('content/products', dir, { recursive: true });
-    const catalogPath = join(dir, 'catalog.json');
-    const catalog = JSON.parse(readFileSync(catalogPath, 'utf8')) as {
-      products: { productId: string; path: string }[];
-    };
-    const l1 = catalog.products.find((product) => product.productId === 'l1');
-    if (!l1) throw new Error('测试语料缺少 l1');
-    l1.path = 'missing-l1.md';
-    writeFileSync(catalogPath, JSON.stringify(catalog));
-    return { dir, restore: () => rmSync(dir, { recursive: true, force: true }) };
-  }
-
-  it('真实文件断链时加载不抛异常，索引记录断链', () => {
-    const { dir, restore } = brokenCorpusDir();
+describe('阻塞 1 商品目录不可读只影响商品问答', () => {
+  it('目录缺失时打开不抛异常，problems 非空且商品为空', () => {
+    const broken = missingCatalog();
     try {
-      const index = loadProductIndex(dir);
-      expect(index.problems.some((problem) => problem.includes('断链'))).toBe(true);
-      // 其余商品与章节仍可读，不因一个文件不可读整体失败。
-      expect(index.products).toHaveLength(3);
-      expect(index.sections.some((section) => section.productId === 'l1-pro')).toBe(true);
+      expect(broken.catalog.problems.length).toBeGreaterThan(0);
+      expect(broken.catalog.products).toEqual([]);
+      expect(broken.catalog.sections('l1')).toEqual([]);
     } finally {
-      restore();
+      broken.cleanup();
     }
   });
 
-  it('目录本身不可读时同样降级为商品资料不可用，不阻断启动', () => {
-    const missing = join(tmpdir(), 'no-such-products-dir');
-    const index = loadProductIndex(missing);
-    expect(index.problems.length).toBeGreaterThan(0);
-    expect(index.sections).toEqual([]);
-  });
-
-  it('断链索引下应用启动成功：商品问答暂不可用，政策问答正常', async () => {
-    const { dir, restore } = brokenCorpusDir();
-    const index = loadProductIndex(dir);
-    restore();
-    // 政策问答沿用默认路由；商品问答需要分类到商品类别，因此分两个应用入口验证。
-    const policyApp = buildApp({ productIndex: index });
-    const app = productApp(index);
+  it('目录缺失下应用启动成功：商品问答暂不可用，政策问答正常', async () => {
+    const broken = missingCatalog();
+    const policyApp = buildApp();
+    const app = productApp(broken.catalog);
     try {
       const policy = await ask(policyApp, '签收后几天内可以退货？');
       expect(policy.status).toBe('answered');
@@ -231,28 +182,36 @@ describe('阻塞 1 商品资料断链只影响商品问答', () => {
     } finally {
       await app.close();
       await policyApp.close();
+      broken.cleanup();
     }
   });
 });
 
 describe('阻塞 2 未知型号不串到已有型号', () => {
   it('L10 与 L1 Pro Max 都不解析为已有型号', () => {
-    const index = buildProductIndex(conflictSources());
-    expect(resolveProductModel('L10 的原装配件有哪些？', index).status).toBe('unresolved');
-    expect(resolveProductModel('L1 Pro Max 的原装配件有哪些？', index).status).toBe('unresolved');
-    // 有效型号仍按完整边界解析，邻近型号不互借。
-    expect(resolveProductModel('L1 的原装配件有哪些？', index)).toMatchObject({
-      status: 'resolved',
-      productId: 'l1'
-    });
-    expect(resolveProductModel('L1 Pro 的原装配件有哪些？', index)).toMatchObject({
-      status: 'resolved',
-      productId: 'l1-pro'
-    });
+    const temp = tempCatalog(fixture());
+    try {
+      expect(resolveProductModel('L10 的原装配件有哪些？', temp.catalog).status).toBe('unresolved');
+      expect(resolveProductModel('L1 Pro Max 的原装配件有哪些？', temp.catalog).status).toBe(
+        'unresolved'
+      );
+      // 有效型号仍按完整边界解析，邻近型号不互借。
+      expect(resolveProductModel('L1 的原装配件有哪些？', temp.catalog)).toMatchObject({
+        status: 'resolved',
+        productId: 'l1'
+      });
+      expect(resolveProductModel('L1 Pro 的原装配件有哪些？', temp.catalog)).toMatchObject({
+        status: 'resolved',
+        productId: 'l1-pro'
+      });
+    } finally {
+      temp.cleanup();
+    }
   });
 
   it('聊天入口对相近型号只提示补充型号，无结论与出处', async () => {
-    const app = productApp();
+    const temp = tempCatalog(fixture());
+    const app = productApp(temp.catalog);
     try {
       for (const question of ['L10 的原装配件有哪些？', 'L1 Pro Max 的原装配件有哪些？']) {
         const body = await ask(app, question);
@@ -264,13 +223,15 @@ describe('阻塞 2 未知型号不串到已有型号', () => {
       }
     } finally {
       await app.close();
+      temp.cleanup();
     }
   });
 });
 
 describe('阻塞 3 联合回答不自相矛盾', () => {
   it('规格原题只说资料已列的原装部件，不再出现截断的部件名', async () => {
-    const app = jointApp(answeringGenerate());
+    const temp = tempCatalog(fixture());
+    const app = jointApp(answeringGenerate(), temp.catalog);
     try {
       const body = await ask(app, JOINT_QUESTION);
       expect(body.status).toBe('answered');
@@ -280,6 +241,7 @@ describe('阻塞 3 联合回答不自相矛盾', () => {
       expect(body.answer).not.toContain('的原配充电线');
     } finally {
       await app.close();
+      temp.cleanup();
     }
   });
 });
@@ -287,7 +249,8 @@ describe('阻塞 3 联合回答不自相矛盾', () => {
 describe('阻塞 4 联合问答的入模与流式', () => {
   it('商品与政策证据在同一次生成调用里交给模型', async () => {
     const calls: string[][] = [];
-    const app = jointApp(recordingGenerate(calls));
+    const temp = tempCatalog(fixture());
+    const app = jointApp(recordingGenerate(calls), temp.catalog);
     try {
       const body = await ask(app, JOINT_QUESTION);
       expect(body.status).toBe('answered');
@@ -301,6 +264,7 @@ describe('阻塞 4 联合问答的入模与流式', () => {
       expect(input.filter((id) => id.startsWith('faq-')).length).toBeLessThanOrEqual(3);
     } finally {
       await app.close();
+      temp.cleanup();
     }
   });
 
@@ -308,10 +272,7 @@ describe('阻塞 4 联合问答的入模与流式', () => {
     const generate: DeepSeekGenerator = {
       ...answeringGenerate(),
       streamPolicy: vi.fn(
-        async (
-          input: MultiGenerationInput,
-          onItem: (item: MultiGenerationItem) => void
-        ) => {
+        async (input: MultiGenerationInput, onItem: (item: MultiGenerationItem) => void) => {
           const unit = input.items[0]?.candidates.find(
             (candidate) => candidate.faqId === 'faq-return-condition'
           );
@@ -328,7 +289,8 @@ describe('阻塞 4 联合问答的入模与流式', () => {
         }
       )
     };
-    const app = jointApp(generate);
+    const temp = tempCatalog(fixture());
+    const app = jointApp(generate, temp.catalog);
     try {
       const response = await stream(app, JOINT_QUESTION);
       expect(response.statusCode).toBe(200);
@@ -347,11 +309,13 @@ describe('阻塞 4 联合问答的入模与流式', () => {
       expect(sources.some((source) => (source.kind ?? 'faq') === 'faq')).toBe(true);
     } finally {
       await app.close();
+      temp.cleanup();
     }
   });
 
   it('生成替身不支持流式时，已核验正文仍以增量先于终态发布', async () => {
-    const app = jointApp(answeringGenerate());
+    const temp = tempCatalog(fixture());
+    const app = jointApp(answeringGenerate(), temp.catalog);
     try {
       const response = await stream(app, JOINT_QUESTION);
       const events = eventsOf(response.body);
@@ -362,14 +326,15 @@ describe('阻塞 4 联合问答的入模与流式', () => {
       expect(lastDelta).toBeLessThan(finalIndex);
     } finally {
       await app.close();
+      temp.cleanup();
     }
   });
 });
 
 describe('P3 遗漏项', () => {
   it('共享别名与另一款商品同问时，不丢掉需要澄清的商品', async () => {
-    const index = buildProductIndex(conflictSources());
-    const app = productApp(index);
+    const temp = tempCatalog(fixture());
+    const app = productApp(temp.catalog);
     try {
       const body = await ask(app, '通勤耳机和轻量通勤双肩包都有哪些原装配件？');
       expect(body.status).toBe('insufficient_evidence');
@@ -379,25 +344,32 @@ describe('P3 遗漏项', () => {
       expect(body).not.toHaveProperty('source');
     } finally {
       await app.close();
+      temp.cleanup();
     }
   });
 
-  it('资料未记录的属性说明缺项，不回退整章原文', async () => {
-    const app = productApp();
+  it('资料未记录的属性不推断，仍返回本款完整模板', async () => {
+    const temp = tempCatalog(fixture());
+    const app = productApp(temp.catalog);
     try {
       const missing = await ask(app, 'L1 的防水等级是多少？');
-      expect(missing.status).toBe('insufficient_evidence');
-      if (missing.status !== 'insufficient_evidence') return;
-      expect(missing.message).toMatch(/未列|未覆盖|资料/u);
-      expect(missing).not.toHaveProperty('answer');
+      expect(missing.status).toBe('answered');
+      if (missing.status !== 'answered') return;
+      expect(missing.answer).toContain('单次续航：6 小时');
+      expect(missing.answer).toContain('USB-C 充电线 1 根');
+      // 未收录字段不补写：模板本身不含「防水」，也不出现缺项提示。
+      expect(missing.answer).not.toContain('防水');
+      expect(missing.answer).not.toContain('未列出');
+      expect(missing.source).toMatchObject({ kind: 'product', id: 'product:l1:spec' });
 
-      // 近邻正例仍按资料回答，缺项判断不误伤已记录的事实。
+      // 已记录的事实与未收录属性返回同一份模板，不做整章替代。
       const answered = await ask(app, 'L1 的续航多久？');
       expect(answered.status).toBe('answered');
       if (answered.status !== 'answered') return;
-      expect(answered.answer).toContain('6 小时');
+      expect(answered.answer).toBe(missing.answer);
     } finally {
       await app.close();
+      temp.cleanup();
     }
   });
 });

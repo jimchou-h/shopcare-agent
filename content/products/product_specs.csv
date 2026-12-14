@@ -1,0 +1,16 @@
+﻿sku_id,spec_key,label,value,unit,display_order
+commuter-backpack,model,型号,轻量通勤双肩包,,1
+commuter-backpack,capacity,容量,18,升,2
+commuter-backpack,fabric,面料,防泼水尼龙,,3
+commuter-backpack,usage,适用场景,日常通勤与短途出行,,4
+l1,model,型号,L1,,1
+l1,type,类型,入耳式蓝牙耳机,,2
+l1,battery-life,单次续航,6,小时,3
+l1,case-battery-life,充电盒总续航,24,小时,4
+l1,connectivity,连接,蓝牙 5.3,,5
+l1-pro,model,型号,L1 Pro,,1
+l1-pro,type,类型,入耳式蓝牙耳机,,2
+l1-pro,battery-life,单次续航,8,小时,3
+l1-pro,case-battery-life,充电盒总续航,32,小时,4
+l1-pro,connectivity,连接,蓝牙 5.4,,5
+l1-pro,noise-cancellation,降噪,主动降噪,,6

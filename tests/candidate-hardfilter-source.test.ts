@@ -30,6 +30,31 @@ function observation(overrides: Partial<RetrievalObservation> = {}): RetrievalOb
 }
 
 describe('C 候选来源只消费硬过滤后的名单', () => {
+  it('联合问答无主题词时保留原顺序，失效、未授权和过期条款不能补位', () => {
+    const rows = ranked().slice(0, 8);
+    const corpus: FaqEntry[] = FAQ_CORPUS.map((entry) => {
+      if (entry.id === rows[1]!.id) return { ...entry, access: 'restricted' };
+      if (entry.id === rows[3]!.id) return { ...entry, effectiveTo: '2026-01-01' };
+      return entry;
+    });
+    rows[0]!.version = 'old';
+    const selected = selectCandidateEvidence(
+      'L1 的耳塞丢了还能退吗？',
+      rows,
+      corpus,
+      { corpusVersion: FAQ_CORPUS_VERSION, questionDate: '2026-12-14' },
+      'ranked'
+    );
+    const expected = [2, 4, 5, 6, 7].map((i) => rows[i]!.id);
+    expect(selected.entries.map((entry) => entry.id)).toEqual(expected);
+    expect(selected.allowedEntryIds).toEqual(expected);
+    expect(selected.filterReasons).toEqual({
+      version_mismatch: [rows[0]!.id],
+      access_denied: [rows[1]!.id],
+      date_inapplicable: [rows[3]!.id]
+    });
+  });
+
   it('软范围规则命中时仍暴露硬过滤后的候选，HTTP 侧仍判澄清', () => {
     const question = '东西退回仓库验好后多久给钱？';
     const selected = selectCandidateEvidence(question, ranked(), FAQ_CORPUS, {

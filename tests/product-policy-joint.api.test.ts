@@ -10,7 +10,8 @@ import type {
   MultiGenerationItem
 } from '../src/server/deepseek/client';
 import { createSqliteDemoRepository } from '../src/server/demo-session/repository';
-import { FAQ_CORPUS_VERSION } from '../src/server/faq/corpus';
+import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../src/server/faq/corpus';
+import type { RerankClient } from '../src/server/faq/hybrid';
 import { openProductCatalog, type ProductCatalog } from '../src/server/products/catalog';
 import type { ChatResponse } from '../src/shared/chat';
 import {
@@ -72,6 +73,7 @@ function jointApp(
   options: {
     repository?: ReturnType<typeof createSqliteDemoRepository>;
     intent?: 'product_policy_qa' | 'product_qa';
+    rerankClient?: RerankClient;
   } = {}
 ) {
   return buildApp({
@@ -86,6 +88,7 @@ function jointApp(
       classify: vi.fn(async () => options.intent ?? 'product_policy_qa')
     },
     generate,
+    ...(options.rerankClient ? { rerankClient: options.rerankClient } : {}),
     ...(options.repository ? { repository: options.repository } : {}),
     productCatalog: catalog
   });
@@ -199,13 +202,16 @@ describe('商品与政策联合答复', () => {
     }
   });
 
-  it('短问仍使用硬过滤后的政策候选，不因软范围为空丢失政策依据', async () => {
-    start();
+  it('短问未精排时保留召回原序，第五名的退货条件仍可被引用', async () => {
+    const { generate, inputs } = capturingGeneration();
+    start(generate);
     try {
       const result = await ask(app, 'L1 原配充电线丢了能退吗？');
       expect(result.body.status).toBe('answered');
       if (result.body.status !== 'answered') return;
-      // 与简化政策链路同口径：硬过滤已命中退货条款时，联合答复不能退化成「证据不足」。
+      const policyIds = inputs[0]!.map((item) => item.faqId).filter((id) => id.startsWith('faq-'));
+      expect(policyIds).toHaveLength(5);
+      expect(policyIds[4]).toBe('faq-return-condition');
       expect(result.body.answer).toContain('退货商品应保持完好');
       const sources = result.body.sources ?? [result.body.source];
       expect(sources.some((source) => (source.kind ?? 'faq') === 'faq')).toBe(true);
@@ -615,10 +621,22 @@ function capturingGeneration(): {
 }
 
 describe('4.3 同一轮的商品证据与政策证据', () => {
-  it('商品规格与配件两片同时入模，政策留三条预算，只生成一次', async () => {
+  it.each([3, 4])('退货条件排第 %i 时，联合答复只使用精排原序前三条和两片商品证据', async (position) => {
     const temp = tempCatalog(fixture());
     const { generate, inputs } = capturingGeneration();
-    const app = jointApp(temp.catalog, generate);
+    const expected: string[] = [];
+    const app = jointApp(temp.catalog, generate, {
+      rerankClient: {
+        model: 'joint-order',
+        rank: async (_query, documents) => {
+          // 固定退货条件在截断点两侧，验证业务关键词不会把第三名挤掉或把第四名提上来。
+          const ids = documents.map((text) => FAQ_CORPUS.find((entry) => entry.excerpt === text)!.id);
+          expected.push(...ids.filter((id) => id !== 'faq-return-condition').reverse());
+          expected.splice(position - 1, 0, 'faq-return-condition');
+          return ids.map((id, index) => ({ index, relevance: 1 - expected.indexOf(id) / 10 }));
+        }
+      }
+    });
     try {
       const result = await ask(app, QUESTION);
       expect(result.statusCode).toBe(200);
@@ -629,10 +647,9 @@ describe('4.3 同一轮的商品证据与政策证据', () => {
       const productIds = ids.filter((id) => id.startsWith('product:'));
       const policyIds = ids.filter((id) => id.startsWith('faq-'));
       expect(productIds).toEqual(['product:l1:spec', 'product:l1:accessories']);
-      expect(policyIds.length).toBeGreaterThanOrEqual(1);
-      expect(policyIds.length).toBeLessThanOrEqual(3);
-      expect(productIds).toHaveLength(2);
-      expect(ids.length).toBeLessThanOrEqual(5);
+      expect(expected).toHaveLength(5);
+      expect(policyIds).toEqual(expected.slice(0, 3));
+      expect(ids).toHaveLength(5);
 
       if (result.body.status !== 'answered') return;
       // 正文稳定陈述两类商品事实，规格换行改为分号，配件不再重复「原装配件：」。
@@ -648,6 +665,7 @@ describe('4.3 同一轮的商品证据与政策证据', () => {
         temp.version
       ]);
       expect(policySources.length).toBeGreaterThanOrEqual(1);
+      expect(policySources.some((source) => source.id === 'faq-return-condition')).toBe(position === 3);
       expect(policySources.every((source) => source.version === FAQ_CORPUS_VERSION)).toBe(true);
     } finally {
       await app.close();

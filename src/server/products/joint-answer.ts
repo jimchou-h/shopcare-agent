@@ -4,6 +4,7 @@ import {
   type AnswerChatDeps
 } from '../chat/answer-question.js';
 import { FAQ_CORPUS, type FaqEntry } from '../faq/corpus.js';
+import { normalizeQuestion } from '../faq/retrieve.js';
 import { DeepSeekError, type DeepSeekGeneration } from '../deepseek/client.js';
 import { redactPolicyText } from '../guardrails/redact.js';
 import {
@@ -23,49 +24,6 @@ import {
 /** 两类证据各留预算：商品最多 2 片、政策最多 3 片，单轮总量不超过 5。 */
 const PRODUCT_UNIT_LIMIT = 2;
 const POLICY_UNIT_LIMIT = 3;
-
-/** 可被点名的部件类型；清单明确列全时可据此对照是否属于该型号。 */
-const PART_TOKENS =
-  /充电器|充电头|充电线|充电盒|数据线|耳塞|耳帽|收纳袋|收纳包|说明书|保护壳|保护套|贴膜|钢化膜|电池|麦克风|挂绳|支架/u;
-
-/**
- * 部件类型前的通用修饰语：它们不描述具体部件，不能作为「被点名的部件」前缀。
- * 例如「L1 的原配充电线」里，可对照的部件就是「充电线」本身。
- */
-const GENERIC_PART_PREFIX = /原配|原装|标配|随附|随机|配套|官方/u;
-
-/**
- * 找出问句点名、但本型号资料未列出的完整部件描述。
- *
- * 只比对「部件类型 + 紧邻前缀」组成的完整短语（如「USB-C 充电线」），
- * 而不是单独的类型词：L1 Pro 只有磁吸充电线时，问 USB-C 充电线不能算命中。
- * 清单明确列全时可对照是否属于该型号，未列出的部件不据此认定原装或推断资格。
- */
-function unlistedPart(
-  question: string,
-  sections: readonly ProductSection[],
-  aliases: readonly string[]
-): string | undefined {
-  const normalize = (text: string): string => text.replace(/\s+/gu, '');
-  const material = normalize(sections.map((section) => section.excerpt).join('\n'));
-  const mentions = question.match(PART_TOKENS) ?? [];
-  for (const token of mentions) {
-    const at = question.indexOf(token);
-    if (at < 0) continue;
-    // 取类型词前紧邻的描述（到标点/空白/型号名为止），组成被点名的完整部件。
-    const prefix = question.slice(Math.max(0, at - 12), at);
-    const segments = prefix.split(/[\s，,。、；;？?！!]/u).filter(Boolean);
-    // 先去掉虚词与通用修饰语，再判断前缀是否只是型号名；否则会得到「的原配充电线」这类残句。
-    const cleaned = (segments.at(-1) ?? '')
-      .replace(GENERIC_PART_PREFIX, '')
-      .replace(/^[的之]/u, '');
-    const named = !cleaned || aliases.some((alias) => cleaned === alias || cleaned.endsWith(alias))
-      ? token
-      : `${cleaned}${token}`;
-    if (!material.includes(normalize(named))) return named;
-  }
-  return undefined;
-}
 
 /** 商品章节转成通用证据单元：出处带商品 ID、型号与版本。 */
 function toProductUnit(section: ProductSection): EvidenceUnit {
@@ -110,8 +68,33 @@ function productFactLine(section: ProductSection): string {
 /** 把模型返回的一句正文压成单行并补句号，保证流式增量与终态文本逐字一致。 */
 function asSentence(text: string): string {
   const flat = redactPolicyText(text.replace(/\s*\r?\n\s*/gu, ' ')).trim();
-  if (!flat) return '';
+  // 只有标点或空白的正文不承载事实，不能当作一句答复发布。
+  if (!flat || !/[\p{L}\p{N}]/u.test(flat)) return '';
   return /[。！？.!?]$/u.test(flat) ? flat : `${flat}。`;
+}
+
+/** 复述去重：只比较承载事实的字符，避免同一句因标点/空白差异重复发布。 */
+function factKey(text: string): string {
+  return text.replace(/[\s，。；、：:！？!?.,]/gu, '').toLowerCase();
+}
+
+/**
+ * 软范围为空时的兜底偏好：问句与条款主题的字面重合更长者先取。
+ *
+ * 这是检索预算内的排序，不是业务判定：短问（如「能退吗」）会让 BM25 把
+ * 相关退货条款排在预算之外，只按问句与主题词的重合长度取前三条，避免丢证据。
+ */
+function topicOverlap(question: string, entry: FaqEntry): number {
+  const text = normalizeQuestion(question);
+  const topic = normalizeQuestion(entry.topic);
+  let best = 0;
+  for (let start = 0; start < topic.length; start += 1) {
+    for (let end = start + best + 1; end <= topic.length; end += 1) {
+      if (!text.includes(topic.slice(start, end))) break;
+      best = end - start;
+    }
+  }
+  return best;
 }
 
 interface JointGenerationResult {
@@ -134,6 +117,7 @@ async function generateJoint(
   question: string,
   units: readonly EvidenceUnit[],
   allowedIds: readonly string[],
+  factsText: string,
   deps: AnswerChatDeps,
   onSentence: (sentence: string, source: FaqSource) => void
 ): Promise<JointGenerationResult> {
@@ -141,6 +125,7 @@ async function generateJoint(
   const sources: FaqSource[] = [];
   let refused = false;
   let problem: GenerationProblem | undefined;
+  const factsKey = factKey(factsText);
 
   const accept = (candidate: {
     status: 'answered';
@@ -166,10 +151,11 @@ async function generateJoint(
     if (!sources.some((existing) => existing.id === source.id)) {
       sources.push(source);
     }
-    // 商品章节的原文已在本轮开头给出，模型复述不重复发布。
-    if (source.kind === 'product') return;
+    // 已核验正文一律可发布；仅跳过与本轮商品事实逐字重复的复述，不按来源类型丢弃。
     const sentence = asSentence(validation.answer);
     if (!sentence || sentences.includes(sentence)) return;
+    const key = factKey(sentence);
+    if (key && factsKey.includes(key)) return;
     sentences.push(sentence);
     onSentence(sentence, source);
   };
@@ -177,27 +163,29 @@ async function generateJoint(
   const candidates = units.map((unit) => ({
     faqId: unit.id,
     title: unit.title,
-    questionExamples: [] as string[],
+    questionExamples: [...(unit.questionExamples ?? [])],
     excerpt: unit.excerpt
   }));
   const modelQuestion = redactPolicyText(question);
 
   try {
-    if (deps.policyReply && deps.generate?.streamPolicy) {
-      // 有流式入口时边生成边核验：每句通过引文校验后立即发布，不等终态。
-      const stream = deps.generate.streamPolicy;
+    // JSON 与 SSE 共用同一生成通道：只要客户端支持流式，就以逐句核验结果组装终态。
+    // 否则同一题在两种入口会得到不同的模型输出与引用口径。
+    const stream = deps.generate?.streamPolicy;
+    if (deps.generate && stream) {
+      const signal = deps.policyReply?.signal ?? new AbortController().signal;
       await stream.call(
         deps.generate,
         { wholeQuestion: true, items: [{ id: 'q1', question: modelQuestion, candidates }] },
         (item) => {
-          if (item.id !== 'q1' || deps.policyReply?.signal.aborted) return;
+          if (item.id !== 'q1' || signal.aborted) return;
           if (item.status === 'insufficient_evidence') {
             refused = true;
             return;
           }
           accept(item);
         },
-        deps.policyReply.signal
+        signal
       );
     } else if (deps.generate) {
       const generation = await deps.generate.generate({ question: modelQuestion, candidates });
@@ -249,14 +237,10 @@ export async function answerProductPolicyQuestion(
   const productSources = productUnits.map((unit) => unit.source as FaqSource);
 
   // 政策侧复用既有召回、硬过滤与候选择优，只取前 3 条，给商品证据留出预算。
+  const corpus = deps.corpus ?? FAQ_CORPUS;
   deps.trace?.startSpan('retrieval.candidates', {});
   const timings = { retrievalMs: 0, retrievalEndedAt: 0, gateMs: 0 };
-  const collected = await collectGenerationCandidates(
-    question,
-    deps.corpus ?? FAQ_CORPUS,
-    deps,
-    timings
-  );
+  const collected = await collectGenerationCandidates(question, corpus, deps, timings);
   deps.trace?.addSpan(
     'retrieval.candidates',
     {
@@ -269,9 +253,22 @@ export async function answerProductPolicyQuestion(
     timings.retrievalMs,
     timings.retrievalEndedAt || undefined
   );
-  const policyUnits = collected.entries.slice(0, POLICY_UNIT_LIMIT).map((entry: FaqEntry) =>
-    toEvidenceUnit(entry)
-  );
+  // 与简化政策链路同口径：用硬过滤候选，而不是软范围裁剪后的 entries。
+  // 否则「L1 原配充电线丢了能退吗」这类短问会丢掉已通过硬过滤的退货条款。
+  const policyIds =
+    collected.hardFilteredCandidateIds ?? collected.protectedCandidateIds ?? collected.allowedEntryIds;
+  const policyEntries = policyIds
+    .map((id) => corpus.find((entry) => entry.id === id))
+    .filter((entry): entry is FaqEntry => Boolean(entry));
+  // 软范围有结论时沿用其顺序；为空时按主题字面重合重排，再套用政策预算。
+  const orderedPolicy =
+    collected.entries.length > 0
+      ? collected.entries
+      : policyEntries
+          .map((entry, index) => ({ entry, index, score: topicOverlap(question, entry) }))
+          .sort((a, b) => b.score - a.score || a.index - b.index)
+          .map(({ entry }) => entry);
+  const policyUnits = orderedPolicy.slice(0, POLICY_UNIT_LIMIT).map(toEvidenceUnit);
 
   if (productUnits.length === 0 && policyUnits.length === 0) {
     return {
@@ -281,7 +278,8 @@ export async function answerProductPolicyQuestion(
   }
 
   const units = [...productUnits, ...policyUnits];
-  const allowedIds = [...productUnits.map((unit) => unit.id), ...collected.allowedEntryIds];
+  // 白名单只用于诊断：实际进入模型的候选即可被引用，引文仍须是该片段原文。
+  const allowedIds = units.map((unit) => unit.id);
   deps.trace?.addSpan(
     'evidence.selection',
     {
@@ -308,7 +306,7 @@ export async function answerProductPolicyQuestion(
   if (facts) emit(facts);
 
   const started = performance.now();
-  const generated = await generateJoint(question, units, allowedIds, deps, (sentence) => {
+  const generated = await generateJoint(question, units, allowedIds, facts, deps, (sentence) => {
     emit(sentence);
   });
   deps.trace?.addSpan(
@@ -330,28 +328,17 @@ export async function answerProductPolicyQuestion(
         message: '商品资料与相关政策依据均不足，请提供具体型号或稍后重试。'
       };
     }
-    // 区分「政策没有这类说明」「本轮没拿到可核验结论」和「本轮没有政策证据」，不混成一句。
+    // 区分「本轮没有政策证据」与「有证据但没有可核验结论」，不推断政策是否覆盖该情形。
     emit(
       policyUnits.length === 0
         ? '关于退货条件，现有政策依据不足，无法确认该部件是否影响退货资格。'
-        : generated.refused
-          ? '关于退货条件，现有政策没有说明该情形，无法确认该部件是否影响退货资格。'
-          : '关于退货条件，本轮未给出可核验的政策结论，无法确认该部件是否影响退货资格。'
+        : '关于退货条件，本轮未给出可核验的政策结论，无法确认该部件是否影响退货资格。'
     );
   }
 
-  // 点名的部件不在该型号清单里时，不给确定的合并结论：只陈述有据事实并说明限制。
-  const modelAliases = [catalog.product(resolution.productId)]
-    .filter((product): product is NonNullable<typeof product> => Boolean(product))
-    .flatMap((product) => [product.model, ...product.aliases]);
-  const missingPart = unlistedPart(question, sections, modelAliases);
-  if (missingPart) {
-    emit(
-      `资料未列出「${missingPart}」，无法确认它是否为${resolution.model}的原装配件，因此不能据此判断退货资格。`
-    );
-  }
+  // 部件是否属于该型号、是否影响退货资格，只由同一次生成的正文回答；服务端不追加语义结论。
   if (productUnits.length === 0) {
-    emit('该型号的商品资料暂不完整，以上仅为政策条件，无法确认所问部件是否为原装配件。');
+    emit('该型号的商品资料暂不完整，以上仅为政策条件。');
   }
 
   const sources: FaqSource[] = [];

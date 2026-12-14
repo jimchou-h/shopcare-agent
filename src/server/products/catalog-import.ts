@@ -170,7 +170,20 @@ function readTable(text: string, key: FileKey, file: string, problems: string[])
     return undefined;
   }
   const columns = new Map(header.map((name, index) => [name, index]));
-  return { file, rows: parsed.slice(1), columns };
+  const rows = parsed.slice(1);
+  // 表头一致不代表记录对齐：未转义的逗号会把字段挤成多列，按索引取值就整行错位。
+  // 这里逐条核对列数并整批拒绝，不做静默截断或补齐。
+  let misaligned = false;
+  for (const row of rows) {
+    if (row.values.length === header.length) continue;
+    problems.push(
+      `${file} 第 ${row.line} 行：列数为 ${row.values.length}，应为 ${header.length}` +
+        '（可能含未转义的逗号或缺失字段）'
+    );
+    misaligned = true;
+  }
+  if (misaligned) return undefined;
+  return { file, rows, columns };
 }
 
 function cell(table: Table, row: ParsedRow, column: string): string {
@@ -413,23 +426,44 @@ export function readCatalogBatch(root: string = DEFAULT_PRODUCTS_ROOT): CatalogB
   };
 }
 
-/** 读取已发布库的版本与指纹；读不到时返回 undefined，由导入按新批次覆盖。 */
-function readPublishedMeta(
-  databasePath: string
-): { version: string; fingerprint: string } | undefined {
+/** 已发布库的元数据：当前版本/指纹、发布格式，以及所有已发布过的版本号与指纹。 */
+interface PublishedMeta {
+  version: string;
+  fingerprint: string;
+  formatVersion?: string;
+  history: Map<string, string>;
+}
+
+/**
+ * 读取已发布库的版本、指纹、格式与历史；读不到时返回 undefined，由导入按新批次覆盖。
+ *
+ * 历史表可能不存在（格式 1 的旧库），此时视为空历史而不是解析失败；
+ * 当前 `version → fingerprint` 始终补进历史，保证旧库迁移后也记得当前这一版。
+ */
+function readPublishedMeta(databasePath: string): PublishedMeta | undefined {
   if (!existsSync(databasePath)) return undefined;
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(databasePath, { readOnly: true });
-    const rows = db.prepare("SELECT key, value FROM meta WHERE key IN ('version','fingerprint')").all() as {
-      key: string;
-      value: string;
-    }[];
+    const rows = db
+      .prepare("SELECT key, value FROM meta WHERE key IN ('version','fingerprint','format_version')")
+      .all() as { key: string; value: string }[];
     const values = new Map(rows.map((row) => [row.key, row.value]));
     const version = values.get('version');
     const fingerprint = values.get('fingerprint');
     if (!version || !fingerprint) return undefined;
-    return { version, fingerprint };
+    const history = new Map<string, string>();
+    try {
+      const published = db.prepare('SELECT version, fingerprint FROM catalog_versions').all() as {
+        version: string;
+        fingerprint: string;
+      }[];
+      for (const row of published) history.set(row.version, row.fingerprint);
+    } catch {
+      // 旧格式库没有历史表：按空历史处理，本次发布会把当前版本写入新表。
+    }
+    history.set(version, fingerprint);
+    return { version, fingerprint, formatVersion: values.get('format_version'), history };
   } catch {
     return undefined;
   } finally {
@@ -477,35 +511,44 @@ export function importProductCatalog(options: {
   const batch = parsed.batch;
   const fingerprint = catalogFingerprint(batch);
   const published = readPublishedMeta(databasePath);
-  if (published?.version === version) {
-    if (published.fingerprint === fingerprint) {
-      const db = new DatabaseSync(databasePath, { readOnly: true });
-      try {
-        return {
-          ok: true,
-          version,
-          fingerprint,
-          problems: [],
-          databasePath,
-          counts: {
-            products: countRows(db, 'products'),
-            specs: countRows(db, 'product_specs'),
-            accessories: countRows(db, 'product_accessories')
-          }
-        };
-      } finally {
-        db.close();
-      }
+  // 指纹包含版本号，因此「同版本号」只能由历史映射判定；同内容换新版本号属正常发布。
+  if (published) {
+    const known = published.history.get(version);
+    if (known !== undefined && known !== fingerprint) {
+      return {
+        ok: false,
+        version,
+        fingerprint,
+        problems: [
+          `版本 ${version} 已在历史发布中登记，内容指纹为 ${known}，本次为 ${fingerprint}；` +
+            '同一版本号不得改写历史内容，请提升版本号后重新导入。'
+        ]
+      };
     }
-    return {
-      ok: false,
-      version,
-      fingerprint,
-      problems: [
-        `已发布版本 ${version} 的内容指纹为 ${published.fingerprint}，本次为 ${fingerprint}；` +
-          '同一版本号不得改写内容，请提升版本号后重新导入。'
-      ]
-    };
+  }
+  // 幂等只对当前格式成立：旧格式库必须继续走重建发布，否则永远停在旧 format_version。
+  if (
+    published?.version === version &&
+    published.fingerprint === fingerprint &&
+    published.formatVersion === PRODUCT_CATALOG_FORMAT_VERSION
+  ) {
+    const db = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+      return {
+        ok: true,
+        version,
+        fingerprint,
+        problems: [],
+        databasePath,
+        counts: {
+          products: countRows(db, 'products'),
+          specs: countRows(db, 'product_specs'),
+          accessories: countRows(db, 'product_accessories')
+        }
+      };
+    } finally {
+      db.close();
+    }
   }
 
   const directory = dirname(databasePath);
@@ -537,6 +580,9 @@ export function importProductCatalog(options: {
       'INSERT INTO product_accessories (sku_id, accessory_key, name, quantity, unit, details, display_order) VALUES (?, ?, ?, ?, ?, ?, ?)'
     );
     const insertMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)');
+    const insertHistory = db.prepare(
+      'INSERT INTO catalog_versions (version, fingerprint) VALUES (?, ?)'
+    );
 
     for (const product of batch.products) {
       insertProduct.run(
@@ -580,6 +626,12 @@ export function importProductCatalog(options: {
     insertMeta.run('version', version);
     insertMeta.run('fingerprint', fingerprint);
     insertMeta.run('format_version', PRODUCT_CATALOG_FORMAT_VERSION);
+    // 历史先落旧版本，再落本次版本（同版本号已被前面的判定排除），与 meta 同一事务。
+    for (const [historyVersion, historyFingerprint] of published?.history ?? []) {
+      if (historyVersion === version) continue;
+      insertHistory.run(historyVersion, historyFingerprint);
+    }
+    insertHistory.run(version, fingerprint);
     db.exec('COMMIT');
 
     const integrity = db.prepare('PRAGMA integrity_check').all() as { integrity_check: string }[];

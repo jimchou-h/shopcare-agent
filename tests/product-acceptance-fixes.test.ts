@@ -229,16 +229,18 @@ describe('阻塞 2 未知型号不串到已有型号', () => {
 });
 
 describe('阻塞 3 联合回答不自相矛盾', () => {
-  it('规格原题只说资料已列的原装部件，不再出现截断的部件名', async () => {
+  it('规格原题只说资料已列的原装部件，空格写法同样不追加判词', async () => {
     const temp = tempCatalog(fixture());
     const app = jointApp(answeringGenerate(), temp.catalog);
     try {
-      const body = await ask(app, JOINT_QUESTION);
-      expect(body.status).toBe('answered');
-      if (body.status !== 'answered') return;
-      expect(body.answer).toContain('USB-C 充电线');
-      expect(body.answer).not.toContain('资料未列出');
-      expect(body.answer).not.toContain('的原配充电线');
+      for (const question of [JOINT_QUESTION, 'L1的原配充电线丢了，还能申请无理由退货吗？']) {
+        const body = await ask(app, question);
+        expect(body.status).toBe('answered');
+        if (body.status !== 'answered') continue;
+        expect(body.answer).toContain('USB-C 充电线');
+        expect(body.answer).not.toContain('资料未列出');
+        expect(body.answer).not.toContain('的原配充电线');
+      }
     } finally {
       await app.close();
       temp.cleanup();

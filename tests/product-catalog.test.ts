@@ -1,5 +1,6 @@
-import { copyFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import {
@@ -693,6 +694,173 @@ describe('型号解析', () => {
       expect(resolveProductModel('L1 的原装配件有哪些？', missing.catalog).status).toBe('unresolved');
     } finally {
       missing.cleanup();
+    }
+  });
+});
+
+function catalogVersionRows(dbPath: string): { version: string; fingerprint: string }[] {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    return db
+      .prepare('SELECT version, fingerprint FROM catalog_versions ORDER BY version')
+      .all() as unknown as { version: string; fingerprint: string }[];
+  } finally {
+    db.close();
+  }
+}
+
+function batteryFixture(version: string, hours: string): CatalogFixture {
+  return {
+    ...l1Fixture(version),
+    specs: [
+      { skuId: 'l1', key: 'model', label: '型号', value: 'L1', order: 1 },
+      { skuId: 'l1', key: 'battery-life', label: '单次续航', value: hours, unit: '小时', order: 2 }
+    ]
+  };
+}
+
+describe('历史版本与列数约束', () => {
+  it('历史版本号不可复用改写，当前版本保持不变', () => {
+    const old = tempCatalog(l1Fixture('V1'));
+    old.catalog.close();
+    try {
+      // V1（续航 6）→ V2（续航 7）：版本正常推进。
+      writeCatalogBatch(old.dir, batteryFixture('V2', '7'));
+      const second = importProductCatalog({ root: old.dir, databasePath: old.dbPath });
+      expect(second.ok).toBe(true);
+      expect(second.version).toBe('V2');
+
+      // 再用旧版本号 V1 发布不同内容：整批拒绝，历史里的 V1 不被改写。
+      writeCatalogBatch(old.dir, batteryFixture('V1', '8'));
+      const reused = importProductCatalog({ root: old.dir, databasePath: old.dbPath });
+      expect(reused.ok).toBe(false);
+      const problems = reused.problems.join('');
+      expect(problems).toMatch(/历史|已发布/u);
+      expect(problems).toContain('V1');
+      expect(problems).toContain(old.fingerprint);
+      expect(problems).toContain(reused.fingerprint);
+
+      const catalog = openProductCatalog(old.dbPath);
+      try {
+        expect(catalog.problems).toEqual([]);
+        expect(catalog.version).toBe('V2');
+        expect(catalog.fingerprint).toBe(second.fingerprint);
+        expect(catalog.specs('l1').find((spec) => spec.key === 'battery-life')?.value).toBe('7');
+      } finally {
+        catalog.close();
+      }
+
+      const history = catalogVersionRows(old.dbPath);
+      expect(history.map((row) => row.version)).toEqual(['V1', 'V2']);
+      expect(history.find((row) => row.version === 'V1')?.fingerprint).toBe(old.fingerprint);
+      expect(history.find((row) => row.version === 'V2')?.fingerprint).toBe(second.fingerprint);
+
+      // 同版本同内容重跑仍是幂等成功，不改写已发布文件。
+      writeCatalogBatch(old.dir, batteryFixture('V2', '7'));
+      const repeat = importProductCatalog({ root: old.dir, databasePath: old.dbPath });
+      expect(repeat.ok).toBe(true);
+      expect(repeat.fingerprint).toBe(second.fingerprint);
+      expect(catalogVersionRows(old.dbPath)).toEqual(history);
+    } finally {
+      old.cleanup();
+    }
+  });
+
+  it('旧格式库（无历史表）同版同内容导入会重建为当前格式并保留历史', () => {
+    const old = tempCatalog(l1Fixture('2026-12-14.7'));
+    old.catalog.close();
+    try {
+      tamperCatalog(old.dbPath, [
+        'DROP TABLE catalog_versions',
+        "UPDATE meta SET value = '1' WHERE key = 'format_version'"
+      ]);
+      const legacy = openProductCatalog(old.dbPath);
+      expect(legacy.problems.join('')).toMatch(/格式/u);
+      legacy.close();
+
+      const result = importProductCatalog({ root: old.dir, databasePath: old.dbPath });
+      expect(result.ok).toBe(true);
+      expect(result.fingerprint).toBe(old.fingerprint);
+
+      const rebuilt = openProductCatalog(old.dbPath);
+      try {
+        expect(rebuilt.problems).toEqual([]);
+        expect(rebuilt.version).toBe('2026-12-14.7');
+        expect(rebuilt.fingerprint).toBe(old.fingerprint);
+        expect(rebuilt.product('l1')?.name).toBe('L1 蓝牙耳机');
+      } finally {
+        rebuilt.close();
+      }
+      expect(catalogVersionRows(old.dbPath)).toEqual([
+        { version: '2026-12-14.7', fingerprint: old.fingerprint }
+      ]);
+    } finally {
+      old.cleanup();
+    }
+  });
+
+  it('未转义的逗号导致列数不符时整批拒绝并指出文件与记录起始行', () => {
+    const old = tempCatalog(l1Fixture());
+    try {
+      const before = old.fingerprint;
+      writeCatalogBatch(old.dir, { ...l1Fixture('2026-12-14.2') });
+      const productsPath = join(old.dir, 'products.csv');
+      // 只替换商品名列（首个出现处），别名列保持原样 → 该记录变成 8 列。
+      writeFileSync(
+        productsPath,
+        readFileSync(productsPath, 'utf8').replace('L1 蓝牙耳机', 'L1,蓝牙耳机'),
+        'utf8'
+      );
+
+      const result = importProductCatalog({ root: old.dir, databasePath: old.dbPath });
+      expect(result.ok).toBe(false);
+      const problems = result.problems.join('');
+      expect(problems).toContain('products.csv');
+      expect(problems).toContain('第 2 行');
+      expect(problems).toContain('列数');
+      expect(problems).toContain('8');
+      expect(problems).toContain('7');
+
+      // 失败批次不触碰已发布库。
+      expect(old.catalog.problems).toEqual([]);
+      expect(old.catalog.fingerprint).toBe(before);
+      expect(old.catalog.product('l1')?.model).toBe('L1');
+      expect(old.catalog.specs('l1').find((spec) => spec.key === 'battery-life')?.value).toBe('6');
+    } finally {
+      old.cleanup();
+    }
+  });
+
+  it('同名商品用引号包住内嵌逗号时可正常发布并原样回读', () => {
+    const dir = tempDir();
+    try {
+      writeCatalogBatch(dir, {
+        version: '2026-12-14.4',
+        products: [
+          {
+            skuId: 'l1',
+            name: 'L1,蓝牙耳机',
+            model: 'L1',
+            category: '耳机',
+            aliases: ['L1 蓝牙耳机']
+          }
+        ],
+        specs: [{ skuId: 'l1', key: 'model', label: '型号', value: 'L1', order: 1 }]
+      });
+      expect(readFileSync(join(dir, 'products.csv'), 'utf8')).toContain('"L1,蓝牙耳机"');
+
+      const result = importProductCatalog({ root: dir, databasePath: join(dir, 'quoted.db') });
+      expect(result.ok).toBe(true);
+
+      const catalog = openProductCatalog(join(dir, 'quoted.db'));
+      try {
+        expect(catalog.problems).toEqual([]);
+        expect(catalog.product('l1')).toMatchObject({ name: 'L1,蓝牙耳机', model: 'L1', category: '耳机' });
+      } finally {
+        catalog.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

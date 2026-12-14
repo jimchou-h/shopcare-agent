@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
  * 导入与运行期共用同一份定义：导入按它建库，运行期按它回读并重算指纹，
  * 因此同版本号对应不同内容时能在读侧被发现，而不是悄悄混用。
  */
-export const PRODUCT_CATALOG_FORMAT_VERSION = '1';
+export const PRODUCT_CATALOG_FORMAT_VERSION = '2';
 
 export const PRODUCT_CATALOG_FILES = {
   manifest: 'catalog.json',
@@ -126,6 +126,11 @@ export const PRODUCT_CATALOG_SCHEMA = `
 CREATE TABLE meta(
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
+) STRICT;
+-- 已发布过的版本号与内容指纹：同版本号改写会在导入侧被拒，而不是悄悄换掉历史。
+CREATE TABLE catalog_versions(
+  version TEXT PRIMARY KEY,
+  fingerprint TEXT NOT NULL
 ) STRICT;
 CREATE TABLE products(
   sku_id TEXT PRIMARY KEY,

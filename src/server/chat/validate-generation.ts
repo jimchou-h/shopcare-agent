@@ -34,6 +34,8 @@ export interface EvidenceUnit {
   id: string;
   title: string;
   excerpt: string;
+  /** 政策条款的已审核问法；商品片段没有，模型据此判断问句是否落在该证据上。 */
+  questionExamples?: readonly string[];
   /** 出站引用的完整字段，含来源类型与版本。 */
   source: {
     id: string;
@@ -178,6 +180,7 @@ export function toEvidenceUnit(entry: FaqEntry): EvidenceUnit {
     id: entry.id,
     title: entry.title,
     excerpt: entry.excerpt,
+    questionExamples: entry.questions,
     source: {
       id: entry.id,
       title: entry.title,

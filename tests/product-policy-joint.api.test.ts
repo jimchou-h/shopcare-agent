@@ -131,15 +131,17 @@ describe('商品与政策联合答复', () => {
     }
   });
 
-  it('未列入资料的配件不做原装认定，也不得出确定退货结论', async () => {
+  it('未列入资料的配件不由服务端追加判词，正文只来自商品与政策原文', async () => {
     start();
     try {
       const result = await ask(app, 'L1 的陨石充电器丢了，还能申请无理由退货吗？');
       expect(result.statusCode).toBe(200);
       expect(result.body.status).toBe('answered');
       if (result.body.status !== 'answered') return;
-      expect(result.body.answer).toMatch(/无法确认|不能确认|未列出|不属于/u);
-      expect(result.body.answer).not.toMatch(/陨石充电器(属于|是)L1 原装/u);
+      // 默认替身把政策原文作为正文；服务端不再按问句文本推断部件归属或资格。
+      expect(result.body.answer).toContain('退货商品应保持完好，配件、赠品及原包装齐全');
+      expect(result.body.answer).not.toMatch(/资料未列出|无法确认它是否为/u);
+      expect(result.body.answer).not.toMatch(/陨石充电器(属于|是)L1 ?原装/u);
       const sources = result.body.sources ?? [result.body.source];
       expect(sources.some((source) => source.kind === 'product')).toBe(true);
       expect(sources.some((source) => (source.kind ?? 'faq') === 'faq')).toBe(true);
@@ -148,25 +150,133 @@ describe('商品与政策联合答复', () => {
     }
   });
 
-  it('同类型但不同描述的部件跨型号不互认（P1）', async () => {
+  it('商品事实只来自本型号，跨型号部件不互认（P1）', async () => {
     start();
     try {
-      const cases = [
-        'L1 Pro 的 USB-C 充电线丢了，还能申请无理由退货吗？',
-        'L1 的磁吸充电线丢了，还能申请无理由退货吗？',
-        'L1 的记忆海绵耳塞丢了，还能申请无理由退货吗？'
-      ];
-      for (const question of cases) {
-        const result = await ask(app, question);
-        expect(result.body.status).toBe('answered');
-        if (result.body.status !== 'answered') continue;
-        expect(result.body.answer).toMatch(/无法确认|未列出|不能据此判断/u);
-      }
-      // 本型号确实列出的部件仍给确定答复，不误伤。
+      const pro = await ask(app, 'L1 Pro 的 USB-C 充电线丢了，还能申请无理由退货吗？');
+      expect(pro.body.status).toBe('answered');
+      if (pro.body.status !== 'answered') return;
+      expect(pro.body.answer).toContain('磁吸充电线');
+      expect(pro.body.answer).not.toMatch(/资料未列出|无法确认它是否为/u);
+
+      const l1 = await ask(app, 'L1 的磁吸充电线丢了，还能申请无理由退货吗？');
+      expect(l1.body.status).toBe('answered');
+      if (l1.body.status !== 'answered') return;
+      expect(l1.body.answer).toContain('USB-C 充电线');
+      expect(l1.body.answer).not.toMatch(/资料未列出|无法确认它是否为/u);
+
+      // 本型号确实列出的部件仍给答复，且不因问句写法被追加判词。
       const listed = await ask(app, 'L1 的 USB-C 充电线丢了，还能申请无理由退货吗？');
       expect(listed.body.status).toBe('answered');
       if (listed.body.status !== 'answered') return;
       expect(listed.body.answer).not.toMatch(/资料未列出|无法确认/u);
+    } finally {
+      await stop();
+    }
+  });
+
+  it('「原配充电线」有空格与无空格两种写法逐字同答复，不出现服务端判词', async () => {
+    start();
+    try {
+      const spaced = await ask(app, 'L1 的原配充电线丢了，还能申请无理由退货吗？');
+      const tight = await ask(app, 'L1的原配充电线丢了，还能申请无理由退货吗？');
+      expect(spaced.body.status).toBe('answered');
+      expect(tight.body.status).toBe('answered');
+      if (spaced.body.status !== 'answered' || tight.body.status !== 'answered') return;
+
+      // 服务端只拼接商品事实与同一次生成的政策正文，问句空格不再影响答复。
+      expect(tight.body.answer).toBe(spaced.body.answer);
+      for (const body of [spaced.body, tight.body]) {
+        expect(body.answer).toContain('USB-C 充电线');
+        expect(body.answer).toContain('退货商品应保持完好，配件、赠品及原包装齐全');
+        expect(body.answer).not.toMatch(/资料未列出|的原配充电线/u);
+        const sources = body.sources ?? [body.source];
+        expect(sources.some((source) => source.kind === 'product')).toBe(true);
+        expect(sources.some((source) => (source.kind ?? 'faq') === 'faq')).toBe(true);
+      }
+    } finally {
+      await stop();
+    }
+  });
+
+  it('短问仍使用硬过滤后的政策候选，不因软范围为空丢失政策依据', async () => {
+    start();
+    try {
+      const result = await ask(app, 'L1 原配充电线丢了能退吗？');
+      expect(result.body.status).toBe('answered');
+      if (result.body.status !== 'answered') return;
+      // 与简化政策链路同口径：硬过滤已命中退货条款时，联合答复不能退化成「证据不足」。
+      expect(result.body.answer).toContain('退货商品应保持完好');
+      const sources = result.body.sources ?? [result.body.source];
+      expect(sources.some((source) => (source.kind ?? 'faq') === 'faq')).toBe(true);
+    } finally {
+      await stop();
+    }
+  });
+
+  it('JSON 与 SSE 共用流式生成通道，同一题不因入口不同得到不同口径', async () => {
+    const generate = vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }));
+    const generateStub: DeepSeekGenerator = {
+      generate,
+      streamPolicy: vi.fn(
+        async (input: MultiGenerationInput, onItem: (item: MultiGenerationItem) => void) => {
+          const unit = input.items[0]?.candidates.find(
+            (candidate) => candidate.faqId === 'faq-return-condition'
+          );
+          if (unit) {
+            onItem({
+              id: 'q1',
+              status: 'answered',
+              faqId: unit.faqId,
+              evidenceQuote: unit.excerpt,
+              answer: '商品保持完好且配件齐全时，可按政策申请无理由退货。'
+            });
+          }
+          return undefined;
+        }
+      )
+    };
+    start(generateStub);
+    try {
+      const result = await ask(app, QUESTION);
+      expect(result.body.status).toBe('answered');
+      if (result.body.status !== 'answered') return;
+      expect(result.body.answer).toContain('商品保持完好且配件齐全时');
+      // 客户端支持流式时，JSON 不应退回整段生成，否则同题可能得到不同结论。
+      expect(generateStub.streamPolicy).toHaveBeenCalledTimes(1);
+      expect(generate).not.toHaveBeenCalled();
+    } finally {
+      await stop();
+    }
+  });
+
+  it('引用商品片段的已核验正文照常发布，不因来源类型丢弃判词', async () => {
+    const generate: DeepSeekGenerator = {
+      generate: vi.fn(
+        async ({
+          candidates
+        }: {
+          candidates: readonly { faqId: string; excerpt: string }[];
+        }): Promise<DeepSeekGeneration> => {
+          const unit = candidates.find((candidate) => candidate.faqId === 'product:l1:accessories');
+          if (!unit) return { status: 'insufficient_evidence' };
+          return {
+            status: 'answered',
+            faqId: unit.faqId,
+            evidenceQuote: unit.excerpt,
+            answer: '资料未列出陨石充电器，无法确认它是否为 L1 的原装配件。'
+          };
+        }
+      )
+    };
+    start(generate);
+    try {
+      const result = await ask(app, 'L1 的陨石充电器丢了，还能申请无理由退货吗？');
+      expect(result.body.status).toBe('answered');
+      if (result.body.status !== 'answered') return;
+      // 模型基于商品原文给出的限制说明属于已核验正文，服务端不得按来源类型吞掉。
+      expect(result.body.answer).toContain('资料未列出陨石充电器');
+      expect(result.body.answer.match(/资料未列出/gu)).toHaveLength(1);
     } finally {
       await stop();
     }

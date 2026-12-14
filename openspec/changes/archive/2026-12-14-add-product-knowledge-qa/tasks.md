@@ -7,7 +7,7 @@
 ## 1. 顾客查询明确型号的商品资料
 
 - [x] 1.1 顾客在原聊天页询问指定型号的规格或原装配件，看到答复及该款资料的出处。
-  - 涉及[语料构建](../../../src/server/faq/corpus/build.ts)的独立索引接入、[分类器](../../../src/server/chat/handoff-classifier.ts)、[路由](../../../src/server/chat/route.ts)、[共享响应](../../../src/shared/chat.ts)和[出处展示](../../../src/web/exchange/exchange-message.tsx)。
+  - 涉及[语料构建](../../../../src/server/faq/corpus/build.ts)的独立索引接入、[分类器](../../../../src/server/chat/handoff-classifier.ts)、[路由](../../../../src/server/chat/route.ts)、[共享响应](../../../../src/shared/chat.ts)和[出处展示](../../../../src/web/exchange/exchange-message.tsx)。
   - **切分验收**　每个型号独立成文档，按「规格」「原装配件」等章节切成可引用片段，短配件清单整段保留。每块携带商品 ID、章节 ID、版本及原文位置。政策继续按条款切分，FAQ 问法仍关联对应条款。
   - **验收**　用三款合成资料建索引，稳定 ID、版本与原文位置可复现。L1 和 L1 Pro 各自给出自己的配件清单，浏览器显示型号与商品出处。更新商品资料后能追溯新版本。原政策问答仍返回原条款类型和响应字段。
   - **验证**　通过索引测试断言同款的规格与配件是不同片段、完整配件清单可从同一片段回读、两个近似型号的片段各自归属正确。用聊天 JSON/SSE 和浏览器跑近似型号及普通政策问法。
@@ -22,13 +22,13 @@
   - **依赖**　1.1。
 
 - [x] 2.2（P3 补验）顾客使用多个商品共用的别名时收到型号澄清，使用可唯一识别的正式型号或别名时仍能查询。
-  - 涉及[商品索引与解析](../../../src/server/products/build.ts)、[商品问答](../../../src/server/products/answer.ts)和[商品与政策联合答复](../../../src/server/products/joint-answer.ts)。
+  - 涉及[商品索引与解析](https://github.com/jimchou-h/shopcare-agent/blob/0e6f585dade16476e6e70a5fd29a59c3e68b81e5/src/server/products/build.ts)、[商品问答](../../../../src/server/products/answer.ts)和[商品与政策联合答复](../../../../src/server/products/joint-answer.ts)。
   - **验收**　L1 和 L1 Pro 共用「通勤耳机」时，命中该别名只列候选，且没有商品结论或引文。用 L1、L1 Pro 或其它唯一型号查询仍可答。重复商品 ID、断链、版本失配仍显示资料暂不可用。普通政策给出原出处。
   - **验证**　在同一份含冲突别名的临时语料中，用索引测试和实际聊天 JSON/SSE 对照冲突别名、受影响商品的唯一名称、第三个商品、普通政策和真实索引故障。商品单问与联合问答均覆盖。
   - **依赖**　2.1 的消歧与错误响应，3.1 的联合回答路径。沿用当前 Change 与交付分支。
 
 - [x] 2.3（整体验收修复）四项阻塞与两个缺项按根因修复：启动隔离、完整型号边界、联合回答单一生成与流式、共享别名范围、属性缺项说明。
-  - 涉及[商品索引加载与解析](../../../src/server/products/build.ts)、[索引入口](../../../src/server/products/corpus.ts)、[商品缺项判断](../../../src/server/products/answer.ts)、[联合答复](../../../src/server/products/joint-answer.ts)、[通用引文校验](../../../src/server/chat/validate-generation.ts)、[商品分支路由](../../../src/server/chat/route.ts)。
+  - 涉及[商品索引加载与解析](https://github.com/jimchou-h/shopcare-agent/blob/0e6f585dade16476e6e70a5fd29a59c3e68b81e5/src/server/products/build.ts)、[索引入口](../../../../src/server/products/corpus.ts)、[商品缺项判断](../../../../src/server/products/answer.ts)、[联合答复](../../../../src/server/products/joint-answer.ts)、[通用引文校验](../../../../src/server/chat/validate-generation.ts)、[商品分支路由](../../../../src/server/chat/route.ts)。
   - **验收**　单个商品资料断链或目录不可读时应用仍能启动，商品问答显示资料暂不可用，政策问答照常；目录里不存在的相近型号（如 L10、L1 Pro Max）只提示补充型号；联合问答题干只陈述资料已列的部件；商品与政策证据进入同一次生成，已核验正文以增量先于终态到达且与终态一致；共享别名与其它商品同问时列出全部涉及型号；资料未记录的属性说明缺项而不回退整章。
   - **验证**　`tests/product-acceptance-fixes.test.ts` 11 例先红后绿；真实语料复制到临时工作目录、改写一款商品路径后导入应用实测；商品相关 52 例、全量测试、类型检查、构建与 `openspec validate --strict` 通过。
   - **依赖**　2.1、2.2、3.1 的索引、消歧与联合路径。
@@ -36,7 +36,7 @@
 ## 3. 顾客获得商品与政策的联合答复
 
 - [x] 3.1 顾客问单款商品的配件与退货条件，收到同一条流式回答及两类出处；缺少任一侧时说明限制。
-  - 涉及[聊天检索路由](../../../src/server/chat/retrieval-route.ts)、[现有政策流](../../../src/server/chat/policy-reply-stream.ts)、本轮证据预算、[出处展示](../../../src/web/exchange/exchange-message.tsx)及[评测入口](../../../scripts/eval/index.ts)。
+  - 涉及[聊天检索路由](../../../../src/server/chat/retrieval-route.ts)、[现有政策流](../../../../src/server/chat/policy-reply-stream.ts)、本轮证据预算、[出处展示](../../../../src/web/exchange/exchange-message.tsx)及[评测入口](../../../../scripts/eval/index.ts)。
   - **验收**　给定明确型号和可答事项，两类证据实际入模并分别引用。两类来源各留预算，合并结论通过出处核验后才发布。缺项时仍可说清有据一侧，型号错配或伪引文对应片段不发布。普通政策、查单、人工和售后办理各沿用原路径。
   - **验证**　通过浏览器与 JSON/SSE 对照同一答复和引用，抽查输出脱敏及实际入模 Trace。用控制题跑查单、办理和提交边界，核对问答轮没有业务写入。
   - **依赖**　1.1、2.1。和退货 Change 合并后在同一候选复验共享分类和路由。
@@ -44,49 +44,49 @@
 ## 4. 更新批量商品目录与聊天读取
 
 - [x] 4.1 维护者把存量商品迁到 CSV，并从批量导入生成可查询的 SQLite 商品目录。
-  - 涉及[现有商品目录](../../../content/products/catalog.json)、[批量导入](../../../src/server/products/catalog-import.ts)、[只读目录查询](../../../src/server/products/catalog.ts)及[商品索引装配](../../../src/server/products/corpus.ts)。
+  - 涉及[现有商品目录](../../../../content/products/catalog.json)、[批量导入](../../../../src/server/products/catalog-import.ts)、[只读目录查询](../../../../src/server/products/catalog.ts)及[商品索引装配](../../../../src/server/products/corpus.ts)。
   - **验收**　迁移 `l1`、`l1-pro`、`commuter-backpack` 后，按 SKU 对账原有型号、别名、规格值、单位、配件与数量，保留商品出处 ID。核对 L1 单次续航 6 小时、L1/Pro 不同充电线及双肩包 18 升容量。相同批次重跑，查询结果与内容指纹一致。重复 SKU、无归属子记录、非法数量或同版改内容不发布，仍能查询先前快照。有效下一版可发布，目录不可读时政策和原办理入口仍可用。
   - **验证**　经导入入口以真实旧语料做逐字段迁移对账。用临时 SQLite 核对表计数、索引查找、指纹、失败批次和成功更新。额外以 1,000 个合成 SKU 检查批量导入与按 SKU 查询，记录耗时。覆盖 CSV 引号、字段内逗号、换行，以及真实缺失快照下的应用启动。
   - **依赖**　原 1.1、2.2 和 2.3 已交付的型号和资料边界。供 4.2、4.3 接入。
 
 - [x] 4.2 顾客在现有聊天页查询唯一型号，看到该款公开规格、原装配件的固定模板及出处。
-  - 涉及[商品问答](../../../src/server/products/answer.ts)、[公开聊天入口](../../../src/server/chat/route.ts)和[出处展示](../../../src/web/exchange/exchange-message.tsx)。
+  - 涉及[商品问答](../../../../src/server/products/answer.ts)、[公开聊天入口](../../../../src/server/chat/route.ts)和[出处展示](../../../../src/web/exchange/exchange-message.tsx)。
   - **验收**　「L1 的续航多久」「L1 充满电能听几小时」「L1 的防水等级是多少」均返回同一型号、同版 SQLite 的固定模板。公开规格、配件和数量齐全，模板含 6 小时续航，未收录的防水等级不产生推断值，回答生成调用为零。L1 Pro 使用自己的配件清单。未知型号、共享别名和不可用目录都有相应提示。
   - **验证**　在同一目录版本下用 HTTP JSON、SSE 终态与页面组件对照内容、出处和生成调用数。独立评测按固定模板口径判分。
   - **依赖**　4.1。
 
 - [x] 4.3 顾客询问商品加政策，收到同一条带两类出处的流式回答。
-  - 涉及[联合答复](../../../src/server/products/joint-answer.ts)、[引文校验](../../../src/server/chat/validate-generation.ts)和[流式路由](../../../src/server/chat/route.ts)。
+  - 涉及[联合答复](../../../../src/server/products/joint-answer.ts)、[引文校验](../../../../src/server/chat/validate-generation.ts)和[流式路由](../../../../src/server/chat/route.ts)。
   - **验收**　「L1 原配充电线丢了，还能申请无理由退货吗」的实际生成输入同时包含当前 SKU 的配件证据和退货政策，商品最多 2 片，生成一次。精排成功时按硬过滤后原序取最多 3 条政策入模，未精排时沿用原召回顺序和最多 5 条的预算。回复同时标明商品目录版本和政策版本；有效切换目录版本后，固定模板和联合答复的商品出处来自同一个新版本。缺任一侧时只陈述有据部分并说明限制。旧版本商品引用、错型号或伪引文不发布。政策咨询没有订单写入。
   - **验证**　记录生成入参及调用数，对照 JSON 和 SSE 的事实与来源。检查已核验的 `answer_delta` 早于 `final` 且拼接一致，复跑缺证、真实目录故障、跨型号引文及原政策与售后路径。
   - **依赖**　4.1、4.2 及 3.1 的现有联合问答。
 
 - [x] 4.4（整体验收 P1）联合答复不再按问句文本追加部件归属判词，部件与资格说明只来自同一次生成的已核验正文。
-  - 涉及[联合答复](../../../src/server/products/joint-answer.ts)、[引文校验](../../../src/server/chat/validate-generation.ts)及联合测试。
+  - 涉及[联合答复](../../../../src/server/products/joint-answer.ts)、[引文校验](../../../../src/server/chat/validate-generation.ts)及联合测试。
   - **验收**　`L1 的原配充电线丢了…` 与少一个空格的同题都不含「资料未列出」，均列 USB-C 充电线、政策条件与两类出处；未列或跨型号部件不再由服务端追加语义结论，模型给出的限制说明经引文核验后发布；生成一次、SSE 增量与终态一致。
   - **验证**　无空格题干回归先红后绿；复跑联合组原有缺证、伪引文、流式用例。
   - **依赖**　4.3。
 
 - [x] 4.5（整体验收 P1）历史目录版本与指纹不可复用改写。
-  - 涉及[目录格式](../../../src/server/products/catalog-format.ts)、[批量导入](../../../src/server/products/catalog-import.ts)。
+  - 涉及[目录格式](../../../../src/server/products/catalog-format.ts)、[批量导入](../../../../src/server/products/catalog-import.ts)。
   - **验收**　发布 V1（18 升）→ V2（19 升）→ 再以 V1 发布 22 升时整批拒绝，库仍为 V2/19 升且指纹不变；当前版本同内容重复导入仍幂等；历史保留两版映射。
   - **验证**　三步发布序列先红后绿；旧库无历史表时以当前版本初始化；失败后旧库可查。
   - **依赖**　4.1。
 
 - [x] 4.6（整体验收 P2）CSV 记录列数不符整批拒绝。
-  - 涉及[批量导入](../../../src/server/products/catalog-import.ts)的 CSV 解析与表头校验。
+  - 涉及[批量导入](../../../../src/server/products/catalog-import.ts)的 CSV 解析与表头校验。
   - **验收**　未转义的 `L1,蓝牙耳机` 使商品行为 8 列（表头 7 列）时导入失败，问题含文件、记录起始行与期望/实际列数，已发布库不变；`"L1,蓝牙耳机"` 与字段内换行、`""` 转义仍正常。
   - **验证**　错位列先红后绿，复跑 CSV 边界与迁移用例。
   - **依赖**　4.1。
 
 - [x] 4.7（整体验收 P1）联合答复保留已核验正文，同时传递被拒答事项的限制说明。
-  - 涉及[联合答复](../../../src/server/products/joint-answer.ts)与联合测试。
+  - 涉及[联合答复](../../../../src/server/products/joint-answer.ts)与联合测试。
   - **验收**　「L1 单次续航几小时，退货手续费是多少？」同一次生成给出续航结论并对费用事项返回 `insufficient_evidence` 时，答复仍含商品规格、配件与已核验续航句，并附一条限制说明「原问中另有事项本轮未给出可核验的结论」；限制说明不点名事项、不推断费用是否收取、不写「该部件」。整题被拒答时给出「关于政策条件…」的限制说明；政策事项确有答复时不追加。
   - **验证**　部分拒答用例先红后绿；复跑联合组缺证、伪引文、JSON/SSE 对照用例；真实模型对同题复核正文。
   - **依赖**　4.3、4.4。
 
 - [x] 4.8（整体验收 P1）未列明部件不成为扣款依据，无效政策引文后仍留限制说明。
-  - 涉及[整题流式提示词](../../../src/server/deepseek/client.ts)与[联合答复](../../../src/server/products/joint-answer.ts)。
+  - 涉及[整题流式提示词](../../../../src/server/deepseek/client.ts)与[联合答复](../../../../src/server/products/joint-answer.ts)。
   - **验收**　「L1 的充电器丢了还能退吗？」不再出现「属于配件缺失」「按实际退回商品价值扣除」这类推断，也不确认个案资格；已列 USB-C 充电线与 L1 Pro 的跨型号线仍按本款清单作答。政策句引文核验失败且没有可发布政策句时，答复保留商品事实与已核验正文并附一条限制说明；仅商品句被拒时不追加政策缺口说明。
   - **验证**　无效政策引文与仅商品句被拒两个替身用例先红后绿；真实模型复核未列明部件、已列部件、跨型号部件与费用事项四题；提示词责任写入系统提示词有断言守护。
   - **依赖**　4.3、4.7。

@@ -116,6 +116,37 @@ describe('重复政策单问复用近期答复（#54）', () => {
     });
   });
 
+  it.each([5, 10] as const)('显式评测精排池 %i 时相同问题也独立生成，不读写日常缓存', async (rerankCandidatePool) => {
+    const { store } = memoryStore();
+    const generate = generator();
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek',
+        deepseekApiKey: 'sk-test',
+        retrievalStrategy: 'rrf-rerank',
+        policyAnswerChain: 'simplified',
+        rerankEnabled: true,
+        databasePath: ':memory:',
+        answerCache: { enabled: true, url: 'redis://test', ttlMs: 600000, timeoutMs: 50, namespace: 'test' }
+      },
+      generate,
+      embeddingClient,
+      rerankClient,
+      rerankCandidatePool,
+      handoffClassifier: classifier,
+      answerCacheStore: store
+    });
+    try {
+      expect((await ask(app, cachedQuestion)).body.status).toBe('answered');
+      expect((await ask(app, cachedQuestion)).body.status).toBe('answered');
+      expect(generate.generate).toHaveBeenCalledTimes(2);
+      expect(store.get).not.toHaveBeenCalled();
+      expect(store.set).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
   it('HTTP 首次生成后同一问法命中缓存，分类/召回/精排/生成调用为零', async () => {
     const { store } = memoryStore();
     const generate = generator();

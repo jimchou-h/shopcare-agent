@@ -621,6 +621,49 @@ function capturingGeneration(): {
 }
 
 describe('4.3 同一轮的商品证据与政策证据', () => {
+  it.each([
+    ['policy', undefined, 10],
+    ['product_policy_qa', undefined, 5],
+    ['policy', 5, 5],
+    ['product_policy_qa', 10, 10]
+  ] as const)('%s 对照参数 %s 时精排 %i 条，末位候选可升至第一且生成预算不变', async (intent, override, size) => {
+    const temp = tempCatalog(fixture());
+    const { generate, inputs } = capturingGeneration();
+    const pool: string[] = [];
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek', deepseekApiKey: 'sk-server-test', databasePath: ':memory:',
+        policyAnswerChain: 'simplified', retrievalStrategy: 'rrf-rerank'
+      },
+      handoffClassifier: { classify: async () => intent },
+      productCatalog: temp.catalog,
+      generate,
+      ...(override === undefined ? {} : { rerankCandidatePool: override }),
+      embeddingClient: {
+        model: 'pool-size-fixture', dimensions: 2,
+        embed: async (texts) => texts.map(() => [1, 0])
+      },
+      rerankClient: {
+        model: 'last-to-first',
+        rank: async (_query, documents) => {
+          pool.push(...documents.map((text) => FAQ_CORPUS.find((entry) => entry.excerpt === text)!.id));
+          return documents.map((_text, index) => ({ index, relevance: (index + 1) / 10 }));
+        }
+      }
+    });
+    try {
+      const response = await ask(app, intent === 'policy' ? '退货商品的包装要求和退款到账时间分别是什么？' : QUESTION);
+      expect(response.statusCode).toBe(200);
+      expect(pool).toHaveLength(size);
+      expect(inputs).toHaveLength(1);
+      const policyIds = inputs[0]!.map((entry) => entry.faqId).filter((id) => id.startsWith('faq-'));
+      expect(policyIds).toEqual(pool.reverse().slice(0, intent === 'policy' ? 5 : 3));
+    } finally {
+      await app.close();
+      temp.cleanup();
+    }
+  });
+
   it.each([3, 4])('退货条件排第 %i 时，联合答复只使用精排原序前三条和两片商品证据', async (position) => {
     const temp = tempCatalog(fixture());
     const { generate, inputs } = capturingGeneration();

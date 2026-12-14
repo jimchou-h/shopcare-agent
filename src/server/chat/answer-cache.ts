@@ -5,6 +5,7 @@ import { faqSourceSchema } from '../../shared/faq.js';
 import { ANSWER_PROMPT_FINGERPRINT, DEFAULT_MODEL } from '../deepseek/client.js';
 import { type FaqEntry } from '../faq/corpus.js';
 import { normalizeDirectQuestion } from '../faq/direct-answers.js';
+import { POLICY_RERANK_POOL } from '../faq/hybrid.js';
 import { redactPolicyText } from '../guardrails/redact.js';
 import { containsOrderToken, isExplicitOrderRequest } from '../orders/query.js';
 import {
@@ -73,6 +74,10 @@ export function answerFingerprint(input: AnswerFingerprintInput): string {
         strategy: input.strategy ?? 'rule',
         answerChain: input.answerChain ?? 'legacy',
         rerankEnabled: input.rerankEnabled ?? false,
+        // 即使未配置发布版本，调整精排池后也不能复用旧证据生成的答复。
+        rerankPool: input.answerChain === 'simplified' &&
+          (input.strategy === 'rrf-rerank' || (input.strategy === 'rrf' && input.rerankEnabled))
+          ? POLICY_RERANK_POOL : undefined,
         embeddingModel: input.embeddingModel ?? '',
         rerankModel: input.rerankModel ?? '',
         serviceVersion: input.serviceVersion ?? ''

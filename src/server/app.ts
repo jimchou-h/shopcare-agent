@@ -59,6 +59,8 @@ export interface BuildAppOptions {
   embeddingClient?: EmbeddingClient;
   /** 重排适配器替身；未提供且显式启用重排并有 Key 时构造官方适配器。 */
   rerankClient?: RerankClient;
+  /** 仅用于同题评测。只变更交给精排器的候选数，生成预算不变。 */
+  rerankCandidatePool?: 5 | 10;
   /** 实际检索路线观测器；评测注入，生产不设置。 */
   observeRoute?: RouteObserver;
   /** 受控评测开关；默认关闭，普通请求不创建意图提案或影子 Span。 */
@@ -176,7 +178,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       await (answerCacheStore as { close(): Promise<void> }).close();
     });
   }
-  const answerCacheRuntime = config.answerCache?.enabled && answerCacheStore
+  // 对照实验必须实际检索，且不能把试验结果写入日常回答缓存。
+  const rerankCandidatePool = options.production ? undefined : options.rerankCandidatePool;
+  const answerCacheRuntime = rerankCandidatePool === undefined && config.answerCache?.enabled && answerCacheStore
     ? {
         config: config.answerCache,
         store: answerCacheStore,
@@ -351,6 +355,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     embeddingClient,
     rerankEnabled: config.rerankEnabled,
     rerankClient,
+    rerankCandidatePool,
     directAnswer: config.directAnswer,
     policyPreclassificationEnabled: config.policyPreclassificationEnabled,
     answerCache: answerCacheRuntime,

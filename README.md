@@ -197,6 +197,8 @@ DEEPSEEK_API_KEY=sk-... docker compose up --build -d
 
 `CHAT_MODE` 未显式设置时为 `deepseek`，`POLICY_ANSWER_CHAIN` 未显式设置时为 `simplified`，`RETRIEVAL_STRATEGY` 未显式设置时为 `rrf-rerank`，重排默认开启。缺少 Key 时启动报错，错误只报告变量名，不会退回预置答复。
 
+简化链路启用精排时，普通政策问答将 RRF 融合后的前 10 条候选一次送去精排，硬过滤后最多给回答模型 5 条。商品与政策联合问答仍精排前 5 条，成功时最多使用 3 条政策和 2 片商品资料。扩大精排候选范围可以让原本排在第 6–10 位的依据参与竞争，同一句涉及多项政策时仍有遗漏的可能。无需新增环境变量。
+
 Windows PowerShell：
 
 ```powershell

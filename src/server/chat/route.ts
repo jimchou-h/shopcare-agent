@@ -103,6 +103,7 @@ export interface ChatRouteDeps {
   /** 重排是否启用；缺省关闭。 */
   rerankEnabled?: boolean;
   rerankClient?: RerankClient;
+  rerankCandidatePool?: 5 | 10;
   /** 已审核问法直答开关；缺省关闭，HTTP 与 SSE 共用同一份配置。 */
   directAnswer?: DirectAnswerConfig;
   policyPreclassificationEnabled?: boolean;

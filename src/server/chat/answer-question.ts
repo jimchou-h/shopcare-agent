@@ -27,6 +27,7 @@ import {
   type EmbeddingClient
 } from '../faq/vector.js';
 import {
+  POLICY_RERANK_POOL,
   reciprocalRankFusion,
   rerankCandidates,
   type RerankClient
@@ -83,6 +84,8 @@ export interface AnswerChatDeps {
   embeddingClient?: EmbeddingClient;
   rerankEnabled?: boolean;
   rerankClient?: RerankClient;
+  /** 简化链路的精排输入对照。普通政策和联合问答的入模预算各自独立。 */
+  rerankCandidatePool?: 5 | 10;
   /** 已审核问法直答开关；HTTP 与 SSE 共用，缺省关闭。 */
   directAnswer?: DirectAnswerConfig;
   /** 冻结的直答问法集；缺省加载 content/direct-answers.json。 */
@@ -764,8 +767,12 @@ export async function collectGenerationCandidates(
       beforeRerank = ranked.map((candidate) => candidate.id);
       deps.trace?.startSpan('retrieval.rerank', {});
       const rerankStarted = performance.now();
-      // 分数只用于排序；已审核问法直答发生在检索前，不需要为它扩大重排预算。
-      const outcome = await rerankCandidates(retrievalQuestion, ranked, deps.rerankClient, 5);
+      // 多政策问题的必要依据可能排在融合第 6–10 名。商品联合问答未观察到收益，保留五条。
+      const defaultPool = orderMode === 'policy' ? POLICY_RERANK_POOL : 5;
+      const poolSize = chain === 'simplified' && deps.candidateSelectionProfile !== 'frozen'
+        ? deps.rerankCandidatePool ?? defaultPool
+        : 5;
+      const outcome = await rerankCandidates(retrievalQuestion, ranked, deps.rerankClient, poolSize);
       rerankMs = Number((performance.now() - rerankStarted).toFixed(3));
       ranked = [...outcome.candidates];
       rerankUsed = outcome.applied;

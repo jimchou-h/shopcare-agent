@@ -5,6 +5,9 @@ const SILICONFLOW_RERANK_URL = 'https://api.siliconflow.cn/v1/rerank';
 const DEFAULT_RERANK_MODEL = 'BAAI/bge-reranker-v2-m3';
 const DEFAULT_TIMEOUT_MS = 15_000;
 
+/** 普通政策简化链路的精排输入上限。模型仍最多接收五条有效政策。 */
+export const POLICY_RERANK_POOL = 10;
+
 /** RRF 平滑常数：避免排在首位的一条独大，保留多路共识。 */
 const RRF_K = 60;
 

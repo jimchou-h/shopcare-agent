@@ -363,6 +363,12 @@ describe('商品与政策联合答复', () => {
           evidenceQuote: unit.excerpt,
           answer: '商品保持完好且配件齐全时，可按政策申请无理由退货。'
         });
+        // 政策条件已答后模型又对个案资格拒答：属于同一事项的资格确认，不再追加「另有事项」。
+        onItem({
+          id: 'q1',
+          status: 'insufficient_evidence',
+          reason: 'policy_detail_not_specified'
+        });
         return undefined;
       }
     );
@@ -374,7 +380,102 @@ describe('商品与政策联合答复', () => {
       expect(result.body.status).toBe('answered');
       if (result.body.status !== 'answered') return;
       expect(result.body.answer).toContain('商品保持完好且配件齐全时');
-      expect(result.body.answer).not.toMatch(/未给出可核验/u);
+      expect(result.body.answer).not.toMatch(/未给出可核验|另有事项/u);
+    } finally {
+      await app.close();
+      temp.cleanup();
+    }
+  });
+
+  it('政策引文核验失败时补限制说明，不静默丢句（P1）', async () => {
+    const streamPolicy = vi.fn(
+      async (input: MultiGenerationInput, onItem: (item: MultiGenerationItem) => void) => {
+        const spec = input.items[0]?.candidates.find(
+          (candidate) => candidate.faqId === 'product:l1:spec'
+        );
+        if (spec) {
+          onItem({
+            id: 'q1',
+            status: 'answered',
+            faqId: spec.faqId,
+            evidenceQuote: '单次续航：6 小时',
+            answer: 'L1 单次续航为 6 小时。'
+          });
+        }
+        const policy = input.items[0]?.candidates.find((candidate) =>
+          candidate.faqId.startsWith('faq-')
+        );
+        if (policy) {
+          onItem({
+            id: 'q1',
+            status: 'answered',
+            faqId: policy.faqId,
+            evidenceQuote: '这段原文不在该候选里',
+            answer: '充电器丢失按配件缺失处理，退款时扣除相应金额。'
+          });
+        }
+        return undefined;
+      }
+    );
+    const generate = vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }));
+    const temp = tempCatalog(fixture());
+    const app = jointApp(temp.catalog, { generate, streamPolicy });
+    try {
+      const result = await ask(app, 'L1 单次续航几小时，退货手续费是多少？');
+      expect(result.body.status).toBe('answered');
+      if (result.body.status !== 'answered') return;
+      // 无效引文不发布，但被丢弃的事项必须留下限制说明。
+      expect(result.body.answer).not.toContain('配件缺失');
+      expect(result.body.answer).not.toContain('扣除相应金额');
+      expect(result.body.answer).toMatch(/另有事项本轮未给出可核验的结论/u);
+      expect(result.body.answer.match(/另有事项本轮未给出可核验的结论/gu)).toHaveLength(1);
+    } finally {
+      await app.close();
+      temp.cleanup();
+    }
+  });
+
+  it('只有商品句被引文核验拒绝时不追加政策缺口说明（P1）', async () => {
+    const streamPolicy = vi.fn(
+      async (input: MultiGenerationInput, onItem: (item: MultiGenerationItem) => void) => {
+        const policy = input.items[0]?.candidates.find((candidate) =>
+          candidate.faqId.startsWith('faq-')
+        );
+        if (policy) {
+          onItem({
+            id: 'q1',
+            status: 'answered',
+            faqId: policy.faqId,
+            evidenceQuote: policy.excerpt,
+            answer: '退货商品应保持完好，配件、赠品及原包装齐全。'
+          });
+        }
+        const spec = input.items[0]?.candidates.find(
+          (candidate) => candidate.faqId === 'product:l1:spec'
+        );
+        if (spec) {
+          onItem({
+            id: 'q1',
+            status: 'answered',
+            faqId: spec.faqId,
+            evidenceQuote: '充电盒 1 个',
+            answer: 'L1 的防水等级为 IPX4。'
+          });
+        }
+        return undefined;
+      }
+    );
+    const generate = vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }));
+    const temp = tempCatalog(fixture());
+    const app = jointApp(temp.catalog, { generate, streamPolicy });
+    try {
+      const result = await ask(app, 'L1 单次续航几小时，退货手续费是多少？');
+      expect(result.body.status).toBe('answered');
+      if (result.body.status !== 'answered') return;
+      // 政策已核验、商品事实由模板逐字给出，被拒的商品句不属于政策缺口。
+      expect(result.body.answer).toContain('退货商品应保持完好');
+      expect(result.body.answer).not.toContain('IPX4');
+      expect(result.body.answer).not.toMatch(/关于政策条件|另有事项|未给出可核验/u);
     } finally {
       await app.close();
       temp.cleanup();

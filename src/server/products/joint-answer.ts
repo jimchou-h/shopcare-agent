@@ -114,6 +114,10 @@ interface JointGenerationResult {
   sources: FaqSource[];
   /** 模型是否明确表示证据不足。 */
   refused: boolean;
+  /** 引文无法追溯而被丢弃的政策句数量：同属「本轮没有可核验结论」的缺口。 */
+  rejectedPolicy: number;
+  /** 是否有政策句通过核验并发布；有则可发布正文已经覆盖政策侧。 */
+  policyAnswered: boolean;
   problem?: GenerationProblem;
 }
 
@@ -134,10 +138,12 @@ async function generateJoint(
   const sentences: string[] = [];
   const sources: FaqSource[] = [];
   let refused = false;
+  let rejectedPolicy = 0;
+  let policyAnswered = false;
   let problem: GenerationProblem | undefined;
   const factsKey = factKey(factsText);
 
-  const accept = (candidate: {
+  const accept = (generator: {
     status: 'answered';
     faqId: string;
     evidenceQuote: string;
@@ -146,15 +152,19 @@ async function generateJoint(
     const validation = validateEvidenceGeneration(
       {
         status: 'answered',
-        faqId: candidate.faqId,
-        evidenceQuote: candidate.evidenceQuote,
-        answer: candidate.answer
+        faqId: generator.faqId,
+        evidenceQuote: generator.evidenceQuote,
+        answer: generator.answer
       },
       units,
       allowedIds
     );
     if (!validation.ok) {
       problem ??= validation.problem;
+      // 被丢弃的句子同样是一个没答上的事项：政策句缺口要留限制说明。
+      // 商品句只是复述本款事实、模板已逐字展示，不能因此改写成政策缺口。
+      const unit = units.find((candidate) => candidate.id === generator.faqId);
+      if ((unit?.source.kind ?? 'faq') !== 'product') rejectedPolicy += 1;
       return;
     }
     const source = validation.source as FaqSource;
@@ -166,6 +176,7 @@ async function generateJoint(
     if (!sentence || sentences.includes(sentence)) return;
     const key = factKey(sentence);
     if (key && factsKey.includes(key)) return;
+    if ((source.kind ?? 'faq') !== 'product') policyAnswered = true;
     sentences.push(sentence);
     onSentence(sentence, source);
   };
@@ -212,7 +223,14 @@ async function generateJoint(
     throw new ChatUpstreamError(error instanceof DeepSeekError ? error.reason : 'unavailable');
   }
 
-  return { sentences, sources, ...(problem ? { problem } : {}), refused };
+  return {
+    sentences,
+    sources,
+    ...(problem ? { problem } : {}),
+    refused,
+    rejectedPolicy,
+    policyAnswered
+  };
 }
 
 /**
@@ -340,10 +358,14 @@ export async function answerProductPolicyQuestion(
     }
     // 区分「本轮没有政策证据」与「有证据但没有可核验结论」，不推断政策是否覆盖该情形。
     emit(policyUnits.length === 0 ? NO_POLICY_BASIS : NO_VERIFIED_CONCLUSION);
-  } else if (generated.refused && productUnits.length > 0) {
-    // 一次生成可以既给出有据部分、又对被拒答事项留一条证据不足记录。
-    // 有正文时不能因此丢掉限制说明，否则顾客只看到商品事实、看不到哪部分没答。
-    // 商品章节本身为空时另有「商品资料暂不完整」的说明，缺的未必是政策事项。
+  } else if (
+    (generated.refused || generated.rejectedPolicy > 0) &&
+    !generated.policyAnswered &&
+    productUnits.length > 0
+  ) {
+    // 有正文时不能丢掉政策侧的限制说明，否则顾客只看到商品事实、看不到哪部分没答。
+    // 但政策句已发布时，剩下的拒答多是同一事项的个案资格（如「能不能退」），
+    // 再补一句「另有事项」只会制造噪声；被拒的商品句也不属于政策缺口。
     emit(OTHER_MATTER_UNVERIFIED);
   }
 

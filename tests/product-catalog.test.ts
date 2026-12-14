@@ -12,6 +12,11 @@ import {
   resolveProductModel,
   type ProductCatalog
 } from '../src/server/products/catalog';
+import {
+  catalogFingerprint,
+  compareCatalogText,
+  normalizeCatalogKey
+} from '../src/server/products/catalog-format';
 import type { ChatResponse } from '../src/shared/chat';
 import {
   missingCatalog,
@@ -337,6 +342,26 @@ describe('失败批次不破坏已发布目录', () => {
 });
 
 describe('归一化重复与畸形输入', () => {
+  it('指纹排序与归一化不依赖平台 ICU，中文别名顺序不改变指纹', () => {
+    // localeCompare 在 Windows 与 Linux 对中文别名的顺序不同；码元比较必须稳定。
+    expect(['L1 蓝牙耳机', 'L1 Pro 蓝牙耳机'].sort(compareCatalogText)).toEqual([
+      'L1 Pro 蓝牙耳机',
+      'L1 蓝牙耳机'
+    ]);
+    expect(normalizeCatalogKey('  L1  Pro ')).toBe('l1pro');
+
+    const fingerprint = (aliases: readonly string[]): string =>
+      catalogFingerprint({
+        version: '2026-12-15.1',
+        products: [
+          { skuId: 'l1', name: 'L1', model: 'L1', category: '耳机', aliases }
+        ],
+        specs: [],
+        accessories: []
+      });
+    expect(fingerprint(['通勤双肩包', '双肩包'])).toBe(fingerprint(['双肩包', '通勤双肩包']));
+  });
+
   it('别名仅大小写或空白不同时合并，导入后运行期仍能打开且指纹一致', () => {
     const dir = tempDir();
     try {

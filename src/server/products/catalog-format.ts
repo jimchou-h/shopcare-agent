@@ -55,9 +55,20 @@ export interface CatalogBatch {
   accessories: readonly CatalogAccessoryRow[];
 }
 
-/** 归一化身份键：去空白、统一大小写，不改变用于展示的原文。 */
+/** 归一化身份键：去空白、统一小写，不改变用于展示的原文。 */
 export function normalizeCatalogKey(text: string): string {
-  return text.replace(/\s+/gu, '').toLocaleLowerCase();
+  // 不用 toLocaleLowerCase：土耳其语等区域会把 I 映射成 ı，导入与运行期必须同一结果。
+  return text.replace(/\s+/gu, '').toLowerCase();
+}
+
+/**
+ * 指纹排序用的稳定比较：按 UTF-16 码元，不用 localeCompare。
+ *
+ * ICU 排序依赖平台与 locale（Windows 与 Linux 对中文别名的顺序不同），
+ * 会让同一份库在导入端与运行端算出不同指纹，整库被误判为不可用。
+ */
+export function compareCatalogText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /**
@@ -67,7 +78,7 @@ export function normalizeCatalogKey(text: string): string {
  */
 export function catalogFingerprint(batch: CatalogBatch): string {
   const products = [...batch.products]
-    .sort((a, b) => a.skuId.localeCompare(b.skuId))
+    .sort((a, b) => compareCatalogText(a.skuId, b.skuId))
     .map((product) => [
       product.skuId,
       product.name,
@@ -75,7 +86,7 @@ export function catalogFingerprint(batch: CatalogBatch): string {
       product.category,
       product.brand ?? '',
       product.series ?? '',
-      [...new Set([product.model, ...product.aliases])].sort((a, b) => a.localeCompare(b))
+      [...new Set([product.model, ...product.aliases])].sort(compareCatalogText)
     ]);
   const bySkuAndKey = <T extends { skuId: string; order: number }>(
     rows: readonly T[],
@@ -83,9 +94,9 @@ export function catalogFingerprint(batch: CatalogBatch): string {
   ): T[] =>
     [...rows].sort(
       (a, b) =>
-        a.skuId.localeCompare(b.skuId) ||
+        compareCatalogText(a.skuId, b.skuId) ||
         a.order - b.order ||
-        keyOf(a).localeCompare(keyOf(b))
+        compareCatalogText(keyOf(a), keyOf(b))
     );
   const specs = bySkuAndKey(batch.specs, (row) => row.key).map((spec) => [
     spec.skuId,

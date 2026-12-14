@@ -282,6 +282,105 @@ describe('商品与政策联合答复', () => {
     }
   });
 
+  it('已核验的商品结论照常发布，被拒答事项的限制说明不丢失（P1）', async () => {
+    const question = 'L1 单次续航几小时，退货手续费是多少？';
+    const streamPolicy = vi.fn(
+      async (input: MultiGenerationInput, onItem: (item: MultiGenerationItem) => void) => {
+        const spec = input.items[0]?.candidates.find(
+          (candidate) => candidate.faqId === 'product:l1:spec'
+        );
+        if (spec) {
+          onItem({
+            id: 'q1',
+            status: 'answered',
+            faqId: spec.faqId,
+            evidenceQuote: '单次续航：6 小时',
+            answer: 'L1 单次续航为 6 小时。'
+          });
+        }
+        // 同一轮里模型对费用事项拒答：有据部分优先输出，缺据事项单独给一条记录。
+        onItem({
+          id: 'q1',
+          status: 'insufficient_evidence',
+          reason: 'policy_detail_not_specified',
+          questionQuote: '退货手续费'
+        });
+        return undefined;
+      }
+    );
+    const generate = vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }));
+    const temp = tempCatalog(fixture());
+    const app = jointApp(temp.catalog, { generate, streamPolicy });
+    try {
+      const result = await ask(app, question);
+      expect(result.body.status).toBe('answered');
+      if (result.body.status !== 'answered') return;
+      // 有据的商品事实与已核验正文都保留。
+      expect(result.body.answer).toContain('L1的规格：');
+      expect(result.body.answer).toContain('L1 单次续航为 6 小时。');
+      // 拒答事项必须以限制说明出现在正文里，而不是被有据正文掩盖。
+      expect(result.body.answer).toMatch(/另有事项本轮未给出可核验的结论/u);
+      expect(result.body.answer.match(/另有事项本轮未给出可核验的结论/gu)).toHaveLength(1);
+      // 限制说明不指名道姓、也不替代政策给出费用结论。
+      expect(result.body.answer).not.toContain('手续费');
+      expect(result.body.answer).not.toMatch(/免收|不收取|免费|无需支付/u);
+    } finally {
+      await app.close();
+      temp.cleanup();
+    }
+  });
+
+  it('整题都被拒答时不使用部件措辞的限制句（P1）', async () => {
+    const question = 'L1 单次续航几小时，退货手续费是多少？';
+    const generate = vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }));
+    const temp = tempCatalog(fixture());
+    const app = jointApp(temp.catalog, { generate });
+    try {
+      const result = await ask(app, question);
+      expect(result.body.status).toBe('answered');
+      if (result.body.status !== 'answered') return;
+      expect(result.body.answer).toContain('L1的规格：');
+      expect(result.body.answer).toMatch(/未给出可核验的政策结论/u);
+      // 与部件无关的联合问不该出现「该部件」这类具体指代。
+      expect(result.body.answer).not.toContain('该部件');
+    } finally {
+      await app.close();
+      temp.cleanup();
+    }
+  });
+
+  it('政策事项确有答复时不追加限制说明（P1）', async () => {
+    const streamPolicy = vi.fn(
+      async (input: MultiGenerationInput, onItem: (item: MultiGenerationItem) => void) => {
+        const unit = input.items[0]?.candidates.find(
+          (candidate) => candidate.faqId === 'faq-return-condition'
+        );
+        if (!unit) return undefined;
+        onItem({
+          id: 'q1',
+          status: 'answered',
+          faqId: unit.faqId,
+          evidenceQuote: unit.excerpt,
+          answer: '商品保持完好且配件齐全时，可按政策申请无理由退货。'
+        });
+        return undefined;
+      }
+    );
+    const generate = vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }));
+    const temp = tempCatalog(fixture());
+    const app = jointApp(temp.catalog, { generate, streamPolicy });
+    try {
+      const result = await ask(app, 'L1 的原配充电线丢了，还能申请无理由退货吗？');
+      expect(result.body.status).toBe('answered');
+      if (result.body.status !== 'answered') return;
+      expect(result.body.answer).toContain('商品保持完好且配件齐全时');
+      expect(result.body.answer).not.toMatch(/未给出可核验/u);
+    } finally {
+      await app.close();
+      temp.cleanup();
+    }
+  });
+
   it('目录版本/指纹失配时商品问答不可用（P2）', async () => {
     const temp = tempCatalog(fixture());
     const dir = tempDir('product-tampered-');

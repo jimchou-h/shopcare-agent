@@ -12,8 +12,8 @@ import type { EvidenceReasonCode } from '../tracing/index.js';
  * 分数只决定候选顺序，不单独否决已经召回且适用的条款。
  */
 
-/** 交给模型的条款预算；与生成阶段既有的五条上限一致。 */
-const CANDIDATE_BUDGET = 5;
+/** 保护原问前五条候选，联合问答在硬过滤后再按自己的生成预算截取。 */
+export const CANDIDATE_BUDGET = 5;
 
 /** 只能根据服务端可独立核验的字段淘汰条款。 */
 export type CandidateFilterReason =
@@ -362,7 +362,8 @@ export function selectCandidateEvidence(
     excerpt?: string;
   }[],
   corpus: readonly FaqEntry[],
-  context: CandidateEvidenceContext
+  context: CandidateEvidenceContext,
+  orderMode: 'policy' | 'ranked' = 'policy'
 ): CandidateEvidenceSelection {
   const filterReasons: Partial<Record<CandidateFilterReason, string[]>> = {};
   const addFilterReason = (reason: CandidateFilterReason, id: string): void => {
@@ -416,7 +417,8 @@ export function selectCandidateEvidence(
   // 范围判断：没有政策主题时，仍要求至少有一条候选带非泛词支撑。
   // 这只拦截「会员积分」这类完全跑题的词面命中，不用标签删原问保护候选。
   // 正式答复保持澄清，但硬过滤名单照常透传，不在这里混淆软规则与硬边界。
-  if (findQuestionTopics(_question, corpus).length === 0) {
+  // 联合问答的原问还含商品描述。只按硬条件过滤，保留精排或降级召回的相对顺序。
+  if (orderMode === 'policy' && findQuestionTopics(_question, corpus).length === 0) {
     const hasPolicySupport = ranked.some((candidate) => {
       const entry = corpus.find((item) => item.id === candidate.id);
       return !!entry && hasMinimalSupport(_question, entry);
@@ -446,8 +448,8 @@ export function selectCandidateEvidence(
         softOrderScore(_question, right.entry, corpus) - softOrderScore(_question, left.entry, corpus);
       return difference !== 0 ? difference : left.rank - right.rank;
     });
-  const protectedOrdered = order(protectedEntries);
-  const supplementalOrdered = order(supplementalEntries);
+  const protectedOrdered = orderMode === 'ranked' ? protectedEntries : order(protectedEntries);
+  const supplementalOrdered = orderMode === 'ranked' ? supplementalEntries : order(supplementalEntries);
   const entries = [...protectedOrdered, ...supplementalOrdered].map((item) => item.entry);
   return {
     entries,

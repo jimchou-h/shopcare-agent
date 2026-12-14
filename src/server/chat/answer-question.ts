@@ -604,7 +604,8 @@ export async function collectGenerationCandidates(
   question: string,
   corpus: readonly FaqEntry[],
   deps: AnswerChatDeps,
-  timings: CandidateTimings
+  timings: CandidateTimings,
+  orderMode: 'policy' | 'ranked' = 'policy'
 ): Promise<{
   entries: FaqEntry[];
   matched: boolean;
@@ -818,7 +819,7 @@ export async function collectGenerationCandidates(
   // 这里刻意不调用旧前置门禁，避免规则判歧义或分差不足否决已召回的适用条款。
   if (deps.answerChain === 'candidate' || deps.answerChain === 'simplified') {
     const candidateStarted = performance.now();
-    if (deps.candidateSelectionProfile === 'frozen') {
+    if (orderMode === 'policy' && deps.candidateSelectionProfile === 'frozen') {
       deps.trace?.startSpan('evidence.selection', {});
       const frozen = selectCandidateEvidenceFrozen(question, ranked, corpus);
       timings.gateMs = Number((performance.now() - candidateStarted).toFixed(3));
@@ -835,7 +836,7 @@ export async function collectGenerationCandidates(
       corpusVersion: FAQ_CORPUS_VERSION,
       now: new Date(),
       ...deps.candidateEvidenceContext
-    });
+    }, orderMode);
     timings.gateMs = Number((performance.now() - candidateStarted).toFixed(3));
     return withMeta({
       entries: selected.entries,

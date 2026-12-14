@@ -3,8 +3,8 @@ import {
   collectGenerationCandidates,
   type AnswerChatDeps
 } from '../chat/answer-question.js';
-import { FAQ_CORPUS, type FaqEntry } from '../faq/corpus.js';
-import { normalizeQuestion } from '../faq/retrieve.js';
+import { CANDIDATE_BUDGET } from '../chat/candidate-evidence.js';
+import { FAQ_CORPUS } from '../faq/corpus.js';
 import { DeepSeekError, type DeepSeekGeneration } from '../deepseek/client.js';
 import { redactPolicyText } from '../guardrails/redact.js';
 import {
@@ -21,9 +21,9 @@ import {
   type ProductSection
 } from './catalog.js';
 
-/** 两类证据各留预算：商品最多 2 片、政策最多 3 片，单轮总量不超过 5。 */
+/** 规格和配件单独占两片。政策精排成功后取前三条。 */
 const PRODUCT_UNIT_LIMIT = 2;
-const POLICY_UNIT_LIMIT = 3;
+const RERANKED_POLICY_LIMIT = 3;
 
 /**
  * 缺证限制说明的三种固定表述，只描述「本轮没有可核验的政策结论」这一事实。
@@ -86,25 +86,6 @@ function asSentence(text: string): string {
 /** 复述去重：只比较承载事实的字符，避免同一句因标点/空白差异重复发布。 */
 function factKey(text: string): string {
   return text.replace(/[\s，。；、：:！？!?.,]/gu, '').toLowerCase();
-}
-
-/**
- * 软范围为空时的兜底偏好：问句与条款主题的字面重合更长者先取。
- *
- * 这是检索预算内的排序，不是业务判定：短问（如「能退吗」）会让 BM25 把
- * 相关退货条款排在预算之外，只按问句与主题词的重合长度取前三条，避免丢证据。
- */
-function topicOverlap(question: string, entry: FaqEntry): number {
-  const text = normalizeQuestion(question);
-  const topic = normalizeQuestion(entry.topic);
-  let best = 0;
-  for (let start = 0; start < topic.length; start += 1) {
-    for (let end = start + best + 1; end <= topic.length; end += 1) {
-      if (!text.includes(topic.slice(start, end))) break;
-      best = end - start;
-    }
-  }
-  return best;
 }
 
 interface JointGenerationResult {
@@ -264,11 +245,11 @@ export async function answerProductPolicyQuestion(
   const productUnits = sections.map(toProductUnit);
   const productSources = productUnits.map((unit) => unit.source as FaqSource);
 
-  // 政策侧复用既有召回、硬过滤与候选择优，只取前 3 条，给商品证据留出预算。
+  // 直接保留原问精排顺序，精排不可用时沿用降级结果；权限、版本和日期仍在候选层核验。
   const corpus = deps.corpus ?? FAQ_CORPUS;
   deps.trace?.startSpan('retrieval.candidates', {});
   const timings = { retrievalMs: 0, retrievalEndedAt: 0, gateMs: 0 };
-  const collected = await collectGenerationCandidates(question, corpus, deps, timings);
+  const collected = await collectGenerationCandidates(question, corpus, deps, timings, 'ranked');
   deps.trace?.addSpan(
     'retrieval.candidates',
     {
@@ -281,22 +262,9 @@ export async function answerProductPolicyQuestion(
     timings.retrievalMs,
     timings.retrievalEndedAt || undefined
   );
-  // 与简化政策链路同口径：用硬过滤候选，而不是软范围裁剪后的 entries。
-  // 否则「L1 原配充电线丢了能退吗」这类短问会丢掉已通过硬过滤的退货条款。
-  const policyIds =
-    collected.hardFilteredCandidateIds ?? collected.protectedCandidateIds ?? collected.allowedEntryIds;
-  const policyEntries = policyIds
-    .map((id) => corpus.find((entry) => entry.id === id))
-    .filter((entry): entry is FaqEntry => Boolean(entry));
-  // 软范围有结论时沿用其顺序；为空时按主题字面重合重排，再套用政策预算。
-  const orderedPolicy =
-    collected.entries.length > 0
-      ? collected.entries
-      : policyEntries
-          .map((entry, index) => ({ entry, index, score: topicOverlap(question, entry) }))
-          .sort((a, b) => b.score - a.score || a.index - b.index)
-          .map(({ entry }) => entry);
-  const policyUnits = orderedPolicy.slice(0, POLICY_UNIT_LIMIT).map(toEvidenceUnit);
+  // 未完成精排时沿用原始召回预算，避免把 BM25 或 RRF 的名次当作精排名次。
+  const policyLimit = collected.rerank?.applied ? RERANKED_POLICY_LIMIT : CANDIDATE_BUDGET;
+  const policyUnits = collected.entries.slice(0, policyLimit).map(toEvidenceUnit);
 
   if (productUnits.length === 0 && policyUnits.length === 0) {
     return {

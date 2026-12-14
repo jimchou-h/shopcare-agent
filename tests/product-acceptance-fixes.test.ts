@@ -260,10 +260,10 @@ describe('阻塞 4 联合问答的入模与流式', () => {
       const input = calls[0]!;
       expect(input.some((id) => id.startsWith('product:'))).toBe(true);
       expect(input.some((id) => id.startsWith('faq-'))).toBe(true);
-      // 两类证据各留预算，总量不超过 5。
-      expect(input.length).toBeLessThanOrEqual(5);
+      // 这里没有注入精排器，商品两片加上原始召回最多五片。
+      expect(input.length).toBeLessThanOrEqual(7);
       expect(input.filter((id) => id.startsWith('product:')).length).toBeLessThanOrEqual(2);
-      expect(input.filter((id) => id.startsWith('faq-')).length).toBeLessThanOrEqual(3);
+      expect(input.filter((id) => id.startsWith('faq-')).length).toBeLessThanOrEqual(5);
     } finally {
       await app.close();
       temp.cleanup();

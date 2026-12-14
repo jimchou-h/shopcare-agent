@@ -25,6 +25,16 @@ import {
 const PRODUCT_UNIT_LIMIT = 2;
 const POLICY_UNIT_LIMIT = 3;
 
+/**
+ * 缺证限制说明的三种固定表述，只描述「本轮没有可核验的政策结论」这一事实。
+ *
+ * 不写具体事项、不推断政策是否覆盖该情形，也不使用「该部件」这类依赖问法的指代：
+ * 联合问里的费用、期限等事项与部件无关，服务端也不按问句文本判断缺的是哪一项。
+ */
+const NO_POLICY_BASIS = '关于政策条件，现有政策依据不足，暂无法给出结论。';
+const NO_VERIFIED_CONCLUSION = '关于政策条件，本轮未给出可核验的政策结论，暂无法给出结论。';
+const OTHER_MATTER_UNVERIFIED = '原问中另有事项本轮未给出可核验的结论。';
+
 /** 商品章节转成通用证据单元：出处带商品 ID、型号与版本。 */
 function toProductUnit(section: ProductSection): EvidenceUnit {
   return {
@@ -329,11 +339,12 @@ export async function answerProductPolicyQuestion(
       };
     }
     // 区分「本轮没有政策证据」与「有证据但没有可核验结论」，不推断政策是否覆盖该情形。
-    emit(
-      policyUnits.length === 0
-        ? '关于退货条件，现有政策依据不足，无法确认该部件是否影响退货资格。'
-        : '关于退货条件，本轮未给出可核验的政策结论，无法确认该部件是否影响退货资格。'
-    );
+    emit(policyUnits.length === 0 ? NO_POLICY_BASIS : NO_VERIFIED_CONCLUSION);
+  } else if (generated.refused && productUnits.length > 0) {
+    // 一次生成可以既给出有据部分、又对被拒答事项留一条证据不足记录。
+    // 有正文时不能因此丢掉限制说明，否则顾客只看到商品事实、看不到哪部分没答。
+    // 商品章节本身为空时另有「商品资料暂不完整」的说明，缺的未必是政策事项。
+    emit(OTHER_MATTER_UNVERIFIED);
   }
 
   // 部件是否属于该型号、是否影响退货资格，只由同一次生成的正文回答；服务端不追加语义结论。

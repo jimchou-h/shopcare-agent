@@ -119,6 +119,34 @@ describe('DeepSeek 客户端请求边界', () => {
       .rejects.toMatchObject({ reason });
   });
 
+
+  it('整题流式回答把商品证据责任写进系统提示词', async () => {
+    const frames = [
+      'data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}]}',
+      '',
+      'data: [DONE]',
+      '',
+      ''
+    ].join('\n');
+    const fetchMock = vi.fn(async () => new Response(frames, { status: 200 }));
+    const client = createClient(fetchMock as unknown as typeof fetch);
+
+    await client.streamPolicy!(
+      { wholeQuestion: true, items: [{ id: 'q1', question: 'L1 的充电器丢了还能退吗？', candidates: [candidate] }] },
+      () => {},
+      new AbortController().signal
+    );
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const systemPrompt = (JSON.parse(String(init.body)).messages[0] as { content: string }).content;
+    // 商品片段没有列出的部件不能当作已有或缺失的配件，也不能据此套用扣款条款。
+    expect(systemPrompt).toContain('没有列出该部件');
+    expect(systemPrompt).toContain('不再输出任何政策结论');
+    expect(systemPrompt).toContain('该事项直接输出 insufficient_evidence');
+    expect(systemPrompt).toContain('不要用换货、运费等相邻条款代替');
+    expect(systemPrompt).toContain('费用、退款金额');
+  });
+
   it.each([
     { label: 'choices 为空', body: { choices: [] } },
     { label: 'content 不是 JSON', body: completion('not json') },

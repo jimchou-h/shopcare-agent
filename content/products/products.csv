@@ -1,4 +1,4 @@
-﻿sku_id,name,model,category,brand,series,aliases
-commuter-backpack,轻量通勤双肩包,轻量通勤双肩包,包袋,,,通勤双肩包|双肩包
-l1,L1 蓝牙耳机,L1,耳机,,L 系列,L1 蓝牙耳机
-l1-pro,L1 Pro 蓝牙耳机,L1 Pro,耳机,,L 系列,L1 Pro 蓝牙耳机
+﻿sku_id,name,model,category,brand,series,aliases,family_id,variant
+commuter-backpack,轻量通勤双肩包,轻量通勤双肩包,包袋,,,通勤双肩包|双肩包,,
+l1,L1 蓝牙耳机,L1,耳机,,L 系列,L1 蓝牙耳机,l1,标准版
+l1-pro,L1 Pro 蓝牙耳机,L1 Pro,耳机,,L 系列,L1 Pro 蓝牙耳机,l1,Pro

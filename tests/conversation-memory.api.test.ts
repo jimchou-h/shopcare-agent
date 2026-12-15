@@ -13,8 +13,8 @@ const HOST = 'eval.shopcare.test';
 const ORIGIN = `http://${HOST}`;
 const SAME_ORIGIN = { host: HOST, origin: ORIGIN };
 
-/** 已发布目录 `2026-12-14.1` 的 L1 固定模板，与单轮商品问答逐字一致。 */
-const L1_TEMPLATE = `L1 的公开资料（目录版本 2026-12-14.1）
+/** 已发布目录 `2026-12-15.1` 的 L1 固定模板，与单轮商品问答逐字一致。 */
+const L1_TEMPLATE = `L1 的公开资料（目录版本 2026-12-15.1）
 
 规格
 型号：L1
@@ -25,7 +25,7 @@ const L1_TEMPLATE = `L1 的公开资料（目录版本 2026-12-14.1）
 
 原装配件：充电盒 1 个、USB-C 充电线 1 根、硅胶耳塞 3 副（S/M/L）、说明书 1 份。`;
 
-const L1_PRO_TEMPLATE = `L1 Pro 的公开资料（目录版本 2026-12-14.1）
+const L1_PRO_TEMPLATE = `L1 Pro 的公开资料（目录版本 2026-12-15.1）
 
 规格
 型号：L1 Pro
@@ -569,3 +569,150 @@ describe('SSE 与分类提示', () => {
     }
   });
 });
+
+/** 两种入口共用同一组多轮脚本：JSON 取响应体，SSE 取 final 事件。 */
+async function converse(
+  app: FastifyInstance,
+  entry: 'json' | 'sse',
+  questions: readonly string[],
+  where: { contextId: string; cookie: string }
+): Promise<ChatResponse[]> {
+  const bodies: ChatResponse[] = [];
+  for (const question of questions) {
+    if (entry === 'json') {
+      bodies.push((await ask(app, question, where)).json<ChatResponse>());
+      continue;
+    }
+    const final = finalResponseOf(await askSse(app, question, where));
+    if (!final) throw new Error(`SSE 缺少终态：${question}`);
+    bodies.push(final);
+  }
+  return bodies;
+}
+
+/** 断言本轮为 answered 并收窄类型；其余终态直接报错便于定位。 */
+function answeredOf(body: ChatResponse | undefined): Extract<ChatResponse, { status: 'answered' }> {
+  if (body?.status !== 'answered') throw new Error(`期望 answered，实际 ${body?.status ?? '空响应'}`);
+  return body;
+}
+
+describe('家族变体切换：那 Pro 呢', () => {
+  for (const entry of ['json', 'sse'] as const) {
+    it(`${entry}：L1 → 那 Pro 呢 → 它的配件呢 切到 L1 Pro，纠正为 L1 后恢复 USB-C`, async () => {
+      const { app, classify, generate } = memoryApp();
+      try {
+        const context = await issueContext(app);
+        const [first, switched, followUp, corrected, afterCorrect] = await converse(
+          app,
+          entry,
+          ['L1 的续航多久？', '那 Pro 呢', '它的配件呢', '刚才说错了，是 L1', '它的配件有哪些'],
+          context
+        );
+
+        const l1 = answeredOf(first);
+        expect(l1.answer).toBe(L1_TEMPLATE);
+        expect(l1.answer).toContain('单次续航：6 小时');
+
+        // 简称只在 L1 家族内解析：命中唯一变体后切到真实 SKU l1-pro。
+        const pro = answeredOf(switched);
+        expect(pro.answer).toBe(L1_PRO_TEMPLATE);
+        expect(pro.answer).toContain('单次续航：8 小时');
+        expect(pro.answer).toContain('磁吸充电线');
+        expect(pro.source).toMatchObject({
+          kind: 'product',
+          id: 'product:l1-pro:spec',
+          productId: 'l1-pro'
+        });
+        expect(pro.sources?.map((source) => source.id)).toEqual([
+          'product:l1-pro:spec',
+          'product:l1-pro:accessories'
+        ]);
+
+        // 切换成功后焦点已是 L1 Pro，代词回指继续指向它。
+        expect(answeredOf(followUp).answer).toBe(L1_PRO_TEMPLATE);
+
+        // 明确纠正由完整型号分支直接覆盖，不继承 Pro 的条件。
+        const back = answeredOf(corrected);
+        expect(back.answer).toBe(L1_TEMPLATE);
+        expect(back.source).toMatchObject({ productId: 'l1' });
+
+        const l1Again = answeredOf(afterCorrect);
+        expect(l1Again.answer).toBe(L1_TEMPLATE);
+        expect(l1Again.answer).toContain('USB-C 充电线');
+        expect(l1Again.answer).not.toContain('磁吸充电线');
+
+        // 每轮只分类一次，商品单问全程零生成。
+        expect(classify).toHaveBeenCalledTimes(5);
+        expect(generate).not.toHaveBeenCalled();
+      } finally {
+        await app.close();
+      }
+    });
+  }
+
+  it('SSE 轨迹把换款记为 variant、回指记为 reuse、纠正记为 current', async () => {
+    const { app } = memoryApp();
+    try {
+      const context = await issueContext(app);
+      await askSse(app, 'L1 的续航多久？', context);
+      const switched = await askSse(app, '那 Pro 呢', context);
+      const followUp = await askSse(app, '它的配件呢', context);
+      const corrected = await askSse(app, '刚才说错了，是 L1', context);
+
+      const decisions = [switched, followUp, corrected].map(
+        (response) =>
+          eventsOf(response.body)
+            .filter(
+              (event) =>
+                event.type === 'stage' &&
+                event.stage === 'chat.route' &&
+                event.attributes?.capability === 'product_qa' &&
+                event.attributes?.memoryDecision !== undefined
+            )
+            .at(-1)?.attributes?.memoryDecision
+      );
+      expect(decisions).toEqual(['variant', 'reuse', 'current']);
+      // 轨迹只带固定枚举，不含问句或页句柄。
+      expect(JSON.stringify(eventsOf(switched.body))).not.toContain(context.contextId);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('没有有效焦点时「那 Pro 呢」只要求补充型号', async () => {
+    const { app, generate } = memoryApp();
+    try {
+      const context = await issueContext(app);
+      const body = (await ask(app, '那 Pro 呢', context)).json<ChatResponse>();
+      expect(body.status).toBe('insufficient_evidence');
+      if (body.status !== 'insufficient_evidence') return;
+      expect(body.message).toMatch(/具体型号/u);
+      expect(body).not.toHaveProperty('answer');
+      expect(generate).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('家族内没有的变体澄清且不回退旧款', async () => {
+    const { app } = memoryApp();
+    try {
+      const context = await issueContext(app);
+      expect((await ask(app, 'L1 的续航多久？', context)).json<ChatResponse>().status).toBe('answered');
+
+      const unknown = (await ask(app, '那 Max 呢', context)).json<ChatResponse>();
+      expect(unknown.status).toBe('insufficient_evidence');
+      if (unknown.status !== 'insufficient_evidence') return;
+      expect(unknown.message).toMatch(/具体型号/u);
+      expect(unknown).not.toHaveProperty('answer');
+
+      // 澄清轮已清除可沿用的旧焦点：下一轮回指不再跳回 L1。
+      expect((await ask(app, '它的配件呢', context)).json<ChatResponse>().status).toBe(
+        'insufficient_evidence'
+      );
+    } finally {
+      await app.close();
+    }
+  });
+});
+

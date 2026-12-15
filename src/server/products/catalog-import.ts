@@ -126,11 +126,25 @@ export function parseCsv(text: string): string[][] {
   return parseRows(text).map((row) => row.values);
 }
 
-const HEADERS = {
-  products: ['sku_id', 'name', 'model', 'category', 'brand', 'series', 'aliases'],
-  specs: ['sku_id', 'spec_key', 'label', 'value', 'unit', 'display_order'],
-  accessories: ['sku_id', 'accessory_key', 'name', 'quantity', 'unit', 'details', 'display_order']
-} as const;
+interface HeaderSpec {
+  /** 必填列；列顺序可变，但必须齐全且不重复。 */
+  required: readonly string[];
+  /** 成对可选列：要么都出现，要么都不出现，只出现一列时整批拒绝。 */
+  paired?: readonly string[];
+}
+
+const HEADERS: Record<'products' | 'specs' | 'accessories', HeaderSpec> = {
+  products: {
+    required: ['sku_id', 'name', 'model', 'category', 'brand', 'series', 'aliases'],
+    // 格式化 2 的旧七列表头没有这两列，等价于「两列都为空」；只出现一列时
+    // 无法区分是漏填还是新表头，按整批拒绝而不是猜。
+    paired: ['family_id', 'variant']
+  },
+  specs: { required: ['sku_id', 'spec_key', 'label', 'value', 'unit', 'display_order'] },
+  accessories: {
+    required: ['sku_id', 'accessory_key', 'name', 'quantity', 'unit', 'details', 'display_order']
+  }
+};
 
 type FileKey = keyof typeof HEADERS;
 
@@ -143,6 +157,9 @@ interface Table {
 /**
  * 核对并定位表头。缺列、多列、重复表头都拒绝，
  * 不按位置猜字段，避免列顺序变化后把单位读成值。
+ *
+ * 成对可选列（商品的 `family_id` 与 `variant`）只允许「都有」或「都没有」：
+ * 旧七列表头按两列都为空处理，只出现一列时指出文件、表头行号与成对要求。
  */
 function readTable(text: string, key: FileKey, file: string, problems: string[]): Table | undefined {
   let parsed: ParsedRow[];
@@ -157,9 +174,20 @@ function readTable(text: string, key: FileKey, file: string, problems: string[])
     problems.push(`${file}：缺少表头`);
     return undefined;
   }
-  const expected = HEADERS[key] as readonly string[];
+  const spec = HEADERS[key];
+  const expected = [...spec.required, ...(spec.paired ?? [])];
+  const paired = spec.paired ?? [];
+  const pairedPresent = paired.filter((name) => header.includes(name));
+  if (paired.length > 0 && pairedPresent.length > 0 && pairedPresent.length < paired.length) {
+    const pairedMissing = paired.filter((name) => !pairedPresent.includes(name));
+    problems.push(
+      `${file} 第 ${parsed[0]!.line} 行：表头只出现 ${pairedPresent.join(',')}，缺少成对列 ` +
+        `${pairedMissing.join(',')}；${paired.join(' 与 ')} 必须成对出现或都不出现`
+    );
+    return undefined;
+  }
   const duplicated = expected.filter((name) => header.filter((cell) => cell === name).length > 1);
-  const missing = expected.filter((name) => !header.includes(name));
+  const missing = spec.required.filter((name) => !header.includes(name));
   const extra = header.filter((name) => !expected.includes(name));
   if (duplicated.length > 0 || missing.length > 0 || extra.length > 0) {
     problems.push(
@@ -236,6 +264,16 @@ function parseBatch(input: CatalogBatchInput, version: string): CatalogParse {
           valid = false;
         }
       }
+      // 家族与变体必须成对：只填一列说明漏了另一半，按「未声明家族」静默放过
+      // 会让这一行永远无法用变体简称命中，问题被推迟到线上才暴露。
+      const familyId = cell(productsTable, row, 'family_id');
+      const variant = cell(productsTable, row, 'variant');
+      if (Boolean(familyId) !== Boolean(variant)) {
+        problems.push(
+          `${line}：family_id 与 variant 必须成对填写（当前 family_id「${familyId}」、variant「${variant}」）`
+        );
+        valid = false;
+      }
       if (seenSkus.has(skuId)) {
         problems.push(`${line}：sku_id「${skuId}」重复（首次出现在第 ${seenSkus.get(skuId)} 行）`);
         valid = false;
@@ -261,7 +299,9 @@ function parseBatch(input: CatalogBatchInput, version: string): CatalogParse {
         category: cell(productsTable, row, 'category'),
         ...(brand ? { brand } : {}),
         ...(series ? { series } : {}),
-        aliases
+        aliases,
+        // 展示用原文入库，归一化只用于运行期比较家族与变体。
+        ...(familyId && variant ? { familyId, variant } : {})
       });
     }
   }
@@ -568,7 +608,7 @@ export function importProductCatalog(options: {
     db.exec('BEGIN IMMEDIATE');
 
     const insertProduct = db.prepare(
-      'INSERT INTO products (sku_id, name, model, category, brand, series) VALUES (?, ?, ?, ?, ?, ?)'
+      'INSERT INTO products (sku_id, name, model, category, brand, series, family_id, variant) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     );
     const insertAlias = db.prepare(
       'INSERT INTO product_aliases (sku_id, alias, normalized) VALUES (?, ?, ?)'
@@ -591,7 +631,9 @@ export function importProductCatalog(options: {
         product.model,
         product.category,
         product.brand ?? null,
-        product.series ?? null
+        product.series ?? null,
+        product.familyId ?? null,
+        product.variant ?? null
       );
       // 型号本身也作为身份别名入库；同款内重复别名按归一化键合并。
       const seen = new Set<string>();

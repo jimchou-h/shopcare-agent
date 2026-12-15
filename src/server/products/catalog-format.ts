@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
  * 导入与运行期共用同一份定义：导入按它建库，运行期按它回读并重算指纹，
  * 因此同版本号对应不同内容时能在读侧被发现，而不是悄悄混用。
  */
-export const PRODUCT_CATALOG_FORMAT_VERSION = '2';
+export const PRODUCT_CATALOG_FORMAT_VERSION = '3';
 
 export const PRODUCT_CATALOG_FILES = {
   manifest: 'catalog.json',
@@ -17,7 +17,13 @@ export const PRODUCT_CATALOG_FILES = {
 
 export const PRODUCT_ALIAS_SEPARATOR = '|';
 
-/** 一行商品主表；`sku_id` 是唯一身份，别名只做精确匹配。 */
+/**
+ * 一行商品主表；`sku_id` 是唯一身份，别名只做精确匹配。
+ *
+ * `familyId` 与 `variant` 成对声明：前者把同款的多个变体归到一个家族，后者是
+ * 家族内可被顾客用简称指定的款式名（如「Pro」「标准版」）。两列都不填表示
+ * 该 SKU 未声明家族，仍可按完整型号与同款回指查询。
+ */
 export interface CatalogProductRow {
   skuId: string;
   name: string;
@@ -26,6 +32,8 @@ export interface CatalogProductRow {
   brand?: string;
   series?: string;
   aliases: readonly string[];
+  familyId?: string;
+  variant?: string;
 }
 
 export interface CatalogSpecRow {
@@ -79,15 +87,22 @@ export function compareCatalogText(a: string, b: string): number {
 export function catalogFingerprint(batch: CatalogBatch): string {
   const products = [...batch.products]
     .sort((a, b) => compareCatalogText(a.skuId, b.skuId))
-    .map((product) => [
-      product.skuId,
-      product.name,
-      product.model,
-      product.category,
-      product.brand ?? '',
-      product.series ?? '',
-      [...new Set([product.model, ...product.aliases])].sort(compareCatalogText)
-    ]);
+    .map((product) => {
+      const base = [
+        product.skuId,
+        product.name,
+        product.model,
+        product.category,
+        product.brand ?? '',
+        product.series ?? '',
+        [...new Set([product.model, ...product.aliases])].sort(compareCatalogText)
+      ];
+      // 两列都为空的记录不追加空字段片段：格式化 2 已发布的批次升级到格式 3 后
+      // 仍算出同一个指纹，历史版本记录与已发布版本号因此继续可对账。
+      // 只声明一列的记录在导入侧已被拒绝，这里按原样（缺的一侧记空串）参与指纹。
+      if (product.familyId === undefined && product.variant === undefined) return base;
+      return [...base, product.familyId ?? '', product.variant ?? ''];
+    });
   const bySkuAndKey = <T extends { skuId: string; order: number }>(
     rows: readonly T[],
     keyOf: (row: T) => string
@@ -138,7 +153,10 @@ CREATE TABLE products(
   model TEXT NOT NULL,
   category TEXT NOT NULL,
   brand TEXT,
-  series TEXT
+  series TEXT,
+  -- 家族与变体成对落库：导入侧保证要么都有值、要么都为空，运行期按组合键回读。
+  family_id TEXT,
+  variant TEXT
 ) STRICT;
 CREATE TABLE product_aliases(
   sku_id TEXT NOT NULL REFERENCES products(sku_id),

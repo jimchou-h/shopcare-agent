@@ -19,6 +19,14 @@ export interface ProductRecord {
   brand?: string;
   series?: string;
   aliases: readonly string[];
+  /**
+   * 家族与变体成对出现；未声明家族时为 undefined。
+   *
+   * 只用于在家族内解析顾客的变体简称，不进全局别名表：
+   * 「Pro」在不同家族可以各指一款，也不代表任何业务权限。
+   */
+  familyId?: string;
+  variant?: string;
 }
 
 export interface ProductSpec {
@@ -100,6 +108,8 @@ interface ProductRowShape {
   category: string;
   brand: string | null;
   series: string | null;
+  family_id: string | null;
+  variant: string | null;
 }
 
 interface SpecRowShape {
@@ -293,7 +303,9 @@ export function openProductCatalog(
     }
 
     const productRows = db
-      .prepare('SELECT sku_id, name, model, category, brand, series FROM products ORDER BY rowid')
+      .prepare(
+        'SELECT sku_id, name, model, category, brand, series, family_id, variant FROM products ORDER BY rowid'
+      )
       .all() as unknown as ProductRowShape[];
     const aliasRows = db
       .prepare('SELECT sku_id, alias, normalized FROM product_aliases ORDER BY rowid')
@@ -317,7 +329,11 @@ export function openProductCatalog(
         category: row.category,
         ...(optional(row.brand) ? { brand: row.brand! } : {}),
         ...(optional(row.series) ? { series: row.series! } : {}),
-        aliases
+        aliases,
+        // 家族与变体成对回读：两列都为空时不写字段，指纹重算因此与导入侧一致。
+        ...(optional(row.family_id) && optional(row.variant)
+          ? { familyId: row.family_id!, variant: row.variant! }
+          : {})
       };
     });
 
@@ -337,7 +353,10 @@ export function openProductCatalog(
       category: row.category,
       ...(optional(row.brand) ? { brand: row.brand! } : {}),
       ...(optional(row.series) ? { series: row.series! } : {}),
-      aliases: aliasesBySku.get(row.sku_id) ?? []
+      aliases: aliasesBySku.get(row.sku_id) ?? [],
+      ...(optional(row.family_id) && optional(row.variant)
+        ? { familyId: row.family_id!, variant: row.variant! }
+        : {})
     }));
     const batchSpecs: CatalogSpecRow[] = specRows.map((row) => ({
       skuId: row.sku_id,
@@ -388,7 +407,7 @@ const MODEL_CHAR = /[a-z0-9]/u;
 const normalizeModel = normalizeCatalogKey;
 
 /** 完整边界：命中两侧都不能紧接型号内部字符，避免短型号吃掉更长型号的前缀。 */
-function atModelBoundary(text: string, start: number, end: number): boolean {
+export function atModelBoundary(text: string, start: number, end: number): boolean {
   const before = start > 0 ? text[start - 1]! : '';
   const after = end < text.length ? text[end]! : '';
   return !(before && MODEL_CHAR.test(before)) && !(after && MODEL_CHAR.test(after));

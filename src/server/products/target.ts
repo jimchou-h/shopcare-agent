@@ -1,4 +1,5 @@
-import { resolveProductModel, type ProductCatalog } from './catalog.js';
+import { atModelBoundary, resolveProductModel, type ProductCatalog } from './catalog.js';
+import { normalizeCatalogKey } from './catalog-format.js';
 
 /**
  * 已核实的咨询焦点（商品模块只依赖这一窄视图）。
@@ -18,10 +19,11 @@ export interface ProductFocus {
  * 本轮商品对象与记忆决策。
  *
  * `none` 表示本轮没有可用记忆（无句柄或没有焦点），`current` 是本轮明确给出的型号，
- * `reuse` 是明确回指且旧焦点仍有效，`clarify` 是本轮无法唯一确定商品。
+ * `reuse` 是明确回指且旧焦点仍有效，`variant` 是在焦点家族内按变体简称切换到的款式，
+ * `clarify` 是本轮无法唯一确定商品。
  * 记忆只能帮助定位商品，不能替代目录证据，也不能替顾客确认旧条件。
  */
-export type ProductMemoryDecision = 'none' | 'current' | 'reuse' | 'clarify';
+export type ProductMemoryDecision = 'none' | 'current' | 'reuse' | 'variant' | 'clarify';
 
 /**
  * 已审核的明确回指锚点。
@@ -51,8 +53,9 @@ export interface ProductTargetOptions {
 /**
  * 判定本轮商品对象的唯一入口。
  *
- * 顺序按设计固定：目录不可读 → 本轮唯一明确型号 → 多型号/别名冲突 → 明确回指同款 →
- * 其余一律澄清。解析未命中本身不能当作回指，否则「另一款耳机呢」「X9 配件呢」
+ * 顺序按设计固定：目录不可读 → 本轮唯一明确型号 → 多型号/别名冲突 →
+ * 焦点家族内的变体简称（如「那 Pro 呢」）→ 明确回指同款 → 其余一律澄清。
+ * 解析未命中本身不能当作回指，否则「另一款耳机呢」「X9 配件呢」「那 Max 呢」
  * 会跳回上一轮的旧款。
  */
 export function resolveProductTarget(
@@ -87,6 +90,23 @@ export function resolveProductTarget(
   }
 
   const reusable = reusableFocus(catalog, options.focus);
+  // 变体简称只在本轮没有明确型号时解析：完整型号（含「刚才说错了，是 L1」这类纠正）
+  // 已在前面直接命中，不会被家族内简称覆盖。
+  if (reusable) {
+    const variant = matchFamilyVariant(question, catalog, reusable);
+    if (variant.status === 'unique') {
+      return {
+        kind: 'resolved',
+        productId: variant.productId,
+        model: variant.model,
+        decision: 'variant'
+      };
+    }
+    if (variant.status === 'multiple') {
+      // 家族内重名变体只让这一族的简称澄清；不跨家族收集候选，也不借记忆硬选。
+      return { kind: 'ambiguous', candidates: variant.candidates, decision: 'clarify' };
+    }
+  }
   if (reusable && hasReferentAnchor(question)) {
     return {
       kind: 'resolved',
@@ -97,6 +117,65 @@ export function resolveProductTarget(
   }
 
   return { kind: 'unresolved', decision: hasFocus ? 'clarify' : 'none' };
+}
+
+/** 家族内变体命中结果；`none` 表示本轮问句没有出现焦点家族声明过的变体名。 */
+type FamilyVariantMatch =
+  | { status: 'unique'; productId: string; model: string }
+  | { status: 'multiple'; candidates: readonly string[] }
+  | { status: 'none' };
+
+/**
+ * 在焦点所属家族内按变体全名匹配本轮原问。
+ *
+ * 为什么只在家族内解析：同一 L 系列可能同时有 L1 和 L2，各自一个「Pro」。
+ * 变体名离开家族就没有唯一含义，因此既不写进全局别名表，也不靠型号后缀或
+ * 系列名推断归属；跨家族同名不会互相遮盖，冲突只影响该家族的简称。
+ *
+ * 边界与型号一致（两侧不能紧邻 `[a-z0-9]`），中文变体名（如「标准版」）按整串命中。
+ * 零命中返回 `none`，由调用方继续走回指或澄清：未出现变体名的问句照旧要能回指。
+ */
+function matchFamilyVariant(
+  question: string,
+  catalog: ProductCatalog,
+  focus: { productId: string }
+): FamilyVariantMatch {
+  const familyId = catalog.product(focus.productId)?.familyId;
+  if (!familyId) return { status: 'none' };
+  const familyKey = normalizeCatalogKey(familyId);
+  const text = normalizeCatalogKey(question);
+  // 只在本家族成员里找：家族与变体按目录归一化键比较，展示仍用原文。
+  const members = catalog.products.filter(
+    (product) =>
+      product.familyId !== undefined &&
+      product.variant !== undefined &&
+      normalizeCatalogKey(product.familyId) === familyKey
+  );
+  const hits = new Map<string, string>();
+  for (const { skuId, variant, model } of members) {
+    if (!variant || hits.has(skuId)) continue;
+    const variantKey = normalizeCatalogKey(variant);
+    if (!variantKey) continue;
+    if (occursAtModelBoundary(text, variantKey)) hits.set(skuId, model);
+  }
+  if (hits.size === 1) {
+    const [productId, model] = [...hits.entries()][0]!;
+    return { status: 'unique', productId, model };
+  }
+  if (hits.size > 1) return { status: 'multiple', candidates: [...hits.values()] };
+  return { status: 'none' };
+}
+
+/** 整串命中且两侧不在型号内部；与型号匹配共用同一套边界规则。 */
+function occursAtModelBoundary(text: string, key: string): boolean {
+  let from = 0;
+  while (from <= text.length - key.length) {
+    const at = text.indexOf(key, from);
+    if (at < 0) return false;
+    if (atModelBoundary(text, at, at + key.length)) return true;
+    from = at + 1;
+  }
+  return false;
 }
 
 /** 可沿用的商品焦点：目录指纹必须一致，且该 SKU 在当前目录里仍有资料。 */

@@ -9,8 +9,8 @@ const HEADERS = {
   origin: 'http://eval.shopcare.test'
 };
 
-/** 与已发布目录 `2026-12-14.1` 逐字对照的固定模板。 */
-const L1_TEMPLATE = `L1 的公开资料（目录版本 2026-12-14.1）
+/** 与已发布目录 `2026-12-15.1` 逐字对照的固定模板。 */
+const L1_TEMPLATE = `L1 的公开资料（目录版本 2026-12-15.1）
 
 规格
 型号：L1
@@ -21,7 +21,7 @@ const L1_TEMPLATE = `L1 的公开资料（目录版本 2026-12-14.1）
 
 原装配件：充电盒 1 个、USB-C 充电线 1 根、硅胶耳塞 3 副（S/M/L）、说明书 1 份。`;
 
-const L1_PRO_TEMPLATE = `L1 Pro 的公开资料（目录版本 2026-12-14.1）
+const L1_PRO_TEMPLATE = `L1 Pro 的公开资料（目录版本 2026-12-15.1）
 
 规格
 型号：L1 Pro
@@ -141,7 +141,7 @@ describe('POST /api/chat 商品单问使用固定资料模板', () => {
         productId: 'l1',
         model: 'L1',
         sectionId: 'spec',
-        version: '2026-12-14.1'
+        version: '2026-12-15.1'
       });
       expect(first?.sources?.map((source) => source.id)).toEqual([
         'product:l1:spec',
@@ -153,7 +153,7 @@ describe('POST /api/chat 商品单问使用固定资料模板', () => {
           id: source.id,
           productId: 'l1',
           model: 'L1',
-          version: '2026-12-14.1'
+          version: '2026-12-15.1'
         });
         expect(source.sectionId).toMatch(/^(spec|accessories)$/u);
         expect(source.id).toBe(`product:l1:${source.sectionId}`);

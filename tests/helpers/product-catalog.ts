@@ -14,6 +14,9 @@ export interface FixtureProduct {
   brand?: string;
   series?: string;
   aliases?: readonly string[];
+  /** 家族与变体必须成对声明；两列都留空表示该 SKU 未声明家族。 */
+  familyId?: string;
+  variant?: string;
 }
 
 export interface FixtureSpec {
@@ -42,6 +45,11 @@ export interface CatalogFixture {
   accessories?: readonly FixtureAccessory[];
 }
 
+/** 写批次的可选项：`legacyProductHeader` 用格式化 2 的七列旧表头。 */
+export interface WriteCatalogOptions {
+  legacyProductHeader?: boolean;
+}
+
 export interface TempCatalog {
   catalog: ProductCatalog;
   dir: string;
@@ -58,22 +66,22 @@ export function csvCell(value: string): string {
     : value;
 }
 
-function productsCsv(fixture: CatalogFixture): string {
-  const lines = ['sku_id,name,model,category,brand,series,aliases'];
+function productsCsv(fixture: CatalogFixture, options: WriteCatalogOptions = {}): string {
+  const base = ['sku_id', 'name', 'model', 'category', 'brand', 'series', 'aliases'];
+  // 旧表头只写七列，用来核对「未声明家族」的兼容路径。
+  const lines = [options.legacyProductHeader ? base.join(',') : [...base, 'family_id', 'variant'].join(',')];
   for (const product of fixture.products) {
-    lines.push(
-      [
-        product.skuId,
-        product.name,
-        product.model,
-        product.category,
-        product.brand ?? '',
-        product.series ?? '',
-        (product.aliases ?? []).join('|')
-      ]
-        .map(csvCell)
-        .join(',')
-    );
+    const cells = [
+      product.skuId,
+      product.name,
+      product.model,
+      product.category,
+      product.brand ?? '',
+      product.series ?? '',
+      (product.aliases ?? []).join('|')
+    ];
+    if (!options.legacyProductHeader) cells.push(product.familyId ?? '', product.variant ?? '');
+    lines.push(cells.map(csvCell).join(','));
   }
   return `${lines.join('\n')}\n`;
 }
@@ -118,10 +126,14 @@ function accessoriesCsv(fixture: CatalogFixture): string {
 }
 
 /** 把一份批次写成 `content/products/` 的同构目录，供导入入口按目录读取。 */
-export function writeCatalogBatch(dir: string, fixture: CatalogFixture): string {
+export function writeCatalogBatch(
+  dir: string,
+  fixture: CatalogFixture,
+  options: WriteCatalogOptions = {}
+): string {
   const version = fixture.version ?? '2026-12-14.1';
   writeFileSync(join(dir, 'catalog.json'), JSON.stringify({ version }), 'utf8');
-  writeFileSync(join(dir, 'products.csv'), productsCsv(fixture), 'utf8');
+  writeFileSync(join(dir, 'products.csv'), productsCsv(fixture, options), 'utf8');
   writeFileSync(join(dir, 'product_specs.csv'), specsCsv(fixture), 'utf8');
   writeFileSync(join(dir, 'product_accessories.csv'), accessoriesCsv(fixture), 'utf8');
   return version;

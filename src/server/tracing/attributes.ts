@@ -253,7 +253,7 @@ const TOKEN_KEYS: ReadonlySet<string> = new Set(['inputTokens', 'outputTokens'])
 const EVIDENCE_REASON_CODE_SET: ReadonlySet<string> = new Set(EVIDENCE_REASON_CODES);
 
 /** 双诉求计划与子项的稳定原因码；问句和自由文案不进入轨迹。 */
-/** 咨询记忆决策的固定枚举；`variant` 留给后续换款任务。 */
+/** 咨询记忆决策的固定枚举；`variant` 表示在焦点家族内按变体简称换款。 */
 const MEMORY_DECISIONS: ReadonlySet<string> = new Set([
   'none',
   'current',

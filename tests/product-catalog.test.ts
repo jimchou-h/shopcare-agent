@@ -18,6 +18,7 @@ import {
   compareCatalogText,
   normalizeCatalogKey
 } from '../src/server/products/catalog-format';
+import { resolveProductTarget } from '../src/server/products/target';
 import type { ChatResponse } from '../src/shared/chat';
 import {
   missingCatalog,
@@ -71,7 +72,7 @@ describe('迁移对账：真实 CSV 批次生成 SQLite 目录', () => {
     const catalog = openProductCatalog();
     try {
       expect(catalog.problems).toEqual([]);
-      expect(catalog.version).toBe('2026-12-14.1');
+      expect(catalog.version).toBe('2026-12-15.1');
       expect(catalog.fingerprint).toMatch(/^[a-f0-9]{16}$/u);
       expect(catalog.products.map((product) => product.skuId).sort()).toEqual([
         'commuter-backpack',
@@ -84,10 +85,18 @@ describe('迁移对账：真实 CSV 批次生成 SQLite 目录', () => {
         name: 'L1 蓝牙耳机',
         model: 'L1',
         category: '耳机',
-        series: 'L 系列'
+        series: 'L 系列',
+        // 家族与变体来自 products.csv 的成对两列，展示仍用原文。
+        familyId: 'l1',
+        variant: '标准版'
       });
       expect(catalog.product('l1')?.aliases).toContain('L1 蓝牙耳机');
-      expect(catalog.product('l1-pro')).toMatchObject({ model: 'L1 Pro', series: 'L 系列' });
+      expect(catalog.product('l1-pro')).toMatchObject({
+        model: 'L1 Pro',
+        series: 'L 系列',
+        familyId: 'l1',
+        variant: 'Pro'
+      });
       expect(catalog.product('l1-pro')?.aliases).toContain('L1 Pro 蓝牙耳机');
       expect(catalog.product('commuter-backpack')).toMatchObject({
         model: '轻量通勤双肩包',
@@ -95,6 +104,9 @@ describe('迁移对账：真实 CSV 批次生成 SQLite 目录', () => {
       });
       expect(catalog.product('commuter-backpack')?.aliases).toEqual(['通勤双肩包', '双肩包']);
       expect(catalog.product('commuter-backpack')?.series).toBeUndefined();
+      // 背包两列留空：不推断家族，也不留半个空串。
+      expect(catalog.product('commuter-backpack')?.familyId).toBeUndefined();
+      expect(catalog.product('commuter-backpack')?.variant).toBeUndefined();
       expect(catalog.product('l1')?.brand).toBeUndefined();
     } finally {
       catalog.close();
@@ -182,7 +194,7 @@ describe('迁移对账：真实 CSV 批次生成 SQLite 目录', () => {
         'product_specs.csv',
         'product_accessories.csv'
       ]);
-      expect(l1[0]?.version).toBe('2026-12-14.1');
+      expect(l1[0]?.version).toBe('2026-12-15.1');
       expect(l1[0]?.excerpt).toContain('单次续航：6 小时');
       expect(l1[0]?.recordKeys).toEqual([
         'model',
@@ -818,8 +830,8 @@ describe('历史版本与列数约束', () => {
       expect(problems).toContain('products.csv');
       expect(problems).toContain('第 2 行');
       expect(problems).toContain('列数');
-      expect(problems).toContain('8');
-      expect(problems).toContain('7');
+      expect(problems).toContain('10');
+      expect(problems).toContain('9');
 
       // 失败批次不触碰已发布库。
       expect(old.catalog.problems).toEqual([]);
@@ -861,6 +873,351 @@ describe('历史版本与列数约束', () => {
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * 家族夹具：L1、L2 同属 L 系列但分属两个家族，各有一个同名 Pro 变体。
+ *
+ * 刻意让两个家族共用变体名，用来核对「按家族而不是按系列」解析：
+ * 系列相同不能把两个家族的 Pro 混成一个候选。
+ */
+function familyFixture(overrides: Partial<CatalogFixture> = {}): CatalogFixture {
+  return {
+    version: '2026-12-15.1',
+    products: [
+      { skuId: 'l1', name: 'L1 蓝牙耳机', model: 'L1', category: '耳机', series: 'L 系列', familyId: 'l1', variant: '标准版' },
+      { skuId: 'l1-pro', name: 'L1 Pro 蓝牙耳机', model: 'L1 Pro', category: '耳机', series: 'L 系列', familyId: 'l1', variant: 'Pro' },
+      { skuId: 'l2', name: 'L2 蓝牙耳机', model: 'L2', category: '耳机', series: 'L 系列', familyId: 'l2', variant: '标准版' },
+      { skuId: 'l2-pro', name: 'L2 Pro 蓝牙耳机', model: 'L2 Pro', category: '耳机', series: 'L 系列', familyId: 'l2', variant: 'Pro' },
+      { skuId: 'backpack', name: '轻量通勤双肩包', model: '轻量通勤双肩包', category: '包袋' }
+    ],
+    specs: [
+      { skuId: 'l1', key: 'model', label: '型号', value: 'L1', order: 1 },
+      { skuId: 'l1', key: 'battery-life', label: '单次续航', value: '6', unit: '小时', order: 2 },
+      { skuId: 'l1-pro', key: 'model', label: '型号', value: 'L1 Pro', order: 1 },
+      { skuId: 'l1-pro', key: 'battery-life', label: '单次续航', value: '8', unit: '小时', order: 2 },
+      { skuId: 'l2', key: 'model', label: '型号', value: 'L2', order: 1 },
+      { skuId: 'l2', key: 'battery-life', label: '单次续航', value: '5', unit: '小时', order: 2 },
+      { skuId: 'l2-pro', key: 'model', label: '型号', value: 'L2 Pro', order: 1 },
+      { skuId: 'l2-pro', key: 'battery-life', label: '单次续航', value: '7', unit: '小时', order: 2 },
+      { skuId: 'backpack', key: 'capacity', label: '容量', value: '18', unit: '升', order: 1 }
+    ],
+    accessories: [
+      { skuId: 'l1', key: 'usb-c-cable', name: 'USB-C 充电线', quantity: 1, unit: '根', order: 1 },
+      { skuId: 'l1-pro', key: 'magnetic-cable', name: '磁吸充电线', quantity: 1, unit: '根', order: 1 },
+      { skuId: 'l2', key: 'usb-c-cable', name: 'USB-C 充电线', quantity: 1, unit: '根', order: 1 },
+      { skuId: 'l2-pro', key: 'magnetic-cable', name: '磁吸充电线', quantity: 1, unit: '根', order: 1 },
+      { skuId: 'backpack', key: 'rain-cover', name: '防雨罩', quantity: 1, unit: '个', order: 1 }
+    ],
+    ...overrides
+  };
+}
+
+describe('格式 3：商品家族与变体随批次发布', () => {
+  it('旧七列表头可用，两列都为空时不改变内容指纹', () => {
+    const dir = tempDir();
+    try {
+      const fixture = l1Fixture('2026-12-15.2');
+      writeCatalogBatch(dir, fixture, { legacyProductHeader: true });
+      const legacy = importProductCatalog({ root: dir, databasePath: join(dir, 'legacy.db') });
+      expect(legacy.ok).toBe(true);
+      expect(legacy.problems).toEqual([]);
+
+      const legacyCatalog = openProductCatalog(join(dir, 'legacy.db'));
+      try {
+        expect(legacyCatalog.problems).toEqual([]);
+        expect(legacyCatalog.product('l1')?.familyId).toBeUndefined();
+        expect(legacyCatalog.product('l1')?.variant).toBeUndefined();
+        // 未声明家族时完整型号与同款回指照常可用。
+        expect(resolveProductModel('L1 的原装配件', legacyCatalog)).toMatchObject({
+          status: 'resolved',
+          productId: 'l1'
+        });
+      } finally {
+        legacyCatalog.close();
+      }
+
+      // 新表头把两列留空：同一批内容必须得到同一指纹，说明空值不追加指纹片段。
+      writeCatalogBatch(dir, fixture);
+      const current = importProductCatalog({ root: dir, databasePath: join(dir, 'current.db') });
+      expect(current.ok).toBe(true);
+      expect(current.fingerprint).toBe(legacy.fingerprint);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('只填一列时整批拒绝：行级与表头级都指出文件、行号与成对要求', () => {
+    const dir = tempDir();
+    try {
+      // 行级：表头齐全，某行只填 family_id。
+      writeCatalogBatch(dir, {
+        ...l1Fixture('2026-12-15.3'),
+        products: [{ skuId: 'l1', name: 'L1 蓝牙耳机', model: 'L1', category: '耳机', familyId: 'l1' }]
+      });
+      const rowLevel = importProductCatalog({ root: dir, databasePath: join(dir, 'row.db') });
+      expect(rowLevel.ok).toBe(false);
+      const rowProblems = rowLevel.problems.join('');
+      expect(rowProblems).toContain('products.csv');
+      expect(rowProblems).toContain('第 2 行');
+      expect(rowProblems).toContain('family_id');
+      expect(rowProblems).toContain('variant');
+      expect(rowProblems).toMatch(/成对|同时/u);
+
+      // 表头级：只出现 family_id 列，缺 variant 列。
+      writeFileSync(
+        join(dir, 'products.csv'),
+        'sku_id,name,model,category,brand,series,aliases,family_id\n' +
+          'l1,L1 蓝牙耳机,L1,耳机,,L 系列,L1 蓝牙耳机,l1\n',
+        'utf8'
+      );
+      const headerLevel = importProductCatalog({ root: dir, databasePath: join(dir, 'header.db') });
+      expect(headerLevel.ok).toBe(false);
+      const headerProblems = headerLevel.problems.join('');
+      expect(headerProblems).toContain('products.csv');
+      expect(headerProblems).toContain('第 1 行');
+      expect(headerProblems).toContain('variant');
+      expect(headerProblems).toMatch(/成对|同时/u);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('变体归属变更由指纹检出，同版本号改写被拒且已发布库保持可用', () => {
+    const dir = tempDir();
+    try {
+      const base = familyFixture();
+      writeCatalogBatch(dir, base);
+      const first = importProductCatalog({ root: dir, databasePath: join(dir, 'p.db') });
+      expect(first.ok).toBe(true);
+
+      // 只改一行变体归属，版本号照旧：内容指纹必须变化，并按已发布版本改写拒绝。
+      writeCatalogBatch(dir, {
+        ...base,
+        products: base.products.map((product) =>
+          product.skuId === 'l1-pro' ? { ...product, variant: 'Ultra' } : product
+        )
+      });
+      const rewrite = importProductCatalog({ root: dir, databasePath: join(dir, 'p.db') });
+      expect(rewrite.ok).toBe(false);
+      expect(rewrite.fingerprint).not.toBe(first.fingerprint);
+      const problems = rewrite.problems.join('');
+      expect(problems).toMatch(/历史|已发布/u);
+      expect(problems).toContain('2026-12-15.1');
+
+      const catalog = openProductCatalog(join(dir, 'p.db'));
+      try {
+        expect(catalog.problems).toEqual([]);
+        expect(catalog.fingerprint).toBe(first.fingerprint);
+        expect(catalog.product('l1-pro')?.variant).toBe('Pro');
+      } finally {
+        catalog.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('合法新版本可读回新变体，历史版本保留，重复导入幂等', () => {
+    const dir = tempDir();
+    try {
+      const base = familyFixture();
+      writeCatalogBatch(dir, base);
+      const first = importProductCatalog({ root: dir, databasePath: join(dir, 'v.db') });
+      expect(first.ok).toBe(true);
+
+      writeCatalogBatch(dir, {
+        ...base,
+        version: '2026-12-15.2',
+        products: base.products.map((product) =>
+          product.skuId === 'l1-pro' ? { ...product, variant: 'Ultra' } : product
+        )
+      });
+      const second = importProductCatalog({ root: dir, databasePath: join(dir, 'v.db') });
+      expect(second.ok).toBe(true);
+      expect(second.fingerprint).not.toBe(first.fingerprint);
+
+      const catalog = openProductCatalog(join(dir, 'v.db'));
+      try {
+        expect(catalog.problems).toEqual([]);
+        expect(catalog.version).toBe('2026-12-15.2');
+        expect(catalog.product('l1-pro')?.variant).toBe('Ultra');
+        expect(catalog.product('l1')?.variant).toBe('标准版');
+      } finally {
+        catalog.close();
+      }
+      expect(catalogVersionRows(join(dir, 'v.db')).map((row) => row.version)).toEqual([
+        '2026-12-15.1',
+        '2026-12-15.2'
+      ]);
+
+      // 同版本同内容重复导入仍是幂等成功，不改写历史与已发布库。
+      const repeat = importProductCatalog({ root: dir, databasePath: join(dir, 'v.db') });
+      expect(repeat.ok).toBe(true);
+      expect(repeat.fingerprint).toBe(second.fingerprint);
+      expect(catalogVersionRows(join(dir, 'v.db')).map((row) => row.version)).toEqual([
+        '2026-12-15.1',
+        '2026-12-15.2'
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('格式 2 库按目录不可用降级，可被新导入重建为格式 3', () => {
+    const temp = tempCatalog(familyFixture());
+    temp.catalog.close();
+    try {
+      tamperCatalog(temp.dbPath, ["UPDATE meta SET value = '2' WHERE key = 'format_version'"]);
+      const legacy = openProductCatalog(temp.dbPath);
+      expect(legacy.problems.join('')).toMatch(/格式/u);
+      expect(legacy.products).toEqual([]);
+      legacy.close();
+
+      const rebuilt = importProductCatalog({ root: temp.dir, databasePath: temp.dbPath });
+      expect(rebuilt.ok).toBe(true);
+      const catalog = openProductCatalog(temp.dbPath);
+      try {
+        expect(catalog.problems).toEqual([]);
+        expect(catalog.product('l1-pro')?.variant).toBe('Pro');
+        expect(catalog.product('l1')?.familyId).toBe('l1');
+      } finally {
+        catalog.close();
+      }
+    } finally {
+      temp.cleanup();
+    }
+  });
+});
+
+describe('家族内变体解析', () => {
+  const focusOn = (catalogFingerprint: string, productId: string) => ({
+    kind: 'product' as const,
+    productId,
+    catalogFingerprint
+  });
+
+  it('同系列不同家族的同名变体各自命中本家族', () => {
+    const temp = tempCatalog(familyFixture());
+    try {
+      const { catalog, fingerprint } = temp;
+      expect(resolveProductTarget('那 Pro 呢', catalog, { focus: focusOn(fingerprint, 'l1') })).toMatchObject({
+        kind: 'resolved',
+        productId: 'l1-pro',
+        model: 'L1 Pro',
+        decision: 'variant'
+      });
+      expect(resolveProductTarget('那 Pro 呢', catalog, { focus: focusOn(fingerprint, 'l2') })).toMatchObject({
+        kind: 'resolved',
+        productId: 'l2-pro',
+        model: 'L2 Pro',
+        decision: 'variant'
+      });
+      // 中文变体名按全名命中：从 Pro 切回标准版。
+      expect(resolveProductTarget('那标准版呢', catalog, { focus: focusOn(fingerprint, 'l1-pro') })).toMatchObject({
+        kind: 'resolved',
+        productId: 'l1',
+        model: 'L1',
+        decision: 'variant'
+      });
+      // 完整型号优先于简称：L1 Pro 直接按型号解析，不进入变体分支。
+      expect(resolveProductTarget('L1 Pro 的配件呢', catalog, { focus: focusOn(fingerprint, 'l2') })).toMatchObject({
+        kind: 'resolved',
+        productId: 'l1-pro',
+        decision: 'current'
+      });
+      // 变体不进全局别名表：别名仍只来自 model 与 aliases 列。
+      expect(catalog.aliasOwners.has('pro')).toBe(false);
+      expect(catalog.aliasOwners.has('标准版')).toBe(false);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('家族内重名变体只让该家族的简称澄清，另一家族与完整型号仍可查', () => {
+    const base = familyFixture();
+    const temp = tempCatalog({
+      ...base,
+      products: [
+        ...base.products,
+        {
+          skuId: 'l1-max',
+          name: 'L1 Max 蓝牙耳机',
+          model: 'L1 Max',
+          category: '耳机',
+          series: 'L 系列',
+          familyId: 'l1',
+          variant: 'Pro'
+        }
+      ],
+      specs: [
+        ...(base.specs ?? []),
+        { skuId: 'l1-max', key: 'model', label: '型号', value: 'L1 Max', order: 1 }
+      ],
+      accessories: [
+        ...(base.accessories ?? []),
+        { skuId: 'l1-max', key: 'usb-c-cable', name: 'USB-C 充电线', quantity: 1, unit: '根', order: 1 }
+      ]
+    });
+    try {
+      const { catalog, fingerprint } = temp;
+      const duplicated = resolveProductTarget('那 Pro 呢', catalog, {
+        focus: focusOn(fingerprint, 'l1')
+      });
+      expect(duplicated.kind).toBe('ambiguous');
+      if (duplicated.kind === 'ambiguous') {
+        expect(duplicated.decision).toBe('clarify');
+        expect([...duplicated.candidates].sort()).toEqual(['L1 Max', 'L1 Pro']);
+      }
+      // 冲突只局限在该家族：另一家族的同名简称仍唯一。
+      expect(resolveProductTarget('那 Pro 呢', catalog, { focus: focusOn(fingerprint, 'l2') })).toMatchObject({
+        kind: 'resolved',
+        productId: 'l2-pro',
+        decision: 'variant'
+      });
+      // 完整型号不受简称冲突影响。
+      expect(resolveProductTarget('L1 Pro 的配件', catalog)).toMatchObject({
+        kind: 'resolved',
+        productId: 'l1-pro'
+      });
+      expect(resolveProductTarget('L1 Max 的配件', catalog)).toMatchObject({
+        kind: 'resolved',
+        productId: 'l1-max'
+      });
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('无焦点、未知变体与换版后都不切换，也不回退旧款', () => {
+    const temp = tempCatalog(familyFixture());
+    try {
+      const { catalog, fingerprint } = temp;
+      // 没有焦点时 Pro 不是全局别名，只要求补充型号。
+      expect(resolveProductTarget('那 Pro 呢', catalog)).toEqual({
+        kind: 'unresolved',
+        decision: 'none'
+      });
+      // 家族内没有 Max：澄清，不回退旧款。
+      expect(
+        resolveProductTarget('那 Max 呢', catalog, { focus: focusOn(fingerprint, 'l1-pro') })
+      ).toEqual({ kind: 'unresolved', decision: 'clarify' });
+      // 换版后旧指纹的焦点不参与变体分支，也不参与回指。
+      expect(
+        resolveProductTarget('那 Pro 呢', catalog, { focus: focusOn('stale-fingerprint', 'l1') })
+      ).toEqual({ kind: 'unresolved', decision: 'clarify' });
+      // 明确回指仍复用同款，不因家族有变体而改判。
+      expect(
+        resolveProductTarget('它的配件呢', catalog, { focus: focusOn(fingerprint, 'l1-pro') })
+      ).toMatchObject({ kind: 'resolved', productId: 'l1-pro', decision: 'reuse' });
+      // 未声明家族的背包没有变体分支。
+      expect(
+        resolveProductTarget('那 Pro 呢', catalog, { focus: focusOn(fingerprint, 'backpack') })
+      ).toEqual({ kind: 'unresolved', decision: 'clarify' });
+    } finally {
+      temp.cleanup();
     }
   });
 });

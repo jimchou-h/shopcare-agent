@@ -143,19 +143,22 @@ export function publicPolicyQuestions(corpus: readonly FaqEntry[]): ReadonlySet<
 }
 
 /**
- * 判断本轮能否读写公共缓存。
+ * 已登记的完整公开政策问法：可独立成立，不依赖上一轮咨询对象。
  *
- * 先由语料登记问法正向确认是公开政策单问，再做排除：查单、办理、转人工、个人信息、
- * 会话依赖、明确日期或已有直答的问句一律绕过。个案描述即使语义相近也不登记，
- * 不会进入公共缓存；正则只用于格式明确的日期与指代，不参与政策证据的取舍。
+ * 与 `isCacheEligible` 共用同一套正向登记与排除信号，但不看当前办理状态与直答配置。
+ * 咨询焦点只在「本轮不是独立问法」时参与分类提示：能确认独立的问句忽略旧焦点，
+ * 仍按直答、缓存、路由审核的原有顺序处理。
  */
-export function isCacheEligible(question: string, context: CacheEligibilityContext): boolean {
+export function isStandalonePublicQuestion(
+  question: string,
+  corpus: readonly FaqEntry[]
+): boolean {
   const trimmed = question.trim();
   if (!trimmed) {
     return false;
   }
-  // 正向确认：只有语料明确登记为公开问法的完整问句才进入公共缓存。
-  if (!publicPolicyQuestions(context.corpus).has(normalizeDirectQuestion(trimmed))) {
+  // 正向确认：只有语料明确登记为公开问法的完整问句才算独立成立。
+  if (!publicPolicyQuestions(corpus).has(normalizeDirectQuestion(trimmed))) {
     return false;
   }
   if (
@@ -163,9 +166,6 @@ export function isCacheEligible(question: string, context: CacheEligibilityConte
     STRONG_DEICTIC.test(trimmed) ||
     WEAK_DEICTIC_START.test(trimmed)
   ) {
-    return false;
-  }
-  if (context.flowState !== 'none' || context.pendingOrderQuery) {
     return false;
   }
   if (classifyHandoffByRule(trimmed) !== 'no_signal' || isExplicitOrderRequest(trimmed) || containsOrderToken(trimmed)) {
@@ -178,15 +178,29 @@ export function isCacheEligible(question: string, context: CacheEligibilityConte
   ) {
     return false;
   }
-  if (context.directAnswerEnabled && isAuditedDirectAnswer(trimmed)) {
-    return false;
-  }
   return (
     // 去掉空隙后复核分隔格式的手机号（+86 138 1234 5678 之类）。
     !PERSONAL_INFO.test(trimmed) &&
     !PERSONAL_INFO.test(trimmed.replace(/[\s-]/gu, '')) &&
     redactPolicyText(trimmed) === trimmed
   );
+}
+
+/**
+ * 判断本轮能否读写公共缓存。
+ *
+ * 先确认是独立公开政策单问，再做排除：查单、办理、转人工与已有直答的问句一律绕过。
+ * 个案描述、依赖上下文的追问即使语义相近也不登记，不会进入公共缓存；
+ * 正则只用于格式明确的日期与指代，不参与政策证据的取舍。
+ */
+export function isCacheEligible(question: string, context: CacheEligibilityContext): boolean {
+  if (context.flowState !== 'none' || context.pendingOrderQuery) {
+    return false;
+  }
+  if (!isStandalonePublicQuestion(question, context.corpus)) {
+    return false;
+  }
+  return !(context.directAnswerEnabled && isAuditedDirectAnswer(question.trim()));
 }
 
 /** 键由环境命名空间与摘要组成；摘要覆盖完整问法、语料与回答版本。 */

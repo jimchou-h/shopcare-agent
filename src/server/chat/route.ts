@@ -44,6 +44,7 @@ import { ChatUpstreamError, answerChatQuestion, decideDirectAnswer } from './ans
 import {
   cachedResponse,
   isCacheEligible,
+  isStandalonePublicQuestion,
   readCachedAnswer,
   writeCachedAnswer
 } from './answer-cache.js';
@@ -242,6 +243,40 @@ function commitChatFocus(
   } catch {
     // 记忆不可用不阻断业务响应：本轮照常返回结果，下一轮自然按无记忆处理。
   }
+}
+
+/**
+ * 独立政策答复的可沿用焦点。
+ *
+ * 成功答复一律换成政策焦点并清除 SKU；只有全部政策出处都能映射到唯一公开主题时
+ * 才带 `policyTopic` 与语料版本，多主题或无法映射时不任选其一。
+ * 证据不足与失败不提交，避免把没有结论的轮次当成一次有效咨询。
+ */
+function policyFocusOf(
+  response: ChatResponse,
+  corpus: readonly FaqEntry[]
+): { commit: boolean; focus?: ChatFocus } {
+  if (response.status !== 'answered') return { commit: false };
+  const topics = new Set<string>();
+  let mappable = true;
+  for (const source of response.sources ?? [response.source]) {
+    // 商品出处不属于政策主题；联合问答的焦点由商品与政策两侧共同决定。
+    if (source.kind === 'product') continue;
+    const entry = corpus.find((candidate) => candidate.id === source.id);
+    if (!entry) {
+      mappable = false;
+      continue;
+    }
+    topics.add(entry.topic);
+  }
+  const topic = mappable && topics.size === 1 ? [...topics][0] : undefined;
+  return {
+    commit: true,
+    focus: {
+      kind: 'policy',
+      ...(topic ? { policyTopic: topic, corpusVersion: FAQ_CORPUS_VERSION } : {})
+    }
+  };
 }
 
 interface IntentResolution {
@@ -496,7 +531,16 @@ async function runChatRequest(
     // 句柄不可用（过期、已清除、跨浏览器或身份不符）：只记固定枚举，不记录旧句柄。
     trace.setAttribute('memoryDecision', 'reset');
   }
-  const contextHint = buildIntentContextHint(chatContext.snapshot?.focus, deps);
+  // 已登记为完整公开问法的问句可独立成立：忽略旧焦点，仍按直答、缓存、审核原序处理。
+  // 其余带焦点的问句视为依赖上下文，从起点绕过公共读写与审核直答。
+  const standalonePublic =
+    parsed.data.action === undefined &&
+    parsed.data.question !== undefined &&
+    isStandalonePublicQuestion(parsed.data.question, PUBLIC_POLICY_CORPUS);
+  const focusNeedsContext = chatContext.snapshot?.focus !== undefined && !standalonePublic;
+  const contextHint = focusNeedsContext
+    ? buildIntentContextHint(chatContext.snapshot?.focus, deps)
+    : undefined;
 
   // 提示注入必须先拦截；普通跑题延迟到交接状态检查之后决定。
   let deferredOffTopic = false;
@@ -628,9 +672,12 @@ async function runChatRequest(
   };
   const standaloneQuestion = parsed.data.action === undefined && cacheQuestion;
   // 此处只复用独立问句与公开数据边界。直答绑定和跳分类审核各自决定能否接走。
+  // 依赖焦点的追问从起点绕过直答与缓存：聚焦后的「它的充电线丢了能退吗」既不是
+  // 已登记问法，也不能靠拼接出的字符串二次命中。
   const publicPreclassification =
     deps.mode === 'deepseek' &&
     deps.policyPreclassificationEnabled &&
+    !focusNeedsContext &&
     standaloneQuestion &&
     isCacheEligible(standaloneQuestion, { ...publicContext, corpus: PUBLIC_POLICY_CORPUS });
 
@@ -645,6 +692,9 @@ async function runChatRequest(
       trace.setAttribute('mode', 'direct');
       trace.addSpan('direct.answer', { decision: 'direct', reason: direct.reason }, performance.now() - directStarted);
       trace.addSpan('evidence.decision', { decision: 'accepted', evidenceId: direct.response.source.id }, 0);
+      // 独立政策直答成功同样切换焦点：清除可沿用的商品，避免下一轮跳回旧款。
+      const focus = policyFocusOf(direct.response, PUBLIC_POLICY_CORPUS);
+      if (focus.commit) commitChatFocus(deps, chatContext, focus.focus, now());
       startRoute('policy');
       routed('policy');
       onResult?.(reply.statusCode, direct.response);
@@ -653,7 +703,7 @@ async function runChatRequest(
   }
 
   const cacheAllowed = Boolean(
-    standaloneQuestion && cacheRuntime &&
+    standaloneQuestion && cacheRuntime && !focusNeedsContext &&
     isCacheEligible(standaloneQuestion, { ...publicContext, corpus: cacheRuntime.corpus })
   );
 
@@ -687,6 +737,9 @@ async function runChatRequest(
         startRoute('policy');
         routed('policy');
         const response = cachedResponse(looked.payload);
+        // 暖命中同样是独立政策成功：焦点改为政策主题，旧商品不再可沿用。
+        const focus = policyFocusOf(response, PUBLIC_POLICY_CORPUS);
+        if (focus.commit) commitChatFocus(deps, chatContext, focus.focus, now());
         onResult?.(reply.statusCode, response);
         return response;
       }
@@ -752,6 +805,12 @@ async function runChatRequest(
           { decision: written.status === 'stored' ? 'write' : 'skip', reason: written.reason },
           performance.now() - writeStarted
         );
+      }
+      // 独立政策答复成功后焦点切换为政策主题；依赖焦点的政策轮不改写商品焦点，
+      // 证据不足与上游故障不提交、也不续期。
+      if (!focusNeedsContext) {
+        const focus = policyFocusOf(answer, PUBLIC_POLICY_CORPUS);
+        if (focus.commit) commitChatFocus(deps, chatContext, focus.focus, now());
       }
       onResult?.(reply.statusCode, answer);
       return answer;
@@ -936,16 +995,41 @@ async function runChatRequest(
       const started = performance.now();
       trace.startSpan('chat.route', { capability: 'product_policy_qa' });
       try {
-        const response = await answerProductPolicyQuestion(
+        // 商品对象与商品单问共用同一个解析器与同一份焦点；政策检索仍只用本轮脱敏原问。
+        const catalog = deps.productCatalog ?? productCatalog();
+        const answer = await answerProductPolicyQuestion(
           policyText,
-          deps.productCatalog ?? productCatalog(),
-          { ...deps, trace, policyReply }
+          catalog,
+          { ...deps, trace, policyReply },
+          { ...(chatContext.snapshot?.focus ? { focus: chatContext.snapshot.focus } : {}) }
         );
-        trace.addSpan('chat.route', { capability: 'product_policy_qa', status: response.status }, performance.now() - started);
+        // 句柄不可用时以「重置」为准：本轮的无记忆结果是失效造成的，不是沿用判断。
+        const memoryDecision = chatContext.reset ? 'reset' : answer.decision;
+        trace.setAttribute('memoryDecision', memoryDecision);
+        // 提交边界：只有 answered 且带出唯一 SKU 才写联合焦点；政策主题只在唯一时附带。
+        // 歧义、未收录、资料不可用与澄清都清除可沿用的旧对象，避免下一轮跳回旧款。
+        const answerFocus: ChatFocus | undefined =
+          answer.response.status === 'answered' && answer.productId
+            ? {
+                kind: 'joint',
+                productId: answer.productId,
+                catalogFingerprint: catalog.fingerprint,
+                ...(answer.policyTopic
+                  ? { policyTopic: answer.policyTopic, corpusVersion: FAQ_CORPUS_VERSION }
+                  : {})
+              }
+            : undefined;
+        commitChatFocus(deps, chatContext, answerFocus, now());
+        const attributes = {
+          capability: 'product_policy_qa',
+          status: answer.response.status,
+          memoryDecision
+        };
+        trace.addSpan('chat.route', attributes, performance.now() - started);
         trace.setAttribute('capability', 'product_policy_qa');
-        routed('product_policy_qa', { status: response.status });
-        onResult?.(reply.statusCode, response);
-        return response;
+        routed('product_policy_qa', attributes);
+        onResult?.(reply.statusCode, answer.response);
+        return answer.response;
       } catch (error) {
         trace.addSpan('chat.route', { capability: 'product_policy_qa', status: 'error' }, performance.now() - started);
         routed('product_policy_qa', { status: 'error' });

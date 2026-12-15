@@ -54,3 +54,12 @@
 - 证据：`tests/chat-context-store.test.ts`（7 例）覆盖 29:59/30:00 边界、读取与清除不续期、乱序代次、清除后迟到提交不重建、归属不符不清除、过期不可清除、2000 页 LRU 容量淘汰；`tests/conversation-memory.api.test.ts` 新增 6 例覆盖清除后同源失效与新焦点、幂等 204 与外部来源 403、跨访客清除不改原焦点且业务会话可继续查单、可控时钟 29:59/30:00、服务重启、`memoryDecision=reset` 轨迹不含句柄与 Cookie；`tests/chat-context.web.test.tsx` 新增 3 例覆盖清除成功（保留消息与草稿、换新句柄、凭证只进请求头）、清除失败提示范围、清除与在途请求并发。
 - 检查：`pnpm typecheck`、`pnpm build` 通过；`pnpm test` 133 个文件 / 1325 例通过（1 个文件、2 个用例跳过，基线为 132 / 1309）。
 - 同步：README 补充清除入口、保留范围与故障提示，并在路由清单加入 `DELETE /api/chat/context`；`docs/tracing.md` 既有 `reset` 枚举说明未变。
+
+## 2026-12-15 · 交付 2.1（#129）
+
+- 交付：`product_policy_qa` 改用与商品单问相同的 `resolveProductTarget` 与同一份焦点，每轮只解析一次；回指「它的充电线丢了还能退吗」按已确认 SKU 取规格与配件，家族内变体简称（如「标准版」）同样在联合轮切换。分类器仍只返回原标签 `product_policy_qa` 与一个业务标签，提示只带已核实类型与公开型号。政策检索与联合生成都只用本轮脱敏原问，最多一次联合生成，保留原精排、引文核验与缺项说明。`products/joint-answer.ts` 返回 `{response, decision, productId?, policyTopic?}`；只有 answered 且带出商品出处时才写 `kind:'joint'` 焦点，主题仅在本轮政策出处映射到唯一公开主题时附带。
+- 独立政策切断旧款：`chat/answer-cache.ts` 抽出 `isStandalonePublicQuestion`（登记问法正向确认加既有排除），`isCacheEligible` 复用它；带焦点时只有确认独立的问法才继续走审核直答与公共缓存，依赖焦点的追问从起点同时绕过两者。已登记问法的分类输入不再带商品提示。直答、缓存命中与政策生成成功后焦点换成 `kind:'policy'`（唯一主题才带 `policyTopic` 与语料版本）并清除 SKU；证据不足与故障不提交、不续期。
+- 证据：新增 `tests/conversation-memory-joint.api.test.ts`（6 例）覆盖 L1 与 L1 Pro 回指联合问答、实际 SKU 与模板出处、原问检索与单次生成、分类提示、联合焦点被下一轮商品单问复用、政策侧缺证的缺项说明、回指零公共缓存读写且不走直答、登记问法在商品焦点下仍暖命中且提示为空、政策成功后旧型号不再沿用、SSE 终态与 `memoryDecision=reuse` 脱敏轨迹。定向回归 `tests/product-policy-joint.api.test.ts`、`tests/conversation-memory.api.test.ts`、`tests/answer-cache.api.test.ts`、`tests/product-qa.api.test.ts`、`tests/product-alias-conflict.test.ts`、`tests/chat.api.test.ts` 全部通过。
+- 检查：`pnpm typecheck`、`pnpm build` 通过；全量 `pnpm test` 为 134 个文件 / 1331 例通过（1 个文件、2 个用例跳过，基线 133 / 1325）；`openspec validate add-conversation-memory --strict` 通过。
+- 同步：README 说明联合追问沿用已确认商品、独立政策问法不受焦点影响与政策成功后的焦点切换；`docs/tracing.md` 记录联合问答共用 `memoryDecision` 枚举且独立政策轮不写该字段。
+- 未覆盖（属后续票）：办理中插问、清除与转人工后的订单与提交权限（2.2）、冻结多轮组与真实服务评测（3.1）。票未推送，`#129` 保持开放。

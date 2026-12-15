@@ -6,6 +6,7 @@ import { normalizeCatalogKey } from './catalog-format.js';
  *
  * 与聊天记忆的记录结构同形，但商品模块不需要知道记忆如何存储与过期：
  * 调用方只在「句柄、Cookie、访客绑定全部核对通过」后才会传入它。
+ * `joint` 焦点同时带 SKU 与已核验的政策主题，回指时仍按 SKU 取资料。
  */
 export interface ProductFocus {
   kind: 'product' | 'joint' | 'policy';
@@ -178,12 +179,17 @@ function occursAtModelBoundary(text: string, key: string): boolean {
   return false;
 }
 
-/** 可沿用的商品焦点：目录指纹必须一致，且该 SKU 在当前目录里仍有资料。 */
+/**
+ * 可沿用的商品焦点：目录指纹必须一致，且该 SKU 在当前目录里仍有资料。
+ *
+ * 商品单问焦点与联合问答焦点都带有同一份 SKU 与目录指纹，因此都可以被后续
+ * 商品单问或联合追问回指；政策焦点只带主题，不能代替型号。
+ */
 function reusableFocus(
   catalog: ProductCatalog,
   focus: ProductFocus | undefined
 ): { productId: string } | undefined {
-  if (!focus || focus.kind !== 'product') return undefined;
+  if (!focus || focus.kind === 'policy') return undefined;
   if (!focus.productId) return undefined;
   // 指纹不同说明目录已换版：旧出处与旧片段一律不复用。
   if (focus.catalogFingerprint !== catalog.fingerprint) return undefined;

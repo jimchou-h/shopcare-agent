@@ -4,7 +4,7 @@ import {
   type AnswerChatDeps
 } from '../chat/answer-question.js';
 import { CANDIDATE_BUDGET } from '../chat/candidate-evidence.js';
-import { FAQ_CORPUS } from '../faq/corpus.js';
+import { FAQ_CORPUS, type FaqEntry } from '../faq/corpus.js';
 import { DeepSeekError, type DeepSeekGeneration } from '../deepseek/client.js';
 import { redactPolicyText } from '../guardrails/redact.js';
 import {
@@ -15,11 +15,12 @@ import {
 } from '../chat/validate-generation.js';
 import type { ChatResponse } from '../../shared/chat.js';
 import type { FaqSource } from '../../shared/faq.js';
+import type { ProductCatalog, ProductSection } from './catalog.js';
 import {
-  resolveProductModel,
-  type ProductCatalog,
-  type ProductSection
-} from './catalog.js';
+  resolveProductTarget,
+  type ProductFocus,
+  type ProductMemoryDecision
+} from './target.js';
 
 /** 规格和配件单独占两片。政策精排成功后取前三条。 */
 const PRODUCT_UNIT_LIMIT = 2;
@@ -215,33 +216,90 @@ async function generateJoint(
 }
 
 /**
+ * 联合问答的结果。
+ *
+ * `productId` 只在 answered 且本轮唯一确定的 SKU 时给出，供路由把「商品 + 已核验主题」
+ * 写回咨询焦点；`policyTopic` 只在政策出处能映射到唯一公开主题时给出。
+ * 其它结果都不写入新焦点，避免下一轮沿用未确认的对象。
+ */
+export interface JointAnswer {
+  response: ChatResponse;
+  decision: ProductMemoryDecision;
+  productId?: string;
+  policyTopic?: string;
+}
+
+export interface JointAnswerOptions {
+  /** 已核实的咨询焦点；只在明确回指或家族内变体简称时才参与选款。 */
+  focus?: ProductFocus;
+}
+
+/**
+ * 本轮已核验政策出处的唯一公开主题。
+ *
+ * 出处必须全部能在公开语料里找到，且主题只有一个，才作为分类提示保存；
+ * 多主题或无法映射时返回 undefined，由调用方只保留「政策焦点」而不任选其一。
+ */
+function uniquePolicyTopic(
+  sources: readonly FaqSource[],
+  corpus: readonly FaqEntry[]
+): string | undefined {
+  const topics = new Set<string>();
+  for (const source of sources) {
+    if (source.kind === 'product') continue;
+    const entry = corpus.find(
+      (candidate) => candidate.id === source.id && candidate.access !== 'restricted'
+    );
+    if (!entry) return undefined;
+    topics.add(entry.topic);
+  }
+  return topics.size === 1 ? [...topics][0] : undefined;
+}
+
+/**
  * 单型号商品 + 政策的联合答复：两类证据进入同一次生成，商品事实先由资料原文确认。
  *
+ * 商品对象与商品单问共用 `resolveProductTarget`：本轮唯一型号优先，其次焦点家族内的
+ * 变体简称与明确回指；每轮只解析一次，政策检索仍只用本轮脱敏原问。
  * 两类来源并列返回；缺一侧时只陈述有据部分并说明限制，不确认个案资格、不写业务数据。
  */
 export async function answerProductPolicyQuestion(
   question: string,
   catalog: ProductCatalog,
-  deps: AnswerChatDeps
-): Promise<ChatResponse> {
-  // 目录不可用（缺失、损坏或版本失配）时按资料不可用处理，不混用旧版本出处。
-  if (catalog.problems.length > 0) {
+  deps: AnswerChatDeps,
+  options: JointAnswerOptions = {}
+): Promise<JointAnswer> {
+  // 目录不可用、歧义、未收录与澄清都沿共享解析器的同一结果，不再第二次判型号。
+  const target = resolveProductTarget(question, catalog, options);
+  if (target.kind === 'unavailable') {
     return {
-      status: 'insufficient_evidence',
-      message: '商品资料暂不可用，请稍后重试；其它售后政策问题仍可咨询。'
+      response: {
+        status: 'insufficient_evidence',
+        message: '商品资料暂不可用，请稍后重试；其它售后政策问题仍可咨询。'
+      },
+      decision: target.decision
+    };
+  }
+  if (target.kind === 'ambiguous') {
+    return {
+      response: {
+        status: 'insufficient_evidence',
+        message: `同时出现多个型号（${target.candidates.join('、')}），请说明具体型号后重问。`
+      },
+      decision: target.decision
+    };
+  }
+  if (target.kind === 'unresolved') {
+    return {
+      response: {
+        status: 'insufficient_evidence',
+        message: '请提供具体型号后再提问。'
+      },
+      decision: target.decision
     };
   }
 
-  const resolution = resolveProductModel(question, catalog);
-  if (resolution.status !== 'resolved') {
-    const message =
-      resolution.status === 'ambiguous'
-        ? `同时出现多个型号（${resolution.candidates.join('、')}），请说明具体型号后重问。`
-        : '请提供具体型号后再提问。';
-    return { status: 'insufficient_evidence', message };
-  }
-
-  const sections = productFacts(catalog, resolution.productId);
+  const sections = productFacts(catalog, target.productId);
   const productUnits = sections.map(toProductUnit);
   const productSources = productUnits.map((unit) => unit.source as FaqSource);
 
@@ -268,8 +326,11 @@ export async function answerProductPolicyQuestion(
 
   if (productUnits.length === 0 && policyUnits.length === 0) {
     return {
-      status: 'insufficient_evidence',
-      message: '商品资料与相关政策依据均不足，请提供具体型号或稍后重试。'
+      response: {
+        status: 'insufficient_evidence',
+        message: '商品资料与相关政策依据均不足，请提供具体型号或稍后重试。'
+      },
+      decision: target.decision
     };
   }
 
@@ -320,8 +381,11 @@ export async function answerProductPolicyQuestion(
     // 政策侧没有可核验证据时，只陈述有据的商品事实并明确联合结论不可给出。
     if (productUnits.length === 0) {
       return {
-        status: 'insufficient_evidence',
-        message: '商品资料与相关政策依据均不足，请提供具体型号或稍后重试。'
+        response: {
+          status: 'insufficient_evidence',
+          message: '商品资料与相关政策依据均不足，请提供具体型号或稍后重试。'
+        },
+        decision: target.decision
       };
     }
     // 区分「本轮没有政策证据」与「有证据但没有可核验结论」，不推断政策是否覆盖该情形。
@@ -349,14 +413,24 @@ export async function answerProductPolicyQuestion(
   const [source] = sources;
   if (!source) {
     return {
-      status: 'insufficient_evidence',
-      message: '商品资料与相关政策依据均不足，请提供具体型号或稍后重试。'
+      response: {
+        status: 'insufficient_evidence',
+        message: '商品资料与相关政策依据均不足，请提供具体型号或稍后重试。'
+      },
+      decision: target.decision
     };
   }
+  const policyTopic = uniquePolicyTopic(sources, corpus);
   return {
-    status: 'answered',
-    answer: chunks.join(''),
-    source,
-    ...(sources.length > 1 ? { sources } : {})
+    response: {
+      status: 'answered',
+      answer: chunks.join(''),
+      source,
+      ...(sources.length > 1 ? { sources } : {})
+    },
+    decision: target.decision,
+    // 只有本轮确实带出了商品出处，才把 SKU 写回焦点；缺商品资料的答复不能留下可沿用对象。
+    ...(productSources.length > 0 ? { productId: target.productId } : {}),
+    ...(policyTopic ? { policyTopic } : {})
   };
 }

@@ -246,6 +246,34 @@ function commitChatFocus(
 }
 
 /**
+ * 进入查单、办理或人工交接时退出当前页的咨询焦点。
+ *
+ * 业务状态与提交权限只依据服务端会话与流程记录；咨询记忆不随办理延续。
+ * 人工接管还要作废该访客其它页面的焦点，由调用方在建单成功后另行触发。
+ */
+function exitChatFocus(
+  deps: ChatRouteDeps,
+  context: ResolvedChatContext,
+  now: number
+): void {
+  commitChatFocus(deps, context, undefined, now);
+}
+
+/** 人工建单后让该访客所有页面上已确认的商品或政策焦点失效。 */
+function invalidateVisitorFocus(
+  deps: ChatRouteDeps,
+  context: ResolvedChatContext
+): void {
+  const visitorId = context.snapshot?.binding.visitorId;
+  if (!visitorId || !deps.chatContext) return;
+  try {
+    deps.chatContext.invalidateVisitor(visitorId);
+  } catch {
+    // 记忆清理失败不影响业务交接：旧焦点最迟在 30 分钟内自然过期。
+  }
+}
+
+/**
  * 独立政策答复的可沿用焦点。
  *
  * 成功答复一律换成政策焦点并清除 SKU；只有全部政策出处都能映射到唯一公开主题时
@@ -641,6 +669,8 @@ async function runChatRequest(
       trace.setAttribute('intent', 'return_request');
       startRoute('return_request', attributes);
       routed('return_request', attributes);
+      // 进入退货办理即退出咨询焦点：办理绑定、确认与提交权限仍由原流程决定。
+      exitChatFocus(deps, chatContext, now());
       onResult?.(reply.statusCode, response);
     }
     return response;
@@ -859,6 +889,8 @@ async function runChatRequest(
     const attributes = { outcome, ...(flowId ? { flowId } : {}) };
     startRoute('order_query', attributes);
     routed('order_query', attributes);
+    // 查单进入业务分支：本轮不再沿用咨询商品，避免把查单结果误当成商品咨询上下文。
+    exitChatFocus(deps, chatContext, now());
     onResult?.(reply.statusCode, response);
     return response;
   };
@@ -921,6 +953,9 @@ async function runChatRequest(
       try {
         const ticket = deps.handoffStore.create(session.visitorId, session.orderId, currentTime);
         trace.addSpan('handoff.action', { handoffAction: 'create', handoffResult: 'ok', handoffState: ticket.state }, performance.now() - handoffStarted);
+        // 人工接管：该访客的商品与政策焦点全部失效，坐席与顾客在接待中的原文都不进入记忆。
+        exitChatFocus(deps, chatContext, now());
+        invalidateVisitorFocus(deps, chatContext);
         const stateLabel = ticket.state === 'waiting' ? '待接单' : ticket.state === 'in_progress' ? '处理中' : '已结束';
         response = { status: 'handoff' as const, outcome: 'ticket' as const, message: `模拟人工 · ${stateLabel}`, ticket };
       } catch {
@@ -1194,6 +1229,8 @@ async function runChatRequest(
       ...(flowId ? { flowId } : {}),
       ...(routedSource ? { intent: 'exchange', routeSource: routedSource } : {})
     });
+    // 进入换货办理即退出咨询焦点：办理绑定与提交权限只来自会话与流程记录。
+    exitChatFocus(deps, chatContext, now());
     onResult?.(reply.statusCode, exchangeResult);
     return exchangeResult;
   }
@@ -1230,6 +1267,8 @@ async function runChatRequest(
         outcome: 'outcome' in addressResult ? addressResult.outcome : 'unknown',
         ...(routedSource ? { intent: 'address', routeSource: routedSource } : {})
       });
+      // 进入改地址办理即退出咨询焦点：地址与确认仍只由原流程校验。
+      exitChatFocus(deps, chatContext, now());
       onResult?.(reply.statusCode, addressResult);
       return addressResult;
     }

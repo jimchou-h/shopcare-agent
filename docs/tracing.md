@@ -73,7 +73,7 @@ grep '<trace-id>' trace.log | jq .
 | `business.order_query` | `outcome` | 查单结果 |
 | `business.exchange_confirm` | `outcome`、`firstWrite`、`flowId` | 确认是否真正写入，还是幂等回执 |
 
-`memoryDecision` 只取固定枚举 `none`、`current`、`reuse`、`variant`、`clarify`、`reset`，分别表示未使用记忆、本轮明确给出、沿用上轮同款、家族内换款、无法唯一确定与句柄失效重置。商品单问与商品政策联合问答都按同一商品对象判定记录该字段：联合追问沿用旧款记 `reuse`，联合轮里换变体记 `variant`，商品歧义、未收录或资料不可用记 `clarify`。独立政策答复不写该字段，只切换焦点且不出现在轨迹值里。页句柄、Cookie 摘要、访客标识、问句和记忆快照都不进入轨迹；关闭追踪时业务结果不变。
+`memoryDecision` 只取固定枚举 `none`、`current`、`reuse`、`variant`、`clarify`、`reset`，分别表示未使用记忆、本轮明确给出、沿用上轮同款、家族内换款、无法唯一确定与句柄失效重置。商品单问与商品政策联合问答都按同一商品对象判定记录该字段：联合追问沿用旧款记 `reuse`，联合轮里换变体记 `variant`，商品歧义、未收录或资料不可用记 `clarify`。独立政策答复、查单、办理与人工建单不写该字段，只切换或作废焦点且不出现在轨迹值里。页句柄、Cookie 摘要、访客标识、问句和记忆快照都不进入轨迹；关闭追踪时业务结果不变。
 
 显式协商且启用 v2 的政策分类会记录 `chat.policy_plan`。`modelPlanKind` 是模型提出的数量判断。`planKind=multiple` 表示两个原文问段已核验，`single` 表示模型判断一个事项，`fallback` 表示完整原问走 C，可按 `planReason` 与 `planDetail` 核对原因。`splitConfidence` 是 0 至 1 的模型自评，缺失或非法时省略。该阶段耗时为本地校验，模型时间继续记录在 `chat.intent_route`。子项用 `q1/q2` 关联候选、入模、出站引用和耗时。`itemReason` 使用 `no_evidence`、`capability_missing`、`missing_context`、`invalid_evidence`、`retrieval_timeout`、`retrieval_unavailable`、`generation_timeout`、`generation_unavailable`、`invalid_generation`、`invalid_item`。
 

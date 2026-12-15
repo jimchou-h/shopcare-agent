@@ -63,3 +63,13 @@
 - 检查：`pnpm typecheck`、`pnpm build` 通过；全量 `pnpm test` 为 134 个文件 / 1331 例通过（1 个文件、2 个用例跳过，基线 133 / 1325）；`openspec validate add-conversation-memory --strict` 通过。
 - 同步：README 说明联合追问沿用已确认商品、独立政策问法不受焦点影响与政策成功后的焦点切换；`docs/tracing.md` 记录联合问答共用 `memoryDecision` 枚举且独立政策轮不写该字段。
 - 未覆盖（属后续票）：办理中插问、清除与转人工后的订单与提交权限（2.2）、冻结多轮组与真实服务评测（3.1）。票未推送，`#129` 保持开放。
+
+## 2026-12-15 · 交付 2.2（#130）
+
+- 交付：进入查单、换货、改地址、退货办理与人工建单时退出本页咨询焦点（`exitChatFocus`），业务绑定、订单与提交权限仍只来自会话与流程记录。办理期间的商品插问可另建焦点，不推进、不重置原办理步骤。
+- 人工接管：工单创建成功后除退出本页焦点，还按访客作废该访客其它页面已确认的商品或政策焦点（`ChatContextStore.invalidateVisitor`）；坐席与顾客在接待中的消息不写入咨询记忆，结单后需重新提问才能建立新焦点。匿名记录不受该清理影响。
+- 护栏拦截与分类失败都在提交边界之前返回，不写入新焦点、不延长 30 分钟有效期；清除与在途请求的隔离沿用 1.3 的代次与作废结果。
+- 证据：新增 `tests/conversation-memory-flow.api.test.ts`（4 例）覆盖查单后回指要求补充型号、退货办理中两次商品插问不改变原交互与步骤且零申请、转人工后同访客两页焦点全部失效且分类提示为空、坐席消息原文不出现在后续答复、护栏与分类失败后原焦点按 30 分钟过期。回归 `tests/return-handoff.api.test.ts`、`tests/return-confirm.api.test.ts`、`tests/handoff-intent.api.test.ts`、`tests/handoff-chat.api.test.ts`、`tests/flow-switch-regression.test.ts`、`tests/address-guardrails.api.test.ts`、`tests/chat-context-store.test.ts` 与两份既有会话记忆用例全部通过。
+- 检查：`pnpm typecheck`、`pnpm build` 通过；全量 `pnpm test` 为 135 个文件 / 1335 例通过（1 个文件、2 个用例跳过，基线 134 / 1331）；`openspec validate add-conversation-memory --strict` 通过。
+- 同步：README 补充进入办理与人工接管后的焦点退出、访客级失效与结单后重新提问；`docs/tracing.md` 说明这些轮次不写 `memoryDecision`。
+- 未覆盖（属后续票）：独立评测方冻结多轮组与真实服务复跑（3.1）。票未推送，`#130` 保持开放。

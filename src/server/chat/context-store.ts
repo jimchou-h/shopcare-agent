@@ -80,6 +80,14 @@ export interface ChatContextStore {
    * 删除后迟到的请求提交失败，旧结果无法重建已清除的焦点。
    */
   invalidate(input: InvalidateChatContextInput): boolean;
+  /**
+   * 使某个访客的全部页焦点失效，供人工工单创建时切断旧咨询。
+   *
+   * 坐席消息与顾客在人工接待中的原文都不建立 AI 焦点；建单时把该访客已确认的
+   * 商品与政策主题一并作废，结单后只能重新提问建立新焦点。匿名记录不受影响，
+   * 返回实际删除的条目数（只用于测试与诊断）。
+   */
+  invalidateVisitor(visitorId: string): number;
   /** 当前条目数；只用于测试与容量断言。 */
   size(): number;
 }
@@ -235,6 +243,18 @@ export function createChatContextStore(
       // 只删这一条记录：业务会话、订单、草稿、消息与工单都不在这里，清除不会波及。
       entries.delete(found.key);
       return true;
+    },
+
+    invalidateVisitor(visitorId) {
+      // 人工接管意味着业务上下文转入坐席侧：该访客所有页面上已确认的商品焦点都失效，
+      // 避免结单后旧型号被自动带回；订单、工单与消息不在此存储中，一律不动。
+      let removed = 0;
+      for (const [key, entry] of entries) {
+        if (anonymous(entry.visitorId) !== visitorId) continue;
+        entries.delete(key);
+        removed += 1;
+      }
+      return removed;
     },
 
     size() {

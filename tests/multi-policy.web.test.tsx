@@ -8,10 +8,16 @@ import { CHAT_ANSWER_STREAM_HEADER, type ChatStreamEvent } from '../src/shared/c
 import { sseResponse } from './support/sse-mock';
 
 function stubChatFetch(handler: (...args: any[]) => any) {
-  vi.stubGlobal('fetch', (url: string, options?: RequestInit) =>
-    url === '/api/handoff/conversation'
-      ? Promise.resolve(new Response(null, { status: 401 }))
-      : handler(url, options));
+  vi.stubGlobal('fetch', (url: string, options?: RequestInit) => {
+    if (url === '/api/handoff/conversation') {
+      return Promise.resolve(new Response(null, { status: 401 }));
+    }
+    // 句柄初始化不可用时页面按无记忆继续；这里不让它消耗本轮答复替身。
+    if (url === '/api/chat/context') {
+      return Promise.resolve(new Response(null, { status: 500 }));
+    }
+    return handler(url, options);
+  });
 }
 
 const TRACE_ID = 'b'.repeat(32);

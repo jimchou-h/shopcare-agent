@@ -56,7 +56,7 @@ Compose 会同时启动 `app`（页面与 HTTP API，映射到宿主机 3000）�
 
 所有问答、查单、换货步骤、摘要与回执都显示在同一条对话流中，订单消息只展示单号、商品、状态和办理提示，不再提供独立的换货表单。
 
-演示会话通过 `HttpOnly` Cookie 识别，订单、会话、换货摘要、申请与对话办理进度保存在 SQLite 中。领取和问答接口按来源 IP 限制每分钟 60 次，超限返回 429。Docker Compose 使用命名卷 `shopcare-data` 挂载到 `/app/data`；`docker compose down` 会保留数据卷，重建容器后原浏览器仍可继续查询未过期的会话、已提交的换货申请和未提交的办理进度。需要清空演示数据时执行：
+演示会话通过 `HttpOnly` Cookie 识别，订单、会话、换货摘要、申请与对话办理进度保存在 SQLite 中。领取和问答接口按来源 IP 限制每分钟 60 次，超限返回 429。同一聊天页另有独立 Cookie 与服务端进程内短期咨询焦点（30 分钟无有效咨询、单实例最多 2000 页），只用于接续「它的配件呢」这类追问，不代表订单或办理权限；刷新、新开页面、更换访客或重启后重新开始。Docker Compose 使用命名卷 `shopcare-data` 挂载到 `/app/data`；`docker compose down` 会保留数据卷，重建容器后原浏览器仍可继续查询未过期的会话、已提交的换货申请和未提交的办理进度。需要清空演示数据时执行：
 
 ```bash
 docker compose down -v
@@ -232,7 +232,7 @@ pnpm build
 pnpm start
 ```
 
-`pnpm build` 由 Vite 生成 `dist/web`，TypeScript 编译 `dist/server`。Fastify 同源提供页面、`POST /api/chat`、`POST /api/demo/session`、`POST /api/exchange/preview`、`POST /api/exchange/confirm` 与 `GET /healthz`。
+`pnpm build` 由 Vite 生成 `dist/web`，TypeScript 编译 `dist/server`。Fastify 同源提供页面、`POST /api/chat`、`POST /api/chat/stream`、`POST /api/chat/context`、`POST /api/demo/session`、`POST /api/exchange/preview`、`POST /api/exchange/confirm` 与 `GET /healthz`。
 
 本机用构建产物启动时，先按上文`本机用真实 Key 验收`一节配好工具服务与双密钥；生产入口不允许缺配置退化成本地直读。镜像内由 Compose 提供这些变量，两个进程使用同一份构建产物，分别以 `dist/server/index.js` 和 `dist/server/orders-mcp/index.js` 为入口。
 

@@ -17,6 +17,7 @@ import { handoffResumeResponseSchema } from '../shared/chat';
 import { handoffActionResponseSchema } from '../shared/handoff';
 import { AddressFlowMessage } from './address/address-message';
 import { useChat, type ChatFlowAction } from './chat/use-chat';
+import { startChatContext } from './chat/context-client';
 import { PolicyReply } from './chat/policy-reply';
 import { ProcessPanel } from './chat/process-panel';
 import type { TurnProcess } from './chat/stream-decoder';
@@ -567,6 +568,12 @@ function CustomerChat() {
     } catch {
       // 禁用浏览器存储的环境也能正常使用预置问答。
     }
+  }, []);
+
+  // 咨询上下文：顾客页挂载时申请一次同页句柄，供后续连续咨询复用。
+  // 失败只是没有记忆，不阻塞任何提问，useChat 会按无记忆继续。
+  useEffect(() => {
+    void startChatContext();
   }, []);
 
   // 表单提交：阻止默认刷新，把草稿交给 useChat 的 submit 发起问答。

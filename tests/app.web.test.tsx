@@ -10,10 +10,16 @@ import { sseErrorResponse, sseResponse } from './support/sse-mock';
 import { mockHandoffEventSources } from './support/handoff-events-mock';
 
 function stubGlobal(name: string, handler: (...args: any[]) => any) {
-  vi.stubGlobal(name, (url: string, options?: RequestInit) =>
-    url === '/api/handoff/conversation'
-      ? Promise.resolve({ ok: false, status: 401 })
-      : handler(url, options));
+  vi.stubGlobal(name, (url: string, options?: RequestInit) => {
+    if (url === '/api/handoff/conversation') {
+      return Promise.resolve({ ok: false, status: 401 });
+    }
+    // 咨询句柄初始化不参与这些用例：初始化不可用时页面按「无记忆」继续提问。
+    if (url === '/api/chat/context') {
+      return Promise.resolve({ ok: false, status: 500 });
+    }
+    return handler(url, options);
+  });
 }
 
 const answered: ChatResponse = {
@@ -157,6 +163,8 @@ describe('顾客问答页面', () => {
     const submit = vi.fn();
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url === '/api/handoff/conversation') return Response.json({ ticket, messages: [], cursor: 1 });
+      // 句柄初始化不属于本轮提交，不能计入「是否发出聊天请求」。
+      if (url === '/api/chat/context') return new Response(null, { status: 500 });
       return submit(url);
     }));
 

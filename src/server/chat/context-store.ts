@@ -1,0 +1,220 @@
+import { createHash, randomBytes } from 'node:crypto';
+
+/**
+ * 单实例、服务端有界内存的咨询上下文存储。
+ *
+ * 为什么不落库：本票只服务同页短期追问，重启即为空是可接受且更安全的边界；
+ * 引入持久化表会顺带引入保留期、清理任务与跨副本一致性问题，超出演示范围。
+ * 为什么不信任客户端历史：回传历史既无法验证归属，也可能夹带订单与个人信息。
+ */
+
+/** 距离创建或最后一次有效咨询满 30 分钟失效；读取只校验，不续期。 */
+export const CHAT_CONTEXT_TTL_MS = 30 * 60 * 1000;
+
+/** 每实例最多保留的页条目；空记录同样受限，避免刷句柄打满内存。 */
+export const CHAT_CONTEXT_MAX_ENTRIES = 2000;
+
+/** 已核实的咨询类型；`joint` 与 `policy` 留给后续联合问答与政策焦点。 */
+export type ChatFocusKind = 'product' | 'joint' | 'policy';
+
+/**
+ * 一条可自动沿用的咨询焦点。
+ *
+ * 只保存服务端可核验的公开身份：SKU 与目录指纹、或公开政策主题。
+ * 不保存问句、答复、订单号、手机号等原文，也不保存任何资格结论。
+ */
+export interface ChatFocus {
+  kind: ChatFocusKind;
+  productId?: string;
+  catalogFingerprint?: string;
+  policyTopic?: string;
+  corpusVersion?: string;
+}
+
+/** 读取时核验过的归属摘要；只在服务端内部回传，不外发给页面、模型或轨迹。 */
+export interface ChatContextBinding {
+  cookieDigest: string;
+  visitorId?: string;
+}
+
+/** 读取结果：调用方拿到的代次必须原样带回提交，迟到结果因此无法覆盖更新的焦点。 */
+export interface ChatContextSnapshot {
+  contextId: string;
+  sequence: number;
+  binding: ChatContextBinding;
+  focus?: ChatFocus;
+}
+
+export interface IssueChatContextInput {
+  cookieDigest: string;
+  visitorId?: string;
+  now: number;
+}
+
+export interface ReadChatContextInput {
+  contextId: string;
+  /** 浏览器 Cookie 令牌摘要；缺失即无法核验归属。 */
+  cookieDigest?: string;
+  visitorId?: string;
+  now: number;
+}
+
+export interface ChatContextStore {
+  issue(input: IssueChatContextInput): { contextId: string; expiresAt: number };
+  read(input: ReadChatContextInput): ChatContextSnapshot | undefined;
+  /** 省略 focus 表示清除可沿用的焦点；代次或归属不符时不写入。 */
+  commit(snapshot: ChatContextSnapshot, change: { focus?: ChatFocus; now: number }): boolean;
+  /** 当前条目数；只用于测试与容量断言。 */
+  size(): number;
+}
+
+/** 页句柄与 Cookie 令牌都只以摘要形式进入内存；原始令牌不落任何服务端存储。 */
+export function hashContextToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+/** 32 字节随机令牌；页句柄与浏览器 Cookie 各生成一次，互不派生。 */
+export function createContextToken(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+interface ChatContextEntry {
+  /** 页句柄摘要：与 Map 键同一值，显式保存便于核对记录字段。 */
+  handleDigest: string;
+  cookieDigest: string;
+  visitorId?: string;
+  /** 服务端接收顺序代次：每次读取分配一次，提交按代次比对。 */
+  sequence: number;
+  lastAccessedAt: number;
+  expiresAt: number;
+  focus?: ChatFocus;
+}
+
+export interface ChatContextStoreOptions {
+  ttlMs?: number;
+  maxEntries?: number;
+}
+
+const anonymous = (visitorId: string | undefined): string | null => visitorId ?? null;
+
+/**
+ * 创建进程内上下文存储。
+ *
+ * 归属校验同时要求「页句柄摘要匹配」和「浏览器 Cookie 摘要匹配」：
+ * 句柄在页面内存里，Cookie 只在 HttpOnly 域内，两者同时对上才说明是同一浏览器
+ * 的同一页。句柄被复制到别的浏览器时缺少 Cookie 摘要，读不到任何焦点。
+ */
+export function createChatContextStore(
+  options: ChatContextStoreOptions = {}
+): ChatContextStore {
+  const ttlMs = options.ttlMs ?? CHAT_CONTEXT_TTL_MS;
+  const maxEntries = options.maxEntries ?? CHAT_CONTEXT_MAX_ENTRIES;
+  // Map 的插入顺序就是 LRU 顺序：每次有效访问把条目移到末尾，淘汰时删除最前面的键。
+  const entries = new Map<string, ChatContextEntry>();
+
+  /** 读取先回收过期条目；回收只影响内存占用，不改变业务结论。 */
+  function evictExpired(now: number): void {
+    for (const [key, entry] of entries) {
+      if (entry.expiresAt <= now) entries.delete(key);
+    }
+  }
+
+  function evictOverflow(): void {
+    while (entries.size > maxEntries) {
+      const oldest = entries.keys().next();
+      if (oldest.done) return;
+      entries.delete(oldest.value);
+    }
+  }
+
+  function touch(key: string, entry: ChatContextEntry): void {
+    entries.delete(key);
+    entries.set(key, entry);
+  }
+
+  /** 统一归属校验：过期、Cookie 摘要不符或访客绑定不符都不返回条目。 */
+  function lookup(input: ReadChatContextInput): { key: string; entry: ChatContextEntry } | undefined {
+    const key = hashContextToken(input.contextId);
+    const entry = entries.get(key);
+    if (!entry) return undefined;
+    if (entry.expiresAt <= input.now) {
+      entries.delete(key);
+      return undefined;
+    }
+    // 没有 Cookie 令牌或摘要不一致时一律视为不可用，不回退到「只凭句柄」。
+    if (!input.cookieDigest || entry.cookieDigest !== input.cookieDigest) return undefined;
+    // 匿名记录只接受匿名请求；绑定过访客的记录必须仍是同一访客。
+    if (anonymous(entry.visitorId) !== anonymous(input.visitorId)) return undefined;
+    return { key, entry };
+  }
+
+  return {
+    issue(input) {
+      evictExpired(input.now);
+      const contextId = createContextToken();
+      const handleDigest = hashContextToken(contextId);
+      const entry: ChatContextEntry = {
+        handleDigest,
+        cookieDigest: input.cookieDigest,
+        ...(input.visitorId ? { visitorId: input.visitorId } : {}),
+        sequence: 0,
+        lastAccessedAt: input.now,
+        expiresAt: input.now + ttlMs
+      };
+      entries.set(handleDigest, entry);
+      evictOverflow();
+      return { contextId, expiresAt: entry.expiresAt };
+    },
+
+    read(input) {
+      const found = lookup(input);
+      if (!found) return undefined;
+      const { key, entry } = found;
+      // 读取分配新的代次，让更早开始的请求无法在完成时覆盖更新的焦点。
+      entry.sequence += 1;
+      entry.lastAccessedAt = input.now;
+      touch(key, entry);
+      return {
+        contextId: input.contextId,
+        sequence: entry.sequence,
+        binding: {
+          cookieDigest: entry.cookieDigest,
+          ...(entry.visitorId ? { visitorId: entry.visitorId } : {})
+        },
+        ...(entry.focus ? { focus: { ...entry.focus } } : {})
+      };
+    },
+
+    commit(snapshot, change) {
+      const key = hashContextToken(snapshot.contextId);
+      const entry = entries.get(key);
+      if (!entry) return false;
+      // 过期、绑定变化或已被清除都无法提交；迟到结果不得重建记录。
+      if (entry.expiresAt <= change.now) {
+        entries.delete(key);
+        return false;
+      }
+      if (entry.cookieDigest !== snapshot.binding.cookieDigest) return false;
+      if (anonymous(entry.visitorId) !== anonymous(snapshot.binding.visitorId)) return false;
+      // 代次不符说明同一页已有更新的请求：迟到结果不得覆盖，也不得续期。
+      if (entry.sequence !== snapshot.sequence) return false;
+
+      // 只有真正提交了可沿用的焦点才算「一次有效咨询」并延长有效期；
+      // 澄清、拦截、失败与取消都不续期，避免失败轮无限期保留旧状态。
+      if (change.focus) {
+        entry.focus = { ...change.focus };
+        entry.expiresAt = change.now + ttlMs;
+      } else {
+        delete entry.focus;
+      }
+      entry.lastAccessedAt = change.now;
+      touch(key, entry);
+      evictOverflow();
+      return true;
+    },
+
+    size() {
+      return entries.size;
+    }
+  };
+}

@@ -36,6 +36,9 @@ const SYSTEM_PROMPT = [
   'order_query 是查询某笔订单的状态或物流进度，例如「我的商品现在送到哪里了？」。单号可能只是顾客背景，按实际提出的问题分类。',
   'product_qa 是只问明确型号商品的静态规格或原装配件，例如「L1 的原装配件有哪些？」。product_policy_qa 是同时问该型号商品事实与售后政策条件，例如「L1 的原配充电线丢了还能无理由退货吗？」。只问通用售后规则仍输出 policy；型号只到系列或多个型号时按是否同时问政策选对应商品类别，由业务层提示补充。',
   '只能依据当前诉求选一个意图；无法判断、有多项诉求且主诉不明时输出 clarify。',
+  // 上下文提示只说明「最近咨询过什么」，让简称或代词也能归入商品咨询；
+  // 它不能替顾客确认型号，也不改变分类器只输出一个业务标签的约定。
+  '已有 contextHint 时，简称或代词也可视为商品咨询。',
   '当前正在办理的流程只用于理解上下文，不代表顾客本轮一定继续该流程。不要输出其它文字。'
 ].join('');
 
@@ -89,7 +92,9 @@ export function createHandoffClassifier(options: HandoffClassifierOptions) {
                 content: JSON.stringify({
                   question: redactPolicyText(context.question),
                   flowState: context.flowState,
-                  hasSession: context.hasSession
+                  hasSession: context.hasSession,
+                  // 只在有已核实提示时附带：没有提示的请求体与旧版逐字一致。
+                  ...(context.contextHint ? { contextHint: context.contextHint } : {})
                 })
               }
             ]

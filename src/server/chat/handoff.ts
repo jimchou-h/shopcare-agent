@@ -40,12 +40,29 @@ export type IntentName =
 /** 当前办理状态枚举，不含订单号、姓名或地址原文。 */
 export type FlowState = 'none' | 'exchange' | 'address' | 'return_request';
 
+/**
+ * 分类器可选的上下文提示。
+ *
+ * 只允许已核实的咨询类型与公开标识（目录型号或公开政策主题）：
+ * 不传历史消息、候选列表、页句柄、会话凭证或上一轮答复，
+ * 分类器仍只输出一个业务标签，不生成 SKU、槽位或独立问句。
+ */
+export interface IntentContextHint {
+  kind: 'product' | 'joint' | 'policy';
+  /** 公开型号，例如 `L1`；来自当前版本目录，不是模型生成的称呼。 */
+  model?: string;
+  /** 公开政策主题标识；本票不产生，留给联合问答与政策焦点。 */
+  policyTopic?: string;
+}
+
 export interface IntentClassifierInput {
   question: string;
   flowState: FlowState;
   hasSession: boolean;
   /** 仅历史评测的替身使用此标识，正式分类器只返回业务标签。 */
   policyPlanning?: boolean;
+  /** 已核实的最近咨询类型与公开标识；缺省时请求体不带该字段。 */
+  contextHint?: IntentContextHint;
 }
 
 export type IntentClassification = IntentName | HandoffClassification | {

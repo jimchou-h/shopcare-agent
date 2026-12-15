@@ -66,6 +66,9 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   // 统一路由只记录固定意图与来源，不记录问句或会话细节。
   'intent',
   'routeSource',
+  // 咨询记忆只导出固定枚举，区分未用、当轮、沿用、换款、澄清与重置；
+  // 问句、页句柄、Cookie 摘要、访客标识和记忆快照都不进入轨迹。
+  'memoryDecision',
   // 双诉求只记录服务端分配的子项 ID 与固定计划结果，不记录问句、范围或条件原文。
   'itemId',
   'itemIds',
@@ -250,6 +253,16 @@ const TOKEN_KEYS: ReadonlySet<string> = new Set(['inputTokens', 'outputTokens'])
 const EVIDENCE_REASON_CODE_SET: ReadonlySet<string> = new Set(EVIDENCE_REASON_CODES);
 
 /** 双诉求计划与子项的稳定原因码；问句和自由文案不进入轨迹。 */
+/** 咨询记忆决策的固定枚举；`variant` 留给后续换款任务。 */
+const MEMORY_DECISIONS: ReadonlySet<string> = new Set([
+  'none',
+  'current',
+  'reuse',
+  'variant',
+  'clarify',
+  'reset'
+]);
+
 const PLAN_REASON_CODES: ReadonlySet<string> = new Set([
   'ambiguous_split',
   'invalid_plan',
@@ -310,6 +323,9 @@ function restrictedString(key: string, value: string): string | undefined | null
   }
   if (key === 'reasonCode') {
     return EVIDENCE_REASON_CODE_SET.has(value) ? value : undefined;
+  }
+  if (key === 'memoryDecision') {
+    return MEMORY_DECISIONS.has(value) ? value : undefined;
   }
   if (key === 'planReason') {
     return PLAN_REASON_CODES.has(value) ? value : undefined;

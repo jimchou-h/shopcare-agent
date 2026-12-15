@@ -41,6 +41,8 @@ describe('聊天式页面布局', () => {
       'fetch',
       vi.fn(async (url: string) => {
         if (url === '/api/handoff/conversation') return new Response(null, { status: 401 });
+        // 句柄初始化不可用时页面按无记忆继续；这里不让它消耗下一轮回复。
+        if (url === '/api/chat/context') return new Response(null, { status: 500 });
         if (url === '/api/demo/session') {
           return { ok: true, json: async () => claimed };
         }

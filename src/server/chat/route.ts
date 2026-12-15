@@ -8,6 +8,10 @@ import {
   type ChatErrorResponse
 } from '../../shared/chat.js';
 import { isReturnFlowAction, type ReturnFlowResponse } from '../../shared/returns.js';
+import {
+  CHAT_CONTEXT_STATE_HEADER,
+  CHAT_CONTEXT_STATE_RESET
+} from '../../shared/context.js';
 import type {
   DeploymentMode,
   DirectAnswerConfig,
@@ -59,6 +63,7 @@ import {
   MULTI_INTENT_CLARIFY_MESSAGE,
   type FlowState,
   type HandoffClassifier,
+  type IntentContextHint,
   type IntentName
 } from './handoff.js';
 import type { HandoffStore } from './handoff-store.js';
@@ -69,6 +74,8 @@ import type { RouteObserver } from './retrieval-route.js';
 import { answerProductQuestion } from '../products/answer.js';
 import { answerProductPolicyQuestion } from '../products/joint-answer.js';
 import { productCatalog } from '../products/corpus.js';
+import type { ChatContextStore, ChatFocus } from './context-store.js';
+import { resolveRequestContext, type ResolvedChatContext } from './request-context.js';
 import type { ShadowIntentOptions } from '../policy-intent/shadow.js';
 import { verifyModelPolicyPlan, type VerifiedMultiPlan } from '../policy-intent/multi-plan.js';
 import { runMultiPolicy, type MultiPolicyRuntime } from './multi-policy.js';
@@ -123,6 +130,8 @@ export interface ChatRouteDeps {
   generate?: DeepSeekGenerator;
   /** 版本化商品目录；缺省用仓库 SQLite 快照，测试可注入临时目录。 */
   productCatalog?: import('../products/catalog.js').ProductCatalog;
+  /** 同页咨询记忆；缺省不启用，缺省时带句柄的请求按无记忆处理。 */
+  chatContext?: ChatContextStore;
   repository: DemoRepository;
   handoffStore: HandoffStore;
   rateLimiter: RateLimiter;
@@ -188,6 +197,53 @@ function readFlowId(
 
 type BusinessFlow = Exclude<FlowState, 'none'>;
 
+/** SSE 已在劫持后用 raw 写过同一个响应头；JSON 入口在这里补写，不重复覆盖。 */
+function markContextReset(reply: FastifyReply): void {
+  if (reply.raw.getHeader(CHAT_CONTEXT_STATE_HEADER) === undefined) {
+    reply.header(CHAT_CONTEXT_STATE_HEADER, CHAT_CONTEXT_STATE_RESET);
+  }
+}
+
+/**
+ * 分类提示：只带已核实的咨询类型与公开型号/政策主题。
+ *
+ * 型号从当前目录回读，不在会话里维护第二份映射；目录不可用时只带咨询类型。
+ * 历史问句、候选列表、页句柄与上一轮答复都不进入提示。
+ */
+function buildIntentContextHint(
+  focus: ChatFocus | undefined,
+  deps: ChatRouteDeps
+): IntentContextHint | undefined {
+  if (!focus) return undefined;
+  if (focus.kind === 'policy') {
+    return focus.policyTopic ? { kind: 'policy', policyTopic: focus.policyTopic } : undefined;
+  }
+  if (!focus.productId) return undefined;
+  const model = (deps.productCatalog ?? productCatalog()).product(focus.productId)?.model;
+  return { kind: focus.kind, ...(model ? { model } : {}) };
+}
+
+/**
+ * 焦点提交：只在业务结果边界写入，并且必须带回读取时捕获的代次。
+ *
+ * 代次不符（同一页有更新的请求）、记录已过期或绑定变化时提交失败，
+ * 迟到结果因此无法覆盖更新的焦点，也无法重建已清除的记录。
+ */
+function commitChatFocus(
+  deps: ChatRouteDeps,
+  context: ResolvedChatContext,
+  focus: ChatFocus | undefined,
+  now: number
+): void {
+  const snapshot = context.snapshot;
+  if (!snapshot || !deps.chatContext) return;
+  try {
+    deps.chatContext.commit(snapshot, { ...(focus ? { focus } : {}), now });
+  } catch {
+    // 记忆不可用不阻断业务响应：本轮照常返回结果，下一轮自然按无记忆处理。
+  }
+}
+
 interface IntentResolution {
   intent: IntentName | 'continue';
   source: 'none' | 'rule' | 'model';
@@ -231,7 +287,14 @@ async function resolveIntent(
   question: string,
   deps: ChatRouteDeps,
   trace: RequestTrace,
-  context: { flowState: FlowState; hasSession: boolean; replayPlan: boolean; policyText: string }
+  context: {
+    flowState: FlowState;
+    hasSession: boolean;
+    replayPlan: boolean;
+    policyText: string;
+    /** 已核实的咨询类型与公开标识；只作提示，不替顾客确认型号。 */
+    contextHint?: IntentContextHint;
+  }
 ): Promise<IntentResolution> {
   const rule = classifyIntentByRule(question, {
     directAnswerEnabled: Boolean(!deps.policyPreclassificationEnabled && deps.directAnswer?.enabled)
@@ -281,6 +344,8 @@ async function resolveIntent(
         question: context.policyText,
         flowState: context.flowState,
         hasSession: context.hasSession,
+        // 提示走独立字段：分类器输入不掺入历史消息、候选或上一轮答复。
+        ...(context.contextHint ? { contextHint: context.contextHint } : {}),
         ...(context.replayPlan ? { policyPlanning: true } : {})
       });
       const result = normalizeIntent(typeof classification === 'object' && classification
@@ -418,6 +483,18 @@ async function runChatRequest(
     onResult?.(400, error);
     return reply.code(400).send(error);
   }
+
+  // 咨询上下文：句柄存在但不可用时按无记忆处理，并在响应头提示页面下一轮重建。
+  // 放在解析之后：畸形请求与限流请求不占用记忆代次，也不会影响任何人的焦点。
+  const chatContext = resolveRequestContext(request, {
+    store: deps.chatContext,
+    repository: deps.repository,
+    now: deps.now
+  });
+  if (chatContext.reset) {
+    markContextReset(reply);
+  }
+  const contextHint = buildIntentContextHint(chatContext.snapshot?.focus, deps);
 
   // 提示注入必须先拦截；普通跑题延迟到交接状态检查之后决定。
   let deferredOffTopic = false;
@@ -749,7 +826,8 @@ async function runChatRequest(
       flowState,
       hasSession: Boolean(session),
       replayPlan,
-      policyText
+      policyText,
+      ...(contextHint ? { contextHint } : {})
     });
     // 模型等待期间另一个请求可能已启动或取消办理，写入前重新读取持久进度。
     flowState = readActiveFlow();
@@ -819,12 +897,34 @@ async function runChatRequest(
       const started = performance.now();
       trace.startSpan('chat.route', { capability: 'product_qa' });
       // 索引按需加载：资料故障只让这一路说明暂不可用，不影响启动与其它能力。
-      const response = answerProductQuestion(policyText, deps.productCatalog ?? productCatalog());
-      trace.addSpan('chat.route', { capability: 'product_qa', status: response.status }, performance.now() - started);
+      const catalog = deps.productCatalog ?? productCatalog();
+      const answer = answerProductQuestion(policyText, catalog, {
+        ...(chatContext.snapshot?.focus ? { focus: chatContext.snapshot.focus } : {})
+      });
+      // 记忆决策只进固定枚举；每轮只解析一次，模板渲染与回指判定共用同一个目标。
+      trace.setAttribute('memoryDecision', answer.decision);
+      // 提交边界：只有 answered 且唯一 SKU 才写入焦点（指纹取自同一目录实例，
+      // 换版后旧指纹自然失效）；歧义、未收录、资料不可用与澄清都清除可沿用的旧焦点，
+      // 避免下一轮又跳回上一轮的旧款。
+      const answerFocus: ChatFocus | undefined =
+        answer.response.status === 'answered' && answer.productId
+          ? {
+              kind: 'product',
+              productId: answer.productId,
+              catalogFingerprint: catalog.fingerprint
+            }
+          : undefined;
+      commitChatFocus(deps, chatContext, answerFocus, now());
+      const attributes = {
+        capability: 'product_qa',
+        status: answer.response.status,
+        memoryDecision: answer.decision
+      };
+      trace.addSpan('chat.route', attributes, performance.now() - started);
       trace.setAttribute('capability', 'product_qa');
-      routed('product_qa', { status: response.status });
-      onResult?.(reply.statusCode, response);
-      return response;
+      routed('product_qa', attributes);
+      onResult?.(reply.statusCode, answer.response);
+      return answer.response;
     }
     if (decision.intent === 'product_policy_qa') {
       // 联合问答：商品与政策证据进入同一次生成，正文分段核验后发布；全程只读。

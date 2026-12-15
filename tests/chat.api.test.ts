@@ -46,8 +46,11 @@ describe('POST /api/chat 换货期限问答', () => {
         source: { id: 'faq-exchange-window' }
       });
 
-      const retired = await app.inject({ method: 'POST', url: '/api/chat/context', payload: { question } });
-      expect(retired.statusCode).toBe(404);
+      // 同页咨询口只签发不透明页句柄：不开放模型参数，也不调用任何外部服务。
+      const context = await app.inject({ method: 'POST', url: '/api/chat/context', payload: {} });
+      expect(context.statusCode).toBe(201);
+      expect(context.json()).toMatchObject({ contextId: expect.any(String) });
+      expect(context.json()).not.toHaveProperty('order');
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       fetchSpy.mockRestore();

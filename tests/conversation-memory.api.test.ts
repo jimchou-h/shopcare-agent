@@ -1,0 +1,571 @@
+import type { FastifyInstance } from 'fastify';
+import { describe, expect, it, vi } from 'vitest';
+import { buildApp } from '../src/server/app';
+import type { IntentClassifierInput } from '../src/server/chat/handoff';
+import type { DeepSeekGenerator } from '../src/server/deepseek/client';
+import type { ProductCatalog } from '../src/server/products/catalog';
+import type { ChatResponse } from '../src/shared/chat';
+import { CHAT_CONTEXT_HEADER, CHAT_CONTEXT_STATE_HEADER } from '../src/shared/context';
+import type { DemoSessionResponse } from '../src/shared/orders';
+import { tempCatalog, type CatalogFixture } from './helpers/product-catalog';
+
+const HOST = 'eval.shopcare.test';
+const ORIGIN = `http://${HOST}`;
+const SAME_ORIGIN = { host: HOST, origin: ORIGIN };
+
+/** 已发布目录 `2026-12-14.1` 的 L1 固定模板，与单轮商品问答逐字一致。 */
+const L1_TEMPLATE = `L1 的公开资料（目录版本 2026-12-14.1）
+
+规格
+型号：L1
+类型：入耳式蓝牙耳机
+单次续航：6 小时
+充电盒总续航：24 小时
+连接：蓝牙 5.3
+
+原装配件：充电盒 1 个、USB-C 充电线 1 根、硅胶耳塞 3 副（S/M/L）、说明书 1 份。`;
+
+const L1_PRO_TEMPLATE = `L1 Pro 的公开资料（目录版本 2026-12-14.1）
+
+规格
+型号：L1 Pro
+类型：入耳式蓝牙耳机
+单次续航：8 小时
+充电盒总续航：32 小时
+连接：蓝牙 5.4
+降噪：主动降噪
+
+原装配件：充电盒 1 个、磁吸充电线 1 根、记忆海绵耳塞 3 副（S/M/L）、便携收纳袋 1 个、说明书 1 份。`;
+
+type Inject = Awaited<ReturnType<FastifyInstance['inject']>>;
+
+interface MemoryApp {
+  app: FastifyInstance;
+  classify: ReturnType<typeof vi.fn>;
+  generate: ReturnType<typeof vi.fn>;
+  streamPolicy: ReturnType<typeof vi.fn>;
+}
+
+/** 商品单问零生成替身：回指轮同样不该调用回答生成。 */
+function zeroGenerate(): DeepSeekGenerator {
+  return {
+    generate: vi.fn(async () => ({ status: 'insufficient_evidence' as const })),
+    streamPolicy: vi.fn(async () => undefined)
+  };
+}
+
+function memoryApp(options: {
+  classify?: (input: IntentClassifierInput) => Promise<unknown>;
+  catalog?: ProductCatalog;
+  rateLimit?: { limit?: number; windowMs?: number };
+} = {}): MemoryApp {
+  const classify = vi.fn(options.classify ?? (async () => 'product_qa' as const));
+  const generator = zeroGenerate() as {
+    generate: ReturnType<typeof vi.fn>;
+    streamPolicy: ReturnType<typeof vi.fn>;
+  };
+  const app = buildApp({
+    config: {
+      chatMode: 'deepseek',
+      deepseekApiKey: 'sk-server-test',
+      policyAnswerChain: 'simplified',
+      retrievalStrategy: 'rrf-rerank'
+    },
+    handoffClassifier: { classify: classify as never },
+    generate: generator,
+    ...(options.catalog ? { productCatalog: options.catalog } : {}),
+    ...(options.rateLimit ? { rateLimit: options.rateLimit } : {})
+  });
+  return { app, classify, generate: generator.generate, streamPolicy: generator.streamPolicy };
+}
+
+/** `set-cookie` 里首个键值对；没有下发 Cookie 时返回 undefined。 */
+function cookieOf(response: Inject): string | undefined {
+  const raw = response.headers['set-cookie'];
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  return first ? first.split(';')[0] : undefined;
+}
+
+function setCookieOf(response: Inject): string {
+  const raw = response.headers['set-cookie'];
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  return String(first ?? '');
+}
+
+interface IssuedContext {
+  contextId: string;
+  /** 拼好的 Cookie 头片段：不含演示会话 Cookie。 */
+  cookie: string;
+}
+
+async function issueContext(app: FastifyInstance, cookie?: string): Promise<IssuedContext> {
+  const response = await app.inject({
+    method: 'POST',
+    url: '/api/chat/context',
+    headers: { ...SAME_ORIGIN, ...(cookie ? { cookie } : {}) },
+    payload: {}
+  });
+  expect(response.statusCode).toBe(201);
+  const body = response.json<{ contextId: string }>();
+  expect(typeof body.contextId).toBe('string');
+  const issued = cookieOf(response);
+  return { contextId: body.contextId, cookie: issued ?? cookie ?? '' };
+}
+
+async function ask(
+  app: FastifyInstance,
+  question: string,
+  where: { handle?: string; cookie?: string; contextId?: string } = {}
+): Promise<Inject> {
+  const handle = where.handle ?? where.contextId;
+  return app.inject({
+    method: 'POST',
+    url: '/api/chat',
+    headers: {
+      ...SAME_ORIGIN,
+      ...(where.cookie ? { cookie: where.cookie } : {}),
+      ...(handle ? { [CHAT_CONTEXT_HEADER]: handle } : {})
+    },
+    payload: { question }
+  });
+}
+
+interface StreamEvent {
+  type: string;
+  stage?: string;
+  attributes?: Record<string, unknown>;
+  response?: ChatResponse;
+}
+
+function eventsOf(body: string): StreamEvent[] {
+  return body
+    .split('\n')
+    .filter((line) => line.startsWith('data: '))
+    .map((line) => JSON.parse(line.slice(6)) as StreamEvent);
+}
+
+async function askSse(
+  app: FastifyInstance,
+  question: string,
+  where: { handle?: string; cookie?: string; contextId?: string } = {}
+): Promise<Inject> {
+  const handle = where.handle ?? where.contextId;
+  return app.inject({
+    method: 'POST',
+    url: '/api/chat/stream',
+    headers: {
+      ...SAME_ORIGIN,
+      accept: 'text/event-stream',
+      ...(where.cookie ? { cookie: where.cookie } : {}),
+      ...(handle ? { [CHAT_CONTEXT_HEADER]: handle } : {})
+    },
+    payload: { question }
+  });
+}
+
+function finalResponseOf(response: Inject): ChatResponse | undefined {
+  return eventsOf(response.body).find((event) => event.type === 'final')?.response;
+}
+
+/** 领取示例订单，返回 `shopcare_demo_session=...` 片段。 */
+async function claimSession(app: FastifyInstance): Promise<string> {
+  const response = await app.inject({ method: 'POST', url: '/api/demo/session', headers: SAME_ORIGIN, payload: {} });
+  expect(response.statusCode).toBe(200);
+  const demo = cookieOf(response);
+  expect(demo).toBeDefined();
+  expect(response.json<DemoSessionResponse>().order.orderId).toMatch(/^SC-/u);
+  return demo!;
+}
+
+/** 未声明家族与变体的背包：家族字段留空时同款回指仍要可用。 */
+function backpackFixture(): CatalogFixture {
+  return {
+    version: '2026-12-14.1',
+    products: [
+      { skuId: 'commuter-backpack', name: '轻量通勤双肩包', model: '轻量通勤双肩包', category: '箱包' }
+    ],
+    specs: [
+      { skuId: 'commuter-backpack', key: 'model', label: '型号', value: '轻量通勤双肩包', order: 1 },
+      { skuId: 'commuter-backpack', key: 'capacity', label: '容量', value: '18', unit: '升', order: 2 }
+    ],
+    accessories: [
+      { skuId: 'commuter-backpack', key: 'rain-cover', name: '防雨罩', quantity: 1, unit: '个', order: 1 }
+    ]
+  };
+}
+
+describe('POST /api/chat/context：同页短期咨询句柄', () => {
+  it('签发页句柄并下发 HttpOnly 同站 Cookie，响应禁止缓存', async () => {
+    const { app } = memoryApp();
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/chat/context',
+        headers: SAME_ORIGIN,
+        payload: {}
+      });
+      expect(response.statusCode).toBe(201);
+      const body = response.json<{ contextId: string }>();
+      // 32 字节随机数按 base64url 编码后为 43 个字符；页面只持有不透明句柄。
+      expect(body.contextId).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+      expect(body).not.toHaveProperty('order');
+      expect(body).not.toHaveProperty('visitorId');
+
+      const cookie = setCookieOf(response);
+      expect(cookie).toContain('shopcare_chat_context=');
+      expect(cookie).toContain('HttpOnly');
+      expect(cookie).toContain('SameSite=Lax');
+      expect(cookie).toContain('Max-Age=1800');
+      // 只是咨询隔离凭证，不得夹带业务会话 Cookie。
+      expect(cookie).not.toContain('shopcare_demo_session');
+      expect(response.headers['cache-control']).toBe('no-store');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('外部来源被拒，限流与聊天入口互相独立', async () => {
+    const { app } = memoryApp({ rateLimit: { limit: 2, windowMs: 60_000 } });
+    try {
+      const foreign = await app.inject({
+        method: 'POST',
+        url: '/api/chat/context',
+        headers: { host: HOST, origin: 'http://evil.test' },
+        payload: {}
+      });
+      expect(foreign.statusCode).toBe(403);
+      expect(foreign.json()).toMatchObject({ status: 'forbidden' });
+
+      // 额度只有 2：外部来源那次已占一次，本入口再签发一次即用尽。
+      await issueContext(app);
+      const limited = await app.inject({
+        method: 'POST',
+        url: '/api/chat/context',
+        headers: SAME_ORIGIN,
+        payload: {}
+      });
+      expect(limited.statusCode).toBe(429);
+      expect(limited.json()).toMatchObject({ status: 'rate_limited' });
+      expect(limited.headers['set-cookie']).toBeUndefined();
+
+      // 聊天入口有独立窗口：初始化限流不影响完整问题继续作答。
+      const chat = await ask(app, 'L1 的续航多久？');
+      expect(chat.statusCode).toBe(200);
+      expect(chat.json<ChatResponse>().status).toBe('answered');
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('JSON 连续两轮：同款回指', () => {
+  it('L1 续航之后问「它的配件有哪些」沿用 L1：零生成、每轮一次分类', async () => {
+    const { app, classify, generate } = memoryApp();
+    try {
+      const context = await issueContext(app);
+
+      const first = await ask(app, 'L1 的续航多久？', context);
+      expect(first.statusCode).toBe(200);
+      expect(first.headers[CHAT_CONTEXT_STATE_HEADER]).toBeUndefined();
+      const firstBody = first.json<ChatResponse>();
+      expect(firstBody.status).toBe('answered');
+      if (firstBody.status !== 'answered') return;
+      expect(firstBody.answer).toBe(L1_TEMPLATE);
+      expect(firstBody.sources?.map((source) => source.id)).toEqual([
+        'product:l1:spec',
+        'product:l1:accessories'
+      ]);
+      // 咨询上下文不签发业务会话，也不会创建订单。
+      expect(first.headers['set-cookie']).toBeUndefined();
+
+      const second = await ask(app, '它的配件有哪些', context);
+      expect(second.statusCode).toBe(200);
+      expect(second.headers[CHAT_CONTEXT_STATE_HEADER]).toBeUndefined();
+      const secondBody = second.json<ChatResponse>();
+      expect(secondBody.status).toBe('answered');
+      if (secondBody.status !== 'answered') return;
+      expect(secondBody.answer).toBe(firstBody.answer);
+      expect(secondBody.source).toMatchObject({ kind: 'product', id: 'product:l1:spec', productId: 'l1' });
+      expect(secondBody.sources?.map((source) => source.id)).toEqual([
+        'product:l1:spec',
+        'product:l1:accessories'
+      ]);
+      expect(secondBody.answer).not.toContain('磁吸充电线');
+      expect(second.headers['set-cookie']).toBeUndefined();
+
+      expect(generate).not.toHaveBeenCalled();
+      expect(classify).toHaveBeenCalledTimes(2);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('未带句柄时「它的配件有哪些」只要求补充型号', async () => {
+    const { app, generate } = memoryApp();
+    try {
+      // 先建立焦点，但下一轮不带句柄：按无记忆处理，不能借用别人的焦点。
+      const context = await issueContext(app);
+      await ask(app, 'L1 的续航多久？', context);
+
+      const response = await ask(app, '它的配件有哪些');
+      expect(response.statusCode).toBe(200);
+      expect(response.headers[CHAT_CONTEXT_STATE_HEADER]).toBeUndefined();
+      const body = response.json<ChatResponse>();
+      expect(body.status).toBe('insufficient_evidence');
+      if (body.status !== 'insufficient_evidence') return;
+      expect(body.message).toMatch(/具体型号/u);
+      expect(body).not.toHaveProperty('answer');
+      expect(generate).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('新对象未指明或未收录时澄清，并清除可沿用的旧焦点', async () => {
+    const { app } = memoryApp();
+    try {
+      const context = await issueContext(app);
+      await ask(app, 'L1 的续航多久？', context);
+
+      // 「另一款耳机」没有给出型号，也不是明确回指：澄清并丢掉 L1 焦点。
+      const other = await ask(app, '另一款耳机的配件呢', context);
+      expect(other.statusCode).toBe(200);
+      const otherBody = other.json<ChatResponse>();
+      expect(otherBody.status).toBe('insufficient_evidence');
+      if (otherBody.status !== 'insufficient_evidence') return;
+      expect(otherBody.message).toMatch(/具体型号/u);
+
+      const afterwards = await ask(app, '它的配件呢', context);
+      const afterwardsBody = afterwards.json<ChatResponse>();
+      expect(afterwardsBody.status).toBe('insufficient_evidence');
+      if (afterwardsBody.status !== 'insufficient_evidence') return;
+      expect(afterwardsBody.message).toMatch(/具体型号/u);
+
+      // 未收录型号同样澄清，且不会回跳到之前确认过的 L1。
+      const first = await ask(app, 'L1 的续航多久？', context);
+      expect(first.json<ChatResponse>().status).toBe('answered');
+      const unknown = await ask(app, 'X9 的配件呢', context);
+      const unknownBody = unknown.json<ChatResponse>();
+      expect(unknownBody.status).toBe('insufficient_evidence');
+      if (unknownBody.status !== 'insufficient_evidence') return;
+      expect(unknownBody.message).toMatch(/具体型号/u);
+
+      const fallback = await ask(app, '它的配件呢', context);
+      expect(fallback.json<ChatResponse>().status).toBe('insufficient_evidence');
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('句柄校验：不可用即按无记忆处理', () => {
+  it('未知句柄或缺 Cookie 时提示重置，完整问题仍可回答', async () => {
+    const { app } = memoryApp();
+    try {
+      const context = await issueContext(app);
+
+      const forged = await ask(app, 'L1 的续航多久？', { handle: 'x'.repeat(43), cookie: context.cookie });
+      expect(forged.statusCode).toBe(200);
+      expect(forged.headers[CHAT_CONTEXT_STATE_HEADER]).toBe('reset');
+      const forgedBody = forged.json<ChatResponse>();
+      expect(forgedBody.status).toBe('answered');
+      if (forgedBody.status !== 'answered') return;
+      expect(forgedBody.answer).toBe(L1_TEMPLATE);
+
+      // 句柄存在但浏览器 Cookie 缺失：归属无法核验，同样按无记忆处理。
+      const noCookie = await ask(app, '它的配件有哪些', { handle: context.contextId });
+      expect(noCookie.headers[CHAT_CONTEXT_STATE_HEADER]).toBe('reset');
+      const noCookieBody = noCookie.json<ChatResponse>();
+      expect(noCookieBody.status).toBe('insufficient_evidence');
+      if (noCookieBody.status !== 'insufficient_evidence') return;
+      expect(noCookieBody.message).toMatch(/具体型号/u);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('跨访客：B 拿着 A 的句柄读不到 A 的焦点，A 自己仍可续问', async () => {
+    const { app } = memoryApp();
+    try {
+      const aSession = await claimSession(app);
+      const aContext = await issueContext(app, aSession);
+      const aCookie = `${aContext.cookie}; ${aSession}`;
+      const aFirst = await ask(app, 'L1 的续航多久？', { handle: aContext.contextId, cookie: aCookie });
+      expect(aFirst.json<ChatResponse>().status).toBe('answered');
+
+      const bSession = await claimSession(app);
+      // B 即使连 A 的页 Cookie 一起带上，访客绑定不符也不能读到 A 的焦点。
+      const stolen = await ask(app, '它的配件有哪些', {
+        handle: aContext.contextId,
+        cookie: `${aContext.cookie}; ${bSession}`
+      });
+      expect(stolen.statusCode).toBe(200);
+      expect(stolen.headers[CHAT_CONTEXT_STATE_HEADER]).toBe('reset');
+      const stolenBody = stolen.json<ChatResponse>();
+      expect(stolenBody.status).toBe('insufficient_evidence');
+      if (stolenBody.status !== 'insufficient_evidence') return;
+      expect(stolenBody.message).toMatch(/具体型号/u);
+
+      // A 的原会话不受影响。
+      const aSecond = await ask(app, '它的配件有哪些', { handle: aContext.contextId, cookie: aCookie });
+      expect(aSecond.headers[CHAT_CONTEXT_STATE_HEADER]).toBeUndefined();
+      const aSecondBody = aSecond.json<ChatResponse>();
+      expect(aSecondBody.status).toBe('answered');
+      if (aSecondBody.status !== 'answered') return;
+      expect(aSecondBody.answer).toBe(L1_TEMPLATE);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('同一浏览器 Cookie 下两个页句柄各有自己的焦点', async () => {
+    const { app } = memoryApp();
+    try {
+      const first = await issueContext(app);
+      // 第二个页面复用同一浏览器 Cookie，但拿到新的句柄。
+      const second = await issueContext(app, first.cookie);
+      expect(second.cookie).toBe(first.cookie);
+      expect(second.contextId).not.toBe(first.contextId);
+
+      await ask(app, 'L1 的续航多久？', { handle: first.contextId, cookie: first.cookie });
+      await ask(app, 'L1 Pro 的续航多久？', { handle: second.contextId, cookie: first.cookie });
+
+      const firstFollowUp = await ask(app, '它的配件有哪些', {
+        handle: first.contextId,
+        cookie: first.cookie
+      });
+      const firstBody = firstFollowUp.json<ChatResponse>();
+      expect(firstBody.status).toBe('answered');
+      if (firstBody.status !== 'answered') return;
+      expect(firstBody.answer).toBe(L1_TEMPLATE);
+      expect(firstBody.answer).not.toContain('磁吸充电线');
+
+      const secondFollowUp = await ask(app, '它的配件有哪些', {
+        handle: second.contextId,
+        cookie: first.cookie
+      });
+      const secondBody = secondFollowUp.json<ChatResponse>();
+      expect(secondBody.status).toBe('answered');
+      if (secondBody.status !== 'answered') return;
+      expect(secondBody.answer).toBe(L1_PRO_TEMPLATE);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('目录里未声明家族的背包也能回指', async () => {
+    const temp = tempCatalog(backpackFixture());
+    const { app } = memoryApp({ catalog: temp.catalog });
+    try {
+      const context = await issueContext(app);
+      const first = await ask(app, '轻量通勤双肩包的容量是多少？', context);
+      expect(first.json<ChatResponse>().status).toBe('answered');
+
+      const followUp = await ask(app, '它的配件有哪些', context);
+      const body = followUp.json<ChatResponse>();
+      expect(body.status).toBe('answered');
+      if (body.status !== 'answered') return;
+      expect(body.answer).toContain('防雨罩 1 个');
+      expect(body.source).toMatchObject({
+        kind: 'product',
+        id: 'product:commuter-backpack:spec',
+        productId: 'commuter-backpack'
+      });
+    } finally {
+      await app.close();
+      temp.cleanup();
+    }
+  });
+});
+
+describe('SSE 与分类提示', () => {
+  it('SSE 连续两轮终态与 JSON 一致，伪造句柄时首帧前给出重置响应头', async () => {
+    const { app, generate } = memoryApp();
+    try {
+      const context = await issueContext(app);
+      const first = await askSse(app, 'L1 的续航多久？', context);
+      expect(first.statusCode).toBe(200);
+      const firstFinal = finalResponseOf(first);
+      expect(firstFinal?.status).toBe('answered');
+      if (firstFinal?.status !== 'answered') return;
+      expect(firstFinal.answer).toBe(L1_TEMPLATE);
+
+      const second = await askSse(app, '它的配件有哪些', context);
+      const secondFinal = finalResponseOf(second);
+      expect(secondFinal?.status).toBe('answered');
+      if (secondFinal?.status !== 'answered') return;
+      expect(secondFinal.answer).toBe(L1_TEMPLATE);
+
+      // 追踪只额外暴露固定枚举，不携带问句、句柄或 Cookie。
+      const stages = eventsOf(second.body).filter((event) => event.type === 'stage');
+      const productStage = stages
+        .filter(
+          (event) =>
+            event.stage === 'chat.route' &&
+            event.attributes?.capability === 'product_qa' &&
+            event.attributes?.memoryDecision !== undefined
+        )
+        .at(-1);
+      expect(productStage?.attributes?.memoryDecision).toBe('reuse');
+      expect(JSON.stringify(stages)).not.toContain(context.contextId);
+
+      const forged = await askSse(app, 'L1 的续航多久？', { handle: 'y'.repeat(43), cookie: context.cookie });
+      // 响应头在首帧前写入，页面据此丢弃旧句柄；本轮仍按完整问题作答。
+      expect(forged.headers[CHAT_CONTEXT_STATE_HEADER]).toBe('reset');
+      const forgedFinal = finalResponseOf(forged);
+      expect(forgedFinal?.status).toBe('answered');
+      if (forgedFinal?.status !== 'answered') return;
+      expect(forgedFinal.answer).toBe(L1_TEMPLATE);
+      expect(generate).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('第二轮分类提示只含咨询类型与公开型号，不含历史或上轮答复', async () => {
+    const { app, classify } = memoryApp();
+    try {
+      const context = await issueContext(app);
+      await ask(app, 'L1 的续航多久？', context);
+      const followUp = await ask(app, '它的配件有哪些', context);
+      expect(followUp.json<ChatResponse>().status).toBe('answered');
+
+      expect(classify).toHaveBeenCalledTimes(2);
+      const second = classify.mock.calls[1]?.[0] as IntentClassifierInput;
+      expect(second.question).toBe('它的配件有哪些');
+      expect(second.contextHint).toEqual({ kind: 'product', model: 'L1' });
+      const serialized = JSON.stringify(second);
+      expect(serialized).not.toContain('单次续航');
+      expect(serialized).not.toContain('L1 Pro');
+      expect(serialized).not.toContain(context.contextId);
+      // 分类器输入不携带句柄或 Cookie 摘要。
+      expect(Object.keys(second).sort()).toEqual(['contextHint', 'flowState', 'hasSession', 'question']);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('分类失败仍返回可重试错误，不凭记忆代答', async () => {
+    const { app } = memoryApp({
+      classify: vi
+        .fn()
+        .mockResolvedValueOnce('product_qa')
+        .mockRejectedValueOnce(new Error('timeout')) as unknown as (
+        input: IntentClassifierInput
+      ) => Promise<unknown>
+    });
+    try {
+      const context = await issueContext(app);
+      await ask(app, 'L1 的续航多久？', context);
+
+      const failed = await ask(app, '它的配件有哪些', context);
+      expect(failed.statusCode).toBe(502);
+      const body = failed.json<ChatResponse>();
+      expect(body).toMatchObject({ status: 'upstream_error' });
+      expect(body).not.toHaveProperty('answer');
+      expect(String((body as { message?: string }).message)).toMatch(/稍后重试/u);
+    } finally {
+      await app.close();
+    }
+  });
+});

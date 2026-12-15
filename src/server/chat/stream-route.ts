@@ -9,7 +9,12 @@ import {
   type ChatStreamEvent
 } from '../../shared/chat-stream.js';
 import { chatErrorResponseSchema } from '../../shared/chat.js';
+import {
+  CHAT_CONTEXT_STATE_HEADER,
+  CHAT_CONTEXT_STATE_RESET
+} from '../../shared/context.js';
 import { handleChatRequest, type ChatRouteDeps } from './route.js';
+import { resolveRequestContext } from './request-context.js';
 import {
   createProgressOnlyTrace,
   createTraceId,
@@ -28,9 +33,19 @@ import {
 export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDeps): void {
   app.post('/api/chat/stream', async (request, reply) => {
     const startedAt = performance.now();
+    // 咨询上下文在写任何帧之前解析：句柄不可用时页面必须能在首帧前拿到 reset 响应头。
+    // 结果按请求缓存，业务处理随后复用同一次读取，不会重复分配代次。
+    const context = resolveRequestContext(request, {
+      store: deps.chatContext,
+      repository: deps.repository,
+      now: deps.now
+    });
     // 劫持响应：由本处理器直接写 SSE 帧，Fastify 不再接管序列化。
     reply.hijack();
     reply.raw.statusCode = 200;
+    if (context.reset) {
+      reply.raw.setHeader(CHAT_CONTEXT_STATE_HEADER, CHAT_CONTEXT_STATE_RESET);
+    }
     reply.raw.setHeader('content-type', `${CHAT_STREAM_ACCEPT}; charset=utf-8`);
     reply.raw.setHeader('cache-control', 'no-cache, no-transform');
     reply.raw.setHeader('connection', 'keep-alive');
@@ -195,6 +210,8 @@ const ALLOWED_KEYS = new Set([
   'outcome',
   'step',
   'flowId',
+  // 咨询记忆只发布固定枚举，不含问句、页句柄、Cookie 或访客标识。
+  'memoryDecision',
   'requested',
   'answerChain',
   'actualRoute',

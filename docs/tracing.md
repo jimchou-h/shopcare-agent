@@ -63,7 +63,7 @@ grep '<trace-id>' trace.log | jq .
 | `chat.guardrail` | `decision`、`guardrailReason` | 判断是否被输入护栏拦下 |
 | `chat.intent_route` | `decision`、`intent`、`routeSource`、`reason`、`handoffRule` | 统一意图路由决策：规则直达或一次模型分类，不确定时转澄清 |
 | `chat.policy_plan` | `modelPlanKind`、`planKind`、`itemCount`、`splitConfidence`、`planReason`、`planDetail` | 仅历史离线回放记录分类器给出的数量判断和计划，正式请求记录 `chat.intent_route` |
-| `chat.route` | `capability`、`outcome`、`step`、`flowId` | 本轮由查单、换货、改地址还是政策问答处理 |
+| `chat.route` | `capability`、`outcome`、`step`、`flowId`、`memoryDecision` | 本轮由查单、换货、改地址还是政策问答处理；商品单问另记本次咨询记忆决策 |
 | `retrieval.candidates` | `requested`、`actualRoute`、`degraded`、`reason`、`candidateIds`、`candidateCount`、`itemId` | 实际走完的检索路线与候选名次；双诉求每项独立记录且带服务端分配的子项 ID |
 | `retrieval.rerank` | `applied`、`reason`、`beforeIds`、`afterIds` | 重排是否生效，以及前后的名次变化 |
 | `evidence.decision` | `decision`、`evidenceId`、`evidenceIds`、`reasonCode`、`itemId`、`itemReason` | 实际采用的依据或澄清原因；多来源记录所有已核验的条款 ID |
@@ -72,6 +72,8 @@ grep '<trace-id>' trace.log | jq .
 | `generation.answer` | `status`、`modelInputCandidateIds`、`generationReasonCode`、`validationProblem`、`validationDiagnostics`、`evidenceId`、`model`、`inputTokens`、`outputTokens` | 实际入模的条款名单与顺序、生成阶段原因码、硬校验问题与诊断信号，以及本次调用的模型与 token 用量 |
 | `business.order_query` | `outcome` | 查单结果 |
 | `business.exchange_confirm` | `outcome`、`firstWrite`、`flowId` | 确认是否真正写入，还是幂等回执 |
+
+`memoryDecision` 只取固定枚举 `none`、`current`、`reuse`、`variant`、`clarify`、`reset`，分别表示未使用记忆、本轮明确给出、沿用上轮同款、家族内换款、无法唯一确定与句柄失效重置。页句柄、Cookie 摘要、访客标识、问句和记忆快照都不进入轨迹；关闭追踪时业务结果不变。
 
 显式协商且启用 v2 的政策分类会记录 `chat.policy_plan`。`modelPlanKind` 是模型提出的数量判断。`planKind=multiple` 表示两个原文问段已核验，`single` 表示模型判断一个事项，`fallback` 表示完整原问走 C，可按 `planReason` 与 `planDetail` 核对原因。`splitConfidence` 是 0 至 1 的模型自评，缺失或非法时省略。该阶段耗时为本地校验，模型时间继续记录在 `chat.intent_route`。子项用 `q1/q2` 关联候选、入模、出站引用和耗时。`itemReason` 使用 `no_evidence`、`capability_missing`、`missing_context`、`invalid_evidence`、`retrieval_timeout`、`retrieval_unavailable`、`generation_timeout`、`generation_unavailable`、`invalid_generation`、`invalid_item`。
 

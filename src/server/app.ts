@@ -4,6 +4,8 @@ import { trustedRequestProtocol } from './http/same-origin.js';
 import { registerAddressRoute } from './address/route.js';
 import { openDatabase } from './db/database.js';
 import { registerChatRoute } from './chat/route.js';
+import { registerChatContextRoute } from './chat/context-route.js';
+import { createChatContextStore } from './chat/context-store.js';
 import { createHandoffStore } from './chat/handoff-store.js';
 import { registerHandoffReadRoutes } from './chat/handoff-route.js';
 import { createHandoffClassifier } from './chat/handoff-classifier.js';
@@ -73,6 +75,8 @@ export interface BuildAppOptions {
   productCatalog?: import('./products/catalog.js').ProductCatalog;
   /** 工单存储替身，与注入的演示会话仓储配合使用。 */
   handoffStore?: import('./chat/handoff-store.js').HandoffStore;
+  /** 同页咨询记忆替身；未提供时创建进程内实例，重启即为空。 */
+  chatContextStore?: import('./chat/context-store.js').ChatContextStore;
   /** 测试可注入改地址存储；未提供时按配置打开同一 SQLite 文件。 */
   addressStore?: AddressStore;
   /** 可控时钟，用于验证会话过期和容器重建后的恢复。 */
@@ -339,7 +343,18 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const exchangeRateLimiter = createRateLimiter(rateLimitOptions);
   const returnRateLimiter = createRateLimiter(rateLimitOptions);
   const addressRateLimiter = createRateLimiter(rateLimitOptions);
+  // 咨询记忆：单实例进程内存储，只有同页咨询句柄能读写，不签发业务会话。
+  const contextRateLimiter = createRateLimiter(rateLimitOptions);
+  const chatContextStore = options.chatContextStore ?? createChatContextStore();
   registerHandoffReadRoutes(app, { repository, store: handoffStore, rateLimiter: createRateLimiter(rateLimitOptions), now: options.now, addressDemoOnly: serverDemo, tracer: tracing.tracer });
+
+  // 注册咨询上下文入口：为当前页签发只用于咨询隔离的句柄与浏览器 Cookie。
+  registerChatContextRoute(app, {
+    store: chatContextStore,
+    repository,
+    rateLimiter: contextRateLimiter,
+    now: options.now
+  });
 
   // 注册领用入口：为浏览器创建或复用演示会话，并绑定一笔练习订单。
   registerDemoSessionRoute(app, {
@@ -386,6 +401,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           : undefined),
     generate,
     productCatalog: options.productCatalog,
+    chatContext: chatContextStore,
     repository,
     handoffStore,
     rateLimiter: chatRateLimiter,

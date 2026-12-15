@@ -18,6 +18,7 @@ import {
   mergeTurnProcess,
   type TurnProcess
 } from './stream-decoder';
+import { chatContextHeaders, noteChatContextState } from './context-client';
 
 export type ChatFlowAction = ExchangeFlowAction | AddressFlowAction | ReturnFlowAction;
 
@@ -161,17 +162,22 @@ export function useChat() {
     cancelCurrent.current = persistCancellation;
 
     try {
+      // 咨询句柄：首问最多等初始化约 800ms；没有句柄时按单轮契约照常提问。
+      const contextHeaders = await chatContextHeaders();
       // 正文片段与阶段共用同一条连接；终态补齐出处、失败原因和整轮状态。
       const response = await fetch('/api/chat/stream', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
           accept: CHAT_STREAM_ACCEPT,
-          [CHAT_ANSWER_STREAM_HEADER]: '1'
+          [CHAT_ANSWER_STREAM_HEADER]: '1',
+          ...contextHeaders
         },
         body: JSON.stringify(payload),
         signal: controller.signal
       });
+      // 句柄失效时本轮仍按原句作答，只是下一轮要重建句柄；本票不追加可见文案。
+      noteChatContextState(response.headers);
 
       // 兼容只提供 JSON 入口的部署：SSE 不可用时回退到同源 JSON 问答，
       // 行为与既有页面一致，只是没有阶段流程。
@@ -195,10 +201,11 @@ export function useChat() {
         }
         const fallback = await fetch('/api/chat', {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', ...contextHeaders },
           body: JSON.stringify(payload),
           signal: controller.signal
         });
+        noteChatContextState(fallback.headers);
         if (!fallback.ok) {
           throw new ChatRequestError(DEFAULT_FAILURE_MESSAGE);
         }

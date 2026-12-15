@@ -273,6 +273,39 @@ describe('办理与人工接管：咨询焦点不改变业务状态', () => {
     }
   });
 
+  it('换货与改地址启动后同样退出商品焦点', async () => {
+    const harness = await makeHarness();
+    try {
+      const session = await harness.claim();
+      const cookie = session.cookie;
+
+      const exchangePage = await harness.issueContext(cookie);
+      const exchangeWhere = { contextId: exchangePage.contextId, cookie: `${exchangePage.cookie}; ${cookie}` };
+      expect((await harness.ask('L1 的续航多久？', exchangeWhere)).status).toBe('answered');
+      expect(await harness.ask('我要换货', exchangeWhere)).toMatchObject({
+        status: 'exchange_flow',
+        outcome: 'step'
+      });
+      expect(clarificationOf(await harness.ask('它的配件呢', exchangeWhere))).toMatch(/具体型号/u);
+
+      // 换货与改地址互斥：改地址用另一个访客的会话验证，避免被上一段换货拦住。
+      const addressSession = await harness.claim();
+      const addressPage = await harness.issueContext(addressSession.cookie);
+      const addressWhere = {
+        contextId: addressPage.contextId,
+        cookie: `${addressPage.cookie}; ${addressSession.cookie}`
+      };
+      expect((await harness.ask('L1 的续航多久？', addressWhere)).status).toBe('answered');
+      expect(await harness.ask('我要改收货地址', addressWhere)).toMatchObject({
+        status: 'address_flow',
+        outcome: 'step'
+      });
+      expect(clarificationOf(await harness.ask('它的配件呢', addressWhere))).toMatch(/具体型号/u);
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('护栏拦截与分类失败都不续期：原焦点仍按 30 分钟过期', async () => {
     const harness = await makeHarness({
       classify: (input) =>

@@ -220,7 +220,10 @@ function buildIntentContextHint(
     return focus.policyTopic ? { kind: 'policy', policyTopic: focus.policyTopic } : undefined;
   }
   if (!focus.productId) return undefined;
-  const model = (deps.productCatalog ?? productCatalog()).product(focus.productId)?.model;
+  const catalog = deps.productCatalog ?? productCatalog();
+  // 目录换版后旧焦点不能复用（解析器同样按指纹拒绝），提示也不能指向新目录的型号。
+  if (focus.catalogFingerprint !== catalog.fingerprint) return undefined;
+  const model = catalog.product(focus.productId)?.model;
   return { kind: focus.kind, ...(model ? { model } : {}) };
 }
 

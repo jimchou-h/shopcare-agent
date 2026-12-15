@@ -14,6 +14,13 @@ import {
  */
 let contextId: string | undefined;
 let pending: Promise<string | undefined> | undefined;
+/**
+ * 句柄代次。
+ *
+ * 重置或清除会递增代次：更早发起的初始化即使稍后成功，也不能把旧句柄写回，
+ * 因此「清除后立刻提问」一定使用新句柄，不会漏回已作废的那一个。
+ */
+let epoch = 0;
 
 /** 首问最多等待初始化的时长；超时按「无记忆」继续，不阻塞顾客提问。 */
 const FIRST_TURN_WAIT_MS = 800;
@@ -43,7 +50,10 @@ async function requestContext(): Promise<string | undefined> {
  */
 export function startChatContext(): Promise<string | undefined> {
   if (contextId) return Promise.resolve(contextId);
+  const startedAt = epoch;
   pending ??= requestContext().then((id) => {
+    // 期间发生过重置或清除：这次初始化已过期，结果直接丢弃。
+    if (startedAt !== epoch) return undefined;
     pending = undefined;
     if (id) contextId = id;
     return id;
@@ -53,8 +63,41 @@ export function startChatContext(): Promise<string | undefined> {
 
 /** 丢弃旧句柄；服务端要求重置或页面主动清除时调用，下一轮重新申请。 */
 export function resetChatContext(): void {
+  epoch += 1;
   contextId = undefined;
   pending = undefined;
+}
+
+/**
+ * 清除本页咨询记忆。
+ *
+ * 先在本地丢弃句柄，再按当前归属通知服务端作废：即使请求失败或迟到，本页也不会
+ * 再复用作废前的句柄。清除只影响咨询焦点，不删除历史消息、未发送草稿或业务记录。
+ *
+ * 返回 `cleared` 表示服务端已确认作废；`page_only` 表示仅本页重置，服务端未确认，
+ * 旧记录会在保留期结束时自然过期。调用方据此如实提示范围。
+ */
+export async function clearChatContext(): Promise<'cleared' | 'page_only'> {
+  const previous = contextId;
+  resetChatContext();
+
+  let outcome: 'cleared' | 'page_only' = previous ? 'page_only' : 'cleared';
+  if (previous) {
+    try {
+      const response = await fetch(CHAT_CONTEXT_ROUTE, {
+        method: 'DELETE',
+        // 句柄只放请求头：URL、查询串与埋点都不会带上凭证。
+        headers: { [CHAT_CONTEXT_HEADER]: previous }
+      });
+      if (response.status === 204) outcome = 'cleared';
+    } catch {
+      // 网络失败与清除失败同解：只声明本页已重置。
+    }
+  }
+
+  // 清除后换新句柄：下一次完整提问可以重新建立焦点，而不是停在无记忆状态。
+  void startChatContext();
+  return outcome;
 }
 
 /**

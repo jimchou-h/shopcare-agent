@@ -59,11 +59,27 @@ export interface ReadChatContextInput {
   now: number;
 }
 
+export interface InvalidateChatContextInput {
+  contextId: string;
+  /** 浏览器 Cookie 令牌摘要；缺失即无法核验归属，不做任何删除。 */
+  cookieDigest?: string;
+  visitorId?: string;
+  now: number;
+}
+
 export interface ChatContextStore {
   issue(input: IssueChatContextInput): { contextId: string; expiresAt: number };
   read(input: ReadChatContextInput): ChatContextSnapshot | undefined;
   /** 省略 focus 表示清除可沿用的焦点；代次或归属不符时不写入。 */
   commit(snapshot: ChatContextSnapshot, change: { focus?: ChatFocus; now: number }): boolean;
+  /**
+   * 按当前归属作废页句柄，供顾客主动清除。
+   *
+   * 只在句柄、浏览器 Cookie 与访客绑定全部匹配时删除：不存在、已过期或归属不符
+   * 都返回 false 且不改动任何记录，因此重复清除与跨访客尝试都不会误删。
+   * 删除后迟到的请求提交失败，旧结果无法重建已清除的焦点。
+   */
+  invalidate(input: InvalidateChatContextInput): boolean;
   /** 当前条目数；只用于测试与容量断言。 */
   size(): number;
 }
@@ -210,6 +226,14 @@ export function createChatContextStore(
       entry.lastAccessedAt = change.now;
       touch(key, entry);
       evictOverflow();
+      return true;
+    },
+
+    invalidate(input) {
+      const found = lookup(input);
+      if (!found) return false;
+      // 只删这一条记录：业务会话、订单、草稿、消息与工单都不在这里，清除不会波及。
+      entries.delete(found.key);
       return true;
     },
 

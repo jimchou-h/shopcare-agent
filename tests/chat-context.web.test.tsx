@@ -43,22 +43,40 @@ function chatStreamResponse(extraHeaders: Record<string, string> = {}): Response
 
 function stubFetch(handlers: {
   context?: () => Promise<Response>;
-  chat?: () => Response;
+  chat?: () => Response | Promise<Response>;
+  clear?: () => Response | Promise<Response>;
 }): ReturnType<typeof vi.fn> {
-  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/handoff/conversation') {
       return new Response(null, { status: 401 });
     }
-    if (url === '/api/chat/context' && handlers.context) {
-      return handlers.context();
+    if (url === '/api/chat/context') {
+      if (init?.method === 'DELETE') {
+        return handlers.clear ? await handlers.clear() : new Response(null, { status: 204 });
+      }
+      if (handlers.context) {
+        return handlers.context();
+      }
     }
     if (url === '/api/chat/stream') {
-      return (handlers.chat ?? (() => chatStreamResponse()))();
+      return await (handlers.chat ?? (() => chatStreamResponse()))();
     }
     throw new Error(`unexpected request: ${url}`);
   });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
+}
+
+/** 初始化请求（POST）与清除请求（DELETE）分开取，便于核对各自携带的句柄。 */
+function contextCalls(
+  fetchMock: ReturnType<typeof vi.fn>,
+  method: 'POST' | 'DELETE'
+): FetchCall[] {
+  return fetchMock.mock.calls.filter(
+    (call) =>
+      call[0] === '/api/chat/context' &&
+      ((call[1] as RequestInit | undefined)?.method ?? 'GET') === method
+  ) as FetchCall[];
 }
 
 function chatHeaders(fetchMock: ReturnType<typeof vi.fn>, index = 0): Record<string, string> {
@@ -137,4 +155,102 @@ describe('顾客页的咨询上下文句柄', () => {
     await submit('它的配件有哪些');
     await vi.waitFor(() => expect(chatHeaders(fetchMock, 1)[CHAT_CONTEXT_HEADER]).toBe('ctx-page-2'));
     expect(issued).toBe(2);  });
+});
+
+describe('顾客页的「清除咨询记忆」', () => {
+  it('清除后立即丢弃旧句柄，保留消息与草稿，下一轮换新句柄', async () => {
+    let issued = 0;
+    const fetchMock = stubFetch({
+      context: async () => {
+        issued += 1;
+        return Response.json({ contextId: `ctx-page-${issued}` }, { status: 201 });
+      },
+      clear: () => new Response(null, { status: 204 })
+    });
+    render(<App />);
+    await submit('L1 的续航多久？');
+    expect(chatHeaders(fetchMock, 0)[CHAT_CONTEXT_HEADER]).toBe('ctx-page-1');
+
+    const user = userEvent.setup();
+    // 清除前留下一段未发送草稿：清除只重置咨询记忆，不清空输入与历史消息。
+    await user.type(screen.getByLabelText('你的问题'), '那 Pro 呢');
+    await user.click(screen.getByRole('button', { name: '清除咨询记忆' }));
+
+    const notice = await screen.findByTestId('chat-memory-notice');
+    expect(notice.textContent).toContain('已清除本页咨询记忆');
+    expect(notice.textContent).toContain('历史消息');
+    expect(screen.getAllByTestId('assistant-answer')).toHaveLength(1);
+    expect(screen.getByLabelText('你的问题')).toHaveValue('那 Pro 呢');
+
+    // 清除请求把旧句柄放在请求头里，URL 固定且不含任何凭证。
+    const deletes = contextCalls(fetchMock, 'DELETE');
+    expect(deletes).toHaveLength(1);
+    const clearCall = deletes[0]!;
+    expect(clearCall[0]).toBe('/api/chat/context');
+    const headers = (clearCall[1] as RequestInit).headers as Record<string, string>;
+    expect(headers[CHAT_CONTEXT_HEADER]).toBe('ctx-page-1');
+
+    await user.clear(screen.getByLabelText('你的问题'));
+    await submit('L1 Pro 的续航多久？');
+    await vi.waitFor(() => expect(chatHeaders(fetchMock, 1)[CHAT_CONTEXT_HEADER]).toBe('ctx-page-2'));
+  });
+
+  it('服务端清除失败时如实提示范围，且不再复用旧句柄', async () => {
+    let issued = 0;
+    const fetchMock = stubFetch({
+      context: async () => {
+        issued += 1;
+        return Response.json({ contextId: `ctx-page-${issued}` }, { status: 201 });
+      },
+      clear: () => new Response(null, { status: 500 })
+    });
+    render(<App />);
+    await submit('L1 的续航多久？');
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '清除咨询记忆' }));
+
+    const notice = await screen.findByTestId('chat-memory-notice');
+    // 只声明本页已重置，并说明旧记录的自然过期时间，不声称服务端已删除。
+    expect(notice.textContent).toContain('本页已重置');
+    expect(notice.textContent).toContain('30 分钟');
+    expect(notice.textContent).not.toContain('已删除');
+
+    await submit('它的配件有哪些');
+    await vi.waitFor(() => expect(chatHeaders(fetchMock, 1)[CHAT_CONTEXT_HEADER]).toBe('ctx-page-2'));
+    expect(chatHeaders(fetchMock, 1)[CHAT_CONTEXT_HEADER]).not.toBe('ctx-page-1');
+  });
+
+  it('清除与在途请求并发时不回写旧句柄，迟到结果照常展示', async () => {
+    let issued = 0;
+    let release!: (response: Response) => void;
+    const pendingChat = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const fetchMock = stubFetch({
+      context: async () => {
+        issued += 1;
+        return Response.json({ contextId: `ctx-page-${issued}` }, { status: 201 });
+      },
+      chat: () => pendingChat,
+      clear: () => new Response(null, { status: 204 })
+    });
+    render(<App />);
+
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('你的问题'), 'L1 的续航多久？');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await vi.waitFor(() => expect(chatHeaders(fetchMock, 0)[CHAT_CONTEXT_HEADER]).toBe('ctx-page-1'));
+
+    // 请求仍在途时清除：页面马上换用新句柄，不等旧请求结束。
+    await user.click(screen.getByRole('button', { name: '清除咨询记忆' }));
+    await screen.findByTestId('chat-memory-notice');
+
+    // 迟到的旧响应只落到消息区，不恢复旧句柄。
+    release(chatStreamResponse());
+    await screen.findAllByTestId('assistant-answer');
+    await submit('它的配件有哪些');
+    await vi.waitFor(() => expect(chatHeaders(fetchMock, 1)[CHAT_CONTEXT_HEADER]).toBe('ctx-page-2'));
+    expect(chatHeaders(fetchMock, 1)[CHAT_CONTEXT_HEADER]).not.toBe('ctx-page-1');
+  });
 });

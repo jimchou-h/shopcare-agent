@@ -493,6 +493,8 @@ async function runChatRequest(
   });
   if (chatContext.reset) {
     markContextReset(reply);
+    // 句柄不可用（过期、已清除、跨浏览器或身份不符）：只记固定枚举，不记录旧句柄。
+    trace.setAttribute('memoryDecision', 'reset');
   }
   const contextHint = buildIntentContextHint(chatContext.snapshot?.focus, deps);
 
@@ -902,7 +904,9 @@ async function runChatRequest(
         ...(chatContext.snapshot?.focus ? { focus: chatContext.snapshot.focus } : {})
       });
       // 记忆决策只进固定枚举；每轮只解析一次，模板渲染与回指判定共用同一个目标。
-      trace.setAttribute('memoryDecision', answer.decision);
+      // 句柄不可用时以「重置」为准：本轮的无记忆结果是失效造成的，而不是沿用判断。
+      const memoryDecision = chatContext.reset ? 'reset' : answer.decision;
+      trace.setAttribute('memoryDecision', memoryDecision);
       // 提交边界：只有 answered 且唯一 SKU 才写入焦点（指纹取自同一目录实例，
       // 换版后旧指纹自然失效）；歧义、未收录、资料不可用与澄清都清除可沿用的旧焦点，
       // 避免下一轮又跳回上一轮的旧款。
@@ -918,7 +922,7 @@ async function runChatRequest(
       const attributes = {
         capability: 'product_qa',
         status: answer.response.status,
-        memoryDecision: answer.decision
+        memoryDecision
       };
       trace.addSpan('chat.route', attributes, performance.now() - started);
       trace.setAttribute('capability', 'product_qa');

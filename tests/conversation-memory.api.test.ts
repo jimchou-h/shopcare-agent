@@ -7,6 +7,7 @@ import type { ProductCatalog } from '../src/server/products/catalog';
 import type { ChatResponse } from '../src/shared/chat';
 import { CHAT_CONTEXT_HEADER, CHAT_CONTEXT_STATE_HEADER } from '../src/shared/context';
 import type { DemoSessionResponse } from '../src/shared/orders';
+import { createRecordingTracer, type SupportTracer, type TraceRecord } from '../src/server/tracing/index';
 import { tempCatalog, type CatalogFixture } from './helpers/product-catalog';
 
 const HOST = 'eval.shopcare.test';
@@ -58,6 +59,8 @@ function memoryApp(options: {
   classify?: (input: IntentClassifierInput) => Promise<unknown>;
   catalog?: ProductCatalog;
   rateLimit?: { limit?: number; windowMs?: number };
+  now?: () => number;
+  tracer?: SupportTracer;
 } = {}): MemoryApp {
   const classify = vi.fn(options.classify ?? (async () => 'product_qa' as const));
   const generator = zeroGenerate() as {
@@ -74,7 +77,9 @@ function memoryApp(options: {
     handoffClassifier: { classify: classify as never },
     generate: generator,
     ...(options.catalog ? { productCatalog: options.catalog } : {}),
-    ...(options.rateLimit ? { rateLimit: options.rateLimit } : {})
+    ...(options.rateLimit ? { rateLimit: options.rateLimit } : {}),
+    ...(options.now ? { now: options.now } : {}),
+    ...(options.tracer ? { tracer: options.tracer } : {})
   });
   return { app, classify, generate: generator.generate, streamPolicy: generator.streamPolicy };
 }
@@ -165,6 +170,22 @@ async function askSse(
 
 function finalResponseOf(response: Inject): ChatResponse | undefined {
   return eventsOf(response.body).find((event) => event.type === 'final')?.response;
+}
+
+/** 清除入口：句柄只放请求头，URL 固定且不带任何凭证。 */
+async function clearContext(
+  app: FastifyInstance,
+  where: { handle?: string; cookie?: string } = {}
+): Promise<Inject> {
+  return app.inject({
+    method: 'DELETE',
+    url: '/api/chat/context',
+    headers: {
+      ...SAME_ORIGIN,
+      ...(where.cookie ? { cookie: where.cookie } : {}),
+      ...(where.handle ? { [CHAT_CONTEXT_HEADER]: where.handle } : {})
+    }
+  });
 }
 
 /** 领取示例订单，返回 `shopcare_demo_session=...` 片段。 */
@@ -710,6 +731,210 @@ describe('家族变体切换：那 Pro 呢', () => {
       expect((await ask(app, '它的配件呢', context)).json<ChatResponse>().status).toBe(
         'insufficient_evidence'
       );
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('DELETE /api/chat/context：顾客主动清除', () => {
+  it('清除后旧句柄不再沿用原商品，完整型号可建立新焦点', async () => {
+    const { app, generate } = memoryApp();
+    try {
+      const context = await issueContext(app);
+      expect((await ask(app, 'L1 的续航多久？', context)).json<ChatResponse>().status).toBe('answered');
+
+      const cleared = await clearContext(app, { handle: context.contextId, cookie: context.cookie });
+      expect(cleared.statusCode).toBe(204);
+      expect(cleared.body).toBe('');
+      // 清除入口不下发任何 Cookie，也不返回旧句柄。
+      expect(cleared.headers['set-cookie']).toBeUndefined();
+      expect(cleared.headers['cache-control']).toBe('no-store');
+
+      const stale = await ask(app, '它的配件有哪些', context);
+      expect(stale.headers[CHAT_CONTEXT_STATE_HEADER]).toBe('reset');
+      const staleBody = stale.json<ChatResponse>();
+      expect(staleBody.status).toBe('insufficient_evidence');
+      if (staleBody.status !== 'insufficient_evidence') return;
+      expect(staleBody.message).toMatch(/具体型号/u);
+      expect(staleBody).not.toHaveProperty('answer');
+
+      // 同浏览器 Cookie 重新申请句柄后可建立新焦点，不会跳回清除前的 L1。
+      const next = await issueContext(app, context.cookie);
+      expect(next.contextId).not.toBe(context.contextId);
+      const fresh = await ask(app, 'L1 Pro 的续航多久？', {
+        handle: next.contextId,
+        cookie: next.cookie
+      });
+      const freshBody = fresh.json<ChatResponse>();
+      expect(freshBody.status).toBe('answered');
+      if (freshBody.status !== 'answered') return;
+      expect(freshBody.answer).toBe(L1_PRO_TEMPLATE);
+
+      const followUp = await ask(app, '它的配件有哪些', {
+        handle: next.contextId,
+        cookie: next.cookie
+      });
+      const followUpBody = followUp.json<ChatResponse>();
+      expect(followUpBody.status).toBe('answered');
+      if (followUpBody.status !== 'answered') return;
+      expect(followUpBody.answer).toBe(L1_PRO_TEMPLATE);
+      expect(generate).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('外部来源被拒，无句柄或重复清除都幂等返回 204', async () => {
+    const { app } = memoryApp();
+    try {
+      const context = await issueContext(app);
+
+      const foreign = await app.inject({
+        method: 'DELETE',
+        url: '/api/chat/context',
+        headers: {
+          host: HOST,
+          origin: 'http://evil.test',
+          cookie: context.cookie,
+          [CHAT_CONTEXT_HEADER]: context.contextId
+        }
+      });
+      expect(foreign.statusCode).toBe(403);
+      expect(foreign.json()).toMatchObject({ status: 'forbidden' });
+
+      // 没有句柄：没有可作废的记录，但入口仍按幂等成功处理。
+      const anonymous = await clearContext(app);
+      expect(anonymous.statusCode).toBe(204);
+      expect(anonymous.body).toBe('');
+
+      // 畸形句柄按「不存在」处理，不借响应暴露句柄是否有效。
+      const malformed = await clearContext(app, { handle: 'x'.repeat(200), cookie: context.cookie });
+      expect(malformed.statusCode).toBe(204);
+
+      expect((await clearContext(app, { handle: context.contextId, cookie: context.cookie })).statusCode).toBe(204);
+      expect((await clearContext(app, { handle: context.contextId, cookie: context.cookie })).statusCode).toBe(204);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('清除只作用当前访客，业务会话与已领订单保持可用', async () => {
+    const { app } = memoryApp();
+    try {
+      const claim = await app.inject({
+        method: 'POST',
+        url: '/api/demo/session',
+        headers: SAME_ORIGIN,
+        payload: {}
+      });
+      expect(claim.statusCode).toBe(200);
+      const demo = cookieOf(claim)!;
+      const orderId = claim.json<DemoSessionResponse>().order.orderId;
+
+      const context = await issueContext(app, demo);
+      const cookie = `${context.cookie}; ${demo}`;
+      expect((await ask(app, 'L1 的续航多久？', { handle: context.contextId, cookie })).json<ChatResponse>().status)
+        .toBe('answered');
+
+      expect((await clearContext(app, { handle: context.contextId, cookie })).statusCode).toBe(204);
+
+      // 清除咨询焦点不删除演示会话、订单或办理记录：原 Cookie 仍可查单。
+      const order = await ask(app, `查订单 ${orderId}`, { cookie });
+      expect(order.statusCode).toBe(200);
+      expect(order.json()).toMatchObject({
+        status: 'order_query',
+        outcome: 'found',
+        order: { orderId }
+      });
+
+      // 跨访客清除同样返回 204，但不会清掉原访客的焦点。
+      const aSession = demo;
+      const aContext = await issueContext(app, aSession);
+      const aCookie = `${aContext.cookie}; ${aSession}`;
+      expect((await ask(app, 'L1 的续航多久？', { handle: aContext.contextId, cookie: aCookie })).json<ChatResponse>().status)
+        .toBe('answered');
+      const bSession = await claimSession(app);
+      expect(
+        (await clearContext(app, { handle: aContext.contextId, cookie: `${aContext.cookie}; ${bSession}` }))
+          .statusCode
+      ).toBe(204);
+
+      const aStill = await ask(app, '它的配件有哪些', { handle: aContext.contextId, cookie: aCookie });
+      expect(aStill.headers[CHAT_CONTEXT_STATE_HEADER]).toBeUndefined();
+      const aStillBody = aStill.json<ChatResponse>();
+      expect(aStillBody.status).toBe('answered');
+      if (aStillBody.status !== 'answered') return;
+      expect(aStillBody.answer).toBe(L1_TEMPLATE);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('29 分 59 秒仍沿用，30 分钟整要求补充型号', async () => {
+    const start = Date.UTC(2026, 11, 15, 9, 0, 0);
+    for (const offsetMs of [29 * 60_000 + 59_000, 30 * 60_000]) {
+      let now = start;
+      const { app } = memoryApp({ now: () => now });
+      try {
+        const context = await issueContext(app);
+        expect((await ask(app, 'L1 的续航多久？', context)).json<ChatResponse>().status).toBe('answered');
+
+        now = start + offsetMs;
+        const followUp = await ask(app, '它的配件有哪些', context);
+        const body = followUp.json<ChatResponse>();
+        if (offsetMs < 30 * 60_000) {
+          expect(followUp.headers[CHAT_CONTEXT_STATE_HEADER]).toBeUndefined();
+          expect(body.status).toBe('answered');
+          if (body.status !== 'answered') return;
+          expect(body.answer).toBe(L1_TEMPLATE);
+        } else {
+          expect(followUp.headers[CHAT_CONTEXT_STATE_HEADER]).toBe('reset');
+          expect(body.status).toBe('insufficient_evidence');
+          if (body.status !== 'insufficient_evidence') return;
+          expect(body.message).toMatch(/具体型号/u);
+        }
+      } finally {
+        await app.close();
+      }
+    }
+  });
+
+  it('服务重启后旧句柄不可沿用', async () => {
+    const before = memoryApp();
+    const context = await issueContext(before.app);
+    try {
+      expect((await ask(before.app, 'L1 的续航多久？', context)).json<ChatResponse>().status).toBe('answered');
+
+      // 进程内存储：新实例不认识旧句柄，按无记忆处理。
+      const restarted = memoryApp();
+      try {
+        const followUp = await ask(restarted.app, '它的配件有哪些', context);
+        expect(followUp.headers[CHAT_CONTEXT_STATE_HEADER]).toBe('reset');
+        expect(followUp.json<ChatResponse>().status).toBe('insufficient_evidence');
+      } finally {
+        await restarted.app.close();
+      }
+    } finally {
+      await before.app.close();
+    }
+  });
+
+  it('清除结果只以固定枚举进入轨迹，不含句柄或 Cookie', async () => {
+    const records: TraceRecord[] = [];
+    const tracer = createRecordingTracer({ sink: { record: (row) => records.push(row) } });
+    const { app } = memoryApp({ tracer });
+    try {
+      const context = await issueContext(app);
+      await ask(app, 'L1 的续航多久？', context);
+      expect((await clearContext(app, { handle: context.contextId, cookie: context.cookie })).statusCode).toBe(204);
+
+      const stale = await ask(app, '它的配件有哪些', context);
+      expect(stale.headers[CHAT_CONTEXT_STATE_HEADER]).toBe('reset');
+      const record = records.at(-1);
+      expect(record?.attributes.memoryDecision).toBe('reset');
+      expect(JSON.stringify(record)).not.toContain(context.contextId);
+      expect(JSON.stringify(record)).not.toContain(context.cookie);
     } finally {
       await app.close();
     }

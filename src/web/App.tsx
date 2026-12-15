@@ -17,7 +17,7 @@ import { handoffResumeResponseSchema } from '../shared/chat';
 import { handoffActionResponseSchema } from '../shared/handoff';
 import { AddressFlowMessage } from './address/address-message';
 import { useChat, type ChatFlowAction } from './chat/use-chat';
-import { startChatContext } from './chat/context-client';
+import { clearChatContext, startChatContext } from './chat/context-client';
 import { PolicyReply } from './chat/policy-reply';
 import { ProcessPanel } from './chat/process-panel';
 import type { TurnProcess } from './chat/stream-decoder';
@@ -576,6 +576,25 @@ function CustomerChat() {
     void startChatContext();
   }, []);
 
+  // 清除咨询记忆：只重置本页的商品追问，历史消息、草稿与办理进度都不受影响。
+  const [clearingMemory, setClearingMemory] = useState(false);
+  const [memoryNotice, setMemoryNotice] = useState<string>();
+  // 页面内的清除结果按状态展示：只声明实际范围，不把失败说成服务端已删除。
+  async function clearMemory() {
+    if (clearingMemory) return;
+    setClearingMemory(true);
+    try {
+      const outcome = await clearChatContext();
+      setMemoryNotice(
+        outcome === 'cleared'
+          ? '已清除本页咨询记忆，历史消息与办理进度已保留。'
+          : '本页已重置咨询记忆；服务端未确认清除，旧记录会在 30 分钟内自然过期。'
+      );
+    } finally {
+      setClearingMemory(false);
+    }
+  }
+
   // 表单提交：阻止默认刷新，把草稿交给 useChat 的 submit 发起问答。
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -911,6 +930,26 @@ function CustomerChat() {
             <p className="rail-hint">
               每条答复生成后，会在回复下方展开该轮实际执行的阶段与耗时。此处展示处理进度与 Trace ID。
             </p>
+          </div>
+
+          <div className="context-block">
+            <span className="context-block__label">咨询记忆</span>
+            <p className="rail-hint">
+              本页会记住最近确认的商品，方便直接追问「它的配件呢」。清除只影响后续追问。
+            </p>
+            <Button
+              size="small"
+              loading={clearingMemory}
+              disabled={clearingMemory}
+              onClick={() => void clearMemory()}
+            >
+              清除咨询记忆
+            </Button>
+            {memoryNotice && (
+              <p role="status" className="rail-hint" data-testid="chat-memory-notice">
+                {memoryNotice}
+              </p>
+            )}
           </div>
 
           <div className="context-block">

@@ -338,6 +338,92 @@ describe('公共缓存与直答：独立问法不受焦点影响', () => {
 });
 
 describe('SSE 与轨迹', () => {
+  it('SSE 取消后，生成完成的迟到换款结果不提交焦点', async () => {
+    const LATE_SWITCH_QUESTION = 'L1 Pro 的充电线丢了，还能申请无理由退货吗？';
+    let markClassified!: () => void;
+    const classified = new Promise<void>((resolve) => {
+      markClassified = resolve;
+    });
+    const classify = vi.fn(async (input: IntentClassifierInput | string) => {
+      if (questionOf(input).includes('充电线')) {
+        markClassified();
+        return 'product_policy_qa';
+      }
+      return 'product_qa';
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const generate = {
+      generate: vi.fn(
+        async (input: { candidates: readonly { faqId: string; excerpt: string }[] }): Promise<DeepSeekGeneration> => {
+          await gate;
+          const policy =
+            input.candidates.find((candidate) => candidate.faqId.startsWith('faq-')) ?? input.candidates[0];
+          if (!policy) return { status: 'insufficient_evidence' };
+          return { status: 'answered', faqId: policy.faqId, evidenceQuote: policy.excerpt, answer: policy.excerpt };
+        }
+      )
+    };
+    const app = jointApp({ classify, generate });
+    // 取消需要真实连接：inject 无法在终态前断开。
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    try {
+      const address = app.server.address();
+      if (!address || typeof address === 'string') throw new Error('缺少监听端口');
+      const origin = `http://127.0.0.1:${address.port}`;
+      const headers = {
+        host: `127.0.0.1:${address.port}`,
+        origin,
+        'content-type': 'application/json'
+      };
+      const created = await fetch(`${origin}/api/chat/context`, {
+        method: 'POST',
+        headers,
+        body: '{}'
+      });
+      expect(created.status).toBe(201);
+      const contextId = (await created.json() as { contextId: string }).contextId;
+      const rawCookie = created.headers.getSetCookie?.()[0] ?? created.headers.get('set-cookie') ?? '';
+      const cookie = rawCookie.split(';')[0] ?? '';
+      const withContext = { ...headers, cookie, [CHAT_CONTEXT_HEADER]: contextId };
+      const askJson = async (question: string): Promise<ChatResponse> => {
+        const response = await fetch(`${origin}/api/chat`, {
+          method: 'POST',
+          headers: withContext,
+          body: JSON.stringify({ question })
+        });
+        return response.json() as Promise<ChatResponse>;
+      };
+
+      expect((await askJson('L1 的续航多久？')).status).toBe('answered');
+
+      const controller = new AbortController();
+      const sse = fetch(`${origin}/api/chat/stream`, {
+        method: 'POST',
+        headers: withContext,
+        body: JSON.stringify({ question: LATE_SWITCH_QUESTION }),
+        signal: controller.signal
+      });
+      sse.catch(() => undefined);
+      // 等分类完成（说明本轮已进入联合分支）再断开，模拟「收到响应后关闭页面」。
+      await Promise.race([classified, new Promise((resolve) => setTimeout(resolve, 3_000))]);
+      controller.abort();
+      // 先让服务端处理断开事件，再放行被挂起的生成：提交前应看到信号已中止。
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      // 迟到的换款结果不能把焦点推到 L1 Pro。
+      const followUp = answeredOf(await askJson('它的配件呢'));
+      expect(followUp.answer).toContain('USB-C 充电线');
+      expect(followUp.answer).not.toContain('磁吸充电线');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('联合追问的终态与 JSON 一致，轨迹只记固定 memoryDecision', async () => {
     const classify = vi.fn(async (input: IntentClassifierInput | string) =>
       questionOf(input).includes('充电线') ? 'product_policy_qa' : 'product_qa'

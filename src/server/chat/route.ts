@@ -263,12 +263,8 @@ function exitChatFocus(
 }
 
 /** 人工建单后让该访客所有页面上已确认的商品或政策焦点失效。 */
-function invalidateVisitorFocus(
-  deps: ChatRouteDeps,
-  context: ResolvedChatContext
-): void {
-  const visitorId = context.snapshot?.binding.visitorId;
-  if (!visitorId || !deps.chatContext) return;
+function invalidateVisitorFocus(deps: ChatRouteDeps, visitorId: string): void {
+  if (!deps.chatContext) return;
   try {
     deps.chatContext.invalidateVisitor(visitorId);
   } catch {
@@ -493,6 +489,8 @@ async function runChatRequest(
 
   // 时间源：测试注入固定时钟可复现会话过期和资格边界，生产用真实时间。
   const now = deps.now ?? Date.now;
+  // SSE 客户端断开后不得提交迟到结果：业务结果照旧返回给调用方，但不再写入咨询记忆。
+  const clientGone = (): boolean => policyReply?.signal.aborted === true;
   const startedAt = performance.now();
   // 能力分支：先记下本轮最终由谁处理，trace 结束时随请求属性导出。
   const startRoute = (capability: string, attributes: Record<string, string | number | boolean> = {}): void => {
@@ -727,7 +725,7 @@ async function runChatRequest(
       trace.addSpan('evidence.decision', { decision: 'accepted', evidenceId: direct.response.source.id }, 0);
       // 独立政策直答成功同样切换焦点：清除可沿用的商品，避免下一轮跳回旧款。
       const focus = policyFocusOf(direct.response, PUBLIC_POLICY_CORPUS);
-      if (focus.commit) commitChatFocus(deps, chatContext, focus.focus, now());
+      if (focus.commit && !clientGone()) commitChatFocus(deps, chatContext, focus.focus, now());
       startRoute('policy');
       routed('policy');
       onResult?.(reply.statusCode, direct.response);
@@ -772,7 +770,7 @@ async function runChatRequest(
         const response = cachedResponse(looked.payload);
         // 暖命中同样是独立政策成功：焦点改为政策主题，旧商品不再可沿用。
         const focus = policyFocusOf(response, PUBLIC_POLICY_CORPUS);
-        if (focus.commit) commitChatFocus(deps, chatContext, focus.focus, now());
+        if (focus.commit && !clientGone()) commitChatFocus(deps, chatContext, focus.focus, now());
         onResult?.(reply.statusCode, response);
         return response;
       }
@@ -841,7 +839,7 @@ async function runChatRequest(
       }
       // 独立政策答复成功后焦点切换为政策主题；依赖焦点的政策轮不改写商品焦点，
       // 证据不足与上游故障不提交、也不续期。
-      if (!focusNeedsContext) {
+      if (!focusNeedsContext && !clientGone()) {
         const focus = policyFocusOf(answer, PUBLIC_POLICY_CORPUS);
         if (focus.commit) commitChatFocus(deps, chatContext, focus.focus, now());
       }
@@ -957,8 +955,9 @@ async function runChatRequest(
         const ticket = deps.handoffStore.create(session.visitorId, session.orderId, currentTime);
         trace.addSpan('handoff.action', { handoffAction: 'create', handoffResult: 'ok', handoffState: ticket.state }, performance.now() - handoffStarted);
         // 人工接管：该访客的商品与政策焦点全部失效，坐席与顾客在接待中的原文都不进入记忆。
+        // 即使建单这一页的句柄已失效，也要按会话里的访客身份清理其它页面。
         exitChatFocus(deps, chatContext, now());
-        invalidateVisitorFocus(deps, chatContext);
+        invalidateVisitorFocus(deps, session.visitorId);
         const stateLabel = ticket.state === 'waiting' ? '待接单' : ticket.state === 'in_progress' ? '处理中' : '已结束';
         response = { status: 'handoff' as const, outcome: 'ticket' as const, message: `模拟人工 · ${stateLabel}`, ticket };
       } catch {
@@ -1015,7 +1014,8 @@ async function runChatRequest(
               catalogFingerprint: catalog.fingerprint
             }
           : undefined;
-      commitChatFocus(deps, chatContext, answerFocus, now());
+      // 客户端已断开（SSE 取消）时不提交本轮焦点，避免迟到结果改变下一轮。
+      if (!clientGone()) commitChatFocus(deps, chatContext, answerFocus, now());
       const attributes = {
         capability: 'product_qa',
         status: answer.response.status,
@@ -1057,7 +1057,7 @@ async function runChatRequest(
                   : {})
               }
             : undefined;
-        commitChatFocus(deps, chatContext, answerFocus, now());
+        if (!clientGone()) commitChatFocus(deps, chatContext, answerFocus, now());
         const attributes = {
           capability: 'product_policy_qa',
           status: answer.response.status,

@@ -86,3 +86,12 @@
 - 规格验收（独立新会话）结论 `PASS_WITH_NOTES`，无阻塞问题；1.1–2.2 的用户可见效果均有实现与测试证据，3.1 如实记录未执行。
 - 采纳的非阻塞建议：`buildIntentContextHint` 在读取目录型号前校验 `catalogFingerprint`，目录换版后旧焦点不再生成指向新目录的提示；新增「换货与改地址启动后同样退出商品焦点」用例（`tests/conversation-memory-flow.api.test.ts` 现为 5 例）。其余建议（取消轮次与 DELETE 存储故障的直连用例、问法集合重复构建）记为已知覆盖缺口，不改变本票行为。
 - 补强后复跑 `pnpm typecheck` 与三份会话记忆测试文件通过；全量 `pnpm test`、`pnpm build` 在第二轮验收前复跑。
+
+## 2026-12-15 · 第二轮对抗性验收与修复
+
+- 对抗性验收（独立新会话）结论 `FAIL`，两项非阻塞：①SSE 客户端在终态前断开、而生成随后正常完成时，迟到的换款结果仍会提交焦点；②人工建单请求没有可用咨询快照（句柄缺失或过期）时，没有按访客清理其它页的旧焦点。
+- 修复 ①：SSE 入口无论是否订阅正文增量都把断开信号交给业务处理（`src/server/chat/stream-route.ts`），路由在提交商品、联合、直答、缓存与政策焦点前检查信号已中止（`src/server/chat/route.ts`）；未订阅增量时 `onText` 为空操作，终态仍由 `final` 帧发布。新增真实连接用例「SSE 取消后，生成完成的迟到换款结果不提交焦点」。
+- 修复 ②：人工建单改用会话里的访客身份作废焦点（`invalidateVisitorFocus(deps, session.visitorId)`），不再依赖建单页是否带有效句柄。新增用例「建单页没有可用句柄时，仍按会话访客清理其它页焦点」。
+- 其余不变量通过：跨访客/伪造句柄隔离、并发代次不回滚、29:59/30:00 与不续期、选款证据、缓存与直答绕过、联合问答不互借配件、轨迹脱敏、JSON 与 SSE 一致。
+- 已知缺口（接受）：DELETE 存储故障分支没有直连用例；浏览器实测与真实模型/真实服务评测仍待外部完成。当前 `conversation-memory-flow` 6 例、`conversation-memory-joint` 7 例。
+- 修复后复跑：`pnpm typecheck` 通过；全量 `pnpm test` 为 135 个文件 / 1338 例通过（1 个文件、2 个用例跳过）；`pnpm build` 通过；`openspec validate add-conversation-memory --strict` 通过。

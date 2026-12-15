@@ -89,20 +89,21 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
     };
     const controller = new AbortController();
     reply.raw.once('close', () => controller.abort());
-    const policyReply = request.headers[CHAT_ANSWER_STREAM_HEADER] === '1'
-      ? {
-          signal: controller.signal,
-          onText(text: string) {
-            if (controller.signal.aborted) {
-              return;
-            }
-            const delta = chatAnswerDeltaEventSchema.safeParse({ type: 'answer_delta', traceId, text });
-            if (delta.success) {
-              write(delta.data);
-            }
-          }
+    // 无论是否订阅正文增量，都把断开信号交给业务处理：取消后不得提交迟到的咨询焦点。
+    // 未订阅增量时 onText 为空操作，终态仍由 final 帧一次性发布。
+    const streamingAnswer = request.headers[CHAT_ANSWER_STREAM_HEADER] === '1';
+    const policyReply = {
+      signal: controller.signal,
+      onText(text: string) {
+        if (!streamingAnswer || controller.signal.aborted) {
+          return;
         }
-      : undefined;
+        const delta = chatAnswerDeltaEventSchema.safeParse({ type: 'answer_delta', traceId, text });
+        if (delta.success) {
+          write(delta.data);
+        }
+      }
+    };
 
     // 阶段监听拿到的是 sanitizeAttributes 之后的脱敏副本；这里再按键名白名单过滤。
     const onSpan: SpanListener = (name, attributes, durationMs, status) => {

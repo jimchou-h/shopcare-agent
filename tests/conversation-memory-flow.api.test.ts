@@ -306,6 +306,49 @@ describe('办理与人工接管：咨询焦点不改变业务状态', () => {
     }
   });
 
+  it('建单页没有可用句柄时，仍按会话访客清理其它页焦点', async () => {
+    const harness = await makeHarness();
+    try {
+      const session = await harness.claim();
+      const pageA = await harness.issueContext(session.cookie);
+      const pageB = await harness.issueContext(pageA.cookie);
+      const cookie = `${pageB.cookie}; ${session.cookie}`;
+      const pageBWhere = { contextId: pageB.contextId, cookie };
+      expect((await harness.ask('L1 Pro 的续航多久？', pageBWhere)).status).toBe('answered');
+
+      // 从没有咨询句柄的页面转人工：建单请求本身没有可用的咨询快照。
+      const ticketResponse = await harness.app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { ...SAME_ORIGIN, cookie: `${pageA.cookie}; ${session.cookie}` },
+        payload: { question: '转人工' }
+      });
+      expect(ticketResponse.statusCode).toBe(200);
+      const ticketId = ticketResponse.json<{ ticket: { ticketId: string } }>().ticket.ticketId;
+
+      expect((await harness.app.inject({
+        method: 'POST',
+        url: `/api/handoff/${ticketId}/actions`,
+        headers: { ...SAME_ORIGIN, cookie },
+        payload: { action: 'claim' }
+      })).statusCode).toBe(200);
+      expect((await harness.app.inject({
+        method: 'POST',
+        url: `/api/handoff/${ticketId}/actions`,
+        headers: { ...SAME_ORIGIN, cookie },
+        payload: { action: 'close' }
+      })).statusCode).toBe(200);
+
+      // 结单后另一页也不能沿用接管前的 L1 Pro。
+      const followUp = await harness.ask('它的配件呢', pageBWhere);
+      expect(followUp.status).toBe('insufficient_evidence');
+      expect(clarificationOf(followUp)).toMatch(/具体型号/u);
+      expect(followUp).not.toHaveProperty('answer');
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('护栏拦截与分类失败都不续期：原焦点仍按 30 分钟过期', async () => {
     const harness = await makeHarness({
       classify: (input) =>

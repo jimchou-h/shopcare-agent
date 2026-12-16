@@ -4,6 +4,8 @@
 
 成品效果、开发边界与验收场景见 [产品目标与验收基线](openspec/product-scope.md)。
 
+按知识点了解项目实现、待验证方向与常见误区，见 [AI Agent 工程知识地图](docs/ai-agent/README.md) 和 [XMind 思维导图](docs/ai-agent/shopcare-agent.xmind)。
+
 ## 容器启动（推荐验收方式）
 
 需要 Docker 与 Docker Compose。先在 `.env`（可复制 `.env.example`）中配置服务端 `DEEPSEEK_API_KEY`，然后在干净工作区执行：

@@ -837,9 +837,10 @@ async function runChatRequest(
           performance.now() - writeStarted
         );
       }
-      // 独立政策答复成功后焦点切换为政策主题；依赖焦点的政策轮不改写商品焦点，
+      // 已确认成功的纯政策答复一律切换话题并清除 SKU：缓存与直答的资格限制只决定
+      // 是否读写公共资源，不决定记忆是否更新。商品联合分支由自己的提交边界保留 SKU；
       // 证据不足与上游故障不提交、也不续期。
-      if (!focusNeedsContext && !clientGone()) {
+      if (!clientGone()) {
         const focus = policyFocusOf(answer, PUBLIC_POLICY_CORPUS);
         if (focus.commit) commitChatFocus(deps, chatContext, focus.focus, now());
       }
@@ -975,8 +976,11 @@ async function runChatRequest(
         if (response) return response;
       }
       trace.setAttribute('intent', 'clarify');
-      startRoute('handoff', { outcome: 'clarify' });
-      routed('handoff', { outcome: 'clarify' });
+      // 有效分类澄清清掉可自动沿用的旧对象；上游失败走 error 分支，保持原焦点不动。
+      if (!clientGone()) commitChatFocus(deps, chatContext, undefined, now());
+      trace.setAttribute('memoryDecision', 'clarify');
+      startRoute('handoff', { outcome: 'clarify', memoryDecision: 'clarify' });
+      routed('handoff', { outcome: 'clarify', memoryDecision: 'clarify' });
       const response = {
         status: 'insufficient_evidence' as const,
         message: decision.message ?? clarifyMessageFor(flowState)

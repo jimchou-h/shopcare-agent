@@ -25,6 +25,22 @@ let epoch = 0;
 /** 首问最多等待初始化的时长；超时按「无记忆」继续，不阻塞顾客提问。 */
 const FIRST_TURN_WAIT_MS = 800;
 
+/** 页面级重置通知：本轮仍按原句作答，但要告知顾客没有续记。 */
+const resetListeners = new Set<() => void>();
+
+/**
+ * 订阅服务端下发的重置状态。
+ *
+ * 重置只说明本轮的咨询记忆未接续：完整问句仍能回答，下一轮会换新句柄。
+ * 页面据此给出可见说明，而不是静默重建让顾客以为型号仍被记住。
+ */
+export function subscribeChatContextReset(listener: () => void): () => void {
+  resetListeners.add(listener);
+  return () => {
+    resetListeners.delete(listener);
+  };
+}
+
 async function requestContext(): Promise<string | undefined> {
   try {
     const response = await fetch(CHAT_CONTEXT_ROUTE, {
@@ -104,13 +120,26 @@ export async function clearChatContext(): Promise<'cleared' | 'page_only'> {
  * 本轮聊天请求应携带的上下文请求头。
  *
  * 初始化仍在进行时最多等待 FIRST_TURN_WAIT_MS：首问有机会带上下文，
- * 但初始化慢或失败不能挡住顾客提问。
+ * 但初始化慢或失败不能挡住顾客提问。若初始化已经失败，本次提交会重新尝试一次：
+ * 每次提交最多一次请求，既有界又不会让页面在服务恢复前一直停在无记忆状态。
  */
 export async function chatContextHeaders(
   timeoutMs = FIRST_TURN_WAIT_MS
 ): Promise<Record<string, string>> {
+  if (!contextId && !pending) {
+    // 上一次初始化失败：在下一次正常提交时补一次有界重试。
+    void startChatContext();
+  }
   if (!contextId && pending) {
     contextId = await withTimeout(pending, timeoutMs);
+  }
+  // 挂载时的初始化刚好失败：本次提交再补一次（每次提交最多两次请求），
+  // 服务恢复后顾客不必等到下一轮才重新获得记忆。
+  if (!contextId && !pending) {
+    void startChatContext();
+    if (pending) {
+      contextId = await withTimeout(pending, timeoutMs);
+    }
   }
   return contextId ? { [CHAT_CONTEXT_HEADER]: contextId } : {};
 }
@@ -119,10 +148,14 @@ export async function chatContextHeaders(
  * 读取响应里的记忆状态。
  *
  * 服务端只在句柄不可用时下发 `reset`：本轮仍按顾客原句作答，下一轮重建句柄。
+ * 同时通知页面展示「本轮未续记」，避免顾客误以为旧型号仍被沿用。
  */
 export function noteChatContextState(headers: Headers | undefined): void {
   if (headers?.get(CHAT_CONTEXT_STATE_HEADER) !== CHAT_CONTEXT_STATE_RESET) return;
   resetChatContext();
+  for (const listener of resetListeners) {
+    listener();
+  }
   // 立刻为下一轮重新申请，避免顾客连续追问时每轮都落回无记忆。
   void startChatContext();
 }

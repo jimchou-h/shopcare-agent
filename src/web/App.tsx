@@ -17,7 +17,7 @@ import { handoffResumeResponseSchema } from '../shared/chat';
 import { handoffActionResponseSchema } from '../shared/handoff';
 import { AddressFlowMessage } from './address/address-message';
 import { useChat, type ChatFlowAction } from './chat/use-chat';
-import { clearChatContext, startChatContext } from './chat/context-client';
+import { clearChatContext, startChatContext, subscribeChatContextReset } from './chat/context-client';
 import { PolicyReply } from './chat/policy-reply';
 import { ProcessPanel } from './chat/process-panel';
 import type { TurnProcess } from './chat/stream-decoder';
@@ -579,6 +579,15 @@ function CustomerChat() {
   // 清除咨询记忆：只重置本页的商品追问，历史消息、草稿与办理进度都不受影响。
   const [clearingMemory, setClearingMemory] = useState(false);
   const [memoryNotice, setMemoryNotice] = useState<string>();
+  // 服务端判定句柄失效时说明本轮未续记：完整问句仍会按原意作答，
+  // 但下一轮需要重新说明型号，不能静默假装旧型号仍在。
+  useEffect(
+    () =>
+      subscribeChatContextReset(() => {
+        setMemoryNotice('本次咨询未续记：之前的型号已失效，如需继续请重新说明型号。');
+      }),
+    []
+  );
   // 页面内的清除结果按状态展示：只声明实际范围，不把失败说成服务端已删除。
   async function clearMemory() {
     if (clearingMemory) return;

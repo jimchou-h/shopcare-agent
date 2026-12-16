@@ -236,7 +236,9 @@ describe('POST /api/chat/context：同页短期咨询句柄', () => {
       expect(cookie).toContain('shopcare_chat_context=');
       expect(cookie).toContain('HttpOnly');
       expect(cookie).toContain('SameSite=Lax');
-      expect(cookie).toContain('Max-Age=1800');
+      // 会话 Cookie 不写 Max-Age：有效期由服务端每页 30 分钟空闲失效统一决定，
+      // 浏览器不能按签发时刻提前丢弃仍在用的归属凭证。
+      expect(cookie).not.toContain('Max-Age');
       // 只是咨询隔离凭证，不得夹带业务会话 Cookie。
       expect(cookie).not.toContain('shopcare_demo_session');
       expect(response.headers['cache-control']).toBe('no-store');
@@ -566,25 +568,65 @@ describe('SSE 与分类提示', () => {
     }
   });
 
-  it('分类失败仍返回可重试错误，不凭记忆代答', async () => {
+  it('分类失败仍返回可重试错误，不凭记忆代答且保留原焦点', async () => {
+    let failNext = false;
     const { app } = memoryApp({
-      classify: vi
-        .fn()
-        .mockResolvedValueOnce('product_qa')
-        .mockRejectedValueOnce(new Error('timeout')) as unknown as (
-        input: IntentClassifierInput
-      ) => Promise<unknown>
+      classify: (async () => {
+        if (failNext) {
+          failNext = false;
+          throw new Error('timeout');
+        }
+        return 'product_qa';
+      }) as unknown as (input: IntentClassifierInput) => Promise<unknown>
     });
     try {
       const context = await issueContext(app);
       await ask(app, 'L1 的续航多久？', context);
 
+      failNext = true;
       const failed = await ask(app, '它的配件有哪些', context);
       expect(failed.statusCode).toBe(502);
       const body = failed.json<ChatResponse>();
       expect(body).toMatchObject({ status: 'upstream_error' });
       expect(body).not.toHaveProperty('answer');
       expect(String((body as { message?: string }).message)).toMatch(/稍后重试/u);
+
+      // 上游失败不是澄清：原焦点仍在，下一轮可继续回指。
+      const recovered = await ask(app, '它的配件有哪些', context);
+      expect(recovered.statusCode).toBe(200);
+      expect(recovered.headers[CHAT_CONTEXT_STATE_HEADER]).toBeUndefined();
+      const recoveredBody = recovered.json<ChatResponse>();
+      expect(recoveredBody.status).toBe('answered');
+      if (recoveredBody.status !== 'answered') return;
+      expect(recoveredBody.answer).toBe(L1_TEMPLATE);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('合法分类澄清清除可沿用的旧焦点，不把所有错误都当成澄清', async () => {
+    const { app } = memoryApp({
+      classify: vi.fn(async (input: IntentClassifierInput) =>
+        input.question.includes('不知道') ? 'clarify' : 'product_qa'
+      ) as unknown as (input: IntentClassifierInput) => Promise<unknown>
+    });
+    try {
+      const context = await issueContext(app);
+      expect((await ask(app, 'L1 的续航多久？', context)).json<ChatResponse>().status).toBe('answered');
+
+      const clarified = await ask(app, '我还不知道该怎么办', context);
+      const clarifiedBody = clarified.json<ChatResponse>();
+      expect(clarifiedBody.status).toBe('insufficient_evidence');
+      if (clarifiedBody.status !== 'insufficient_evidence') return;
+      // 澄清文案保持原样，只清掉可自动沿用的对象。
+      expect(clarifiedBody.message).not.toMatch(/L1/u);
+
+      const followUp = await ask(app, '它的配件有哪些', context);
+      expect(followUp.headers[CHAT_CONTEXT_STATE_HEADER]).toBeUndefined();
+      const body = followUp.json<ChatResponse>();
+      expect(body.status).toBe('insufficient_evidence');
+      if (body.status !== 'insufficient_evidence') return;
+      expect(body.message).toMatch(/具体型号/u);
     } finally {
       await app.close();
     }
@@ -897,6 +939,35 @@ describe('DELETE /api/chat/context：顾客主动清除', () => {
       } finally {
         await app.close();
       }
+    }
+  });
+
+  it('签发后跨过 30 分钟仍按最近一次有效咨询计时', async () => {
+    const start = Date.UTC(2026, 11, 15, 9, 0, 0);
+    let now = start;
+    const { app } = memoryApp({ now: () => now });
+    try {
+      const context = await issueContext(app);
+      // 距签发 20 分钟时才发生第一次有效咨询：空闲期从这一轮重新计时。
+      now = start + 20 * 60_000;
+      expect((await ask(app, 'L1 的续航多久？', context)).json<ChatResponse>().status).toBe('answered');
+
+      // 距签发已 40 分钟，但距最近一次有效咨询只有 20 分钟：仍应沿用。
+      now = start + 40 * 60_000;
+      const followUp = await ask(app, '它的配件有哪些', context);
+      expect(followUp.headers[CHAT_CONTEXT_STATE_HEADER]).toBeUndefined();
+      const body = followUp.json<ChatResponse>();
+      expect(body.status).toBe('answered');
+      if (body.status !== 'answered') return;
+      expect(body.answer).toBe(L1_TEMPLATE);
+
+      // 距最近一次有效咨询满 31 分钟：超过服务端空闲期，要求重新说明型号。
+      now = start + 71 * 60_000;
+      const expired = await ask(app, '它的配件有哪些', context);
+      expect(expired.headers[CHAT_CONTEXT_STATE_HEADER]).toBe('reset');
+      expect(expired.json<ChatResponse>().status).toBe('insufficient_evidence');
+    } finally {
+      await app.close();
     }
   });
 

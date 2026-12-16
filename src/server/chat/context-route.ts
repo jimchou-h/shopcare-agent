@@ -12,7 +12,6 @@ import { DEMO_SESSION_COOKIE, readCookie, serializeSessionCookie } from '../http
 import type { RateLimiter } from '../http/rate-limit.js';
 import { isTrustedSameOrigin, trustedRequestProtocol } from '../http/same-origin.js';
 import {
-  CHAT_CONTEXT_TTL_MS,
   createContextToken,
   hashContextToken,
   type ChatContextStore
@@ -88,10 +87,11 @@ export function registerChatContextRoute(app: FastifyInstance, deps: ChatContext
     });
 
     if (!existingToken) {
+      // 只发会话 Cookie、不写 Max-Age：浏览器不按签发时刻提前丢弃凭证，
+      // 每页 30 分钟空闲失效完全由服务端记录决定。
       reply.header(
         'set-cookie',
         serializeSessionCookie(CHAT_CONTEXT_COOKIE, cookieToken, {
-          maxAgeSeconds: Math.floor(CHAT_CONTEXT_TTL_MS / 1000),
           secure: trustedRequestProtocol(request) === 'https'
         })
       );

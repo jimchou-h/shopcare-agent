@@ -130,6 +130,24 @@ describe('顾客页的咨询上下文句柄', () => {
     expect(await screen.findByTestId('assistant-answer')).toBeInTheDocument();
   });
 
+  it('初始化失败后在下一次提交时做有界重试，恢复后重新带上句柄', async () => {
+    let attempts = 0;
+    const fetchMock = stubFetch({
+      context: async () => {
+        attempts += 1;
+        return attempts === 1
+          ? new Response(null, { status: 503 })
+          : Response.json({ contextId: 'ctx-page-retry' }, { status: 201 });
+      }
+    });
+    render(<App />);
+    await submit('L1 的续航多久？');
+
+    // 每次提交最多补一次请求：挂载失败后本次提交重试并恢复记忆。
+    expect(attempts).toBe(2);
+    expect(chatHeaders(fetchMock)[CHAT_CONTEXT_HEADER]).toBe('ctx-page-retry');
+  });
+
   it('服务端要求重置时丢弃旧句柄，下一轮换新句柄', async () => {
     let issued = 0;
     let resetOnce = true;
@@ -150,6 +168,10 @@ describe('顾客页的咨询上下文句柄', () => {
 
     await submit('L1 的续航多久？');
     expect(chatHeaders(fetchMock, 0)[CHAT_CONTEXT_HEADER]).toBe('ctx-page-1');
+    // 本轮仍按原句作答，但页面要说明没有续记，避免顾客误以为旧型号仍在。
+    const notice = await screen.findByTestId('chat-memory-notice');
+    expect(notice.textContent).toContain('未续记');
+    expect(notice.textContent).toContain('重新说明型号');
 
     // 重置后下一轮重新初始化；旧句柄不得再次出现。
     await submit('它的配件有哪些');

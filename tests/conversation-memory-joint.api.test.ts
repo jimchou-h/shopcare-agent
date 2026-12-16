@@ -301,6 +301,49 @@ describe('公共缓存与直答：独立问法不受焦点影响', () => {
     }
   });
 
+  it('未登记的独立政策问法成功后也切换焦点并清除旧 SKU', async () => {
+    const { store } = memoryStore();
+    const classify = vi.fn(async (input: IntentClassifierInput | string) => {
+      const question = questionOf(input);
+      if (question.includes('运费')) return 'policy';
+      return 'product_qa';
+    });
+    const stub = generationStub(['faq-return-shipping']);
+    const app = jointApp({ classify, generate: stub.generator, cache: true, store });
+    try {
+      const context = await issueContext(app);
+      expect((await ask(app, 'L1 的续航多久？', context)).status).toBe('answered');
+
+      // 未登记为公开问法：不读写公共缓存，也不被审核直答接走。
+      const policy = await ask(
+        app,
+        '我另问一个问题，按一般退货政策，无理由退货寄回去的运费应当由哪一方出？',
+        context
+      );
+      const body = answeredOf(policy);
+      expect(body.source).toMatchObject({ id: 'faq-return-shipping' });
+      expect(store.get).not.toHaveBeenCalled();
+      expect(store.set).not.toHaveBeenCalled();
+
+      // 成功回答政策后焦点已是政策主题：旧型号不再自动沿用。
+      const after = await ask(app, '它的配件有哪些？', context);
+      expect(after.status).toBe('insufficient_evidence');
+      if (after.status !== 'insufficient_evidence') return;
+      expect(after.message).toMatch(/具体型号/u);
+      expect(after).not.toHaveProperty('answer');
+
+      // SSE 入口共用同一提交边界：终态成功同样切断旧 SKU。
+      const streamedContext = await issueContext(app);
+      expect((await ask(app, 'L1 的续航多久？', streamedContext)).status).toBe('answered');
+      const streamed = await askSse(app, '按一般退货政策，无理由退货寄回去的运费由谁承担？', streamedContext);
+      expect(finalOf(streamed.events)?.status).toBe('answered');
+      const streamedAfter = await ask(app, '它的配件有哪些？', streamedContext);
+      expect(streamedAfter.status).toBe('insufficient_evidence');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('有商品焦点时，登记问法仍按独立政策单问处理并在第二次暖命中', async () => {
     const { store } = memoryStore();
     const productQuestions = new Set(['L1 的续航多久？', '它的配件呢']);

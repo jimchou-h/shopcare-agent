@@ -137,6 +137,31 @@ export function CustomerChat() {
     (message) => message.role === 'assistant' && message.response?.status === 'answered'
   ).length;
 
+  // 同一次办理在本页只有一个可操作卡：服务端给出 replacesInteractionId 指向被替代的
+  // 上一卡；同一标识的重问（如旧按钮触发）也只保留最新一张。草稿迁移本身属后续版本，
+  // 这里只负责把旧卡标记为只读、去掉可点按钮。
+  const stepCards: { id: number; interactionId: string; replaces?: string }[] = [];
+  for (const message of messages) {
+    const response = message.role === 'assistant' ? message.response : undefined;
+    if (response?.status === 'exchange_flow' && response.outcome === 'step') {
+      stepCards.push({
+        id: message.id,
+        interactionId: response.interactionId,
+        ...(response.replacesInteractionId ? { replaces: response.replacesInteractionId } : {})
+      });
+    }
+  }
+  const supersededStepIds = new Set<number>();
+  // 被新卡明确替代的上一卡，以及同一标识重问里除最后一张以外的旧卡，一律只读。
+  const replacedIds = new Set(stepCards.map((card) => card.replaces).filter(Boolean) as string[]);
+  const lastById = new Map<string, number>();
+  stepCards.forEach((card, index) => lastById.set(card.interactionId, index));
+  stepCards.forEach((card, index) => {
+    if (replacedIds.has(card.interactionId) || lastById.get(card.interactionId) !== index) {
+      supersededStepIds.add(card.id);
+    }
+  });
+
   useEffect(() => {
     try {
       // 旧版凭证只按名称移除，迁移过程无需读取它的值。
@@ -371,6 +396,7 @@ export function CustomerChat() {
                               // 旧摘要的迟到结果不改变后续退货消息的入口状态。
                               previous && previous.messageId > message.id ? previous : { messageId: message.id, status }
                             )}
+                            exchangeStepSuperseded={supersededStepIds.has(message.id)}
                             traceId={message.process?.traceId}
                             onProcess={(updater) => updateMessageProcess(message.id, updater)}
                           />}

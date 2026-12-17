@@ -32,4 +32,11 @@
 - 交付：`isStepAnswer` 改为按服务端真实步骤判断（`reason`/`declaration`/`confirmation`），删除「非疑问且非政策词即补答」的兜底；只放行整句控制指令、当前字段明确选项和有限验证过的疑问/冲突变体，未增加退货排除词。入口从 `findFlow().step` 读取步骤传入。政策插问、退货、转人工等新诉求由整句一次分类分流，原步骤进度保留；分类期间跨页取消重开时迟到结果不替换新卡。
 - 旧用例口径更正：原依赖被删兜底的陈述句改为 deepseek+分类器判 exchange 后重问（断言分类一次），「齐全 不齐全」冲突变体改到申报步骤按零分类重问覆盖。两条旧测试语义随规格调整，非掩盖回归。
 - 证据：`pnpm typecheck` 通过；intent-routing-release/exchange-chat.api/intent-routing-adversarial/flow-switch/exchange-flow 5 文件 238/238 通过；HTTP 与 SSE 三阶段退货/政策/明确选项均已覆盖。
-- `#138`(1.2) 依赖满足，按放行记录标 `ready-for-agent`。
+- `#138`(1.2) 依赖满足，按放行记录标 `ready-for-agent`。1.1 实际提交为 `ea75a15`。
+
+## 2026-12-17 · 交付 1.2（#138，提交待记）
+
+- 交付：换货专属 `resumeOwnFlow` 在开始/恢复分支前拦截本人同单进度——已提交回原回执、有效摘要复用原标识与原截止时间（不续期）、原因/申报步骤轮换标识并带服务端权威的 `replacesInteractionId`；肯定续办表达才轮换，否定句保留标识。分类迟到且办理已被另一页重开时只展示当前步骤、不替换新卡。旧预览入口遇同单聊天进度返回 `active_flow_in_progress`，不覆盖摘要；无进度时保留原契约。页面按 `replacesInteractionId` 与同标识重问把旧卡设为只读，最新卡唯一可操作（草稿迁移留 2.2）。退货/改地址未动。
+- 旧用例口径：拆分「重新发起换货后旧摘要无法提交」为「重复诉求沿用」（同一确认标识）与「取消重办作废」（旧确认 superseded）；追踪测试的重开前提改为先明确取消再发起。均保留旧摘要不可误交保护。
+- 证据：`pnpm typecheck` 通过；8 文件 295 项通过（含 exchange-chat.web、flow-switch、support-tracing）。
+- `#140`(2.2) 依赖 1.2 与 2.1 均满足，按放行记录标 `ready-for-agent`。

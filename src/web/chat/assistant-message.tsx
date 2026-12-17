@@ -42,7 +42,8 @@ export function AssistantMessage({
   returnPending,
   onReturnSubmissionStatusChange,
   traceId,
-  onProcess
+  onProcess,
+  exchangeStepSuperseded
 }: {
   response?: ChatResponse;
   streamedAnswer?: string;
@@ -59,6 +60,8 @@ export function AssistantMessage({
   onReturnSubmissionStatusChange: (status: ReturnSubmissionStatus) => void;
   traceId?: string;
   onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
+  /** 当前换货步骤卡已被新卡替代，只读不可操作。 */
+  exchangeStepSuperseded?: boolean;
 }) {
   // 等待、正文到达与终态共用同一个节点，避免终态替换尚在显示的正文。
   if (!response || response.status === 'answered' || response.status === 'multi_policy' || response.status === 'insufficient_evidence') {
@@ -136,6 +139,7 @@ export function AssistantMessage({
       claimPending={claimPending}
       traceId={traceId}
       onProcess={onProcess}
+      stepSuperseded={exchangeStepSuperseded}
     />
   );
 }

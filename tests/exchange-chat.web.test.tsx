@@ -384,3 +384,72 @@ describe('顾客在对话里办理换货', () => {
     expect(screen.queryByTestId('exchange-summary')).not.toBeInTheDocument();
   });
 });
+
+describe('重复发起换货时同页只有一张可操作卡（1.2）', () => {
+  function resumedStep(): ChatResponse {
+    return {
+      ...reasonStep,
+      interactionId: 'interaction-reason-2',
+      // 服务端权威地指出这张卡替代了 A，页面据此让 A 只读、迁移草稿（草稿迁移属 2.2）。
+      replacesInteractionId: 'interaction-reason-1'
+    } as ChatResponse;
+  }
+
+  it('A 被 B 替代后 A 只读，B 是唯一可操作的新卡', async () => {
+    vi.stubGlobal('fetch', mockConversation([
+      reasonStep,
+      answered,
+      resumedStep()
+    ]));
+    render(<App />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText('你的问题');
+
+    await user.type(input, '我想换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await screen.findByRole('button', { name: '质量问题' });
+
+    // 插问政策不影响 A；答复到达后 A 仍是一张卡。
+    await user.clear(input);
+    await user.type(input, '换货期限是多久？');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await screen.findByTestId('answer-text');
+    expect(screen.getAllByTestId('exchange-step')).toHaveLength(1);
+
+    // 再说「我要换货」得到替代卡 B。
+    await user.clear(input);
+    await user.type(input, '我要换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => expect(screen.getAllByTestId('exchange-step')).toHaveLength(2));
+
+    const qualityButtons = screen.getAllByRole('button', { name: '质量问题' });
+    expect(qualityButtons).toHaveLength(2);
+    // 旧卡 A 已被替代：按钮只读不可点，且标明已移至最新卡片。
+    expect(qualityButtons[0]).toBeDisabled();
+    expect(screen.getAllByTestId('exchange-step')[0]).toHaveTextContent('已移至最新卡片');
+    // 新卡 B 是唯一可操作入口。
+    expect(qualityButtons[1]).toBeEnabled();
+    expect(screen.getAllByTestId('exchange-step')[1]).not.toHaveTextContent('已移至最新卡片');
+  }, 10_000);
+
+  it('同一交互标识重问只保留一张可操作卡', async () => {
+    // 旧按钮被点击后服务端重问当前步骤，回传同一个标识，不应生成第二个可操作副本。
+    vi.stubGlobal('fetch', mockConversation([reasonStep, reasonStep]));
+    render(<App />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText('你的问题');
+
+    await user.type(input, '继续换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await screen.findByRole('button', { name: '质量问题' });
+
+    await user.clear(input);
+    await user.type(input, '继续换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => expect(screen.getAllByTestId('exchange-step')).toHaveLength(2));
+
+    const qualityButtons = screen.getAllByRole('button', { name: '质量问题' });
+    expect(qualityButtons.filter((button) => (button as HTMLButtonElement).disabled)).toHaveLength(1);
+    expect(qualityButtons.at(-1)).toBeEnabled();
+  });
+});

@@ -123,6 +123,18 @@ export function registerExchangeRoute(
         return body;
       }
 
+      // 同单正在聊天办理时旧预览不得替换摘要，先提示继续或取消原办理，
+      // 避免对话卡与预览入口同时给出两份可提交内容。无聊天进度时保留原契约。
+      const activeFlow = deps.repository.findFlow(session.visitorId);
+      if (activeFlow && activeFlow.orderId === order.orderId) {
+        const body: ExchangePreviewResponse = {
+          status: 'exchange_preview',
+          outcome: 'active_flow_in_progress',
+          message: '你正在聊天中办理这笔订单的换货，请先继续或取消原办理，再使用此入口。'
+        };
+        return body;
+      }
+
       // 同一订单只保留一笔申请，已受理时直接返回原回执。
       const existingApplication = deps.repository.findExchangeApplication(
         session.visitorId,

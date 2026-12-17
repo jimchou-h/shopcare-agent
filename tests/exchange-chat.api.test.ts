@@ -32,6 +32,10 @@ interface Harness {
     action: unknown,
     headers?: Record<string, string | undefined>
   ): Promise<LightMyRequestResponse>;
+  preview(
+    payload: unknown,
+    headers?: Record<string, string | undefined>
+  ): Promise<LightMyRequestResponse>;
   confirm(
     payload: unknown,
     headers?: Record<string, string | undefined>
@@ -98,6 +102,14 @@ function buildHarness(app: FastifyInstance, databasePath: string): Harness {
         url: '/api/chat',
         headers: headers(extra),
         payload: { action }
+      });
+    },
+    preview(payload, extra = {}) {
+      return app.inject({
+        method: 'POST',
+        url: '/api/exchange/preview',
+        headers: headers(extra),
+        payload: payload as object
       });
     },
     confirm(payload, extra = {}) {
@@ -609,13 +621,51 @@ describe('POST /api/chat 在对话内办理换货', () => {
     });
   });
 
-  it('重新发起换货后旧摘要无法提交', async () => {
+  it('重复诉求沿用同一份有效摘要，不重置原因也不续期', async () => {
+    await withHarness(async (harness) => {
+      const { cookie, orderId } = await harness.claim();
+      const first = await reachSummary(harness, cookie, orderId);
+      expect(first.summary).toMatchObject({ reason: 'quality' });
+      const firstExpiresAt = harness.readAll<{ expires_at: number }>(
+        'SELECT expires_at FROM exchange_summaries'
+      )[0]!.expires_at;
+
+      // 未提交前再说「我想换货」只回到原摘要，沿用同一确认标识与截止时间。
+      for (const instruction of ['我想换货', '继续换货']) {
+        const repeated = await harness.ask(instruction, { cookie });
+        expect(repeated.json()).toMatchObject({
+          outcome: 'summary',
+          confirmationId: first.confirmationId,
+          expiresAt: firstExpiresAt
+        });
+      }
+      expect(harness.readAll<{ expires_at: number }>(
+        'SELECT expires_at FROM exchange_summaries'
+      )).toEqual([{ expires_at: firstExpiresAt }]);
+      expect(harness.readAll<{ step: string; reason: string; confirmation_id: string }>(
+        'SELECT step, reason, confirmation_id FROM exchange_flows'
+      )).toEqual([{ step: 'confirmation', reason: 'quality', confirmation_id: first.confirmationId }]);
+
+      // 原摘要仍可提交，不产生第二份摘要或申请。
+      const submitted = await harness.confirm(
+        { confirmationId: first.confirmationId },
+        { cookie }
+      );
+      expect(submitted.json()).toMatchObject({ outcome: 'submitted' });
+      expect(harness.readAll('SELECT * FROM exchange_applications')).toHaveLength(1);
+    });
+  });
+
+  it('取消重办作废：旧摘要在新摘要生成前也不可误交', async () => {
     await withHarness(async (harness) => {
       const { cookie, orderId } = await harness.claim();
       const first = await reachSummary(harness, cookie, orderId);
       expect(first.summary).toMatchObject({ reason: 'quality' });
 
-      // 重新发起会作废上一份尚未提交的摘要。
+      // 明确取消后重新发起，才会作废上一份尚未提交的摘要。
+      expect((await harness.ask('取消换货', { cookie })).json()).toMatchObject({
+        outcome: 'cancelled'
+      });
       expect((await harness.ask('我想换货', { cookie })).json()).toMatchObject({
         outcome: 'step',
         step: 'reason'
@@ -1537,6 +1587,220 @@ describe('换货中聊天框的新诉求不写入当前字段', () => {
           answer: condition.answer
         }))
       }
+    });
+  });
+});
+
+describe('重复发起换货接续当前进度（1.2）', () => {
+  const repeatCommands = ['我要换货', '我想换货', '请帮我换货', '申请换货'];
+
+  it.each(repeatCommands)('申报阶段说「%s」保留已选原因并轮换交互标识', async (command) => {
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      const oldId = await reachDeclaration(harness, cookie);
+
+      const repeated = await harness.ask(command, { cookie });
+      const body = repeated.json<{
+        outcome: string; step: string; reason: string;
+        interactionId: string; replacesInteractionId?: string;
+      }>();
+      expect(body).toMatchObject({
+        status: 'exchange_flow', outcome: 'step', step: 'declaration', reason: 'quality'
+      });
+      expect(body.interactionId).not.toBe(oldId);
+      // 服务端权威地指向刚失效的上一标识，供同页同一步迁移草稿；其它场景不生成。
+      expect(body.replacesInteractionId).toBe(oldId);
+      expect(harness.readAll<{ step: string; reason: string; interaction_id: string }>(
+        'SELECT step, reason, interaction_id FROM exchange_flows'
+      )).toEqual([{ step: 'declaration', reason: 'quality', interaction_id: body.interactionId }]);
+      expect(harness.readAll('SELECT * FROM exchange_summaries')).toEqual([]);
+
+      // 新卡可以推进，旧卡只重提示，不会让新卡失效。
+      const stale = await harness.action(
+        { type: 'exchange_declaration', interactionId: oldId, value: 'complete' },
+        { cookie }
+      );
+      expect(stale.json<{ interactionId: string; replacesInteractionId?: string }>().interactionId)
+        .toBe(body.interactionId);
+      expect(stale.json().replacesInteractionId).toBeUndefined();
+      const summary = await harness.action(
+        { type: 'exchange_declaration', interactionId: body.interactionId, value: 'complete' },
+        { cookie }
+      );
+      expect(summary.json()).toMatchObject({ outcome: 'summary', summary: { reason: 'quality' } });
+    });
+  });
+
+  it('原因阶段重复发起仍停在原因步骤且只保留一张可操作卡', async () => {
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      const first = (await harness.ask('我想换货', { cookie }))
+        .json<{ interactionId: string }>();
+      const second = (await harness.ask('我要换货', { cookie }))
+        .json<{ interactionId: string; replacesInteractionId?: string; step: string }>();
+      expect(second.step).toBe('reason');
+      expect(second.interactionId).not.toBe(first.interactionId);
+      expect(second.replacesInteractionId).toBe(first.interactionId);
+      // 同一访客始终只有一段进度；旧按钮只重问当前步骤，不生成第二份摘要。
+      expect(harness.readAll('SELECT * FROM exchange_flows')).toHaveLength(1);
+      const stale = await harness.action(
+        { type: 'exchange_reason', interactionId: first.interactionId, value: 'quality' },
+        { cookie }
+      );
+      expect(stale.json<{ interactionId: string }>().interactionId).toBe(second.interactionId);
+      expect(harness.readAll('SELECT * FROM exchange_summaries')).toEqual([]);
+    });
+  });
+
+  it.each(['继续换货', '继续换货吧', '麻烦继续换货'])('「%s」与重复发起都接续且不重置原因', async (instruction) => {
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      const oldId = await reachDeclaration(harness, cookie);
+      const resumed = await harness.ask(instruction, { cookie });
+      expect(resumed.json()).toMatchObject({
+        outcome: 'step', step: 'declaration', reason: 'quality'
+      });
+      expect(resumed.json<{ replacesInteractionId?: string }>().replacesInteractionId).toBe(oldId);
+    });
+  });
+
+  it('已提交后重复发起只返回原回执，不重开办理', async () => {
+    await withHarness(async (harness) => {
+      const { cookie, orderId } = await harness.claim();
+      await reachSummary(harness, cookie, orderId);
+      const confirmationId = harness.readAll<{ confirmation_id: string }>(
+        'SELECT confirmation_id FROM exchange_summaries'
+      )[0]!.confirmation_id;
+      const submitted = await harness.confirm({ confirmationId }, { cookie });
+      expect(submitted.json()).toMatchObject({ outcome: 'submitted' });
+
+      for (const command of ['我要换货', '继续换货']) {
+        const again = await harness.ask(command, { cookie });
+        expect(again.json()).toMatchObject({
+          status: 'exchange_flow', outcome: 'already_submitted',
+          application: { status: 'submitted' }
+        });
+      }
+      expect(harness.readAll('SELECT * FROM exchange_applications')).toHaveLength(1);
+      expect(harness.readAll('SELECT * FROM exchange_flows')).toEqual([]);
+    });
+  });
+
+  it('模型识别为换货时接续当前步骤，不按原句重置', async () => {
+    const classify = vi.fn(async () => 'exchange' as const);
+    const generate = { generate: vi.fn() };
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      const oldId = await reachDeclaration(harness, cookie);
+      const question = '我还是想办理这个换货手续';
+      const response = await harness.ask(question, { cookie });
+      expect(classify).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ question, flowState: 'exchange' })
+      );
+      expect(generate.generate).not.toHaveBeenCalled();
+      const body = response.json<{
+        outcome: string; step: string; reason: string;
+        interactionId: string; replacesInteractionId?: string;
+      }>();
+      expect(body).toMatchObject({
+        status: 'exchange_flow', outcome: 'step', step: 'declaration', reason: 'quality'
+      });
+      expect(body.interactionId).not.toBe(oldId);
+      expect(body.replacesInteractionId).toBe(oldId);
+      expect(harness.readAll<{ step: string; reason: string }>(
+        'SELECT step, reason FROM exchange_flows'
+      )).toEqual([{ step: 'declaration', reason: 'quality' }]);
+    }, {
+      config: { chatMode: 'deepseek', deepseekApiKey: 'sk-model-exchange' },
+      handoffClassifier: { classify },
+      generate
+    });
+  });
+
+  it('分类期间另一页取消并重开同单，迟到结果不得替换新卡', async () => {
+    let harnessRef!: Harness;
+    let cookie = '';
+    let newCardId = '';
+    const classify = vi.fn(async () => {
+      // 模拟另一页在分类返回前取消并重开同一订单，记下重开后的新卡标识。
+      await harnessRef.ask('取消换货', { cookie });
+      const restarted = await harnessRef.ask('我想换货', { cookie });
+      newCardId = restarted.json<{ interactionId: string }>().interactionId;
+      return 'exchange' as const;
+    });
+    const generate = { generate: vi.fn() };
+    await withHarness(async (harness) => {
+      harnessRef = harness;
+      const claimed = await harness.claim();
+      cookie = claimed.cookie;
+      await reachDeclaration(harness, cookie);
+      const question = '还是想办理这个换货手续';
+      const late = await harness.ask(question, { cookie });
+      const body = late.json<{
+        step: string; interactionId: string; replacesInteractionId?: string;
+      }>();
+      // 迟到结果只展示当前步骤，不轮换新卡标识、不产生草稿迁移关系。
+      expect(body.step).toBe('reason');
+      expect(body.interactionId).toBe(newCardId);
+      expect(body.replacesInteractionId).toBeUndefined();
+      // 新卡仍可推进，未被旧结果替换。
+      const advanced = await harness.action(
+        { type: 'exchange_reason', interactionId: newCardId, value: 'quality' },
+        { cookie }
+      );
+      expect(advanced.json()).toMatchObject({ outcome: 'step', step: 'declaration', reason: 'quality' });
+    }, {
+      config: { chatMode: 'deepseek', deepseekApiKey: 'sk-late-exchange' },
+      handoffClassifier: { classify },
+      generate
+    });
+    expect(classify).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('旧预览入口与聊天进度不互相覆盖（1.2）', () => {
+  const validPreview = (orderId: string) => ({
+    orderId,
+    reason: 'quality',
+    declaration: {
+      itemIntact: true, accessoriesComplete: true,
+      originalPackaging: true, giftComplete: true
+    }
+  });
+
+  it('没有聊天办理进度时旧预览接口仍可使用', async () => {
+    await withHarness(async (harness) => {
+      const { cookie, orderId } = await harness.claim();
+      const preview = await harness.preview(validPreview(orderId), { cookie });
+      expect(preview.json()).toMatchObject({ status: 'exchange_preview', outcome: 'eligible' });
+      expect(harness.readAll('SELECT * FROM exchange_flows')).toEqual([]);
+    });
+  });
+
+  it('同单聊天办理中旧预览不得替换摘要，提示先继续或取消', async () => {
+    await withHarness(async (harness) => {
+      const { cookie, orderId } = await harness.claim();
+      const started = (await harness.ask('我想换货', { cookie }))
+        .json<{ interactionId: string }>();
+      const preview = await harness.preview(validPreview(orderId), { cookie });
+      expect(preview.json()).toMatchObject({ status: 'exchange_preview' });
+      expect(preview.json().outcome).not.toBe('eligible');
+      expect(String(preview.json().message ?? '')).toMatch(/继续|取消/);
+      // 聊天进度与摘要均未被旧入口覆盖。
+      expect(harness.readAll<{ step: string; interaction_id: string }>(
+        'SELECT step, interaction_id FROM exchange_flows'
+      )).toEqual([{ step: 'reason', interaction_id: started.interactionId }]);
+      expect(harness.readAll('SELECT * FROM exchange_summaries')).toEqual([]);
+    });
+  });
+
+  it('取消聊天办理后旧预览恢复原契约', async () => {
+    await withHarness(async (harness) => {
+      const { cookie, orderId } = await harness.claim();
+      await harness.ask('我想换货', { cookie });
+      await harness.ask('取消换货', { cookie });
+      const preview = await harness.preview(validPreview(orderId), { cookie });
+      expect(preview.json()).toMatchObject({ outcome: 'eligible' });
     });
   });
 });

@@ -200,6 +200,13 @@ const exchangeFlowStepSchema = z.object({
   orderId: z.string(),
   /** 本轮步骤的交互标识；按钮提交时原样带回，服务端据此校验所属轮次。 */
   interactionId: z.string(),
+  /**
+   * 本轮接续时刚被替代的上一交互标识，由服务端权威给出。
+   *
+   * 仅同页、同访客、同订单、同一步恢复时附带，供页面迁移草稿；其它场景省略。
+   * 页面不得提交该字段，它只用于关联、不参与授权。
+   */
+  replacesInteractionId: z.string().optional(),
   message: z.string(),
   reason: exchangeReasonSchema.optional(),
   /** 已记录的其他原因说明随步骤恢复回读，空值不生成该字段。 */

@@ -12,7 +12,8 @@ export function ExchangeFlowMessage({
   onClaim,
   claimPending,
   traceId,
-  onProcess
+  onProcess,
+  stepSuperseded
 }: {
   response: ExchangeFlow;
   onSend: (question: string) => void;
@@ -21,6 +22,8 @@ export function ExchangeFlowMessage({
   claimPending: boolean;
   traceId?: string;
   onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
+  /** 本卡已被同一步的新卡替代：只读、不可推进、不可重试。 */
+  stepSuperseded?: boolean;
 }) {
   // 换货分支：按办理结果分别渲染步骤引导、摘要、不可换货、已提交、通知和需领取会话。
   switch (response.outcome) {
@@ -58,7 +61,12 @@ export function ExchangeFlowMessage({
       }
 
       return (
-        <Card size="small" className="flow-card" data-testid="exchange-step">
+        <Card
+          size="small"
+          className="flow-card"
+          data-testid="exchange-step"
+          data-superseded={stepSuperseded ? 'true' : undefined}
+        >
           <Typography.Text type="secondary">换货办理 · 本地引导</Typography.Text>
           <Typography.Paragraph type="secondary" style={{ margin: '4px 0 8px' }}>
             示例订单 · <span className="mono">{step.orderId}</span>
@@ -68,13 +76,21 @@ export function ExchangeFlowMessage({
           </Typography.Paragraph>
           <Space wrap>
             {step.options.map((option) => (
-              <Button key={option} size="small" className="flow-option" onClick={() => selectOption(option)}>
+              <Button
+                key={option}
+                size="small"
+                className="flow-option"
+                disabled={stepSuperseded}
+                onClick={() => selectOption(option)}
+              >
                 {option}
               </Button>
             ))}
           </Space>
           <Typography.Paragraph type="secondary" style={{ margin: '10px 0 0', fontSize: 12 }}>
-            回复「继续换货」恢复当前步骤，回复「取消换货」结束办理。
+            {stepSuperseded
+              ? '已移至最新卡片，请在最新卡片继续办理。'
+              : '回复「继续换货」恢复当前步骤，回复「取消换货」结束办理。'}
           </Typography.Paragraph>
         </Card>
       );

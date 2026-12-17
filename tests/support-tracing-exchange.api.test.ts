@@ -241,7 +241,12 @@ describe('查单与换货办理追踪', () => {
     const summary = await ask(harness.app, '齐全', cookie);
     const staleConfirmationId = summary.json<{ confirmationId: string }>().confirmationId;
 
-    // 重新发起会作废旧摘要，并生成新的办理标识。
+    // 重复「我想换货」只恢复原摘要、沿用原办理标识；明确取消后再发起才作废旧摘要
+    // 并生成新的办理标识，旧摘要随后不可用但仍可按原标识回查。
+    const repeated = await ask(harness.app, '我想换货', cookie);
+    expect(repeated.json<{ confirmationId: string }>().confirmationId).toBe(staleConfirmationId);
+    expect(recordOf(harness.records, repeated).attributes.flowId).toBe(staleFlowId);
+    await ask(harness.app, '取消换货', cookie);
     const restart = await ask(harness.app, '我想换货', cookie);
     const nextFlowId = recordOf(harness.records, restart).attributes.flowId;
     expect(nextFlowId).not.toBe(staleFlowId);

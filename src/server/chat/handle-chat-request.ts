@@ -36,6 +36,7 @@ import type { ReturnStore } from '../returns/store.js';
 import type { ReturnSubmissionStore } from '../returns/submission-store.js';
 import {
   handleExchangeFlow,
+  isAffirmativeExchangeStatement,
   isStepAnswer as isExchangeStepAnswer
 } from '../exchange/flow.js';
 import { containsOrderToken, handleOrderQuestion, isExplicitOrderRequest } from '../orders/query.js';
@@ -427,6 +428,13 @@ async function runChatRequest(
   let routedSource: 'rule' | 'model' | undefined;
   let forcedPolicy = false;
   let deferOrderToExchange = false;
+  // 分类开始前记下换货进度标识；迟到结果据此避免轮换另一页已重开的新卡。
+  const exchangeFlowIdBefore =
+    flowState === 'exchange' && session
+      ? deps.repository.findFlow(session.visitorId)?.flowId ?? undefined
+      : undefined;
+  // 模型把办理中的消息判为换货时，按恢复接续，不按原句当成发起而重置进度。
+  let resumeExchange = false;
   const runReturn = (
     input: Parameters<typeof handleReturnFlow>[0],
     activeFlow: FlowState
@@ -881,6 +889,15 @@ async function runChatRequest(
     if (decision.forcedFlow && decision.forcedFlow !== flowState) {
       forcedFlow = decision.forcedFlow;
     }
+    // 模型识别为正在办理的换货且是明确肯定续办表达时按恢复接续；否定句只重问当前
+    // 步骤、保留标识。携带分类前标识以防另一页取消重开后迟到结果替换新卡。
+    if (
+      decision.intent === 'exchange' &&
+      flowState === 'exchange' &&
+      isAffirmativeExchangeStatement(parsed.data.question ?? '')
+    ) {
+      resumeExchange = true;
+    }
   }
 
   // 分类已判政策：不进入办理或查单认领，直接走政策用例。
@@ -974,7 +991,13 @@ async function runChatRequest(
   let exchangeResult;
   try {
     exchangeResult = handleExchangeFlow(
-    { question: flowQuestion, action: parsed.data.action },
+    {
+      question: flowQuestion,
+      action: parsed.data.action,
+      ...(resumeExchange
+        ? { intent: 'resume' as const, expectedFlowId: exchangeFlowIdBefore }
+        : {})
+    },
     {
       repository: deps.repository,
       tokenHash,

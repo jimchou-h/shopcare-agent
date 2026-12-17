@@ -141,13 +141,24 @@ const notFoundPreviewSchema = z.object({
   message: z.string()
 });
 
+/**
+ * 同单正在聊天办理时旧预览入口返回：先继续或取消原办理，不替换聊天进度。
+ * 不携带任何摘要或确认标识，避免与对话中的可提交卡并存。
+ */
+const activeFlowPreviewSchema = z.object({
+  ...exchangePreviewBase,
+  outcome: z.literal('active_flow_in_progress'),
+  message: z.string()
+});
+
 /** 预览结果按 outcome 判别：只有 eligible 带确认标识，其余分支均不可提交。 */
 export const exchangePreviewResponseSchema = z.discriminatedUnion('outcome', [
   eligiblePreviewSchema,
   ineligiblePreviewSchema,
   alreadySubmittedPreviewSchema,
   sessionRequiredPreviewSchema,
-  notFoundPreviewSchema
+  notFoundPreviewSchema,
+  activeFlowPreviewSchema
 ]);
 
 export type ExchangePreviewResponse = z.infer<typeof exchangePreviewResponseSchema>;

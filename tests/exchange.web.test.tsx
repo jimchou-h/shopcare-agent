@@ -80,4 +80,33 @@ describe('订单消息不再承载换货表单', () => {
     );
     expect(screen.queryByRole('button', { name: '申请换货' })).not.toBeInTheDocument();
   });
+
+  it('再次查单展示同一份带说明的回执，历史无说明时不显示空行', async () => {
+    vi.stubGlobal('fetch', mockFetch({
+      ...orderFound,
+      exchange: {
+        applicationId: 'EX-AB12CD34EF56',
+        status: 'submitted',
+        reasonNote: '尺码偏大'
+      }
+    }));
+    render(<App />);
+    await sendOrderQuery();
+
+    expect(await screen.findByTestId('exchange-receipt')).toBeInTheDocument();
+    expect(screen.getByTestId('exchange-application-id')).toHaveTextContent('EX-AB12CD34EF56');
+    expect(screen.getByTestId('receipt-reason-note')).toHaveTextContent('尺码偏大');
+  });
+
+  it('旧回执没有说明字段时不生成说明行', async () => {
+    vi.stubGlobal('fetch', mockFetch({
+      ...orderFound,
+      exchange: { applicationId: 'EX-AB12CD34EF56', status: 'submitted' }
+    }));
+    render(<App />);
+    await sendOrderQuery();
+
+    expect(await screen.findByTestId('exchange-receipt')).toBeInTheDocument();
+    expect(screen.queryByTestId('receipt-reason-note')).not.toBeInTheDocument();
+  });
 });

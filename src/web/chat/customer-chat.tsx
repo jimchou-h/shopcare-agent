@@ -1,9 +1,10 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Alert, Avatar, Button, Input, Tag } from 'antd';
 import type { ChatResponse } from '../../shared/chat';
 import { handoffResumeResponseSchema } from '../../shared/chat';
 import { handoffActionResponseSchema } from '../../shared/handoff';
-import { useChat } from './use-chat';
+import { useChat, type ChatFlowAction, type ChatMessage } from './use-chat';
+import type { ExchangeNoteInteraction } from '../exchange/exchange-flow-message';
 import { clearChatContext, startChatContext, subscribeChatContextReset } from './context-client';
 import { AssistantMessage, modeLabel } from './assistant-message';
 import { FailureMessage } from './failure-message';
@@ -26,6 +27,13 @@ export function CustomerChat() {
     draft, setDraft, status, messages, submit, retry, send, sendAction,
     clearSubmittedDraft, cancel, updateMessageProcess, showResponse
   } = useChat();
+  // 原因说明草稿只放页面内存，按交互标识归属卡片；与聊天框草稿完全独立。
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [expandedReasons, setExpandedReasons] = useState<Record<string, boolean>>({});
+  // 已迁移的 A→B 关系只处理一次，重复渲染或同标识重问不再搬动草稿。
+  const migratedPairs = useRef(new Set<string>());
+  // 正在提交的卡片标识：只锁这张卡，聊天草稿与其它卡仍可编辑。
+  const [submittingStepId, setSubmittingStepId] = useState<string>();
   const conversationRef = useRef<HTMLDivElement>(null);
   const scrollToLatest = useCallback(() => {
     const conversation = conversationRef.current;
@@ -138,29 +146,148 @@ export function CustomerChat() {
   ).length;
 
   // 同一次办理在本页只有一个可操作卡：服务端给出 replacesInteractionId 指向被替代的
-  // 上一卡；同一标识的重问（如旧按钮触发）也只保留最新一张。草稿迁移本身属后续版本，
-  // 这里只负责把旧卡标记为只读、去掉可点按钮。
-  const stepCards: { id: number; interactionId: string; replaces?: string }[] = [];
-  for (const message of messages) {
-    const response = message.role === 'assistant' ? message.response : undefined;
-    if (response?.status === 'exchange_flow' && response.outcome === 'step') {
-      stepCards.push({
-        id: message.id,
-        interactionId: response.interactionId,
-        ...(response.replacesInteractionId ? { replaces: response.replacesInteractionId } : {})
-      });
+  // 上一卡；同一标识的重问（如旧按钮触发）也只保留最新一张。
+  const stepCards = useMemo(() => {
+    const cards: { id: number; interactionId: string; replaces?: string; step: string; orderId: string }[] = [];
+    for (const message of messages) {
+      const response = message.role === 'assistant' ? message.response : undefined;
+      if (response?.status === 'exchange_flow' && response.outcome === 'step') {
+        cards.push({
+          id: message.id,
+          interactionId: response.interactionId,
+          step: response.step,
+          orderId: response.orderId,
+          ...(response.replacesInteractionId ? { replaces: response.replacesInteractionId } : {})
+        });
+      }
     }
-  }
+    return cards;
+  }, [messages]);
   const supersededStepIds = new Set<number>();
   // 被新卡明确替代的上一卡，以及同一标识重问里除最后一张以外的旧卡，一律只读。
   const replacedIds = new Set(stepCards.map((card) => card.replaces).filter(Boolean) as string[]);
   const lastById = new Map<string, number>();
-  stepCards.forEach((card, index) => lastById.set(card.interactionId, index));
+  const lastStepByOrder = new Map<string, number>();
   stepCards.forEach((card, index) => {
-    if (replacedIds.has(card.interactionId) || lastById.get(card.interactionId) !== index) {
+    lastById.set(card.interactionId, index);
+    // 已进入下一步的旧卡（例如原因提交后的原因卡）同样只读，不能再补填或改写。
+    lastStepByOrder.set(card.orderId, index);
+  });
+  stepCards.forEach((card, index) => {
+    if (
+      replacedIds.has(card.interactionId) ||
+      lastById.get(card.interactionId) !== index ||
+      lastStepByOrder.get(card.orderId) !== index
+    ) {
       supersededStepIds.add(card.id);
     }
   });
+  const currentStep = [...stepCards].reverse().find((card) => !supersededStepIds.has(card.id));
+
+  // 草稿迁移：只在同页、同订单、同一步且服务端明确给出替换关系时，从 A 移交 B 一次。
+  // 取消重开、换单、换访客和刷新都不带 replacesInteractionId，自然不会迁移。
+  useEffect(() => {
+    const moves: { from: string; to: string }[] = [];
+    for (const card of stepCards) {
+      if (!card.replaces || card.step !== 'reason') continue;
+      const previous = stepCards.find((item) =>
+        item.interactionId === card.replaces && item.step === card.step && item.orderId === card.orderId
+      );
+      if (!previous) continue;
+      const key = `${card.replaces}->${card.interactionId}`;
+      if (migratedPairs.current.has(key)) continue;
+      migratedPairs.current.add(key);
+      if (noteDrafts[card.replaces] !== undefined || expandedReasons[card.replaces]) {
+        moves.push({ from: card.replaces, to: card.interactionId });
+      }
+    }
+    if (moves.length === 0) return;
+    setNoteDrafts((current) => {
+      const next = { ...current };
+      for (const { from, to } of moves) {
+        if (next[to] === undefined) next[to] = next[from] ?? '';
+        delete next[from];
+      }
+      return next;
+    });
+    setExpandedReasons((current) => {
+      const next = { ...current };
+      for (const { from, to } of moves) {
+        // 保留旧卡的展开态：它仍渲染只读说明框，便于顾客看出草稿已迁走。
+        if (current[from]) next[to] = true;
+      }
+      return next;
+    });
+  }, [stepCards, noteDrafts, expandedReasons]);
+
+  // 明确取消办理：清除本页未提交的全部说明草稿与展开态，重开时不携带旧值。
+  const lastClearedCancelId = useRef(0);
+  useEffect(() => {
+    const cancelled = messages.find((message) =>
+      message.id > lastClearedCancelId.current && message.role === 'assistant' &&
+      message.response?.status === 'exchange_flow' && message.response.outcome === 'cancelled'
+    );
+    if (cancelled) {
+      lastClearedCancelId.current = cancelled.id;
+      setNoteDrafts({});
+      setExpandedReasons({});
+    }
+  }, [messages]);
+
+  // 字段错误按交互标识回到原卡；失败气泡只显示服务端文案，不重放被拒说明。
+  const stepFieldErrors = new Map<string, string>();
+  for (const message of messages) {
+    if (message.role === 'failure' && message.fieldError && 'action' in message.payload &&
+      'interactionId' in message.payload.action) {
+      stepFieldErrors.set(message.payload.action.interactionId, message.message);
+    }
+  }
+
+  // 按消息绑定步骤交互：说明框只在原因步骤渲染，但当前卡标记与锁定适用于所有步骤。
+  function stepInteraction(message: ChatMessage): ExchangeNoteInteraction | undefined {
+    const response = message.role === 'assistant' ? message.response : undefined;
+    if (response?.status !== 'exchange_flow' || response.outcome !== 'step') {
+      return undefined;
+    }
+    const id = response.interactionId;
+    return {
+      draft: noteDrafts[id] ?? '',
+      expanded: Boolean(expandedReasons[id]),
+      onChange: (text) => setNoteDrafts((current) => ({ ...current, [id]: text })),
+      onToggle: () => setExpandedReasons((current) => ({ ...current, [id]: !current[id] })),
+      submitting: submittingStepId === id,
+      actionsLocked: status === 'pending',
+      fieldError: stepFieldErrors.get(id),
+      current: currentStep?.id === message.id,
+      onLocateLatest: locateLatestStep
+    };
+  }
+
+  // 历史卡上的导航入口：把焦点交给当前卡的提交控件，窄屏也能键盘定位。
+  const locateLatestStep = useCallback(() => {
+    const card = document.querySelector<HTMLElement>('[data-current-step="true"]');
+    if (typeof card?.scrollIntoView === 'function') card.scrollIntoView({ block: 'nearest' });
+    // 优先聚焦说明输入框，让顾客直接续填；没有说明框时聚焦首个可用按钮。
+    const target = card?.querySelector<HTMLElement>('textarea:not(:disabled)') ??
+      card?.querySelector<HTMLElement>('button:not(:disabled)');
+    target?.focus();
+  }, []);
+
+  // 卡片动作与聊天发送互斥：pending 时不再发送第二次，也不中止正在回复的上一轮。
+  const handleFlowAction = useCallback((action: ChatFlowAction, label: string) => {
+    if (status === 'pending') return;
+    if (action.type === 'exchange_reason' || action.type === 'exchange_declaration') {
+      setSubmittingStepId(action.interactionId);
+    }
+    sendAction(action, label);
+  }, [sendAction, status]);
+
+  // 提交结束（成功/失败/取消）后解除本卡锁定；聊天草稿不受影响。
+  const previousStatus = useRef(status);
+  useEffect(() => {
+    if (previousStatus.current === 'pending' && status !== 'pending') setSubmittingStepId(undefined);
+    previousStatus.current = status;
+  }, [status]);
 
   useEffect(() => {
     try {
@@ -386,7 +513,7 @@ export function CustomerChat() {
                             onScrollToLatest={scrollToLatest}
                             onCancel={cancel}
                             onSend={send}
-                            onAction={sendAction}
+                            onAction={handleFlowAction}
                             onClaim={demoSession.claim}
                             claimPending={claimPending}
                             returnCurrent={!handoffActive && message.id === currentReturnMessage?.id &&
@@ -397,6 +524,7 @@ export function CustomerChat() {
                               previous && previous.messageId > message.id ? previous : { messageId: message.id, status }
                             )}
                             exchangeStepSuperseded={supersededStepIds.has(message.id)}
+                            exchangeNote={stepInteraction(message)}
                             traceId={message.process?.traceId}
                             onProcess={(updater) => updateMessageProcess(message.id, updater)}
                           />}
@@ -406,7 +534,7 @@ export function CustomerChat() {
                       {/* 失败：FailureMessage 展示未完成问题与只重试这一轮的入口。 */}
                       {message.role === 'failure' && (
                         <>
-                          <FailureMessage message={message} onRetry={retry} />
+                          <FailureMessage message={message} onRetry={retry} retryable={!message.fieldError} />
                           {message.process && <ProcessPanel process={message.process} />}
                         </>
                       )}

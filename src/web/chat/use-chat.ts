@@ -49,6 +49,8 @@ export type ChatMessage =
       partialAnswer?: string;
       draftRevision?: number;
       process?: TurnProcess;
+      /** 已知字段校验失败：只能在原卡片修正，不允许重放被拒原文。 */
+      fieldError?: boolean;
     }
   | { id: number; role: 'cancelled'; question: string; process: TurnProcess };
 
@@ -57,7 +59,11 @@ export type ChatStatus = 'idle' | 'invalid' | 'pending';
 const DEFAULT_FAILURE_MESSAGE = '问答服务暂时不可用，请稍后重试。';
 
 /** 只携带服务端应用文案，避免把网络异常等技术细节直接展示给顾客。 */
-class ChatRequestError extends Error {}
+class ChatRequestError extends Error {
+  constructor(message: string, readonly status?: string) {
+    super(message);
+  }
+}
 
 /** 提交、编辑草稿、发送快捷回复和重试是独立操作，结果始终与实际提交的问题对应。 */
 /** 每轮请求独占一个中止器，旧请求的结果不会写回到更新后的会话里。 */
@@ -85,6 +91,11 @@ export function useChat() {
     display: string,
     options: { appendUser: boolean; draftRevision?: number }
   ) {
+    // 同页同一时刻只发一次：第二次点击卡片、回车或重试直接忽略，
+    // 不中止正在 streaming 的上一轮，也不排队发送。
+    if (activeRequest.current) {
+      return;
+    }
     const submittedQuestion = display.trim();
     // 空问题：显示文本为空时进入 invalid 让输入框报错，不发起网络请求。
     if (!submittedQuestion) {
@@ -92,10 +103,7 @@ export function useChat() {
       return;
     }
 
-    // 中止旧请求：先把上一轮的占位消息收敛为已取消，避免它永久停在等待态。
-    const previousRequest = activeRequest.current;
-    cancelCurrent.current?.();
-    previousRequest?.abort();
+    // 已由上面的互斥保证没有在途请求，这里直接建立本轮唯一的中止器。
     const controller = new AbortController();
     activeRequest.current = controller;
 
@@ -189,15 +197,17 @@ export function useChat() {
       if (!response.ok || !response.body) {
         if (!response.ok && response.status !== 404 && response.status !== 405) {
           let message = DEFAULT_FAILURE_MESSAGE;
+          let status: string | undefined;
           try {
             const error = chatErrorResponseSchema.safeParse(await response.json());
             if (error.success) {
               message = error.data.message;
+              status = error.data.status;
             }
           } catch {
             // 响应体不是约定的错误结构时保留通用文案。
           }
-          throw new ChatRequestError(message);
+          throw new ChatRequestError(message, status);
         }
         const fallback = await fetch('/api/chat', {
           method: 'POST',
@@ -311,7 +321,11 @@ export function useChat() {
                   draftRevision: options.draftRevision,
                   message: error instanceof ChatRequestError ? error.message : DEFAULT_FAILURE_MESSAGE,
                   ...(streamedAnswer ? { partialAnswer: streamedAnswer } : {}),
-                  ...(process ? { process } : {})
+                  ...(process ? { process } : {}),
+                  // 字段校验被拒：不进可重放的失败气泡，改在原卡片提示修正。
+                  ...(error instanceof ChatRequestError && error.status === 'invalid_request' &&
+                    'action' in payload && payload.action.type === 'exchange_reason'
+                    ? { fieldError: true } : {})
                 }
               : item
           )

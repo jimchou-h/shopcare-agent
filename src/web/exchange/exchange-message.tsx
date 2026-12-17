@@ -80,6 +80,12 @@ export function ApplicationReceipt({ application }: { application: ExchangeAppli
           <span data-testid="exchange-application-id">{application.applicationId}</span>
         </span>
       }
+      // 只有填写过说明才生成一行，React 默认转义保证按纯文本展示。
+      description={application.reasonNote ? (
+        <span data-testid="receipt-reason-note" style={{ whiteSpace: 'pre-wrap' }}>
+          其他原因说明：{application.reasonNote}
+        </span>
+      ) : undefined}
     />
   );
 }
@@ -239,7 +245,17 @@ export function ExchangeSummaryCard({
             children: (
               <span data-testid="exchange-reason-label">{summary.reasonLabel}</span>
             )
-          }
+          },
+          // 未填写时不生成说明行；标记字符由 React 转义为普通文本。
+          ...(summary.reasonNote ? [{
+            key: 'reasonNote',
+            label: '其他原因说明',
+            children: (
+              <span data-testid="exchange-reason-note" style={{ whiteSpace: 'pre-wrap' }}>
+                {summary.reasonNote}
+              </span>
+            )
+          }] : [])
         ]}
       />
       <Alert

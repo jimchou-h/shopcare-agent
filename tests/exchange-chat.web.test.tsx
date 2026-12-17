@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/web/App';
@@ -106,7 +106,7 @@ function jsonResponse(body: unknown) {
   return { ok: true, status: 200, json: async () => body };
 }
 
-function mockConversation(chatResponses: ChatResponse[]) {
+function mockConversation(chatResponses: ChatResponse[], confirmResponse: unknown = submittedResponse) {
   const queue = [...chatResponses];
   return vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/demo/session') {
@@ -122,7 +122,7 @@ function mockConversation(chatResponses: ChatResponse[]) {
     if (url === '/api/exchange/confirm') {
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
       expect(body.confirmationId).toBe('confirm-abcdefghijklmnop');
-      return jsonResponse(submittedResponse);
+      return jsonResponse(confirmResponse);
     }
     throw new Error(`未预期的请求：${url}`);
   });
@@ -452,4 +452,384 @@ describe('重复发起换货时同页只有一张可操作卡（1.2）', () => {
     expect(qualityButtons.filter((button) => (button as HTMLButtonElement).disabled)).toHaveLength(1);
     expect(qualityButtons.at(-1)).toBeEnabled();
   });
+});
+
+describe('卡片内选填说明与双草稿（2.2）', () => {
+  const declarationWithNote: ChatResponse = {
+    ...declarationStep,
+    reason: 'other',
+    reasonNote: '尺码偏大',
+    message: '已记录换货原因：其他原因。请选择商品现状：齐全或不齐全。'
+  };
+  const summaryWithNote: ChatResponse = {
+    ...summaryResponse,
+    summary: {
+      ...summaryResponse.summary,
+      reason: 'other',
+      reasonLabel: '其他原因',
+      reasonNote: '<b>尺码偏大</b>',
+      shipping: { borneBy: 'customer', note: '因非质量问题换货，寄回运费由顾客承担。' }
+    }
+  };
+  const submittedWithNote = {
+    status: 'exchange_application',
+    outcome: 'submitted',
+    application: { applicationId: 'EX-AB12CD34EF56', status: 'submitted', reasonNote: '尺码偏大' }
+  } as const;
+  const answeredPolicy: ChatResponse = {
+    ...answered,
+    answer: '因商品质量问题换货的往返运费由商家承担。'
+  };
+
+  function chatBodies(fetchMock: ReturnType<typeof vi.fn>): Record<string, unknown>[] {
+    return fetchMock.mock.calls
+      .filter(([url]) => url === '/api/chat/stream')
+      .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+  }
+
+  async function reachReasonStep(): Promise<ReturnType<typeof userEvent.setup>> {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '领取示例订单' }));
+    await user.type(screen.getByLabelText('你的问题'), '我想换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await screen.findByRole('button', { name: '其他原因' });
+    return user;
+  }
+
+  it('点「其他原因」只展开独立说明框不发请求，留空点下一步仍进入申报', async () => {
+    const fetchMock = mockConversation([reasonStep, declarationStep]);
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = await reachReasonStep();
+
+    const before = fetchMock.mock.calls.filter(([url]) => url === '/api/chat/stream').length;
+    await user.click(screen.getByRole('button', { name: '其他原因' }));
+    expect(await screen.findByTestId('reason-note-input')).toBeInTheDocument();
+    expect(screen.getByText('选填 · 将随申请保存 · 请勿填写个人信息')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/chat/stream')).toHaveLength(before);
+
+    await user.click(screen.getByTestId('reason-note-next'));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('exchange-step-message').at(-1)).toHaveTextContent('请选择商品现状')
+    );
+    const bodies = chatBodies(fetchMock);
+    expect(bodies[1]).toEqual({
+      action: { type: 'exchange_reason', interactionId: 'interaction-reason-1', value: 'other' }
+    });
+  }, 10_000);
+
+  it('说明随下一步提交，聊天草稿与普通气泡都不拼入说明文字', async () => {
+    const fetchMock = mockConversation([reasonStep, declarationStep]);
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = await reachReasonStep();
+
+    const input = screen.getByLabelText('你的问题');
+    await user.type(input, '运费问题留给聊天框');
+    await user.click(screen.getByRole('button', { name: '其他原因' }));
+    await user.type(screen.getByTestId('reason-note-input'), '尺码偏大');
+    await user.click(screen.getByTestId('reason-note-next'));
+    await screen.findByRole('button', { name: '齐全' });
+
+    expect(chatBodies(fetchMock)[1]).toEqual({
+      action: {
+        type: 'exchange_reason',
+        interactionId: 'interaction-reason-1',
+        value: 'other',
+        reasonNote: '尺码偏大'
+      }
+    });
+    // 卡片提交不清空聊天草稿，用户气泡只显示选项名。
+    expect(input).toHaveValue('运费问题留给聊天框');
+    expect(userMessageTexts()).toEqual(expect.arrayContaining(['我想换货', '其他原因']));
+    expect(userMessageTexts().some((text) => text.includes('尺码偏大'))).toBe(false);
+  }, 10_000);
+
+  it('说明框回车与输入法组合都不发送聊天消息，也不插入换行', async () => {
+    const fetchMock = mockConversation([reasonStep]);
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = await reachReasonStep();
+    await user.click(screen.getByRole('button', { name: '其他原因' }));
+    const note = screen.getByTestId('reason-note-input') as HTMLTextAreaElement;
+
+    await user.type(note, '尺码偏大{Enter}补充');
+    expect(note).toHaveValue('尺码偏大补充');
+    // 输入法组合期间的回车不视作提交。
+    fireEvent.keyDown(note, { key: 'Enter', isComposing: true });
+    expect(userMessageTexts()).toEqual(['我想换货']);
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/chat/stream')).toHaveLength(1);
+  });
+
+  it('质量问题仍一次点击提交，切换时清除未提交的说明草稿', async () => {
+    const fetchMock = mockConversation([reasonStep, declarationStep]);
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = await reachReasonStep();
+
+    await user.click(screen.getByRole('button', { name: '其他原因' }));
+    await user.type(screen.getByTestId('reason-note-input'), '尺码偏大');
+    await user.click(screen.getByRole('button', { name: '质量问题' }));
+    await screen.findByRole('button', { name: '齐全' });
+
+    expect(chatBodies(fetchMock)[1]).toEqual({
+      action: { type: 'exchange_reason', interactionId: 'interaction-reason-1', value: 'quality' }
+    });
+    // 切回质量问题后说明框收起，旧草稿不在页面上残留。
+    expect(screen.queryByTestId('reason-note-input')).not.toBeInTheDocument();
+    expect(screen.queryByText('尺码偏大')).not.toBeInTheDocument();
+  }, 10_000);
+
+  it('政策插问不丢说明草稿，两处输入互不覆盖', async () => {
+    const fetchMock = mockConversation([reasonStep, answeredPolicy, declarationStep]);
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = await reachReasonStep();
+
+    await user.click(screen.getByRole('button', { name: '其他原因' }));
+    await user.type(screen.getByTestId('reason-note-input'), '尺码偏大');
+    const input = screen.getByLabelText('你的问题');
+    await user.type(input, '换货期限是多久？');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    expect(await screen.findByTestId('answer-text')).toHaveTextContent(answeredPolicy.answer);
+
+    // 政策答复到达后卡片草稿仍在，且可继续编辑。
+    const note = screen.getByTestId('reason-note-input') as HTMLTextAreaElement;
+    expect(note).toHaveValue('尺码偏大');
+    await user.type(note, '，希望换小一号');
+    expect(note).toHaveValue('尺码偏大，希望换小一号');
+    expect(screen.getAllByTestId('exchange-step')).toHaveLength(1);
+    expect(chatBodies(fetchMock)[1]).toEqual({
+      question: '换货期限是多久？',
+      policyResponseVersion: 2
+    });
+  }, 10_000);
+
+  it('A 被 B 替代后草稿按 replacesInteractionId 只迁移一次，旧卡只读且当前卡可定位', async () => {
+    const resumed: ChatResponse = {
+      ...reasonStep,
+      interactionId: 'interaction-reason-B',
+      replacesInteractionId: 'interaction-reason-1'
+    };
+    const fetchMock = mockConversation([reasonStep, answeredPolicy, resumed]);
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = await reachReasonStep();
+
+    await user.click(screen.getByRole('button', { name: '其他原因' }));
+    await user.type(screen.getByTestId('reason-note-input'), '尺码偏大');
+    const input = screen.getByLabelText('你的问题');
+    await user.type(input, '换货期限是多久？');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await screen.findByTestId('answer-text');
+    expect(screen.getAllByTestId('exchange-step')).toHaveLength(1);
+
+    await user.clear(input);
+    await user.type(input, '我要换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => expect(screen.getAllByTestId('exchange-step')).toHaveLength(2));
+
+    const cards = screen.getAllByTestId('exchange-step');
+    const notes = screen.getAllByTestId('reason-note-input') as HTMLTextAreaElement[];
+    expect(notes).toHaveLength(2);
+    expect(cards[0]).toHaveTextContent('已移至最新卡片');
+    expect(notes[0]).toBeDisabled();
+    expect(notes[0]).toHaveValue('');
+    expect(cards[1]).toHaveAttribute('data-current-step', 'true');
+    expect(notes[1]).toBeEnabled();
+    expect(notes[1]).toHaveValue('尺码偏大');
+    expect(screen.getAllByRole('button', { name: '质量问题' })[0]).toBeDisabled();
+    expect(screen.getAllByRole('button', { name: '质量问题' })[1]).toBeEnabled();
+
+    // 旧卡上的定位入口把焦点交回当前卡，便于窄屏键盘操作。
+    const locate = within(cards[0]!).getByRole('button', { name: '定位到最新卡片' });
+    locate.focus();
+    await user.keyboard('{Enter}');
+    expect(document.activeElement).toBe(notes[1]);
+  }, 10_000);
+
+  it('摘要与回执按纯文本显示说明，未填时不出现空行', async () => {
+    const fetchMock = mockConversation([reasonStep, declarationWithNote, summaryWithNote], submittedWithNote);
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = await reachReasonStep();
+
+    await user.click(screen.getByRole('button', { name: '其他原因' }));
+    await user.type(screen.getByTestId('reason-note-input'), '<b>尺码偏大</b>');
+    await user.click(screen.getByTestId('reason-note-next'));
+    await screen.findByRole('button', { name: '齐全' });
+    // 原因已提交：原因卡只读，申报卡是唯一入口，不能从历史卡补填。
+    expect(screen.getByTestId('reason-note-input')).toBeDisabled();
+    expect(screen.getByTestId('reason-note-next')).toBeDisabled();
+    expect(screen.getAllByTestId('exchange-step')[1]).toHaveAttribute('data-current-step', 'true');
+    await user.click(screen.getByRole('button', { name: '齐全' }));
+    expect(await screen.findByTestId('exchange-reason-note')).toHaveTextContent('<b>尺码偏大</b>');
+    // React 默认转义：标记字符只是文本，不生成元素。
+    expect(screen.queryByText('尺码偏大', { selector: 'b' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '确认提交' }));
+    expect(await screen.findByTestId('receipt-reason-note')).toHaveTextContent('尺码偏大');
+    expect(screen.getByTestId('exchange-receipt')).toBeInTheDocument();
+  }, 10_000);
+
+  it('未填写说明的摘要与回执没有说明行', async () => {
+    const fetchMock = mockConversation([reasonStep, declarationStep, summaryResponse]);
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = await reachReasonStep();
+
+    await user.click(screen.getByRole('button', { name: '其他原因' }));
+    await user.click(screen.getByTestId('reason-note-next'));
+    await screen.findByRole('button', { name: '齐全' });
+    await user.click(screen.getByRole('button', { name: '齐全' }));
+    expect(await screen.findByTestId('exchange-summary')).toBeInTheDocument();
+    expect(screen.queryByTestId('exchange-reason-note')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '确认提交' }));
+    expect(await screen.findByTestId('exchange-receipt')).toBeInTheDocument();
+    expect(screen.queryByTestId('receipt-reason-note')).not.toBeInTheDocument();
+  }, 10_000);
+
+  it('慢速 SSE 期间两处草稿仍可编辑，第二次发送被禁且不中断上一轮', async () => {
+    let resolvePolicy: (value: Response) => void = () => undefined;
+    const pendingPolicy = new Promise<Response>((resolve) => {
+      resolvePolicy = resolve;
+    });
+    let policySignal: AbortSignal | undefined;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/demo/session') return jsonResponse(claimed);
+      if (url === '/api/chat/stream') {
+        if (JSON.parse(String(init?.body)).question === '换货期限是多久？') {
+          policySignal = init?.signal ?? undefined;
+          return pendingPolicy;
+        }
+        return sseResponse(reasonStep);
+      }
+      throw new Error(`未预期的请求：${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = await reachReasonStep();
+
+    await user.click(screen.getByRole('button', { name: '其他原因' }));
+    await user.type(screen.getByTestId('reason-note-input'), '尺码偏大');
+    const input = screen.getByLabelText('你的问题');
+    await user.type(input, '换货期限是多久？');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+
+    const note = screen.getByTestId('reason-note-input') as HTMLTextAreaElement;
+    expect(note).toBeEnabled();
+    await user.type(note, '，希望换小一号');
+    expect(input).toBeEnabled();
+    await user.clear(input);
+    await user.type(input, '还没发出的补充');
+    expect(screen.getByRole('button', { name: '质量问题' })).toBeDisabled();
+    expect(screen.getByTestId('reason-note-next')).toBeDisabled();
+    const before = fetchMock.mock.calls.filter(([url]) => url === '/api/chat/stream').length;
+    fireEvent.click(screen.getByRole('button', { name: '质量问题' }));
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/chat/stream')).toHaveLength(before);
+    expect(policySignal?.aborted).toBe(false);
+
+    resolvePolicy(sseResponse(answeredPolicy));
+    expect(await screen.findByTestId('answer-text')).toHaveTextContent(answeredPolicy.answer);
+    expect(screen.getByTestId('reason-note-input')).toHaveValue('尺码偏大，希望换小一号');
+    expect(input).toHaveValue('还没发出的补充');
+    expect(screen.getByRole('button', { name: '质量问题' })).toBeEnabled();
+  }, 10_000);
+
+  it('字段校验失败在原卡提示修正，不提供重放被拒原文的按钮', async () => {
+    let rejected = false;
+    const rejectedNote = '尺码偏大 13800138000';
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/demo/session') return jsonResponse(claimed);
+      if (url === '/api/chat/stream') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const action = body.action as { value?: string } | undefined;
+        if (action?.value === 'other') {
+          if (!rejected) {
+            rejected = true;
+            return {
+              ok: false,
+              status: 400,
+              json: async () => ({
+                status: 'invalid_request',
+                message: '其他原因说明含有限制填写的个人信息，请删除后重试。'
+              })
+            };
+          }
+          return sseResponse(declarationStep);
+        }
+        return sseResponse(reasonStep);
+      }
+      throw new Error(`未预期的请求：${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = await reachReasonStep();
+
+    await user.click(screen.getByRole('button', { name: '其他原因' }));
+    await user.type(screen.getByTestId('reason-note-input'), rejectedNote);
+    await user.click(screen.getByTestId('reason-note-next'));
+
+    expect(await screen.findByTestId('reason-note-error')).toHaveTextContent('请删除后重试');
+    const note = screen.getByTestId('reason-note-input') as HTMLTextAreaElement;
+    expect(note).toHaveValue(rejectedNote);
+    expect(note).toBeEnabled();
+    expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
+    expect(userMessageTexts().some((text) => text.includes(rejectedNote))).toBe(false);
+
+    await user.clear(note);
+    await user.type(note, '尺码偏大');
+    await user.click(screen.getByTestId('reason-note-next'));
+    await waitFor(() => expect(chatBodies(fetchMock).length).toBe(3));
+    expect(chatBodies(fetchMock)[2]).toEqual({
+      action: {
+        type: 'exchange_reason',
+        interactionId: 'interaction-reason-1',
+        value: 'other',
+        reasonNote: '尺码偏大'
+      }
+    });
+    // 被拒原文只在首次尝试里，修正后的新动作不重放它。
+    expect(JSON.stringify(chatBodies(fetchMock)[2])).not.toContain('13800138000');
+  }, 10_000);
+
+  it('窄屏下用键盘填写说明并定位最新卡片（jsdom 视口模拟）', async () => {
+    const originalWidth = window.innerWidth;
+    const originalHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+    try {
+      const resumed: ChatResponse = {
+        ...reasonStep,
+        interactionId: 'interaction-reason-B',
+        replacesInteractionId: 'interaction-reason-1'
+      };
+      vi.stubGlobal('fetch', mockConversation([reasonStep, resumed]));
+      render(<App />);
+      const user = await reachReasonStep();
+
+      screen.getByRole('button', { name: '其他原因' }).focus();
+      await user.keyboard('{Enter}');
+      const note = await screen.findByTestId('reason-note-input');
+      note.focus();
+      await user.keyboard('尺码偏大');
+      expect(note).toHaveValue('尺码偏大');
+      screen.getByTestId('reason-note-next').focus();
+      await user.keyboard('{Enter}');
+      await waitFor(() => expect(screen.getAllByTestId('exchange-step')).toHaveLength(2));
+
+      const current = screen.getAllByTestId('exchange-step')[1]!;
+      expect(current).toHaveAttribute('data-current-step', 'true');
+      const locate = within(screen.getAllByTestId('exchange-step')[0]!)
+        .getByRole('button', { name: '定位到最新卡片' });
+      locate.focus();
+      await user.keyboard('{Enter}');
+      // B 迁移了 A 的草稿与展开态，定位后优先聚焦可续填的说明框。
+      expect(document.activeElement).toBe(within(current).getByTestId('reason-note-input'));
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight });
+    }
+  }, 10_000);
 });

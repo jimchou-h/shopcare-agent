@@ -1,9 +1,31 @@
-import { Alert, Button, Card, Flex, Space, Typography } from 'antd';
+import { Alert, Button, Card, Flex, Input, Space, Typography } from 'antd';
 import type { ChatResponse, ExchangeFlowAction } from '../../shared/chat';
 import { ApplicationReceipt, ExchangeSummaryCard, SourceList } from './exchange-message';
 import type { TurnProcess } from '../chat/stream-decoder';
 
 type ExchangeFlow = Extract<ChatResponse, { status: 'exchange_flow' }>;
+
+/**
+ * 原因卡内的选填说明交互。草稿只放在页面内存，按 interactionId 归属到具体卡片。
+ */
+export type ExchangeNoteInteraction = {
+  /** 本卡未提交的说明草稿。 */
+  draft: string;
+  /** 「其他原因」说明框是否展开。 */
+  expanded: boolean;
+  onChange: (text: string) => void;
+  onToggle: () => void;
+  /** 本卡动作正在提交：锁定本卡提交内容，聊天草稿仍可编辑。 */
+  submitting: boolean;
+  /** 本页已有其它在途请求：禁止第二次发送，但不锁定两处草稿。 */
+  actionsLocked: boolean;
+  /** 服务端字段校验失败：在原卡提示修正，不重放被拒原文。 */
+  fieldError?: string;
+  /** 本卡是当前唯一可操作卡片。 */
+  current: boolean;
+  /** 从历史卡定位到当前卡。 */
+  onLocateLatest: () => void;
+};
 
 export function ExchangeFlowMessage({
   response,
@@ -13,7 +35,8 @@ export function ExchangeFlowMessage({
   claimPending,
   traceId,
   onProcess,
-  stepSuperseded
+  stepSuperseded,
+  note
 }: {
   response: ExchangeFlow;
   onSend: (question: string) => void;
@@ -24,26 +47,41 @@ export function ExchangeFlowMessage({
   onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
   /** 本卡已被同一步的新卡替代：只读、不可推进、不可重试。 */
   stepSuperseded?: boolean;
+  /** 当前卡的选填说明交互；非当前步骤或旧客户端响应可缺省。 */
+  note?: ExchangeNoteInteraction;
 }) {
   // 换货分支：按办理结果分别渲染步骤引导、摘要、不可换货、已提交、通知和需领取会话。
   switch (response.outcome) {
     // 步骤分支：展示当前办理步骤与选项按钮，引导用户完成换货。
     case 'step': {
       const step = response;
+      const readOnly = Boolean(stepSuperseded);
+      const locked = readOnly || Boolean(note?.submitting) || Boolean(note?.actionsLocked);
+      const noteDisabled = readOnly || Boolean(note?.submitting);
+      const reasonStep = step.step === 'reason' && Boolean(step.interactionId);
+
       // 按钮提交绑定本轮步骤的交互标识；标识缺失时才退回文本，兼容旧响应。
       function selectOption(option: string) {
+        if (locked) return;
         // 无标识：旧响应没有交互标识，退回按文本提交选项。
         if (!step.interactionId) {
           onSend(option);
           return;
         }
-        // 原因步骤：把选项映射成 exchange_reason 动作，走结构化提交。
+        // 原因步骤：质量问题一步提交；其他原因只展开说明框，不发请求。
         if (step.step === 'reason') {
+          if (option === '其他原因') {
+            note?.onToggle();
+            return;
+          }
+          // 改选质量问题：收起说明框，未提交的说明不随动作发送或保存。
+          note?.onChange('');
+          if (note?.expanded) note.onToggle();
           onAction(
             {
               type: 'exchange_reason',
               interactionId: step.interactionId,
-              value: option === '质量问题' ? 'quality' : 'other'
+              value: 'quality'
             },
             option
           );
@@ -66,6 +104,7 @@ export function ExchangeFlowMessage({
           className="flow-card"
           data-testid="exchange-step"
           data-superseded={stepSuperseded ? 'true' : undefined}
+          data-current-step={note?.current ? 'true' : undefined}
         >
           <Typography.Text type="secondary">换货办理 · 本地引导</Typography.Text>
           <Typography.Paragraph type="secondary" style={{ margin: '4px 0 8px' }}>
@@ -74,24 +113,100 @@ export function ExchangeFlowMessage({
           <Typography.Paragraph strong data-testid="exchange-step-message" style={{ marginBottom: 8 }}>
             {step.message}
           </Typography.Paragraph>
+          {/* 已记录的原因说明随申报步骤回读，按纯文本展示。 */}
+          {step.step === 'declaration' && step.reasonNote && (
+            <Typography.Paragraph
+              type="secondary"
+              data-testid="declaration-reason-note"
+              style={{ margin: '0 0 8px', whiteSpace: 'pre-wrap' }}
+            >
+              其他原因说明：{step.reasonNote}
+            </Typography.Paragraph>
+          )}
           <Space wrap>
             {step.options.map((option) => (
               <Button
                 key={option}
                 size="small"
                 className="flow-option"
-                disabled={stepSuperseded}
+                disabled={locked}
+                aria-expanded={option === '其他原因' && reasonStep ? Boolean(note?.expanded) : undefined}
                 onClick={() => selectOption(option)}
               >
                 {option}
               </Button>
             ))}
           </Space>
+          {/* 其他原因：就地展开选填说明，不触发聊天框，也不发出任何请求。 */}
+          {reasonStep && note?.expanded && (
+            <div className="reason-note" data-testid="reason-note" style={{ marginTop: 10 }}>
+              <label
+                htmlFor={`reason-note-${step.interactionId}`}
+                data-testid="reason-note-label"
+                style={{ display: 'block', fontSize: 12, marginBottom: 4 }}
+              >
+                选填 · 将随申请保存 · 请勿填写个人信息
+              </label>
+              <Input.TextArea
+                id={`reason-note-${step.interactionId}`}
+                data-testid="reason-note-input"
+                aria-label="其他原因说明"
+                value={note.draft}
+                onChange={(event) => note.onChange(event.target.value)}
+                onKeyDown={(event) => {
+                  // 回车与输入法组合都不冒泡到聊天表单，也不插入换行。
+                  if (event.key === 'Enter' && !(event.nativeEvent as KeyboardEvent).isComposing) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }
+                }}
+                disabled={noteDisabled}
+                rows={3}
+                style={{ whiteSpace: 'pre-wrap' }}
+              />
+              {note.fieldError && (
+                <Alert
+                  type="error"
+                  showIcon
+                  data-testid="reason-note-error"
+                  title={note.fieldError}
+                  style={{ marginTop: 8 }}
+                />
+              )}
+              <Button
+                type="primary"
+                size="small"
+                data-testid="reason-note-next"
+                disabled={locked}
+                onClick={() => {
+                  if (locked) return;
+                  const reasonNote = note.draft.trim();
+                  onAction(
+                    {
+                      type: 'exchange_reason',
+                      interactionId: step.interactionId!,
+                      value: 'other',
+                      ...(reasonNote ? { reasonNote } : {})
+                    },
+                    '其他原因'
+                  );
+                }}
+                style={{ marginTop: 8 }}
+              >
+                下一步
+              </Button>
+            </div>
+          )}
           <Typography.Paragraph type="secondary" style={{ margin: '10px 0 0', fontSize: 12 }}>
             {stepSuperseded
               ? '已移至最新卡片，请在最新卡片继续办理。'
               : '回复「继续换货」恢复当前步骤，回复「取消换货」结束办理。'}
           </Typography.Paragraph>
+          {stepSuperseded && (
+            <Button type="link" size="small" data-testid="locate-latest-step" onClick={note?.onLocateLatest}>
+              定位到最新卡片
+            </Button>
+          )}
         </Card>
       );
     }
@@ -157,4 +272,3 @@ export function ExchangeFlowMessage({
       );
   }
 }
-

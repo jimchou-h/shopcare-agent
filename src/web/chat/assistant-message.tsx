@@ -4,7 +4,7 @@ import { AddressFlowMessage } from '../address/address-message';
 import type { ChatFlowAction } from './use-chat';
 import { PolicyReply } from './policy-reply';
 import { OrderMessage } from '../orders/order-message';
-import { ExchangeFlowMessage } from '../exchange/exchange-flow-message';
+import { ExchangeFlowMessage, type ExchangeNoteInteraction } from '../exchange/exchange-flow-message';
 import { ReturnFlowMessage } from '../returns/return-message';
 import type { ReturnSubmissionStatus } from '../returns/return-summary-card';
 import type { TurnProcess } from './stream-decoder';
@@ -43,7 +43,8 @@ export function AssistantMessage({
   onReturnSubmissionStatusChange,
   traceId,
   onProcess,
-  exchangeStepSuperseded
+  exchangeStepSuperseded,
+  exchangeNote
 }: {
   response?: ChatResponse;
   streamedAnswer?: string;
@@ -62,6 +63,8 @@ export function AssistantMessage({
   onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
   /** 当前换货步骤卡已被新卡替代，只读不可操作。 */
   exchangeStepSuperseded?: boolean;
+  /** 当前换货原因卡的选填说明交互，由页面按 interactionId 提供。 */
+  exchangeNote?: ExchangeNoteInteraction;
 }) {
   // 等待、正文到达与终态共用同一个节点，避免终态替换尚在显示的正文。
   if (!response || response.status === 'answered' || response.status === 'multi_policy' || response.status === 'insufficient_evidence') {
@@ -140,6 +143,7 @@ export function AssistantMessage({
       traceId={traceId}
       onProcess={onProcess}
       stepSuperseded={exchangeStepSuperseded}
+      note={exchangeNote}
     />
   );
 }

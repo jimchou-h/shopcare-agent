@@ -13,10 +13,19 @@ const completionChunkSchema = z.object({
   })).max(1)
 });
 
+/** 流式消费的可选观测点：首个非空模型内容与连接终止原因各自独立。 */
+export interface StreamConsumptionObserver {
+  /** 第一次读到非空模型内容增量时调用一次；只报发生时刻，不携带文本。 */
+  onFirstContent?(): void;
+  /** 正文读完时回报终态；空增量、仅终态各自可分，不含上游正文。 */
+  onStatus?(status: 'completed' | 'empty' | 'terminal_only'): void;
+}
+
 /** 只把已到齐的 JSON 行交给上层。SSE 帧与模型记录都可能跨网络分块。 */
 export async function readCompletionRecords(
   body: ReadableStream<Uint8Array>,
-  onRecord: (value: unknown) => void
+  onRecord: (value: unknown) => void,
+  observer: StreamConsumptionObserver = {}
 ): Promise<{ model?: unknown; usage?: unknown }> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -24,6 +33,8 @@ export async function readCompletionRecords(
   let records = '';
   let finish: string | undefined;
   let complete = false;
+  let sawDelta = false;
+  let sawContent = false;
   let recordCount = 0;
   let model: unknown;
   let usage: unknown;
@@ -61,7 +72,15 @@ export async function readCompletionRecords(
     usage = chunk.usage ?? usage;
     const choice = chunk.choices[0];
     finish = choice?.finish_reason ?? finish;
-    records += choice?.delta?.content ?? '';
+    const delta = choice?.delta?.content;
+    if (delta !== undefined && delta !== null) {
+      sawDelta = true;
+    }
+    if (!sawContent && delta && delta.length > 0) {
+      sawContent = true;
+      observer.onFirstContent?.();
+    }
+    records += delta ?? '';
     const boundary = records.lastIndexOf('\n');
     if (boundary >= 0) {
       const lines = records.slice(0, boundary).split('\n');
@@ -97,6 +116,8 @@ export async function readCompletionRecords(
       throw new SyntaxError('Incomplete policy response');
     }
     emitRecord(records);
+    // 只有实际收到非空内容才算有正文；空增量、仅终态、断流各自可分，都不冒充首段。
+    observer.onStatus?.(sawContent ? 'completed' : sawDelta ? 'empty' : 'terminal_only');
     return { model, usage };
   } finally {
     await reader.cancel().catch(() => {});

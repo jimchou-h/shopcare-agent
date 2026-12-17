@@ -72,6 +72,56 @@ describe('追踪模式配置与导出边界', () => {
       .toEqual(localRecords[0]!.spans.find((span) => span.name === 'evidence.decision')?.attributes);
   });
 
+  it('分段计时字段登记白名单后随导出透传，且不含问句、向量或凭证', async () => {
+    const attributes: Array<Record<string, unknown>> = [];
+    const langfuse = createLangfuseExporter({
+      publicKey: 'pk-lf-test',
+      secretKey: 'sk-lf-test',
+      baseUrl: 'http://127.0.0.1:9',
+      exporter: {
+        export(items: Array<{ attributes: Record<string, unknown> }>, done: (result: { code: number }) => void) {
+          for (const item of items) attributes.push(item.attributes);
+          done({ code: 0 });
+        },
+        shutdown: async () => {},
+        forceFlush: async () => {}
+      } as never
+    });
+    const tracer = createRecordingTracer({ sink: langfuse.sink });
+    // 直接喂一条含分段字段的记录，验证白名单放行与脱敏边界。
+    const child = tracer.start({ route: 'chat', traceId: 'c'.repeat(32) });
+    child.addSpan(
+      'retrieval.candidates',
+      {
+        indexSource: 'snapshot',
+        documentEncodeCalls: 0,
+        queryEncodeCalls: 1,
+        queryEncodeHeadersMs: 12.5,
+        queryEncodeCompleteMs: 40.25,
+        candidateIds: ['faq-exchange-window'],
+        // 下列字段不在白名单：不得进入导出。
+        question: '换货期限是多久',
+        vector: '[0.1,0.2]',
+        filePath: '/mnt/vectors/index.json',
+        apiKey: 'sk-live-secret'
+      },
+      40.25
+    );
+    child.end();
+    await langfuse.shutdown();
+
+    const flat = JSON.stringify(attributes);
+    expect(flat).toContain('indexSource');
+    expect(flat).toContain('snapshot');
+    for (const key of ['queryEncodeHeadersMs', 'queryEncodeCompleteMs']) {
+      expect(flat).toContain(key);
+    }
+    expect(flat).not.toContain('换货期限是多久');
+    expect(flat).not.toContain('0.1,0.2');
+    expect(flat).not.toContain('/mnt/vectors');
+    expect(flat).not.toContain('sk-live-secret');
+  });
+
   it('导出端报错时业务仍按原契约完成', async () => {
     // 模拟导出超时/队列故障：出口直接抛错，记录侧必须吞掉。
     const tracer = createRecordingTracer({

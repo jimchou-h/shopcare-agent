@@ -92,6 +92,9 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
     // 无论是否订阅正文增量，都把断开信号交给业务处理：取消后不得提交迟到的咨询焦点。
     // 未订阅增量时 onText 为空操作，终态仍由 final 帧一次性发布。
     const streamingAnswer = request.headers[CHAT_ANSWER_STREAM_HEADER] === '1';
+    // 服务端从接收聊天请求到首次真正发出已核验的非空正文，单独计时。
+    // 只在本进程发出有效增量时结算，阶段事件、响应头与空增量都不冒充首段。
+    let firstDeltaMs: number | undefined;
     const policyReply = {
       signal: controller.signal,
       onText(text: string) {
@@ -100,6 +103,11 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
         }
         const delta = chatAnswerDeltaEventSchema.safeParse({ type: 'answer_delta', traceId, text });
         if (delta.success) {
+          // 只把已核验的非空增量当作首段；空增量照常发出以维持原有流顺序，但不计首段时刻。
+          if (firstDeltaMs === undefined && text.trim()) {
+            firstDeltaMs = Number((performance.now() - startedAt).toFixed(3));
+            trace.setAttribute('firstDeltaMs', firstDeltaMs);
+          }
           write(delta.data);
         }
       }
@@ -247,7 +255,30 @@ const ALLOWED_KEYS = new Set([
   'beforeIds',
   'afterIds',
   'applied',
-  'requestId'
+  'requestId',
+  // 分段计时枚举与有限非负数；不含问句、正文、向量、路径或凭证。
+  'indexSource',
+  'encodeReason',
+  'queryEncodeReason',
+  'classifyResult',
+  'rerankResult',
+  'generationResult',
+  'streamStatus',
+  'budgetRejectedCalls',
+  'documentEncodeCalls',
+  'documentEncodeHeadersMs',
+  'documentEncodeCompleteMs',
+  'queryEncodeCalls',
+  'queryEncodeHeadersMs',
+  'queryEncodeCompleteMs',
+  'classifyHeadersMs',
+  'classifyCompleteMs',
+  'rerankHeadersMs',
+  'rerankCompleteMs',
+  'generationHeadersMs',
+  'generationFirstContentMs',
+  'generationCompleteMs',
+  'firstDeltaMs'
 ]);
 
 function publicStageAttributes(

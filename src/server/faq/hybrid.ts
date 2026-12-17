@@ -1,5 +1,12 @@
 import type { RankedCandidate } from './bm25.js';
 import { redactPolicyText } from '../guardrails/redact.js';
+import {
+  elapsedMs,
+  errorResult,
+  httpStatusResult,
+  recordUpstream,
+  withUpstreamOperation
+} from '../tracing/timing.js';
 
 const SILICONFLOW_RERANK_URL = 'https://api.siliconflow.cn/v1/rerank';
 const DEFAULT_RERANK_MODEL = 'BAAI/bge-reranker-v2-m3';
@@ -83,8 +90,15 @@ export function createSiliconFlowRerank(options: SiliconFlowRerankOptions): Rera
   return {
     model,
     rank: async (query, documents) => {
+      const started = performance.now();
+      let headersMs: number | undefined;
+      let result: ReturnType<typeof errorResult> = 'ok';
+      let timedOut = false;
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
       try {
         const response = await doFetch(SILICONFLOW_RERANK_URL, {
           method: 'POST',
@@ -101,7 +115,9 @@ export function createSiliconFlowRerank(options: SiliconFlowRerankOptions): Rera
           }),
           signal: controller.signal
         });
+        headersMs = elapsedMs(started);
         if (!response.ok) {
+          result = httpStatusResult(response.status);
           throw new Error(`rerank_http_${response.status}`);
         }
         const body = (await response.json()) as {
@@ -110,8 +126,14 @@ export function createSiliconFlowRerank(options: SiliconFlowRerankOptions): Rera
         return (body.results ?? [])
           .filter((row) => typeof row.index === 'number' && typeof row.relevance_score === 'number')
           .map((row) => ({ index: row.index!, relevance: row.relevance_score! }));
+      } catch (error) {
+        if (result === 'ok') {
+          result = timedOut ? 'timeout' : errorResult(error);
+        }
+        throw error;
       } finally {
         clearTimeout(timer);
+        recordUpstream({ headersMs, completeMs: elapsedMs(started), result });
       }
     }
   };
@@ -167,9 +189,12 @@ export async function rerankCandidates(
     reason
   });
   try {
-    const ranked = await client.rank(
-      query,
-      limited.map((candidate) => candidate.excerpt)
+    // 标记本次外呼为精排；缺适配器或空候选分支不会走到这里，不算已发出的调用。
+    const ranked = await withUpstreamOperation('rerank', () =>
+      client.rank(
+        query,
+        limited.map((candidate) => candidate.excerpt)
+      )
     );
     if (ranked.length === 0) {
       return failure('重排服务返回空结果');

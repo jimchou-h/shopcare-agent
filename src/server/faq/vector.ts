@@ -2,6 +2,13 @@ import { z } from 'zod';
 import type { FaqEntry } from './corpus/build.js';
 import { redactPolicyText } from '../guardrails/redact.js';
 import type { RankedCandidate } from './bm25.js';
+import {
+  elapsedMs,
+  httpStatusResult,
+  recordUpstream,
+  withUpstreamOperation,
+  type UpstreamResult
+} from '../tracing/timing.js';
 
 /** 硅基流动 Embeddings 官方端点。Key 只进服务端请求头，不进入客户端资源。 */
 const SILICONFLOW_EMBEDDINGS_URL = 'https://api.siliconflow.cn/v1/embeddings';
@@ -90,6 +97,10 @@ export function createSiliconFlowEmbeddings(
       if (inputs.length === 0) {
         return [];
       }
+      // 单调时钟从真正调用前开始；响应头与正文完成分开记，缺测不留 0。
+      const started = performance.now();
+      let headersMs: number | undefined;
+      let result: UpstreamResult = 'ok';
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
@@ -108,8 +119,11 @@ export function createSiliconFlowEmbeddings(
           }),
           signal: controller.signal
         });
+        // fetch 解析即收到响应头；此后才开始读取正文。
+        headersMs = elapsedMs(started);
         if (!response.ok) {
           const status = response.status;
+          result = httpStatusResult(status);
           throw new EmbeddingError(
             status === 401 || status === 403
               ? 'auth'
@@ -148,6 +162,13 @@ export function createSiliconFlowEmbeddings(
         }
         return vectors;
       } catch (error) {
+        if (result === 'ok') {
+          result = error instanceof EmbeddingError
+            ? error.reason
+            : error instanceof Error && error.name === 'AbortError'
+              ? 'timeout'
+              : 'unavailable';
+        }
         if (error instanceof EmbeddingError) {
           throw error;
         }
@@ -157,6 +178,8 @@ export function createSiliconFlowEmbeddings(
         throw new EmbeddingError('unavailable');
       } finally {
         clearTimeout(timer);
+        // 正文读完（或失败）即结算 completeMs；结果只记稳定枚举。
+        recordUpstream({ headersMs, completeMs: elapsedMs(started), result });
       }
     }
   };
@@ -178,7 +201,10 @@ export async function vectorIndex(
   version: string,
   client: EmbeddingClient
 ): Promise<VectorIndex> {
-  const vectors = await client.embed(entries.map(entryText));
+  // 标记本次外呼为文档编码；本地索引命中不会走到这里，也就不算远程调用。
+  const vectors = await withUpstreamOperation('document_embed', () =>
+    client.embed(entries.map(entryText))
+  );
   if (vectors.length !== entries.length) {
     throw new EmbeddingError('invalid_response');
   }
@@ -220,7 +246,10 @@ export async function vectorRetrieve(
   client: EmbeddingClient,
   budget = 10
 ): Promise<RankedCandidate[]> {
-  const [queryVector] = await client.embed([question]);
+  // 只编码本轮问题，标记与文档编码分开；预计算命中时这里仍是一次真实外呼。
+  const [queryVector] = await withUpstreamOperation('query_embed', () =>
+    client.embed([question])
+  );
   if (!queryVector) {
     throw new EmbeddingError('invalid_response');
   }

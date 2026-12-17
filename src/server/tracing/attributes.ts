@@ -82,7 +82,31 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'itemReason',
   // 工具调用：只记录稳定工具名与结果码，不记录参数、委托或订单详情。
   'toolName',
-  'resultCode'
+  'resultCode',
+  // 分段计时：索引来源、外呼结果、响应头与完整耗时的分离值。
+  // 只收有限非负数与固定枚举，缺测字段直接省略，不写 0 冒充观测。
+  'indexSource',
+  'encodeReason',
+  'queryEncodeReason',
+  'classifyResult',
+  'rerankResult',
+  'generationResult',
+  'streamStatus',
+  'documentEncodeCalls',
+  'documentEncodeHeadersMs',
+  'documentEncodeCompleteMs',
+  'budgetRejectedCalls',
+  'queryEncodeCalls',
+  'queryEncodeHeadersMs',
+  'queryEncodeCompleteMs',
+  'classifyHeadersMs',
+  'classifyCompleteMs',
+  'rerankHeadersMs',
+  'rerankCompleteMs',
+  'generationHeadersMs',
+  'generationFirstContentMs',
+  'generationCompleteMs',
+  'firstDeltaMs'
 ]);
 
 export type EvidenceReasonCode =
@@ -293,6 +317,64 @@ const ITEM_REASON_CODES: ReadonlySet<string> = new Set([
 const GENERATION_REASON_CODE_SET: ReadonlySet<string> = new Set(GENERATION_REASON_CODES);
 const VALIDATION_PROBLEM_SET: ReadonlySet<string> = new Set(VALIDATION_PROBLEMS);
 
+/** 索引来源固定枚举；与 design §4 一致，不接收自由文案。 */
+const INDEX_SOURCES: ReadonlySet<string> = new Set([
+  'online',
+  'snapshot',
+  'unavailable',
+  'unused'
+]);
+/** 外呼结果固定枚举；预算拦截、缺测都在这里表达，不写正文。 */
+const UPSTREAM_RESULTS: ReadonlySet<string> = new Set([
+  'ok',
+  'timeout',
+  'auth',
+  'quota',
+  'unavailable',
+  'invalid_response',
+  'dimension_mismatch',
+  'cancelled',
+  'no_body',
+  'budget_rejected'
+]);
+/** 流式消费终态；空增量、仅终态、断流各自可分。 */
+const STREAM_STATUSES: ReadonlySet<string> = new Set([
+  'completed',
+  'empty',
+  'terminal_only',
+  'no_body',
+  'cancelled',
+  'timeout'
+]);
+const RESULT_KEYS: ReadonlySet<string> = new Set([
+  'encodeReason',
+  'queryEncodeReason',
+  'classifyResult',
+  'rerankResult',
+  'generationResult'
+]);
+/** 分段耗时只接受有限非负数；问句、正文与向量都不可能伪装成这些键。 */
+const NONNEGATIVE_MS_KEYS: ReadonlySet<string> = new Set([
+  'documentEncodeHeadersMs',
+  'documentEncodeCompleteMs',
+  'queryEncodeHeadersMs',
+  'queryEncodeCompleteMs',
+  'classifyHeadersMs',
+  'classifyCompleteMs',
+  'rerankHeadersMs',
+  'rerankCompleteMs',
+  'generationHeadersMs',
+  'generationFirstContentMs',
+  'generationCompleteMs',
+  'firstDeltaMs'
+]);
+/** 实际发出次数只接受非负安全整数；零表示该阶段确无外呼。 */
+const CALL_COUNT_KEYS: ReadonlySet<string> = new Set([
+  'documentEncodeCalls',
+  'queryEncodeCalls',
+  'budgetRejectedCalls'
+]);
+
 /** 形如 `flow_xxx` 的办理标识；由服务端生成，格式固定。 */
 const FLOW_ID = /^flow_[A-Za-z0-9_-]{1,64}$/;
 /** 候选名次类数组；每一项都必须是语料标识，不能混入自由文本。 */
@@ -373,6 +455,15 @@ function restrictedString(key: string, value: string): string | undefined | null
   if (key === 'toolName') {
     return TOOL_NAME.test(value) ? value : undefined;
   }
+  if (key === 'indexSource') {
+    return INDEX_SOURCES.has(value) ? value : undefined;
+  }
+  if (key === 'streamStatus') {
+    return STREAM_STATUSES.has(value) ? value : undefined;
+  }
+  if (RESULT_KEYS.has(key)) {
+    return UPSTREAM_RESULTS.has(value) ? value : undefined;
+  }
   if (ENUM_KEYS.has(key)) {
     return ENUM_TOKEN.test(value) ? value : undefined;
   }
@@ -439,6 +530,16 @@ export function sanitizeAttributes(input: Readonly<Record<string, unknown>>): Tr
     }
     if (key === 'splitConfidence') {
       if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1) output[key] = value;
+      continue;
+    }
+    // 分段耗时与实际外呼次数：有限非负才保留，缺测与异常值都不补零。
+    if (NONNEGATIVE_MS_KEYS.has(key) || CALL_COUNT_KEYS.has(key)) {
+      if (
+        typeof value === 'number' && Number.isFinite(value) && value >= 0 &&
+        (!CALL_COUNT_KEYS.has(key) || Number.isSafeInteger(value))
+      ) {
+        output[key] = value;
+      }
       continue;
     }
     if (typeof value === 'string') {

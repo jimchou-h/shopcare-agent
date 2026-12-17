@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { PolicyItemId } from '../../shared/chat.js';
 import { readCompletionRecords } from './stream-output.js';
+import { elapsedMs, errorResult, httpStatusResult, recordUpstream } from '../tracing/timing.js';
 
 /** DeepSeek 官方 Chat Completions 端点；部署 Key 只会出现在这里的鉴权头。 */
 export const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
@@ -302,6 +303,11 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
 
   return {
     async streamPolicy(input, onItem, signal) {
+      const started = performance.now();
+      let headersMs: number | undefined;
+      let firstContentMs: number | undefined;
+      let result: ReturnType<typeof errorResult> = 'ok';
+      let streamStatus: 'completed' | 'empty' | 'terminal_only' | 'no_body' | 'cancelled' | 'timeout' | undefined;
       const controller = new AbortController();
       let timedOut = false;
       const timer = setTimeout(() => {
@@ -331,13 +337,17 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
             ]
           })
         });
+        headersMs = elapsedMs(started);
         if (response.status === 401 || response.status === 403) {
+          result = 'auth';
           throw new DeepSeekError('auth');
         }
         if (response.status === 402 || response.status === 429) {
+          result = 'quota';
           throw new DeepSeekError('quota');
         }
         if (!response.ok || !response.body) {
+          result = httpStatusResult(response.status);
           throw new DeepSeekError('unavailable');
         }
         const telemetry = await readCompletionRecords(response.body, (record) => {
@@ -345,9 +355,23 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
           if (parsed.success && !signal.aborted) {
             onItem(parsed.data);
           }
+        }, {
+          // 首个非空模型内容相对调用起点计时；只记一次，不携带任何文本。
+          onFirstContent: () => { firstContentMs ??= elapsedMs(started); },
+          onStatus: (status) => { streamStatus = status; }
         });
         return parseTelemetry(telemetry);
       } catch (error) {
+        if (result === 'ok') {
+          result = errorResult(error, timedOut || signal.aborted);
+        }
+        if (timedOut) {
+          streamStatus = 'timeout';
+        } else if (signal.aborted) {
+          streamStatus = 'cancelled';
+        } else if (result === 'invalid_response') {
+          streamStatus = 'no_body';
+        }
         if (error instanceof DeepSeekError) {
           throw error;
         }
@@ -359,9 +383,17 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
           : 'unavailable');
       } finally {
         clearTimeout(timer);
+        recordUpstream({
+          operation: 'generation', headersMs, firstContentMs,
+          completeMs: elapsedMs(started), result,
+          ...(streamStatus ? { streamStatus } : {})
+        });
       }
     },
     async generate({ question, candidates }) {
+      const started = performance.now();
+      let headersMs: number | undefined;
+      let result: ReturnType<typeof errorResult> = 'ok';
       const controller = new AbortController();
       let timedOut = false;
       // 超时到点后标记并中止请求，让网络等待和响应体读取都受同一个超时约束。
@@ -394,17 +426,21 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
             ]
           })
         });
+        headersMs = elapsedMs(started);
 
         // 鉴权失败（Key 无效或无权访问）单独归类，便于上层区分是否配置问题。
         if (response.status === 401 || response.status === 403) {
+          result = 'auth';
           throw new DeepSeekError('auth');
         }
         // 配额耗尽或触发限流与真正的服务不可用分开报，便于重试策略判断。
         if (response.status === 402 || response.status === 429) {
+          result = 'quota';
           throw new DeepSeekError('quota');
         }
         // 其余非 2xx 状态统一归为上游不可用，走降级路径。
         if (!response.ok) {
+          result = httpStatusResult(response.status);
           throw new DeepSeekError('unavailable');
         }
 
@@ -455,6 +491,9 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
         }
         return telemetry ? { ...generation.data, telemetry } : generation.data;
       } catch (error) {
+        if (result === 'ok') {
+          result = errorResult(error, timedOut);
+        }
         // 已归类的受控错误原样上抛；网络中断等未归类异常按是否超时收敛成稳定原因。
         if (error instanceof DeepSeekError) {
           throw error;
@@ -462,9 +501,13 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
         throw new DeepSeekError(timedOut ? 'timeout' : 'unavailable');
       } finally {
         clearTimeout(timer);
+        recordUpstream({ operation: 'generation', headersMs, completeMs: elapsedMs(started), result });
       }
     },
     async generateMulti(input) {
+      const started = performance.now();
+      let headersMs: number | undefined;
+      let result: ReturnType<typeof errorResult> = 'ok';
       const controller = new AbortController();
       let timedOut = false;
       const timer = setTimeout(() => {
@@ -507,13 +550,17 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
             ]
           })
         });
+        headersMs = elapsedMs(started);
         if (response.status === 401 || response.status === 403) {
+          result = 'auth';
           throw new DeepSeekError('auth');
         }
         if (response.status === 402 || response.status === 429) {
+          result = 'quota';
           throw new DeepSeekError('quota');
         }
         if (!response.ok) {
+          result = httpStatusResult(response.status);
           throw new DeepSeekError('unavailable');
         }
         let payload: unknown;
@@ -548,12 +595,16 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
         const telemetry = parseTelemetry(completion.data);
         return telemetry ? { items, telemetry } : { items };
       } catch (error) {
+        if (result === 'ok') {
+          result = errorResult(error, timedOut);
+        }
         if (error instanceof DeepSeekError) {
           throw error;
         }
         throw new DeepSeekError(timedOut ? 'timeout' : 'unavailable');
       } finally {
         clearTimeout(timer);
+        recordUpstream({ operation: 'generation', headersMs, completeMs: elapsedMs(started), result });
       }
     }
   };

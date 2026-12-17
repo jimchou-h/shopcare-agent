@@ -22,6 +22,28 @@ export {
   createTraceId,
   NOOP_REQUEST_TRACE
 } from './recorder.js';
+export {
+  enterWithRequestTiming,
+  errorResult,
+  httpStatusResult,
+  withTimingLabel,
+  withUpstreamOperation,
+  withUpstreamTiming,
+  wrapTraceWithTiming,
+  currentTimingLog,
+  markBudgetDenied,
+  recordIndexSource,
+  recordUpstream,
+  RequestTimingLog,
+  upstreamTimingAttributes
+} from './timing.js';
+export type {
+  IndexSource,
+  StreamStatus,
+  UpstreamOperation,
+  UpstreamResult,
+  UpstreamTimingEvent
+} from './timing.js';
 export { TRACE_HEADER } from './types.js';
 export type {
   RequestTrace,

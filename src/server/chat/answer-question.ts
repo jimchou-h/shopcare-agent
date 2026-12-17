@@ -62,6 +62,7 @@ import type {
   GenerationReasonCode,
   RequestTrace
 } from '../tracing/index.js';
+import { recordIndexSource } from '../tracing/timing.js';
 import {
   buildVerifiedFallbackAnswer,
   inferRuleIntent,
@@ -434,6 +435,14 @@ async function answerFromHybrid(
   const bm25 = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
   let vectorCandidates: ReturnType<typeof bm25Retrieve> = [];
   const documentSource = resolveDocumentIndexSource(deps, corpus, FAQ_CORPUS_VERSION);
+  // 索引来源只记枚举：snapshot 命中预计算、online 逐次编码、unavailable 降级。
+  recordIndexSource(
+    documentSource.kind === 'reuse'
+      ? 'snapshot'
+      : documentSource.kind === 'unavailable'
+        ? 'unavailable'
+        : 'online'
+  );
   if (documentSource.kind === 'unavailable') {
     // 已启用预计算但索引不可用：不编码问题、不重建，避免用查询去匹配无效索引。
     routeState.vectorReason = documentSource.reason;
@@ -543,6 +552,13 @@ async function answerFromVector(
   deps: AnswerChatDeps
 ): Promise<FaqAnswer> {
   const documentSource = resolveDocumentIndexSource(deps, corpus, FAQ_CORPUS_VERSION);
+  recordIndexSource(
+    documentSource.kind === 'reuse'
+      ? 'snapshot'
+      : documentSource.kind === 'unavailable'
+        ? 'unavailable'
+        : 'online'
+  );
   if (documentSource.kind === 'unavailable') {
     routeState.vectorReason = documentSource.reason;
     return answerFromBm25(question, corpus, routeState);
@@ -722,6 +738,16 @@ export async function collectGenerationCandidates(
   const chain = deps.answerChain ?? 'legacy';
   // 一次判定本轮文档索引来源；同轮多问段共用同一份只读向量，各自独立编码问题。
   const documentSource = resolveDocumentIndexSource(deps, corpus, FAQ_CORPUS_VERSION);
+  // 规则与 BM25 没有向量外呼，记 unused；其余按解析结果记在线、快照或不可用。
+  recordIndexSource(
+    strategy === 'rule' || strategy === 'bm25'
+      ? 'unused'
+      : documentSource.kind === 'reuse'
+        ? 'snapshot'
+        : documentSource.kind === 'unavailable'
+          ? 'unavailable'
+          : 'online'
+  );
   // 改写只用于召回与重排；规则判歧义、证据判定和模型提问都继续用用户原问。
   const retrievalQuestion = chain === 'legacy' ? question : rewritePolicyQuery(question);
   const retrievalStarted = performance.now();
@@ -1145,6 +1171,10 @@ export async function answerChatQuestion(
   // 预置模式不调用生成模型：按配置选择检索策略，结果确定可复现。
   if (deps.mode === 'preset') {
     const strategy = deps.strategy ?? 'rule';
+    // 规则与 BM25 路线没有向量外呼；向量与融合路线的来源在具体分支再记。
+    if (strategy === 'rule' || strategy === 'bm25') {
+      recordIndexSource('unused');
+    }
     const retrievalStart = performance.now();
     const routeState: RouteState = {
       vectorUsed: false,

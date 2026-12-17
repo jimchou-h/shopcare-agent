@@ -56,7 +56,7 @@ import { buildContentSecurityPolicy, createCspNonce } from './http/csp.js';
 import { DEFAULT_RATE_LIMIT, createRateLimiter } from './http/rate-limit.js';
 import { createOrderToolClient, createReturnToolClient, type OrderToolClient, type ReturnToolClient } from './orders-mcp/client.js';
 import { createLocalOrderToolClient } from './orders-mcp/local-client.js';
-import { createTracing, type SupportTracer } from './tracing/index.js';
+import { createTracing, withUpstreamTiming, type SupportTracer } from './tracing/index.js';
 import { createReturnStore } from './returns/store.js';
 import { createReturnSubmissionStore } from './returns/submission-store.js';
 import { registerReturnRoute } from './returns/route.js';
@@ -159,7 +159,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   });
 
   // 追踪默认关闭：注入替身时用替身，否则按配置构造；关闭模式不创建任何出口。
-  const tracing = options.tracer
+  const rawTracing = options.tracer
     ? { tracer: options.tracer, shutdown: () => options.tracer!.shutdown() }
     : createTracing({
         mode: config.traceMode ?? 'off',
@@ -177,6 +177,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
             }
           : {})
       });
+  // 包裹追踪器：每轮请求建立隔离的分段日志，适配器在消费点写入，结算 Span 时合并。
+  // 追踪关闭时 noop 句柄不产生记录，分段日志也不会进入导出或响应。
+  const tracing = {
+    tracer: withUpstreamTiming(rawTracing.tracer),
+    shutdown: () => rawTracing.shutdown()
+  };
   // 关闭时刷新导出队列；shutdown 内部吞掉导出故障，不影响进程退出。
   app.addHook('onClose', async () => {
     await tracing.shutdown();

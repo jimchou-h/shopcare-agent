@@ -63,6 +63,8 @@ services:
       RETRIEVAL_STRATEGY: "${RETRIEVAL_STRATEGY:-rrf-rerank}"
       SILICONFLOW_API_KEY: "${SILICONFLOW_API_KEY:-}"
       EMBEDDING_MODEL: "${EMBEDDING_MODEL:-}"
+      # 预计算政策向量：留空沿用逐次在线编码；隔离发布设为容器内只读文件路径。
+      POLICY_VECTOR_INDEX_PATH: "${POLICY_VECTOR_INDEX_PATH:-}"
       RERANK_ENABLED: "${RERANK_ENABLED:-true}"
       RERANK_MODEL: "${RERANK_MODEL:-}"
       DIRECT_ANSWER_ENABLED: "${DIRECT_ANSWER_ENABLED:-false}"
@@ -85,6 +87,9 @@ services:
     volumes:
       # 命名卷保存演示会话、订单和待补状态；重建容器不会丢失。
       - shopcare-data:/app/data
+      # 预计算政策向量：发布时取消下一行注释，把仓库外独立制品目录只读挂到容器固定路径。
+      # 步骤、校验与回滚见 docs/deployment-policy-vectors.md；不要写 Web 目录、订单卷或镜像层。
+      # - "../shopcare-policy-vectors:/app/policy-vectors:ro"
     depends_on:
       orders-mcp:
         condition: service_healthy

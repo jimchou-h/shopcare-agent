@@ -5,6 +5,12 @@ import {
   DEFAULT_MODEL,
   DEEPSEEK_ENDPOINT
 } from '../deepseek/client.js';
+import {
+  elapsedMs,
+  errorResult,
+  httpStatusResult,
+  recordUpstream
+} from '../tracing/timing.js';
 import type {
   IntentClassifier,
   IntentClassifierInput,
@@ -64,6 +70,9 @@ export function createHandoffClassifier(options: HandoffClassifierOptions) {
         typeof input === 'string'
           ? { question: input, flowState: 'none', hasSession: false }
           : input;
+      const started = performance.now();
+      let headersMs: number | undefined;
+      let result: ReturnType<typeof errorResult> = 'ok';
       const controller = new AbortController();
       let timedOut = false;
       const timer = setTimeout(() => {
@@ -101,13 +110,17 @@ export function createHandoffClassifier(options: HandoffClassifierOptions) {
             ]
           })
         });
+        headersMs = elapsedMs(started);
         if (response.status === 401 || response.status === 403) {
+          result = 'auth';
           throw new DeepSeekError('auth');
         }
         if (response.status === 402 || response.status === 429) {
+          result = 'quota';
           throw new DeepSeekError('quota');
         }
         if (!response.ok) {
+          result = httpStatusResult(response.status);
           throw new DeepSeekError('unavailable');
         }
         let payload: unknown;
@@ -147,8 +160,14 @@ export function createHandoffClassifier(options: HandoffClassifierOptions) {
           throw new DeepSeekError('invalid_response');
         }
         return intent;
+      } catch (error) {
+        if (result === 'ok') {
+          result = timedOut ? 'timeout' : errorResult(error);
+        }
+        throw error;
       } finally {
         clearTimeout(timer);
+        recordUpstream({ operation: 'intent_classify', headersMs, completeMs: elapsedMs(started), result });
       }
     }
   } satisfies IntentClassifier;

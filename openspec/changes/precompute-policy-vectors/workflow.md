@@ -35,3 +35,12 @@
 - 验证证据：定向 `policy-vector-build/runtime/vector-retrieve` 38/38；相关 8 文件（JSON/SSE/联合/多问/缓存/预算/降级）75/75；全量 `pnpm test` 137 文件、1380 例通过（1 文件 2 例跳过，需 `ANSWER_CACHE_TEST_URL`）；`pnpm typecheck`、`openspec validate precompute-policy-vectors --strict` 通过。全程替身，零付费外呼。
 - 交付状态：本地提交（pending_push），票待整 change 验收后统一推送关闭。给 1.3 入口：配置 `POLICY_VECTOR_INDEX_PATH`；`loadRuntimePolicyVectorIndex({path,index:POLICY_INDEX,expected})`，失败态 `{status:'unavailable',code,reason}`。
 - 并发改动：`AGENTS.md`、`README.md` 及新增 `docs/shopcare-knowledge.md` 属他人并行工作，未纳入本票。
+
+## 2026-12-17 · #134 / #135 交付（task 1.3 / 2.1，并行）
+
+- 两票依赖均为 #133，彼此独立，并行开发后由主会话整合核对。
+- **#134 部署**：`docker-compose.yml` 增 `POLICY_VECTOR_INDEX_PATH` 环境变量与只读挂载注释模板；`.env.example` 增配置说明；新增 `docs/deployment-policy-vectors.md`（构建→离线校验→只读挂载→重启核验→换版/撤销回滚）与 `tests/policy-vector-deploy.test.ts`。`tasks.md` 勾选 1.3。证据：定向 4/4；`pnpm typecheck`（含修复测试对 dist 的动态加载与类型收窄后）退出 0；无 Key `pnpm build` 退出 0。替身确认仅 app 注入路径、订单卷与 Redis 不变、加载零外呼、首问仅编码 1 问、错版/丢文件降级、空路径回原路线。
+- **#135 追踪**：新增 `src/server/tracing/timing.ts`（请求级 ALS 分段计时与 span 聚合），采集点覆盖 `faq/vector.ts`、`faq/hybrid.ts`、`chat/handoff-classifier.ts`、`deepseek/client.ts`、`deepseek/stream-output.ts`、`chat/stream-route.ts`；`tracing/attributes.ts` 白名单登记新枚举与非负耗时；新增 `tests/upstream-timing.test.ts`、`tests/policy-vector-trace-timing.test.ts`。`tasks.md` 勾选 2.1。口径：单调时钟，`headersMs`=调用前→响应头，`completeMs`=调用前→正文读完/解析，首段与首增量分离，缺测留空不补零，预算拦截单列不计入已发出。
+- 整合验证：`pnpm typecheck` 干净；`pnpm build` 通过（仅 Vite 大块提示）；`openspec validate precompute-policy-vectors --strict` 通过；全量 `pnpm test` 140 文件、1402 例通过（1 文件 2 例跳过，需 `ANSWER_CACHE_TEST_URL`）。全程替身，零付费外呼。
+- 未验证边界：真实 docker 只读挂载与镜像内 CLI、真机 trace 与用量（文档已如实注明）；追踪关闭无轨迹、429 短路不进适配器（设计如此）。`AGENTS.md`/`README.md`/`docs/shopcare-knowledge.md` 等他人并行改动未纳入。
+- 交付状态：本地提交（pending_push），票待整 change 验收后统一推送关闭。剩 #136（task 2.2，ready-for-human，真机评测需预算确认）。

@@ -1,8 +1,10 @@
 # 预计算政策向量：隔离环境发布、重启与回滚演练
 
-本文件只描述 **task 1.3** 的部署演练，不改业务检索逻辑。演练在隔离目录、测试语料与替身供应商下完成，**不操作线上实例、不发真实付费请求**。真机切换需另行授权，并在 task 2.2 的对照结论通过后决定。
+本文件只描述 **task 1.3** 的部署演练，不改业务检索逻辑。演练在隔离目录、测试语料与替身供应商下完成，**不操作线上实例、不发真实付费请求**。生产切换需另行授权。
 
-发布真相以 `openspec/changes/precompute-policy-vectors/design.md` 的 Migration Plan 为准：同版镜像在发布前离线构建并校验向量，以只读方式挂载到 `app`，设置 `POLICY_VECTOR_INDEX_PATH` 后重启；失败时换回匹配旧版或撤销路径重启。健康检查只说明语料可用，**不代表预计算已生效**。
+按[归档设计的迁移计划](../openspec/changes/archive/2026-12-17-precompute-policy-vectors/design.md#migration-plan)，发布前用同版镜像离线构建并校验向量，以只读方式挂载到 `app`，设置 `POLICY_VECTOR_INDEX_PATH` 后重启。失败时换回匹配旧版或撤销路径重启。健康检查只说明语料可用，**无法证明预计算已生效**。
+
+本次已完成工程验收。实际启用前仍须在隔离环境完成下方演练和[真实服务对照](../openspec/changes/archive/2026-12-17-precompute-policy-vectors/design.md#真实服务对照)。在此之前保持路径未设置。
 
 ## 0. 边界与产物位置
 
@@ -109,7 +111,7 @@ env -u SILICONFLOW_API_KEY -u EMBEDDING_MODEL \
 npx vitest run tests/policy-vector-deploy.test.ts tests/policy-vector-build.test.ts tests/policy-vector-runtime.test.ts
 pnpm typecheck
 pnpm build
-openspec validate precompute-policy-vectors --strict
+openspec validate --specs --strict
 ```
 
 已由可复跑测试覆盖：无密钥编译、编译 CLI 离线校验、Compose 环境变量与只读挂载模板、错版/损坏/缺失降级、撤销路径回原路线、临时目录与独立 SQLite 隔离。

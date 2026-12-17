@@ -2,14 +2,14 @@
 
 ## Context
 
-基线为本地 `d72181e` 的运行时代码，Memory 已签收。本设计只改变文档向量的产生时机。现有 [vectorIndex](../../../src/server/faq/vector.ts) 每次接收条款列表并编码，随后 `vectorRetrieve` 单独编码查询并计算余弦相似度。12 月 17 日真实单问中，一次完整政策路径包含一次分类、两次 Embedding、一次精排和一次生成。两版最慢两题均走过这条路径。
+基线为本地 `d72181e` 的运行时代码，Memory 已签收。本设计只改变文档向量的产生时机。现有 [vectorIndex](../../../../src/server/faq/vector.ts) 每次接收条款列表并编码，随后 `vectorRetrieve` 单独编码查询并计算余弦相似度。12 月 17 日真实单问中，一次完整政策路径包含一次分类、两次 Embedding、一次精排和一次生成。两版最慢两题均走过这条路径。
 
 | 当前入口 | 保留行为 | 本次变化 |
 | --- | --- | --- |
-| [政策与 FAQ 关联](../../../src/server/faq/corpus/build.ts)、[运行时语料](../../../src/server/faq/corpus.ts) | 条款 ID 去重，原文、FAQ、能力声明与版本一致 | 给构建器和加载器提供同一版语料元数据 |
-| [问答入口](../../../src/server/chat/answer-question.ts) | 预置模式的向量与混合检索、生成模式的向量与混合检索共四处，保留 `resolveRoute` 和实际候选判定 | 统一获取与本轮语料相符的文档索引 |
-| [商品联合](../../../src/server/products/joint-answer.ts)、[多问取证](../../../src/server/chat/multi-policy.ts) | 共用 `collectGenerationCandidates`。商品事实仍查 SQLite，既有路由决定是否分问 | 共享静态向量，每个实际查询独立计算，分问并发不共享结果 |
-| [应用装配](../../../src/server/app.ts)、[配置](../../../src/server/config.ts)、[请求预算](../../../src/server/chat/model-budget.ts) | 运行时使用带预算的供应商客户端，凭证只在服务端 | 实例级加载。离线构建单独统计成本，不进入访客日额度 |
+| [政策与 FAQ 关联](../../../../src/server/faq/corpus/build.ts)、[运行时语料](../../../../src/server/faq/corpus.ts) | 条款 ID 去重，原文、FAQ、能力声明与版本一致 | 给构建器和加载器提供同一版语料元数据 |
+| [问答入口](../../../../src/server/chat/answer-question.ts) | 预置模式的向量与混合检索、生成模式的向量与混合检索共四处，保留 `resolveRoute` 和实际候选判定 | 统一获取与本轮语料相符的文档索引 |
+| [商品联合](../../../../src/server/products/joint-answer.ts)、[多问取证](../../../../src/server/chat/multi-policy.ts) | 共用 `collectGenerationCandidates`。商品事实仍查 SQLite，既有路由决定是否分问 | 共享静态向量，每个实际查询独立计算，分问并发不共享结果 |
+| [应用装配](../../../../src/server/app.ts)、[配置](../../../../src/server/config.ts)、[请求预算](../../../../src/server/chat/model-budget.ts) | 运行时使用带预算的供应商客户端，凭证只在服务端 | 实例级加载。离线构建单独统计成本，不进入访客日额度 |
 
 ## Goals / Non-Goals
 
@@ -86,7 +86,7 @@ flowchart TD
 | 流式生成 | 从生成请求开始分开计响应头、首个非空模型内容和完整流消费。服务端另计从接收聊天请求到首次发出已核验的非空 `answer_delta`。终态一次性返回的答复不填增量时间 |
 | 客户端与端到端 | 从同一评测接收端发起请求，计至首个有效 `answer_delta`、收到 `final` 或终止。JSON 计至整份响应读完，无流式首段。超时记实际截止时间，缺失指标留空并统计原因。禁止跨时钟相减 |
 
-在 [向量适配器](../../../src/server/faq/vector.ts)、`faq/hybrid.ts`、`chat/handoff-classifier.ts`、`deepseek/client.ts` 及 `deepseek/stream-output.ts` 的实际消费点采集，不能仅包装 `fetch`。经 `chat/policy-reply-stream.ts`、`chat/stream-route.ts` 核对发送时点。覆盖商品联合和分问。不得额外读取响应体、打断取消或改变流式顺序。
+在 [向量适配器](../../../../src/server/faq/vector.ts)、`faq/hybrid.ts`、`chat/handoff-classifier.ts`、`deepseek/client.ts` 及 `deepseek/stream-output.ts` 的实际消费点采集，不能仅包装 `fetch`。经 `chat/policy-reply-stream.ts`、`chat/stream-route.ts` 核对发送时点。覆盖商品联合和分问。不得额外读取响应体、打断取消或改变流式顺序。
 
 编码类型取自调用点。适配器已上报本次调用时不重复计数，未上报时按原类型补记。用直接注入的编码客户端和正式适配器接本地响应两种方式，与实际发出的请求逐问段核对。商品联合问答应像普通政策问答一样记录已有的精排结果、耗时及降级原因。未执行精排时不伪造前后名次。
 
@@ -101,7 +101,7 @@ flowchart TD
 | 要证明的事 | 复用的证据 | 通过条件 |
 | --- | --- | --- |
 | 确实少了一次文档编码 | 编码客户端收到的请求与同一问段的 Trace | 单批公开语料每个正常向量问段，A 文档 1 次、问题 1 次，B 文档 0 次、问题 1 次。分类、精排和生成调用不增加。失配走降级，缓存和直答另验 |
-| 仍能给出正确答复 | [现有运行时对照](../../../tests/policy-vector-runtime.test.ts)、站内 JSON 响应和 SSE 终态 | 正例必须实际精排并生成，使用可在原条款定位的引文。先分别断言两侧均未降级、回答正确且出处符合预期，再逐题比对精排前后各自的候选顺序、入模 ID、答案与业务状态。两侧一起拒答或失败不能通过正例 |
+| 仍能给出正确答复 | [现有运行时对照](../../../../tests/policy-vector-runtime.test.ts)、站内 JSON 响应和 SSE 终态 | 正例必须实际精排并生成，使用可在原条款定位的引文。先分别断言两侧均未降级、回答正确且出处符合预期，再逐题比对精排前后各自的候选顺序、入模 ID、答案与业务状态。两侧一起拒答或失败不能通过正例 |
 | 能定位耗时 | 现有分段延迟替身、本地追踪和 HTTP 流式接收端 | 让响应头与正文故意错开，验证完整耗时和客户端收到首段的时刻。超时、断流、无首段分别记账。线上用 Langfuse 按版本、索引来源、路线、缓存和降级定位异常。线上流量的题目构成不同，无法单独证明因果 |
 
 **工具取舍**　保留 `build:policy-vectors` 的构建和校验、通用 `pnpm eval`、CI 及现有 Trace。将有效的接口断言迁回现有测试后，移除 `eval:policy-vector-paired`、`eval:policy-vector`、`eval:policy-vector-decision` 和仅服务这三条命令的实现、样本与测试。旧报告不再作为采用依据。独立方复用通用能力，缺少的观测在隔离评测中按需采集，保留可复跑的版本、配置与统计方法。仓库不维护第二套自动发布判定器。

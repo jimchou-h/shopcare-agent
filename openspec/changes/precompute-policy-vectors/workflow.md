@@ -44,3 +44,10 @@
 - 整合验证：`pnpm typecheck` 干净；`pnpm build` 通过（仅 Vite 大块提示）；`openspec validate precompute-policy-vectors --strict` 通过；全量 `pnpm test` 140 文件、1402 例通过（1 文件 2 例跳过，需 `ANSWER_CACHE_TEST_URL`）。全程替身，零付费外呼。
 - 未验证边界：真实 docker 只读挂载与镜像内 CLI、真机 trace 与用量（文档已如实注明）；追踪关闭无轨迹、429 短路不进适配器（设计如此）。`AGENTS.md`/`README.md`/`docs/shopcare-knowledge.md` 等他人并行改动未纳入。
 - 交付状态：本地提交（pending_push），票待整 change 验收后统一推送关闭。剩 #136（task 2.2，ready-for-human，真机评测需预算确认）。
+
+## 2026-12-17 · #136 替身入口交付（task 2.2 部分）
+
+- 完成替身可验证部分：新增 `scripts/eval/policy-vector-eval-{contracts,runner,decision}.ts`、`policy-vector-eval.ts`、`dataset/policy-vector-stub-v1.json` 与 `tests/policy-vector-eval.test.ts`；`package.json` 增 `eval:policy-vector`、`eval:policy-vector-decision`。
+- 验证证据：`npx vitest run tests/policy-vector-eval.test.ts` 6/6；`pnpm typecheck`、`openspec validate precompute-policy-vectors --strict` 通过；`pnpm test` 141 文件 / 1408 例通过（1 文件 2 例基线跳过）。替身确认：分母含错误/超时/跳过、最近秩 `ceil(p×n)`、配对差值、四类路径归因、缓存/降级/绕过/缺首段不计入提速、判据达标/未达标、报告脱敏与 schema 拒绝夹带正文/凭证。
+- 入口：`pnpm eval:policy-vector -- --dataset=<路径> --out=<目录>`（替身固定数据、零外呼）；`pnpm eval:policy-vector-decision -- --report=<报告>`。冻结模板见 contracts.ts `FREEZE_TEMPLATE`，真机前填写候选/语料/代码版本、ABBA 顺序、成本上限与判据阈值。
+- **task 2.2 保持未勾选**：真机配对对照、独立评测方执行与采用结论未运行。按用户「先替身后真机」关卡，真机评测运行前需单独估算调用与费用并获用户确认；未获预算前不发起付费请求。全程替身、零付费外呼。

@@ -51,3 +51,12 @@
 - 验证证据：`npx vitest run tests/policy-vector-eval.test.ts` 6/6；`pnpm typecheck`、`openspec validate precompute-policy-vectors --strict` 通过；`pnpm test` 141 文件 / 1408 例通过（1 文件 2 例基线跳过）。替身确认：分母含错误/超时/跳过、最近秩 `ceil(p×n)`、配对差值、四类路径归因、缓存/降级/绕过/缺首段不计入提速、判据达标/未达标、报告脱敏与 schema 拒绝夹带正文/凭证。
 - 入口：`pnpm eval:policy-vector -- --dataset=<路径> --out=<目录>`（替身固定数据、零外呼）；`pnpm eval:policy-vector-decision -- --report=<报告>`。冻结模板见 contracts.ts `FREEZE_TEMPLATE`，真机前填写候选/语料/代码版本、ABBA 顺序、成本上限与判据阈值。
 - **task 2.2 保持未勾选**：真机配对对照、独立评测方执行与采用结论未运行。按用户「先替身后真机」关卡，真机评测运行前需单独估算调用与费用并获用户确认；未获预算前不发起付费请求。全程替身、零付费外呼。
+
+## 2026-12-17 · 两轮验收与制品核查
+
+- 候选 HEAD `8e780d9`（本地提交 5855acf / b940b43 / 0c7dfac / 8e780d9）。两轮均由独立于开发的验收 Agent 在纯净导出副本上执行，忽略工作区他人并行改动；全程替身、零付费。
+- **第一轮规格验收**：`PASS_WITH_NOTES`，零缺陷。逐 task 逐 AC 核对可观察行为全部通过（`vitest` 141 文件通过/1 跳过、1408 例通过/2 跳过；typecheck、strict validate 通过）。Notes：① task 2.2 真机部分未验（按预算关卡）；② 真实 docker 挂载/真机 trace 未验；③ 语料 Markdown 解析器不产出 access/有效期，真实语料日期改写防护未单独实测（契约层与注入用例已覆盖）。
+- **第二轮对抗性验收**：`PASS`，零缺陷。独立选取并实测四个反例：跨请求追踪 ALS 串味、同进程故障恢复、评测「变快但走缓存」分母陷阱、注入语料借用全库向量——均无产品问题；两处初判 FAIL 为测试脚手架假象，改正后通过。与第一轮结论一致。
+- **`openspec-verify-change` 制品核查**：`openspec instructions apply` 报 4/5 task 完成；唯一未完成为 task 2.2（真机评测，按预算关卡待办，非实现缺失）。三份 spec delta 的要求与场景均在代码与测试中有对应证据；design 决策已遵循；无 CRITICAL 问题。
+- **整合验证**：全量 `pnpm test` 141 文件 / 1408 例通过（1 文件 2 例基线跳过）；`pnpm typecheck`、`pnpm build`、`openspec validate precompute-policy-vectors --strict` 全部通过。
+- **待人工关卡**：① task 2.2 真机评测预算估算与确认（未获确认前不付费）；② 最终候选整体人工「验收通过」；③ 归档授权。生产切换另行决定。

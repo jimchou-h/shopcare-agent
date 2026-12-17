@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
-import { POLICY_INDEX } from '../src/server/faq/corpus';
+import { FAQ_CORPUS_VERSION, POLICY_INDEX } from '../src/server/faq/corpus';
+import type { DeepSeekGenerator } from '../src/server/deepseek/client';
 import type { FaqEntry, PolicyIndex } from '../src/server/faq/corpus/build';
 import { collectGenerationCandidates } from '../src/server/chat/answer-question';
 import type { IntentClassifierInput } from '../src/server/chat/handoff';
@@ -66,6 +67,234 @@ async function askJson(
   });
   expect(response.statusCode).toBe(200);
   return response.json<ChatResponse>();
+}
+
+/**
+ * 正式 C 对照的公开题与应带出处条款：用「换货期限」这条公开政策，
+ * 引文逐字取自原文，便于核对生成器是否真的拿到了可定位依据。
+ */
+const FORMAL_C_QUESTION = '换货期限是多久？';
+const FORMAL_C_EXPECTED_ID = 'faq-exchange-window';
+const FORMAL_C_QUOTE = '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请';
+const FORMAL_C_ANSWER = '顾客自签收商品之日起 7 天内可以申请换货。';
+
+type FormalCBehavior = 'grounded' | 'both-fail' | 'wrong-clause';
+
+interface FormalCCalls {
+  classify: number;
+  rerank: number;
+  generate: number;
+}
+
+interface FormalCTurn {
+  arm: 'A' | 'B';
+  httpStatus: number;
+  response: ChatResponse;
+  route?: RetrievalObservation;
+  embeddingCalls: string[][];
+  /** 精排器实际收到的候选 ID（精排前顺序）。 */
+  rerankInputIds: string[];
+  /** 生成器每次实际收到的候选 ID。 */
+  generationInputIds: string[][];
+  calls: FormalCCalls;
+  /** 引文是否能定位到本题应引用的条款原文。 */
+  quoteLocatable: boolean;
+}
+
+interface FormalCRunOptions {
+  arm: 'A' | 'B';
+  behavior?: FormalCBehavior;
+  protocol?: 'json' | 'sse';
+}
+
+/** 固定编码替身：只按关键词生成向量，绝不访问网络；calls 记录每次实际送入的输入。 */
+function formalCEmbedding(degrade: boolean): EmbeddingClient & { calls: string[][] } {
+  const calls: string[][] = [];
+  return {
+    model: 'runtime-stub',
+    dimensions: 4,
+    calls,
+    embed: async (inputs) => {
+      calls.push([...inputs]);
+      // 反例场景：两侧一起降级时连查询编码也失败，用于暴露「结果相同即通过」的假象。
+      if (degrade) throw new Error('stub embedding unavailable');
+      return inputs.map((text) => {
+        if (text.includes('期限') || text.includes('几天')) return [1, 0, 0, 0];
+        if (text.includes('运费') || text.includes('邮费')) return [0, 1, 0, 0];
+        if (text.includes('退货')) return [0, 0, 1, 0];
+        return [0, 0, 0, 1];
+      });
+    }
+  };
+}
+
+/** 精排替身：反转分值让顺序必然改变，并留下精排前的真实候选顺序。 */
+function formalCRerank(calls: FormalCCalls, rerankInputIds: string[]): RerankClient {
+  return {
+    model: 'formal-c-rerank',
+    rank: async (_query, documents) => {
+      calls.rerank += 1;
+      // 按摘录映射回条款 ID，供测试核对精排前后名次，不能只凭生成结果倒推。
+      rerankInputIds.splice(
+        0,
+        rerankInputIds.length,
+        ...documents.map((document) =>
+          POLICY_INDEX.entries.find((entry) => entry.excerpt === document)?.id ?? 'unknown'
+        )
+      );
+      // 首位保持目标条款，其余按原名次反向打分：精排确实改变名次，且目标仍在入模预算内。
+      return documents.map((_document, index) => ({
+        index,
+        relevance: index === 0 ? 1000 : index
+      }));
+    }
+  };
+}
+
+/** 生成替身：固定返回可定位引文，或按反例要求拒答/引用错误条款。 */
+function formalCGenerate(
+  behavior: FormalCBehavior,
+  calls: FormalCCalls,
+  generationInputIds: string[][]
+): DeepSeekGenerator {
+  return {
+    generate: async ({ candidates }) => {
+      calls.generate += 1;
+      generationInputIds.push(candidates.map((candidate) => candidate.faqId));
+      if (behavior === 'both-fail') {
+        return { status: 'insufficient_evidence' };
+      }
+      const wrong = behavior === 'wrong-clause';
+      const targetId = wrong ? 'faq-exchange-condition' : FORMAL_C_EXPECTED_ID;
+      return {
+        status: 'answered',
+        faqId: targetId,
+        // 引文逐字来自条款原文，服务端引文校验据此判定能否展示。
+        evidenceQuote: wrong
+          ? '申请换货的商品应保持完好，配件、赠品及原包装齐全'
+          : FORMAL_C_QUOTE,
+        answer: FORMAL_C_ANSWER
+      };
+    }
+  };
+}
+
+/** 在独立实例上走一次正式 C 的 /api/chat（JSON 或 SSE 终态），采集调用与路线证据。 */
+async function runFormalCTurn(options: FormalCRunOptions): Promise<FormalCTurn> {
+  const behavior = options.behavior ?? 'grounded';
+  const protocol = options.protocol ?? 'json';
+  const embedding = formalCEmbedding(behavior === 'both-fail');
+  const calls: FormalCCalls = { classify: 0, rerank: 0, generate: 0 };
+  const rerankInputIds: string[] = [];
+  const generationInputIds: string[][] = [];
+  const routes: RetrievalObservation[] = [];
+  const classify = vi.fn(async () => {
+    calls.classify += 1;
+    return 'policy';
+  });
+  const app = buildApp({
+    config: {
+      chatMode: 'deepseek',
+      deepseekApiKey: 'sk-server-test',
+      policyAnswerChain: 'simplified',
+      retrievalStrategy: 'rrf-rerank',
+      rerankEnabled: true,
+      // 关闭答案缓存与审核直答：两侧必须实际走检索、精排和生成。
+      directAnswer: { enabled: false },
+      policyPreclassificationEnabled: false,
+      databasePath: ':memory:'
+    } as never,
+    handoffClassifier: { classify: classify as never },
+    generate: formalCGenerate(behavior, calls, generationInputIds) as never,
+    embeddingClient: embedding,
+    rerankClient: formalCRerank(calls, rerankInputIds),
+    // A 未启用预计算走逐次在线编码；B 注入只读索引，运行期不再文档外呼。
+    ...(options.arm === 'B' ? { policyVectorIndex: await readyLoad() } : {}),
+    observeRoute: (event: RetrievalObservation) => routes.push(event),
+    rateLimit: { limit: 100_000, windowMs: 60_000 }
+  } as never);
+  try {
+    let httpStatus: number;
+    let response: ChatResponse;
+    if (protocol === 'json') {
+      const http = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: JSON_HEADERS,
+        payload: { question: FORMAL_C_QUESTION }
+      });
+      httpStatus = http.statusCode;
+      response = http.json<ChatResponse>();
+    } else {
+      const http = await app.inject({
+        method: 'POST',
+        url: '/api/chat/stream',
+        headers: { ...JSON_HEADERS, accept: 'text/event-stream' },
+        payload: { question: FORMAL_C_QUESTION }
+      });
+      httpStatus = http.statusCode;
+      const events = http.body
+        .split('\n')
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).trim())
+        .filter(Boolean)
+        .map((line) => chatStreamEventSchema.parse(JSON.parse(line)));
+      const finalEvent = events.find((event) => event.type === 'final');
+      if (!finalEvent || finalEvent.type !== 'final') throw new Error('SSE 缺少终态事件');
+      response = finalEvent.response;
+    }
+    const expected = POLICY_INDEX.entries.find((entry) => entry.id === FORMAL_C_EXPECTED_ID)!;
+    return {
+      arm: options.arm,
+      httpStatus,
+      response,
+      route: routes.at(-1),
+      embeddingCalls: embedding.calls,
+      rerankInputIds: [...rerankInputIds],
+      generationInputIds,
+      calls,
+      quoteLocatable: behavior === 'grounded' && expected.excerpt.includes(FORMAL_C_QUOTE)
+    };
+  } finally {
+    await app.close();
+  }
+}
+
+/**
+ * 正式 C 对照验证器：只有逐侧确认真实生成、未降级、引用落在指定条款，
+ * 才允许判正例通过。两侧相同、HTTP 200 或生成器被调用都不能替代这些证据。
+ */
+function formalCVerification(a: FormalCTurn, b: FormalCTurn, expectedId: string): string[] {
+  const reasons: string[] = [];
+  for (const turn of [a, b]) {
+    const label = `${turn.arm} 侧`;
+    if (turn.httpStatus !== 200) {
+      reasons.push(`${label} HTTP ${turn.httpStatus}`);
+    }
+    if (turn.route?.degraded || turn.route?.route !== 'rrf-rerank') {
+      reasons.push(`${label} 未走完整 rrf-rerank（${turn.route?.route ?? '无路线'}）`);
+    }
+    if (turn.response.status !== 'answered') {
+      reasons.push(`${label} 未回答（${turn.response.status}）`);
+    } else {
+      if (turn.response.mode !== 'generated') {
+        reasons.push(`${label} 非生成模式（${turn.response.mode}）`);
+      }
+      if (turn.response.source.id !== expectedId) {
+        reasons.push(`${label} 出处错误（${turn.response.source.id}）`);
+      }
+    }
+    if (turn.calls.generate !== 1) {
+      reasons.push(`${label} 生成调用 ${turn.calls.generate}`);
+    }
+    if (!turn.quoteLocatable) {
+      reasons.push(`${label} 引文无法定位到指定条款`);
+    }
+    if (turn.generationInputIds.length === 0 || turn.generationInputIds[0]!.length === 0) {
+      reasons.push(`${label} 生成器未收到候选`);
+    }
+  }
+  return reasons;
 }
 
 const tempDirs: string[] = [];
@@ -566,5 +795,90 @@ describe('注入语料一致性与故障恢复', () => {
     } finally {
       await app.close();
     }
+  });
+});
+
+describe('正式 C 的 A/B 行为证据（deepseek + simplified + rrf-rerank）', () => {
+  it('反例：两侧一起降级并拒答时，仅凭结果相同与 HTTP 200 不得判为通过', async () => {
+    const a = await runFormalCTurn({ arm: 'A', behavior: 'both-fail' });
+    const b = await runFormalCTurn({ arm: 'B', behavior: 'both-fail' });
+    // 旧口径会看到「两侧相同 + HTTP 200 + 生成器已启动」，这正是必须排除的假通过。
+    expect(a.httpStatus).toBe(200);
+    expect(b.httpStatus).toBe(200);
+    expect(JSON.stringify(a.response)).toBe(JSON.stringify(b.response));
+    expect(a.calls.generate).toBeGreaterThan(0);
+    expect(b.calls.generate).toBeGreaterThan(0);
+    const reasons = formalCVerification(a, b, FORMAL_C_EXPECTED_ID);
+    expect(reasons.length).toBeGreaterThan(0);
+    expect(reasons.join(' ')).toContain('未回答');
+    expect(reasons.join(' ')).toContain('rrf-rerank');
+  });
+
+  it('反例：两侧都带出处但引用了错误条款时判为验证失败', async () => {
+    const a = await runFormalCTurn({ arm: 'A', behavior: 'wrong-clause' });
+    const b = await runFormalCTurn({ arm: 'B', behavior: 'wrong-clause' });
+    expect(a.response.status).toBe('answered');
+    expect(b.response.status).toBe('answered');
+    expect(JSON.stringify(a.response)).toBe(JSON.stringify(b.response));
+    const reasons = formalCVerification(a, b, FORMAL_C_EXPECTED_ID);
+    expect(reasons.join(' ')).toContain('出处错误');
+  });
+
+  it('正例：两侧各自完整生成、未降级、出处正确，逐题候选与入模、答案一致', async () => {
+    const a = await runFormalCTurn({ arm: 'A' });
+    const b = await runFormalCTurn({ arm: 'B' });
+    expect(formalCVerification(a, b, FORMAL_C_EXPECTED_ID)).toEqual([]);
+
+    // 先分别断言每一侧，再逐题比对，避免「两侧一起失败」混过正例。
+    for (const turn of [a, b]) {
+      expect(turn.route?.route).toBe('rrf-rerank');
+      expect(turn.route?.degraded).toBe(false);
+      expect(turn.response.status).toBe('answered');
+      if (turn.response.status !== 'answered') continue;
+      expect(turn.response.mode).toBe('generated');
+      expect(turn.response.source.id).toBe(FORMAL_C_EXPECTED_ID);
+      expect(turn.response.source.version).toBe(FAQ_CORPUS_VERSION);
+      expect(turn.response.answer).toContain('7 天');
+      expect(turn.quoteLocatable).toBe(true);
+    }
+    expect(a.response).toEqual(b.response);
+    expect(a.route?.candidates).toEqual(b.route?.candidates);
+    expect(a.route?.modelInputCandidateIds).toEqual(b.route?.modelInputCandidateIds);
+    expect(a.generationInputIds).toEqual(b.generationInputIds);
+    expect(a.generationInputIds.every((ids) => ids.includes(FORMAL_C_EXPECTED_ID))).toBe(true);
+
+    // 精排必须实际改变顺序，而不是原样返回融合名次。
+    expect(a.rerankInputIds.length).toBeGreaterThan(1);
+    expect(a.route?.candidates).not.toEqual(a.rerankInputIds);
+    expect(b.route?.candidates).not.toEqual(b.rerankInputIds);
+  });
+
+  it('调用账本：A 文档 1/问题 1，B 文档 0/问题 1，分类、精排和生成调用不增加', async () => {
+    const a = await runFormalCTurn({ arm: 'A' });
+    const b = await runFormalCTurn({ arm: 'B' });
+    expect(a.embeddingCalls).toHaveLength(2);
+    expect(a.embeddingCalls[0]).toHaveLength(POLICY_INDEX.entries.length);
+    expect(a.embeddingCalls[1]).toHaveLength(1);
+    expect(b.embeddingCalls).toHaveLength(1);
+    expect(b.embeddingCalls[0]).toHaveLength(1);
+    expect(a.calls.classify).toBe(1);
+    expect(b.calls.classify).toBe(a.calls.classify);
+    expect(a.calls.rerank).toBe(1);
+    expect(b.calls.rerank).toBe(a.calls.rerank);
+    expect(a.calls.generate).toBe(1);
+    expect(b.calls.generate).toBe(a.calls.generate);
+    // 业务状态与调用同口径：两侧都真正生成并带正确出处。
+    expect(formalCVerification(a, b, FORMAL_C_EXPECTED_ID)).toEqual([]);
+  });
+
+  it('JSON 与 SSE 终态一致，两侧各自用独立实例可复跑', async () => {
+    const aJson = await runFormalCTurn({ arm: 'A', protocol: 'json' });
+    const aSse = await runFormalCTurn({ arm: 'A', protocol: 'sse' });
+    const bJson = await runFormalCTurn({ arm: 'B', protocol: 'json' });
+    const bSse = await runFormalCTurn({ arm: 'B', protocol: 'sse' });
+    expect(aSse.response).toEqual(aJson.response);
+    expect(bSse.response).toEqual(bJson.response);
+    expect(formalCVerification(aJson, bJson, FORMAL_C_EXPECTED_ID)).toEqual([]);
+    expect(formalCVerification(aSse, bSse, FORMAL_C_EXPECTED_ID)).toEqual([]);
   });
 });

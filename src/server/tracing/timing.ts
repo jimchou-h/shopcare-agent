@@ -164,10 +164,9 @@ export async function withUpstreamCall<T>(
     } finally {
       // 只有官方适配器未写入观测（即注入替身）时才补记，避免双重累计。
       if (!callStateStorage.getStore()?.recorded) {
-        // 替身对外只暴露一次 embed 调用，无法区分文档编码与查询编码；
-        // 统一记为查询编码，使问段的 queryEncodeCalls 等于该问段实际向量外呼数。
-        const recordedOperation = operation === 'document_embed' ? 'query_embed' : operation;
-        recordUpstream({ operation: recordedOperation, completeMs: elapsedMs(started), result });
+        // 调用点的 operation 就是本次真实类型：文档编码与问题编码分别计数。
+        // 早前把 document_embed 改写成 query_embed，会让逐问段的 1/1 被记成 0/2。
+        recordUpstream({ operation, completeMs: elapsedMs(started), result });
       }
     }
   });

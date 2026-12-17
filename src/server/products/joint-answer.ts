@@ -314,12 +314,20 @@ export async function answerProductPolicyQuestion(
       requested: collected.route.requested,
       actualRoute: collected.route.actualRoute,
       degraded: collected.route.degraded,
+      // 降级原因由路由判定给出，和普通问答一样在检索段如实导出。
+      ...(collected.route.reason ? { reason: collected.route.reason } : {}),
       candidateIds: [...collected.route.candidates],
       candidateCount: collected.route.candidates.length
     },
     timings.retrievalMs,
     timings.retrievalEndedAt || undefined
   );
+  // 精排和普通政策问答一样补终态：成功或沿用融合顺序都要留下真实耗时与前后名次。
+  // 只有实际进入过精排（collected.rerank 存在）才补记，未进入时不伪造一段精排。
+  if (collected.rerank) {
+    const { durationMs, scoresById: _scoresById, ...rerankAttributes } = collected.rerank;
+    deps.trace?.addSpan('retrieval.rerank', rerankAttributes, durationMs);
+  }
   // 未完成精排时沿用原始召回预算，避免把 BM25 或 RRF 的名次当作精排名次。
   const policyLimit = collected.rerank?.applied ? RERANKED_POLICY_LIMIT : CANDIDATE_BUDGET;
   const policyUnits = collected.entries.slice(0, policyLimit).map(toEvidenceUnit);

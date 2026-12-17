@@ -86,8 +86,9 @@ env -u SILICONFLOW_API_KEY -u EMBEDDING_MODEL \
 ## 5. 核验清单
 
 - **加载状态**：先以 CLI `--verify` 确认文件有效；启动后用同一固定问句对照启用前后响应。当前没有单独的索引状态接口，`/healthz` 只表示语料可用，不能证明预计算生效。
-- **首问来源**：演练中用 `tests/policy-vector-deploy.test.ts` 注入的路线观测器断言 `route: 'vector'`、`degraded: false`，且首个政策问的引用为 `faq-exchange-window`。真机可开启 `TRACE_MODE=local`，在 `retrieval.candidates` Span 查看 `actualRoute`、`degraded`、`reason`、`candidateIds`；逐请求“索引来源/编码次数”字段属于 2.1 范围，当前尚未落地。
-- **编码调用数**：演练替身断言有效索引下首问只有 1 次输入长度为 1 的编码，文档编码为 0；重启/换问不触发整库编码。真机以供应商用量和上述脱敏轨迹交叉核对，演练不发起任何真实外呼。
+- **首问来源**：演练中用 `tests/policy-vector-deploy.test.ts` 注入的路线观测器断言 `route: 'vector'`、`degraded: false`，且首个政策问的引用为 `faq-exchange-window`。真机可开启 `TRACE_MODE=local`，在 `retrieval.candidates` Span 查看 `actualRoute`、`degraded`、`reason`、`candidateIds`；2.1 已在同一 Span 导出逐请求的 `indexSource`（`online`/`snapshot`/`unavailable`/`unused`）和按问段 `itemId` 区分的 `documentEncodeCalls`/`queryEncodeCalls`，不再只是待落地字段。
+- **编码调用数**：演练替身断言有效索引下首问只有 1 次输入长度为 1 的编码，文档编码为 0；重启/换问不触发整库编码。脱敏轨迹按调用点真实类型计数：逐次编码每问段文档 1、问题 1，预计算命中为文档 0、问题 1；官方适配器已自上报时不重复计数。真机以供应商用量和上述轨迹交叉核对，演练不发起任何真实外呼。
+- **商品联合精排**：联合问答沿用普通政策问答的 `retrieval.rerank` Span，记录 `applied`、`reason`、`beforeIds`、`afterIds` 与实测耗时；超时沿用融合顺序时 `applied=false` 且名次不变，未进入精排则不写该 Span。`evidence.selection` 的 `modelInputCandidateIds` 只按导出白名单放行政策条款 ID，商品出处另由来源字段给出。
 - **引用与答案**：固定问句（如「换货期限是多久？」）逐题比对候选顺序、入模、引用 ID 与答复，出处仍指向当前政策原文。
 - **降级**：把路径指向错版文件、损坏文件或已删除文件后重启，响应仍可answered，但路线变为 `vector-fallback-bm25`，`reason` 带 `policy_vector_artifact_mismatch` / `policy_vector_io_failed` 等稳定码；此时不编码问题、不用旧向量、不重建。CLI 也可离线复现同一原因码。
 - **边界检查**：确认 `git status --short` 没有向量制品或密钥文件；镜像、Web 目录和仓库内均搜不到 `sk-` 或向量 JSON。演练脚本只读临时目录与独立 SQLite，不触碰订单库与 Redis。

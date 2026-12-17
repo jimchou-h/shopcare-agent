@@ -12,7 +12,9 @@ import type {
 import { createSqliteDemoRepository } from '../src/server/demo-session/repository';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../src/server/faq/corpus';
 import type { RerankClient } from '../src/server/faq/hybrid';
+import type { EmbeddingClient } from '../src/server/faq/vector';
 import { openProductCatalog, type ProductCatalog } from '../src/server/products/catalog';
+import { createRecordingTracer, type TraceRecord, type TraceSpanRecord } from '../src/server/tracing';
 import type { ChatResponse } from '../src/shared/chat';
 import {
   tamperCatalog,
@@ -879,6 +881,142 @@ describe('4.3 同一轮的商品证据与政策证据', () => {
     } finally {
       await app.close();
       repository.close();
+      temp.cleanup();
+    }
+  });
+});
+
+/** 联合问答精排轨迹（#135 / task 2.1）：成功与沿用融合顺序都必须能解释。 */
+describe('商品与政策联合问答的精排轨迹', () => {
+  function spansOf(records: readonly TraceRecord[], name: string): TraceSpanRecord[] {
+    return records.flatMap((record) => record.spans ?? []).filter((span) => span.name === name);
+  }
+
+  /** 双路召回的向量替身：没有它时路线先因"向量适配器未配置"降级，掩盖精排原因。 */
+  const embedding: EmbeddingClient = {
+    model: 'joint-trace-stub',
+    dimensions: 4,
+    embed: async (inputs) => inputs.map((text) => (text.includes('退货') ? [0, 0, 1, 0] : [1, 0, 0, 0]))
+  };
+
+  function jointTracedApp(
+    catalog: ProductCatalog,
+    generate: DeepSeekGenerator,
+    records: TraceRecord[],
+    rerankClient?: RerankClient,
+    strategy = 'rrf-rerank'
+  ) {
+    return buildApp({
+      config: {
+        chatMode: 'deepseek', deepseekApiKey: 'sk-server-test', databasePath: ':memory:',
+        policyAnswerChain: 'simplified', retrievalStrategy: strategy as never, traceMode: 'local'
+      },
+      handoffClassifier: { classify: vi.fn(async () => 'product_policy_qa' as const) },
+      productCatalog: catalog,
+      generate,
+      embeddingClient: embedding,
+      ...(rerankClient ? { rerankClient } : {}),
+      tracer: createRecordingTracer({ sink: { record: (record) => records.push(record) } })
+    });
+  }
+
+  it('精排成功：记录用时、前后名次与真实入模名单', async () => {
+    const temp = tempCatalog(fixture());
+    const { generate, inputs } = capturingGeneration();
+    const records: TraceRecord[] = [];
+    const app = jointTracedApp(temp.catalog, generate, records, {
+      model: 'reverse-order',
+      rank: async (_query, documents) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return documents.map((_text, index) => ({ index, relevance: (index + 1) / 10 }));
+      }
+    });
+    try {
+      const result = await ask(app, QUESTION);
+      expect(result.body.status).toBe('answered');
+
+      const reranks = spansOf(records, 'retrieval.rerank');
+      expect(reranks).toHaveLength(1);
+      const rerank = reranks[0]!;
+      expect(rerank.attributes.applied).toBe(true);
+      expect(rerank.attributes.reason).toBeUndefined();
+      const before = rerank.attributes.beforeIds as string[];
+      const after = rerank.attributes.afterIds as string[];
+      expect(before.length).toBeGreaterThan(0);
+      // 精排只处理融合后的预算池；成功时这一池的名次被反转，未入池的候选不在 afterIds。
+      expect(after).toEqual([...before.slice(0, after.length)].reverse());
+      expect(after).not.toEqual(before.slice(0, after.length));
+      expect(rerank.durationMs).toBeGreaterThan(0);
+      expect(rerank.attributes.scoresById).toBeUndefined();
+
+      // 入模名单按实际送入生成器的内容记录。导出白名单只对政策 ID 放行，
+      // 因此轨迹里看到的是实际入模的政策条款，商品 ID 由商品出处单独给出。
+      const selection = spansOf(records, 'evidence.selection')[0]!;
+      expect(selection.attributes.modelInputCandidateIds).toEqual(
+        inputs[0]!.map((candidate) => candidate.faqId).filter((id) => id.startsWith('faq-'))
+      );
+      expect(selection.attributes.modelInputCandidateIds).toHaveLength(3);
+    } finally {
+      await app.close();
+      temp.cleanup();
+    }
+  });
+
+  it('精排超时：沿用融合顺序，记录用时、降级原因与未变的名次', async () => {
+    const temp = tempCatalog(fixture());
+    const { generate, inputs } = capturingGeneration();
+    const records: TraceRecord[] = [];
+    const app = jointTracedApp(temp.catalog, generate, records, {
+      model: 'timeout-stub',
+      rank: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        throw new Error('timeout');
+      }
+    });
+    try {
+      const result = await ask(app, QUESTION);
+      expect(result.body.status).toBe('answered');
+
+      const reranks = spansOf(records, 'retrieval.rerank');
+      expect(reranks).toHaveLength(1);
+      const rerank = reranks[0]!;
+      expect(rerank.attributes.applied).toBe(false);
+      expect(rerank.attributes.reason).toBe('timeout');
+      const before = rerank.attributes.beforeIds as string[];
+      const after = rerank.attributes.afterIds as string[];
+      expect(before.length).toBeGreaterThan(0);
+      // 超时沿用融合顺序：精排池内名次不变，仍是 before 的前若干条。
+      expect(after).toEqual(before.slice(0, after.length));
+      expect(rerank.durationMs).toBeGreaterThan(0);
+
+      // 降级原因也出现在检索段；入模名单就是实际送给生成器的内容。
+      expect(spansOf(records, 'retrieval.candidates')[0]!.attributes.reason).toBe('timeout');
+      const selection = spansOf(records, 'evidence.selection')[0]!;
+      expect(selection.attributes.modelInputCandidateIds).toEqual(
+        inputs[0]!.map((candidate) => candidate.faqId).filter((id) => id.startsWith('faq-'))
+      );
+    } finally {
+      await app.close();
+      temp.cleanup();
+    }
+  });
+
+  it('未进入精排时不补造 retrieval.rerank', async () => {
+    const temp = tempCatalog(fixture());
+    const records: TraceRecord[] = [];
+    const app = jointTracedApp(
+      temp.catalog,
+      generationFromCandidates(),
+      records,
+      undefined,
+      'vector'
+    );
+    try {
+      const result = await ask(app, QUESTION);
+      expect(result.body.status).toBe('answered');
+      expect(spansOf(records, 'retrieval.rerank')).toHaveLength(0);
+    } finally {
+      await app.close();
       temp.cleanup();
     }
   });

@@ -28,10 +28,7 @@
     "eval:release-holdout": "tsx scripts/eval/release-holdout.ts",
     "eval:three-way": "tsx scripts/eval/three-way.ts",
     "eval:three-way-release": "tsx scripts/eval/three-way-release.ts",
-    "eval:multi-policy": "tsx scripts/eval/multi-policy.ts",
-    "eval:policy-vector": "tsx scripts/eval/policy-vector-eval.ts",
-    "eval:policy-vector-paired": "tsx scripts/eval/policy-vector-paired-run.ts",
-    "eval:policy-vector-decision": "tsx scripts/eval/policy-vector-eval-decision.ts"
+    "eval:multi-policy": "tsx scripts/eval/multi-policy.ts"
   },
   "pnpm": {
     "overrides": {

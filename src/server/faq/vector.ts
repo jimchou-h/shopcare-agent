@@ -1,10 +1,13 @@
+import { z } from 'zod';
 import type { FaqEntry } from './corpus/build.js';
 import { redactPolicyText } from '../guardrails/redact.js';
 import type { RankedCandidate } from './bm25.js';
 
 /** 硅基流动 Embeddings 官方端点。Key 只进服务端请求头，不进入客户端资源。 */
 const SILICONFLOW_EMBEDDINGS_URL = 'https://api.siliconflow.cn/v1/embeddings';
-const DEFAULT_EMBEDDING_MODEL = 'BAAI/bge-large-zh-v1.5';
+/** 导出默认配置供离线构建与校验复用，避免构建口径与在线检索漂移。 */
+export const DEFAULT_EMBEDDING_MODEL = 'BAAI/bge-large-zh-v1.5';
+export const DEFAULT_EMBEDDING_DIMENSIONS = 1024;
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 export type EmbeddingFailureReason =
@@ -51,6 +54,18 @@ export interface SiliconFlowEmbeddingsOptions {
   fetchImpl?: typeof fetch;
 }
 
+/** 供应商响应是外部输入：先按 schema 解成 unknown，再核对序号排列。 */
+const embeddingResponseSchema = z.object({
+  data: z
+    .array(
+      z.object({
+        embedding: z.array(z.number()).optional(),
+        index: z.number().int().nonnegative().optional()
+      })
+    )
+    .optional()
+});
+
 /**
  * 创建硅基流动 Embeddings 适配器。
  *
@@ -63,7 +78,7 @@ export function createSiliconFlowEmbeddings(
   const model = options.model ?? DEFAULT_EMBEDDING_MODEL;
   // 多数硅基流动模型（如 BAAI/bge-large-zh-v1.5）维度由模型固定，不接受 dimensions 参数；
   // 带上会被 API 以 400 拒绝。默认按固定维度处理，只有显式配置时才传给上游。
-  const dimensions = options.dimensions ?? 1024;
+  const dimensions = options.dimensions ?? DEFAULT_EMBEDDING_DIMENSIONS;
   const sendDimensions = options.dimensions !== undefined;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const doFetch = options.fetchImpl ?? fetch;
@@ -103,14 +118,32 @@ export function createSiliconFlowEmbeddings(
                 : 'unavailable'
           );
         }
-        const body = (await response.json()) as {
-          data?: Array<{ embedding?: number[]; index?: number }>;
-        };
-        const rows = [...(body.data ?? [])].sort(
-          (left, right) => (left.index ?? 0) - (right.index ?? 0)
-        );
-        const vectors = rows.map((row) => row.embedding ?? []);
-        if (vectors.length !== inputs.length || vectors.some((vector) => vector.length === 0)) {
+        const body = embeddingResponseSchema.safeParse(await response.json());
+        if (!body.success) {
+          throw new EmbeddingError('invalid_response');
+        }
+        const rows = body.data.data ?? [];
+        if (rows.length !== inputs.length) {
+          throw new EmbeddingError('invalid_response');
+        }
+        // 序号是乱序响应唯一的绑定依据；缺失、重复、越界都不能按位置补零猜测。
+        const seen = new Set<number>();
+        for (const row of rows) {
+          const index = row.index;
+          if (
+            index === undefined ||
+            index >= inputs.length ||
+            seen.has(index)
+          ) {
+            throw new EmbeddingError('invalid_response');
+          }
+          seen.add(index);
+        }
+        const vectors = new Array<number[]>(inputs.length);
+        for (const row of rows) {
+          vectors[row.index!] = row.embedding ?? [];
+        }
+        if (vectors.some((vector) => !vector || vector.length === 0)) {
           throw new EmbeddingError('invalid_response');
         }
         return vectors;
@@ -129,8 +162,13 @@ export function createSiliconFlowEmbeddings(
   };
 }
 
-/** 把条款的正文与问法拼成稳定的编码文本，确保构建与检索口径一致。 */
-function entryText(entry: FaqEntry): string {
+/**
+ * 把条款的正文与问法拼成稳定的编码文本，确保构建与检索口径一致。
+ *
+ * 拼接顺序是制品 `encodingVersion` 的一部分：调整这里必须提升编码版本并重建。
+ * 构建期与在线检索期共用本函数，避免两处口径漂移。
+ */
+export function entryText(entry: FaqEntry): string {
   return [entry.title, entry.topic, entry.excerpt, entry.answer, ...entry.questions].join(' ');
 }
 

@@ -16,6 +16,7 @@
     "build:web": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
     "build:products": "tsx scripts/build-products.ts",
+    "build:policy-vectors": "tsx src/server/faq/policy-vectors/cli.ts",
     "start": "node dist/server/index.js",
     "smoke": "node scripts/smoke.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",

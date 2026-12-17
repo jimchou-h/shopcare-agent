@@ -42,4 +42,32 @@ describe('硅基流动 Embeddings 适配器请求体', () => {
     const client = createSiliconFlowEmbeddings({ apiKey: 'sk-test', fetchImpl });
     await expect(client.embed(['测试'])).rejects.toMatchObject({ reason: 'unavailable' });
   });
+
+  it('批量响应乱序但序号完整唯一时按序号绑定向量', async () => {
+    const fetchImpl = async (_url: string, init: { body: string }) => {
+      const request = JSON.parse(init.body) as { input: string[] };
+      // 供应商允许乱序返回；序号是唯一可靠的绑定依据。
+      const data = request.input
+        .map((_text, index) => ({ index, embedding: [index + 1, index + 2] }))
+        .reverse();
+      return { ok: true, json: async () => ({ data }) } as never;
+    };
+    const client = createSiliconFlowEmbeddings({ apiKey: 'sk-test', fetchImpl: fetchImpl as never });
+    await expect(client.embed(['条款甲', '条款乙'])).resolves.toEqual([
+      [1, 2],
+      [2, 3]
+    ]);
+  });
+
+  it.each([
+    ['序号缺失', [{ index: 0, embedding: [1, 2] }, { embedding: [9, 9] }]],
+    ['序号重复', [{ index: 0, embedding: [1, 2] }, { index: 0, embedding: [2, 3] }]],
+    ['序号越界', [{ index: 0, embedding: [1, 2] }, { index: 2, embedding: [2, 3] }]]
+  ])('%s 时拒绝整批响应，不用补零冒充向量', async (_label, data) => {
+    const fetchImpl = async () => ({ ok: true, json: async () => ({ data }) }) as never;
+    const client = createSiliconFlowEmbeddings({ apiKey: 'sk-test', fetchImpl });
+    await expect(client.embed(['条款甲', '条款乙'])).rejects.toMatchObject({
+      reason: 'invalid_response'
+    });
+  });
 });

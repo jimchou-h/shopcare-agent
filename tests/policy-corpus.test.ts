@@ -7,6 +7,7 @@ import {
   verifyCorpusIndex
 } from '../src/server/faq/corpus/build';
 import { retrieveFaq } from '../src/server/faq/retrieve';
+import { entryText } from '../src/server/faq/vector';
 
 const POLICY_A = `# 换货
 
@@ -104,6 +105,13 @@ describe('政策语料索引构建', () => {
     ]) {
       expect(index.entries.some((entry) => entry.id === id)).toBe(true);
     }
+  });
+
+  it('编码文本按固定顺序拼接标题、主题、摘录、结论和全部问法', () => {
+    const entry = buildPolicyIndex(sources()).entries[0]!;
+    expect(entryText(entry)).toBe(
+      [entry.title, entry.topic, entry.excerpt, entry.answer, ...entry.questions].join(' ')
+    );
   });
 
   it('新旧证据冲突时按新条款回答退货运费，同一条款仍只占一位', () => {

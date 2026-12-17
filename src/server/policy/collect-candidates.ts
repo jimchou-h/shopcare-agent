@@ -14,7 +14,7 @@ import { corpusSignatureOf, type PolicyVectorIndexLoad } from '../faq/policy-vec
 import { POLICY_RERANK_POOL, reciprocalRankFusion, rerankCandidates, type RerankClient } from '../faq/hybrid.js';
 import { entryAnswersQuestion, retrieveFaq } from '../faq/retrieve.js';
 import { entryAppliesToQuestion, selectCandidateEvidence, selectCandidateEvidenceFrozen, type CandidateEvidenceContext } from '../chat/candidate-evidence.js';
-import { rewritePolicyQuery } from '../chat/query-rewrite.js';
+import { rewritePolicyQuery } from './query-rewrite.js';
 import type { RetrievalRoute, RouteObserver } from '../chat/retrieval-route.js';
 import type { EvidenceReasonCode, RequestTrace } from '../tracing/index.js';
 import { recordIndexSource } from '../tracing/timing.js';
@@ -25,7 +25,7 @@ import {
   type ShadowIntentOptions
 } from '../policy-intent/shadow.js';
 import type { VerifiedIntent } from '../policy-intent/types.js';
-import type { PolicyReplyOutput } from '../chat/policy-reply-stream.js';
+import type { PolicyReplyOutput } from './policy-reply-stream.js';
 
 export interface AnswerChatDeps {
   mode: DeploymentMode;

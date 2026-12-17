@@ -7,7 +7,7 @@ import { loadConfig } from '../src/server/config';
 import { FAQ_CORPUS_VERSION, POLICY_INDEX } from '../src/server/faq/corpus';
 import type { DeepSeekGenerator } from '../src/server/deepseek/client';
 import type { FaqEntry, PolicyIndex } from '../src/server/faq/corpus/build';
-import { collectGenerationCandidates } from '../src/server/chat/answer-question';
+import { collectGenerationCandidates } from '../src/server/policy/answer-question';
 import type { IntentClassifierInput } from '../src/server/chat/handoff';
 import type { RerankClient } from '../src/server/faq/hybrid';
 import { CHAT_CONTEXT_HEADER } from '../src/shared/context';
@@ -19,7 +19,7 @@ import {
   type PolicyVectorIndexLoad
 } from '../src/server/faq/policy-vectors';
 import type { EmbeddingClient } from '../src/server/faq/vector';
-import { answerChatQuestion } from '../src/server/chat/answer-question';
+import { answerChatQuestion } from '../src/server/policy/answer-question';
 import type { RetrievalObservation } from '../src/server/chat/retrieval-route';
 import type { ChatResponse } from '../src/shared/chat';
 import { chatStreamEventSchema } from '../src/shared/chat-stream';

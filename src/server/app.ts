@@ -11,7 +11,7 @@ import { createHandoffStore } from './chat/handoff-store.js';
 import { registerHandoffReadRoutes } from './chat/handoff-route.js';
 import { createHandoffClassifier } from './chat/handoff-classifier.js';
 import { createModelBudget, DEFAULT_MODEL_BUDGET } from './chat/model-budget.js';
-import type { MultiPolicyRuntime } from './chat/multi-policy.js';
+import type { MultiPolicyRuntime } from './policy/multi-policy.js';
 import {
   answerFingerprint,
   type AnswerCacheStore

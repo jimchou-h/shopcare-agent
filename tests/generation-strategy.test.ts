@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { answerChatQuestion } from '../src/server/chat/answer-question';
+import { answerChatQuestion } from '../src/server/policy/answer-question';
 import type { EmbeddingClient } from '../src/server/faq/vector';
 import type { DeepSeekGeneration } from '../src/server/deepseek/client';
 

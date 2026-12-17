@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
-import { validateGeneration } from '../src/server/chat/validate-generation';
+import { validateGeneration } from '../src/server/policy/validate-generation';
 import type { DeepSeekGeneration } from '../src/server/deepseek/client';
 
 const window = FAQ_CORPUS.find((entry) => entry.id === 'faq-exchange-window')!;

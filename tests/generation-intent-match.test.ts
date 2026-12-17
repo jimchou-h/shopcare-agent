@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
-import { answerChatQuestion } from '../src/server/chat/answer-question';
+import { answerChatQuestion } from '../src/server/policy/answer-question';
 import type { DeepSeekGeneration } from '../src/server/deepseek/client';
 import type { ChatResponse } from '../src/shared/chat';
 

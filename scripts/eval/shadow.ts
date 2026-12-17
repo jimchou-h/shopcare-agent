@@ -5,7 +5,7 @@ import type {
   DeepSeekGeneration,
   DeepSeekGenerator
 } from '../../src/server/deepseek/client.js';
-import { validateGeneration } from '../../src/server/chat/validate-generation.js';
+import { validateGeneration } from '../../src/server/policy/validate-generation.js';
 import { buildApp } from '../../src/server/app.js';
 import { policyDetailNotSpecified } from '../../src/server/faq/answer.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, POLICY_CAPABILITIES } from '../../src/server/faq/corpus.js';

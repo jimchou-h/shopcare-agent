@@ -15,7 +15,7 @@ import {
   SHADOW_EVAL_CONFIG
 } from '../scripts/eval/shadow';
 import { buildApp } from '../src/server/app';
-import { ChatUpstreamError } from '../src/server/chat/answer-question';
+import { ChatUpstreamError } from '../src/server/policy/answer-question';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
 import type { ShadowVerdict } from '../src/server/policy-intent/shadow';
 

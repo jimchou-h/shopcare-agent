@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { answerChatQuestion } from '../src/server/chat/answer-question';
-import { rewritePolicyQuery } from '../src/server/chat/query-rewrite';
+import { answerChatQuestion } from '../src/server/policy/answer-question';
+import { rewritePolicyQuery } from '../src/server/policy/query-rewrite';
 import { ConfigError, loadConfig, parsePolicyAnswerChain } from '../src/server/config';
 import type { EmbeddingClient } from '../src/server/faq/vector';
 import type { DeepSeekGeneration } from '../src/server/deepseek/client';

@@ -3,7 +3,7 @@ import { buildApp } from '../src/server/app';
 import {
   answerChatQuestion,
   decideDirectAnswer
-} from '../src/server/chat/answer-question';
+} from '../src/server/policy/answer-question';
 import type {
   DeepSeekGeneration,
   DeepSeekGenerator,

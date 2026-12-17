@@ -54,9 +54,9 @@ import {
   selectCandidateEvidence,
   selectCandidateEvidenceFrozen,
   type CandidateEvidenceContext
-} from './candidate-evidence.js';
+} from '../chat/candidate-evidence.js';
 import { redactPolicyText } from '../guardrails/redact.js';
-import type { RetrievalRoute, RouteObserver } from './retrieval-route.js';
+import type { RetrievalRoute, RouteObserver } from '../chat/retrieval-route.js';
 import type {
   EvidenceReasonCode,
   GenerationReasonCode,
@@ -81,11 +81,11 @@ export class ChatUpstreamError extends Error {
 }
 
 /* 候选收集、召回与证据筛选已归位到 policy/collect-candidates；此处保留公开导出以维持既有调用入口。 */
-export type { AnswerChatDeps } from '../policy/collect-candidates.js';
+export type { AnswerChatDeps } from './collect-candidates.js';
 export {
   collectGenerationCandidates,
   hasUniqueKeywordFocus
-} from '../policy/collect-candidates.js';
+} from './collect-candidates.js';
 import {
   answerFromBm25,
   answerFromHybrid,
@@ -97,7 +97,7 @@ import {
   type AnswerChatDeps,
   type CandidateTimings,
   type RouteState
-} from '../policy/collect-candidates.js';
+} from './collect-candidates.js';
 
 interface FallbackContext {
   /** 简化影子须由已核验意图授予回退；未授予时不能生成确定性答复。 */

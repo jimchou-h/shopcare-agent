@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { answerChatQuestion } from '../src/server/chat/answer-question';
+import { answerChatQuestion } from '../src/server/policy/answer-question';
 import { selectCandidateEvidence } from '../src/server/chat/candidate-evidence';
 import type { RetrievalObservation } from '../src/server/chat/retrieval-route';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../src/server/faq/corpus';

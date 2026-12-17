@@ -9,7 +9,7 @@ import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js'
 import { redactPolicyText } from '../guardrails/redact.js';
 import type { ShadowVerdict } from '../policy-intent/shadow.js';
 import type { GenerationReasonCode } from '../tracing/index.js';
-import { confirmedConditionsAllow } from './candidate-evidence.js';
+import { confirmedConditionsAllow } from '../chat/candidate-evidence.js';
 import { validateGeneration, type GenerationProblem } from './validate-generation.js';
 import { collectWholePolicyReply, type PolicyReplyOutput } from './policy-reply-stream.js';
 

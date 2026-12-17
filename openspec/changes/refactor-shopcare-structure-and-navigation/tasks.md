@@ -25,7 +25,7 @@
 
 - [x] 3.1 维护者对照普通政策单问与商品联合追问，能复现原取证结果。依赖 1.2，排在 2.2 后。服务端从 `chat/answer-question.ts` 提取候选收集与证据筛选，核对 `products/joint-answer.ts`、`chat/multi-policy.ts`、`faq/policy-vectors/`。运行 `tests/candidate-protection.test.ts`、`tests/generation-trace-candidates.test.ts`、`tests/product-policy-joint.api.test.ts`、`tests/policy-vector-runtime.test.ts`。
   - **AC**　同语料、同替身下比较「退款原路退到哪里」和商品配件联合问答的候选顺序、实际入模 ID、出处与回答状态。普通与联合预算分别保持。复跑 1.1 两入口的三种索引配置，核对检索来源、降级原因与实际外呼次数。未改变向量候选的发布状态。
-- [ ] 3.2 顾客得到经核验的政策回答或原有澄清、重试提示，维护者仍能运行历史对照。依赖 3.1。将问答编排、直答、降级、生成验证、已核验正文流和多事项回放归入 `server/policy/`。核对 `scripts/eval/chain-runner.ts`、`scripts/eval/shadow.ts` 和调用路径。运行 `tests/policy-answer-chain.test.ts`、`tests/simplified-chain.api.test.ts`、`tests/direct-answer.api.test.ts`、`tests/answer-cache-isolation.api.test.ts`、`tests/validate-generation.test.ts`、`tests/multi-policy.api.test.ts`。
+- [x] 3.2 顾客得到经核验的政策回答或原有澄清、重试提示，维护者仍能运行历史对照。依赖 3.1。将问答编排、直答、降级、生成验证、已核验正文流和多事项回放归入 `server/policy/`。核对 `scripts/eval/chain-runner.ts`、`scripts/eval/shadow.ts` 和调用路径。运行 `tests/policy-answer-chain.test.ts`、`tests/simplified-chain.api.test.ts`、`tests/direct-answer.api.test.ts`、`tests/answer-cache-isolation.api.test.ts`、`tests/validate-generation.test.ts`、`tests/multi-policy.api.test.ts`。
   - **AC**　直答、缓存命中、未命中、证据不足、引用无效与上游异常各自保持原状态、来源和调用数。未核验正文不展示。四条回答链路的固定样例仍可运行，正式默认配置不变。复跑 CI 的无凭证开发集，对照逐题判定和汇总分母。
 
 ## 4. 人工接待与办理接续

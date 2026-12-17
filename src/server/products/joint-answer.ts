@@ -2,7 +2,7 @@ import {
   ChatUpstreamError,
   collectGenerationCandidates,
   type AnswerChatDeps
-} from '../chat/answer-question.js';
+} from '../policy/answer-question.js';
 import { CANDIDATE_BUDGET } from '../chat/candidate-evidence.js';
 import { FAQ_CORPUS, type FaqEntry } from '../faq/corpus.js';
 import { DeepSeekError, type DeepSeekGeneration } from '../deepseek/client.js';
@@ -12,7 +12,7 @@ import {
   validateEvidenceGeneration,
   type EvidenceUnit,
   type GenerationProblem
-} from '../chat/validate-generation.js';
+} from '../policy/validate-generation.js';
 import type { ChatResponse } from '../../shared/chat.js';
 import type { FaqSource } from '../../shared/faq.js';
 import type { ProductCatalog, ProductSection } from './catalog.js';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
-import { hasUniqueKeywordFocus } from '../src/server/chat/answer-question';
+import { hasUniqueKeywordFocus } from '../src/server/policy/answer-question';
 
 describe('语义门禁的关键词唯一聚焦判定', () => {
   it('无主题词但关键词唯一指向条款时放行', () => {

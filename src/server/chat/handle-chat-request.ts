@@ -39,7 +39,7 @@ import {
   isStepAnswer as isExchangeStepAnswer
 } from '../exchange/flow.js';
 import { containsOrderToken, handleOrderQuestion, isExplicitOrderRequest } from '../orders/query.js';
-import { ChatUpstreamError, answerChatQuestion, decideDirectAnswer } from './answer-question.js';
+import { ChatUpstreamError, answerChatQuestion, decideDirectAnswer } from '../policy/answer-question.js';
 import {
   cachedResponse,
   isCacheEligible,
@@ -80,8 +80,8 @@ import { productCatalog } from '../products/corpus.js';
 import type { ChatContextStore, ChatFocus } from './context-store.js';
 import { resolveRequestContext } from './request-context.js';
 import type { ShadowIntentOptions } from '../policy-intent/shadow.js';
-import { runMultiPolicy, type MultiPolicyRuntime } from './multi-policy.js';
-import type { PolicyReplyOutput } from './policy-reply-stream.js';
+import { runMultiPolicy, type MultiPolicyRuntime } from '../policy/multi-policy.js';
+import type { PolicyReplyOutput } from '../policy/policy-reply-stream.js';
 import { redactPolicyText } from '../guardrails/redact.js';
 import type { RequestTrace, SupportTracer } from '../tracing/index.js';
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { runShadowSideAnswer } from '../scripts/eval/shadow';
-import { answerChatQuestion } from '../src/server/chat/answer-question';
+import { answerChatQuestion } from '../src/server/policy/answer-question';
 import { buildApp } from '../src/server/app';
 import { DeepSeekError } from '../src/server/deepseek/client';
 import { FAQ_CORPUS, type FaqEntry } from '../src/server/faq/corpus';

@@ -821,7 +821,12 @@ pnpm eval --real                    # 在默认模式外追加真实模型，需
 | [policy-retrieval.ts](scripts/eval/promptfoo/policy-retrieval.ts) | 政策评测的固定检索替身，无网络无 Key |
 | [policy-suite.ts](scripts/eval/promptfoo/policy-suite.ts) | 政策评测测试套件构造 |
 | [real-mode.ts](scripts/eval/promptfoo/real-mode.ts) | 真机模式边界：单套件单步骤、显式模型与调用上限，外呼前校验凭证与预算 |
-| [run.ts](scripts/eval/promptfoo/run.ts) | 意图与政策评测运行入口与报告落盘 |
+| [run.ts](scripts/eval/promptfoo/run.ts) | 意图与政策评测运行入口、预算与数据边界、报告落盘 |
+| [frozen-manifest.ts](scripts/eval/promptfoo/frozen-manifest.ts) | 冻结题集、分组与内容摘要，提供对照分母 |
+| [scoring.ts](scripts/eval/promptfoo/scoring.ts) | 模型表现、引用校验与端到端结果共用的三层判分 |
+| [policy-trace.ts](scripts/eval/promptfoo/policy-trace.ts) | 采集生成阶段的入模证据与引用校验观测 |
+| [offline-guard.ts](scripts/eval/promptfoo/offline-guard.ts) | 框架导入前阻断非必要外发的离线闸门 |
+| [view.ts](scripts/eval/promptfoo/view.ts) | 仅在回环地址启动 Promptfoo 本地查看器 |
 | [COMPARISON.md](scripts/eval/promptfoo/COMPARISON.md) | 复跑两组离线意图评测并在本地查看逐题差异 |
 | [comparison.ts](scripts/eval/promptfoo/comparison.ts) | 加载受控变体，核对两份意图报告并按样本 ID 比较判分变化 |
 | [comparison-variants-v1.json](scripts/eval/promptfoo/dataset/comparison-variants-v1.json) | 定义基线和候选的固定分类响应，用于复现改善、退化、持续失败和持续通过 |

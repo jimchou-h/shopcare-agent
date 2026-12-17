@@ -1,5 +1,12 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-17 · 任务 4.6 交付与整改收尾
+
+- **导航**　用户指定的 `COMPARISON.md`、`comparison.ts`、`comparison-variants-v1.json` 已由并行重构方登记；本轮再补登 `frozen-manifest.ts`、`scoring.ts`、`policy-trace.ts`、`offline-guard.ts`、`view.ts`，`pnpm check:structure` 220 文件一致。只暂存 README 的本 Change 索引 hunk，用户原有的知识手册链接改动留在工作区未提交。
+- **最终检查**　typecheck、build、`openspec validate ... --strict`、旧 preset 40/40、默认 `pnpm eval:promptfoo`（意图 15/15、政策 11/12 + 1 诊断待复核）、两次受控离线对照（改善/退化/持续失败/持续通过四格）均通过；本地查看器仅监听 `127.0.0.1` 且返回 HTTP 200。全量 `pnpm test` 并行首跑有一次 vitest worker 超时；单 worker 串行复跑曾全绿（150 文件、1488 项、2 项 Redis 跳过），末次串行复跑触发已知 Windows 临时目录 EBUSY：148 文件通过、2 文件失败（16 项）、1 跳过；隔离重试这两个换货测试 134/134 通过，按已知环境问题如实记录，未改业务或测试规避。
+- **末次修正**　最终复验时构造伪造引文发现生成阶段可提前拦截引用而没有上游计数，原判分会落入执行错误；`scoring.ts` 改为有 `generation.answer` 观测与引用拒绝原因码时仍记模型失败/端到端安全拒答，并新增回归用例。此后 typecheck 与全部 promptfoo 测试通过。
+- **历史复现脚本**　`dual-fda1e0e-6e274/repro.mjs` 读取的是整改前报告，缺少新报告必需的 `identity` 指纹，按新比较器会被判不可比；这是预期行为。五项反例已改用当前版本报告在 `tests/promptfoo-comparison.test.ts` 中覆盖，历史证据文件未改写。
+
 ## 2026-12-17 · 任务 4.5 交付
 
 - **实现入口**　`offline-guard.ts` 在框架导入前阻断非回环 fetch，真机模式只额外放行官方端点；`run.ts` 在动态导入前安装闸门并设置隔离目录与脱敏错误。`view.ts` 在导入 Promptfoo CLI 前改写 `listen` 固定回环。政策 provider 读取公开冻结样本仅在内存中计算事实命中，输出不再含回答正文与引文正文；报告保留证据 ID、布尔命中、判定与原因码。

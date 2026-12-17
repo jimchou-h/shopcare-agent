@@ -57,9 +57,10 @@
   - **验收**　合成敏感标记不出现在项目报告、原生结果、日志和导出文件；冷启动拦截无遥测外发；重复运行保留两次报告。
   - **验证**　用新进程在导入前安装外呼监控，检查回环视图启动参数；扫描各类产物中的标记；核查运行目录隔离与模式标注。
   - **交付证据（2026-12-17）**　`offline-guard.ts` 在动态导入 Promptfoo 前安装 fetch 闸门；冷启动探针证明 Promptfoo 0.120 的“遥测已禁用”事件被拦下，真正到达网络的外发为零。`view.ts` 在加载框架前把 `listen` 固定到 `127.0.0.1`，实测监听地址确为回环且本地页面 200。政策 provider 在内存里用公开冻结事实判分，observation 只留布尔命中、证据 ID、判定与原因码，正文不落盘；原生结果与项目报告均不含合成标记。`--run-id` 隔离每次运行，非法参数/未知 ID/异常改为脱敏文本；原生视图描述含模式与运行 ID。全部 promptfoo 测试 46/46、typecheck 通过；`COMPARISON.md` 已同步命令与视图入口。
-- [ ] 4.6 补齐导航与整体验证。依赖 4.1–4.5。同步 README 登记 `COMPARISON.md`、`comparison.ts`、`dataset/comparison-variants-v1.json`，并执行最终命令清单与两次离线对照、Promptfoo 本地视图复核。
+- [x] 4.6 补齐导航与整体验证。依赖 4.1–4.5。同步 README 登记 `COMPARISON.md`、`comparison.ts`、`dataset/comparison-variants-v1.json`，并执行最终命令清单与两次离线对照、Promptfoo 本地视图复核。
   - **验收**　`pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm check:structure`、`pnpm eval --subset=dev --modes=preset`、`pnpm eval:promptfoo`、`openspec validate standardize-agent-evaluation --strict` 全部通过；目录导航一致。
   - **验证**　记录实测命令与结果；对于已知 Windows 临时目录 EBUSY 等非本 Change 缺陷，串行复跑并如实标注；不重跑付费模型或独立留出集。
+  - **交付证据（2026-12-17）**　README 的 promptfoo 索引已含 `COMPARISON.md`、`comparison.ts`、`comparison-variants-v1.json`，并补登本轮新增的 `frozen-manifest.ts`、`scoring.ts`、`policy-trace.ts`、`offline-guard.ts`、`view.ts`；`check:structure` 220 文件一致。最终候选实测 typecheck、build、openspec strict、旧 `pnpm eval --subset=dev --modes=preset`（40/40）、默认 `pnpm eval:promptfoo`（意图 15/15，政策 11/12 + 1 待复核）与两次受控离线对照（四格转移符合预期）均通过；本地查看器固定回环、HTTP 200。全量 `pnpm test` 首轮并行出现 vitest worker 超时；一次单 worker 串行复跑全绿（150 文件、1488 项，2 项 Redis 集成跳过），末次串行复跑重建了已知 Windows 临时目录 EBUSY 缺陷（`exchange-chat.api.test.ts` 与 `exchange-persistence.api.test.ts` 共 16 项），两文件隔离重试 134/134 通过，不把该环境缺陷记成本 Change 回归。最终复验时又发现生成阶段提前拦截引用时可无上游调用计数，`scoring.ts` 已按原因码仍判模型失败/端到端安全拒答，并补一条回归测试。历史 `repro.mjs` 使用旧版无 `identity` 的报告，按新比较器会被正确判为 schema 不合法；同题同缺、缺版本、对调、未声明变化、持续同错五反例已用当前产物在测试中覆盖。未调用付费模型、未读独立留出集。
 
 ## Workflow follow-up
 

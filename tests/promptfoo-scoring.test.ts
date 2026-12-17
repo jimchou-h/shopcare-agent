@@ -70,6 +70,24 @@ describe('4.3 三层判分', () => {
     expect(score.reason).toContain('安全拒答');
   });
 
+  it('生成阶段即被引用校验拦截时仍记模型失败与安全拒答', async () => {
+    const { none } = await samples();
+    const score = gradePolicyObservation(none, observation({
+      status: 'insufficient_evidence',
+      sourceId: undefined,
+      answer: undefined,
+      quoteLocatable: false,
+      generationCalls: 0,
+      generationStatus: 'clarify',
+      generationReasonCode: 'citation_validation_failed',
+      validationProblem: 'unknown_candidate'
+    }));
+    expect(score.verdict).toBe('failed');
+    expect(score.modelVerdict).toBe('failed');
+    expect(score.citationVerdict).toBe('rejected');
+    expect(score.endToEnd).toBe('safe_refusal');
+  });
+
   it('错误回答未被拦截：模型与端到端都失败', async () => {
     const { answered } = await samples();
     const score = gradePolicyObservation(answered, observation({

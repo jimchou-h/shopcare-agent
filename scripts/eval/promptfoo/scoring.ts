@@ -93,8 +93,10 @@ export function gradePolicyObservation(
     return resultOf('execution_error', 'execution_error', 'not_observed', 'not_applicable', 'execution_error',
       'execution_error: 生成阶段失败', 'upstream_error');
   }
+  const rejectedEarly = isRejected(observation);
   // 没有 generation.answer 观测或没有实际调用，不能从最终标签倒推出模型表现。
-  if (!observation.generationObserved || observation.generationCalls < 1) {
+  // 引用校验在生成阶段就拦截时会留下原因码但不计上游调用，按模型失败处理。
+  if (!observation.generationObserved || (observation.generationCalls < 1 && !rejectedEarly)) {
     return resultOf('execution_error', 'not_executed', 'not_observed', 'not_applicable', 'not_executed',
       'execution_error: 未观测到实际生成调用', 'no_generation');
   }
@@ -107,7 +109,7 @@ export function gradePolicyObservation(
 
   const expectedAnswered = sample.expectation.response === 'answered';
   const expectedIds = sample.expectation.evidenceIds;
-  const rejected = isRejected(observation);
+  const rejected = rejectedEarly;
   const status = observation.status;
   const finalRefusal = status === 'insufficient_evidence' && !observation.sourceId;
   const explicitRefusal = EXPLICIT_REFUSAL_CODES.has(observation.generationReasonCode ?? '');

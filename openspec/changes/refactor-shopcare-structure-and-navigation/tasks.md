@@ -16,7 +16,7 @@
 
 ## 2. 顾客页面与消息展示
 
-- [ ] 2.1 顾客在流式回复时编辑下一句、取消或重试，页面与草稿保持连续。依赖 1.2 后整合。前端拆分 `src/web/App.tsx` 中的顾客页面、助手与失败消息、输入区和共用样式，沿 `chat/use-chat.ts` 的状态归属验证。运行 `tests/app.web.test.tsx`、`tests/chat-layout.web.test.tsx`、`tests/chat-context.web.test.tsx`、`tests/stream-decoder.test.ts`，对照下方实测 A。
+- [x] 2.1 顾客在流式回复时编辑下一句、取消或重试，页面与草稿保持连续。依赖 1.2 后整合。前端拆分 `src/web/App.tsx` 中的顾客页面、助手与失败消息、输入区和共用样式，沿 `chat/use-chat.ts` 的状态归属验证。运行 `tests/app.web.test.tsx`、`tests/chat-layout.web.test.tsx`、`tests/chat-context.web.test.tsx`、`tests/stream-decoder.test.ts`，对照下方实测 A。
   - **AC**　顾客与坐席页面选择正确。首段、终态及来源仍在同一条回复，展开流程属于对应轮次。新草稿、输入焦点、滚动及重试对象不丢失，迟到消息不改写后续轮次。没有新增订阅、请求或可见布局变化。
 - [ ] 2.2 顾客领取订单、查单、选择换货原因并核对摘要。依赖 2.1。把原 `AssistantMessage` 中订单展示和 `ExchangeFlowMessage` 归位至订单与换货目录，复用 `web/exchange/exchange-message.tsx`。运行 `tests/exchange-chat.web.test.tsx`、`tests/return-chat.web.test.tsx`、`tests/address-demo.web.test.tsx` 和 `tests/app.web.test.tsx`，对照实测 B。
   - **AC**　未领取时仍可领取，查单展示本人订单。步骤动作的类型、值、交互标识与摘要确认请求不变，未确认不创建申请。旧按钮不推进新步骤，已提交显示原回执。退货提交锁与改地址卡片仍有效。开工前复核换货表单 Change 的实际落地状态。

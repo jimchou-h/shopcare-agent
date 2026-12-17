@@ -23,7 +23,8 @@
 
 - **1.1 已交付**　父版本 `3c4cf70`（工作树保留既有未提交文档改动）。`app.ts` 并列注册两个入口，`route.ts` 瘦身为仅 JSON 注册并保留原导出契约，新增 `chat/handle-chat-request.ts` 承载 `ChatRouteDeps`、`handleChatRequest` 与全部共用业务处理；`policyVectorIndex` 显式纳入依赖契约，SSE 仅从共用入口导入，两路由无运行时互相导入。迁移前后逐字比对 `runChatRequest` 与 `resolveIntent` 函数体一致。定向测试：chat.api、chat-stream.api、chat-stream-tools.api、support-tracing.api、policy-vector-runtime（新增 2 项两入口索引三态用例）、conversation-memory.api、intent-routing-release 共 7 文件 135 项通过。并发基线：gated 复现确认慢分类期间插入空白问题会让焦点不提交，属原有差异，原样保留；reset 头与拒绝请求不写业务沿用既有 25 项记忆测试。
 - **1.2 已交付**　父版本 `69fce1e`。`resolve-intent.ts` 承载快路径+分类器+计划校验，只接收 `IntentDeps`；`conversation-focus.ts` 承载提示生成、焦点推导、按代次提交与按访客作废，只接收 `FocusDeps`。两模块不反向导入共用入口；入口保留分流顺序、状态重读、取消/失败时的焦点边界与调用回调。逐字比对 `resolveIntent`、`commitChatFocus` 函数体一致（仅签名改窄与导出）。调用顺序：入参解析→焦点提示→意图判断→状态重读→业务处理器→焦点提交。分类入口 `handoff.ts`、存储 `context-store.ts`、请求缓存 `request-context.ts` 未改。定向测试：intent-routing-release、conversation-memory.api/joint/flow、chat-stream.api、policy-vector-runtime 共 6 文件 127 项通过；相邻 chat.api、chat-stream-tools、support-tracing、chat-guardrail-intent-boundary、chat-redaction 共 5 文件 71 项通过。并发对照沿用 1.1 基线，JSON 取消与待补单号旧差异未改。
-- **2.1 待办**　拆分顾客页面与消息展示。
+- **2.1 已交付**　父版本 `ca8e9ec`。`App.tsx` 瘦身为 CSP nonce、主题与顾客/坐席页面选择；新建 `chat/customer-chat.tsx`（整段 CustomerChat 逐字迁移，含输入区与草稿、滚动、人工订阅），`chat/assistant-message.tsx`（助手消息、modeLabel、换货步骤）、`chat/failure-message.tsx`（失败重试）。逐字比对 CustomerChat 函数体与迁移前完全一致；`useChat`/`useDemoSession`/人工 Hook 未改。样式 `styles.css` 仍在 web/ 且加载顺序不变（1243 行单一全局表，搬迁会改变层叠，等价优先未动，留 5.1 导航登记）。定向：app/chat-layout/chat-context/stream-decoder/agent/csp-style 共 6 文件 56 项通过；相邻换货/退货/地址/人工/多政策/护栏/脱敏 web 共 8 文件 34 项通过。实测 A 留最终候选统一走查。
+- **2.2 待办**　归位订单与换货卡片。
 
 ## 2026-12-17 · 起草，等待范围确认
 

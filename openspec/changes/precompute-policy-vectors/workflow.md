@@ -2,7 +2,7 @@
 
 ## 2026-12-17 · 起草
 
-- 用户要求「memory 先验收通过吧，然后单独开个 change 做文档向量预计算和性能优化，先写文档，不开发」。本项承接[会话记忆验收](../add-conversation-memory/verification.md)，独立评估性能收益。原始技术基线为 `d72181e`，复验记录为 `5bb1976`。
+- 用户要求「memory 先验收通过吧，然后单独开个 change 做文档向量预计算和性能优化，先写文档，不开发」。本项承接[会话记忆验收](../archive/2026-12-17-add-conversation-memory/verification.md)，独立评估性能收益。原始技术基线为 `d72181e`，复验记录为 `5bb1976`。
 - 已起草[提案](proposal.md)、[设计](design.md)、[五项任务](tasks.md)与三份规格增量，覆盖[混合检索](specs/hybrid-policy-retrieval/spec.md)、[追踪](specs/support-tracing/spec.md)和[评测](specs/support-evaluation-baseline/spec.md)。不改变语料内容、回答策略、商品数据库或页面。
 - 提议先做离线生成与核验，再接入在线检索。部署演练和阶段计时可以并行，最后独立对照。拟采用只读文件和一个可选路径，保留现部署兼容方式。验证范围为接口、流式接收端和隔离容器。
 - **待确认**　范围、任务粒度、验证范围和性能门槛。建议主测 100 对，另用原 20 道独立单问保护既有体验。真机预算须在开跑前估算并确认。未创建执行票，未放行开发，未运行评测，未变更部署。

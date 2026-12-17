@@ -2,7 +2,7 @@
 
 ## 2026-12-15 · 起草
 
-- 依据用户「帮我按我们的顺序写下下个 change」与[路线图](../../roadmap.md#交付顺序)第 1 项起草 `add-conversation-memory`，基线 `71294a2`。未变更线上反馈、查询改写等后续事项的顺序。
+- 依据用户「帮我按我们的顺序写下下个 change」与[路线图](../../../roadmap.md#交付顺序)第 1 项起草 `add-conversation-memory`，基线 `71294a2`。未变更线上反馈、查询改写等后续事项的顺序。
 - [提案](proposal.md)、[设计与验收建议](design.md)、[任务粒度](tasks.md)、[会话记忆](specs/conversation-memory/spec.md)、[商品](specs/product-knowledge-qa/spec.md)和[路由](specs/support-intent-routing/spec.md)已起草。无代码交付。
 - 待确认范围、六项任务粒度、当前页生命周期和建议评测线。浏览器范围见任务末尾，拟仅验顾客页流程，尚未批准或执行。
 - GitHub 票未发布，未放行开发，未开展正式验收。确认后在这里记录对应版本及原话。
@@ -124,3 +124,18 @@
 - 用户在两轮验收、修复复验与延迟分析后明确确认「可以，memory 先验收通过吧，然后单独开个 change 做文档向量预计算和性能优化，先写文档，不开发」。
 - 批准 `add-conversation-memory` 候选 `d72181ed73054185910cd1fff8f797a321fad227` 及 `openspec/changes/add-conversation-memory/specs/` 树 `0090ad6be24920b5c786caf4b9e287dbd844da03`，复验证据见 `5bb1976` 和[验收记录](verification.md)。未提交的路由文件忽略行尾回车后无内容差异。
 - 仅本候选接受 P95 +35.17% 超过 +20% 的例外，保留真实结果、存量语义复核限制和 Redis 集成跳过记录。3.1 完成，本地 6/6。性能转交 `precompute-policy-vectors`。本次未推送、未关票，未执行归档。
+
+## 2026-12-17 · 远端交付与归档
+
+用户确认「先把 memory 推送、关票并归档吧，新的 change 先不开发」。已将 [1e42717](https://github.com/jimchou-h/shopcare-agent/commit/1e42717aa23ab1be2b11508ac7aa04630003d865) 快进推送至 `jimchou-h/shopcare-agent` 的 `main`。回读 GitHub 的[任务清单](https://github.com/jimchou-h/shopcare-agent/blob/1e42717aa23ab1be2b11508ac7aa04630003d865/openspec/changes/add-conversation-memory/tasks.md)与本地提交一致，6/6 已勾选。运行代码、商品快照、测试和三份规格与人工验收候选 `d72181e` 一致。
+
+| 任务 | GitHub 票 | 主要提交 | 验收依据 | 回读结果 |
+| --- | --- | --- | --- | --- |
+| 1.1 | [#126](https://github.com/jimchou-h/shopcare-agent/issues/126) | `96ec31f`、`d72181e` | 同页回指、匿名与多页隔离、澄清后不复用旧商品 | closed / completed |
+| 1.2 | [#127](https://github.com/jimchou-h/shopcare-agent/issues/127) | `fa6a252` | 商品家族、切换与纠正、格式 3 目录构建及回读 | closed / completed |
+| 1.3 | [#128](https://github.com/jimchou-h/shopcare-agent/issues/128) | `81eedf5`、`d72181e` | 清除、刷新、过期边界及初始化恢复 | closed / completed |
+| 2.1 | [#129](https://github.com/jimchou-h/shopcare-agent/issues/129) | `26888c7`、`ffef1c4`、`dccd35e`、`d72181e` | 联合问答出处、公共缓存隔离、政策切换和取消 | closed / completed |
+| 2.2 | [#130](https://github.com/jimchou-h/shopcare-agent/issues/130) | `37bb375`、`ffef1c4`、`dccd35e` | 原单接续、跨页人工接管、工具和提交权限 | closed / completed |
+| 3.1 | [#131](https://github.com/jimchou-h/shopcare-agent/issues/131) | `5bb1976`、`1e42717` | [独立对照与人工签收](verification.md)，原单问延迟例外保留 | closed / completed |
+
+同步 [会话记忆](../../../specs/conversation-memory/spec.md)、[商品问答](../../../specs/product-knowledge-qa/spec.md)、[意图路由](../../../specs/support-intent-routing/spec.md) 共 7 条新增要求、22 个场景。三份主规格和本 Change 均通过严格校验。交付限于 GitHub 和 OpenSpec，不含生产部署。

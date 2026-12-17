@@ -27,7 +27,7 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 | 能力 | 现有实现与证据 | 仍需区分的边界 |
 | --- | --- | --- |
 | 问答与知识 | [政策混合检索](specs/hybrid-policy-retrieval/spec.md)、[多诉求问答](specs/multi-intent-policy-qa/spec.md)、[商品资料与联合问答](specs/product-knowledge-qa/spec.md) | 整句问答为主。商品走 CSV 导入与 SQLite 查询，政策向量在进程内计算相似度 |
-| 对话与人工 | [意图路由](specs/support-intent-routing/spec.md)、[多轮流程](specs/reusable-support-flows/spec.md)、[人工接待](specs/support-handoff/spec.md)、[SSE](specs/support-chat-streaming/spec.md) | 已支持办理进度和人工交接。[会话记忆](changes/add-conversation-memory/verification.md)已通过本地人工验收，单问 P95 超预算按本次例外记录。复杂政策条件继承另行验证 |
+| 对话与人工 | [意图路由](specs/support-intent-routing/spec.md)、[多轮流程](specs/reusable-support-flows/spec.md)、[人工接待](specs/support-handoff/spec.md)、[SSE](specs/support-chat-streaming/spec.md) | 已支持办理进度和人工交接。[会话记忆](changes/archive/2026-12-17-add-conversation-memory/verification.md)已验收归档，单问 P95 超预算按本次例外记录。复杂政策条件继承另行验证 |
 | 订单与写入 | [查单](specs/visitor-order-query/spec.md)、[换货](specs/visitor-exchange-request/spec.md)、[退货](specs/visitor-return-request/spec.md) | MCP 支持订单查询和已确认的退货提交。[示例订单](../src/server/demo-session/repository.ts)的商品固定为双肩包，目前不能完整演示从耳机咨询到对应订单退货 |
 | 工程保障 | [护栏](specs/conversation-guardrails/spec.md)、[评测](specs/support-evaluation-baseline/spec.md)、[追踪](specs/support-tracing/spec.md)、[缓存](changes/archive/2026-12-08-add-policy-answer-cache/proposal.md) | 固定样例、真实服务评测和线上表现分别记录。部署验收按实际镜像与环境核对 |
 
@@ -35,11 +35,11 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 
 ## 交付顺序
 
-第 1 项已通过本地人工验收。接续的检索性能专项已起草，暂未开发。后续功能顺序保持不变。每项开始前单独确认范围、成本预算和验收题组，再按 OpenSpec 拆票。顺序 2 和 3 可并行，线上反馈可独立提前接入。
+第 1 项已交付并归档。接续的检索性能专项已起草，暂未开发。后续功能顺序保持不变。每项开始前单独确认范围、成本预算和验收题组，再按 OpenSpec 拆票。顺序 2 和 3 可并行，线上反馈可独立提前接入。
 
 | 顺序 | 拟议 Change | 用户效果与实现范围 | 验收重点 |
 | --- | --- | --- | --- |
-| 1 | `add-conversation-memory` | 同页记住最近确认的 SKU 和有依据的话题，按家族换款、纠正、清空与过期 | 维持原业务标签，不新增模型调用。验证误继承、跨页隔离和公共缓存绕过，不跨轮认定个案条件 |
+| 1 | [add-conversation-memory](specs/conversation-memory/spec.md) | 同页记住最近确认的 SKU 和有依据的话题，按家族换款、纠正、清空与过期 | 维持原业务标签，不新增模型调用。验证误继承、跨页隔离和公共缓存绕过，不跨轮认定个案条件 |
 | 1 后专项 | [precompute-policy-vectors](changes/precompute-policy-vectors/proposal.md) | 发布前计算公开政策向量，启用后每次向量检索只编码顾客问题 | 对照实际调用、精排前召回、首段和整轮耗时。验证引用与答案质量、故障降级和同版回滚 |
 | 2 | `add-contextual-query-rewrite` | 验证「那换货呢」需要哪些已确认条件，保留原问。先标明条件来源、更正和失效方式 | 对照只查原问，统计条件保留、错误继承、目标证据入模、答全率和额外耗时。证据不足时澄清，不给分类器增加改写任务 |
 | 3 | `expand-commerce-domain` | 让访客拥有多笔合成订单，明细关联 SKU 和售后记录，可从咨询找到本人购买的商品 | 无匹配、一笔、多笔、历史订单、跨访客隔离。换咨询型号不换办理对象 |

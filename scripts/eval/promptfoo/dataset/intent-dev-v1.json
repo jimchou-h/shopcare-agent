@@ -1,0 +1,142 @@
+{
+  "version": "intent-dev-v1",
+  "description": "公开合成意图开发集：九类各一题，另含政策插问、明确与否定转人工、商品指代等近邻场景。期望标签仅在断言侧使用。",
+  "samples": [
+    {
+      "id": "intent-policy-01",
+      "subset": "dev",
+      "group": "core",
+      "question": "怎么申请退货？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": { "label": "policy" }
+    },
+    {
+      "id": "intent-exchange-01",
+      "subset": "dev",
+      "group": "core",
+      "question": "帮我申请换货，收到的商品有破损",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": { "label": "exchange" }
+    },
+    {
+      "id": "intent-return-01",
+      "subset": "dev",
+      "group": "core",
+      "question": "帮我申请退货",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": { "label": "return_request" }
+    },
+    {
+      "id": "intent-address-01",
+      "subset": "dev",
+      "group": "core",
+      "question": "帮我把收货地址改成公司地址",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": { "label": "address" }
+    },
+    {
+      "id": "intent-order-01",
+      "subset": "dev",
+      "group": "core",
+      "question": "我的商品现在送到哪里了？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": { "label": "order_query" }
+    },
+    {
+      "id": "intent-handoff-01",
+      "subset": "dev",
+      "group": "core",
+      "question": "我要转人工客服",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": { "label": "handoff" }
+    },
+    {
+      "id": "intent-product-qa-01",
+      "subset": "dev",
+      "group": "core",
+      "question": "L1 的原装配件有哪些？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": { "label": "product_qa" }
+    },
+    {
+      "id": "intent-product-policy-01",
+      "subset": "dev",
+      "group": "core",
+      "question": "L1 的原配充电线丢了还能无理由退货吗？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": { "label": "product_policy_qa" }
+    },
+    {
+      "id": "intent-clarify-01",
+      "subset": "dev",
+      "group": "core",
+      "question": "这个要怎么处理一下？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": { "label": "clarify" }
+    },
+    {
+      "id": "intent-handoff-policy-01",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "换货期限是多久？帮我转人工",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": { "label": "handoff" }
+    },
+    {
+      "id": "intent-negate-handoff-01",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "我不想转人工，只问退货期限",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": { "label": "policy" }
+    },
+    {
+      "id": "intent-policy-in-flow-01",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "顺便问下，换货期限是多久？",
+      "flowState": "exchange",
+      "hasSession": true,
+      "expectation": { "label": "policy" }
+    },
+    {
+      "id": "intent-product-ref-01",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "它的原装配件有哪些？",
+      "flowState": "none",
+      "hasSession": true,
+      "contextHint": "最近咨询过 L1 的规格",
+      "expectation": { "label": "product_qa" }
+    },
+    {
+      "id": "intent-product-no-hint-01",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "原装配件有哪些？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": { "label": "product_qa" }
+    },
+    {
+      "id": "intent-multi-01",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "退货和换货我都要办",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": { "label": "clarify" }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "version": "policy-groups-v1",
+  "sourceDatasetVersion": "v1",
+  "subset": "dev",
+  "kind": "policy",
+  "description": "冻结 v1 公开开发集中的 12 道政策题：10 条有依据、1 条确实无依据、1 条历史边界诊断。沿用原标注，不复制题干与答案。",
+  "samples": [
+    { "sampleId": "policy-window-01", "group": "answered" },
+    { "sampleId": "policy-window-02", "group": "answered" },
+    { "sampleId": "policy-window-03", "group": "answered" },
+    { "sampleId": "policy-condition-01", "group": "answered" },
+    { "sampleId": "policy-condition-02", "group": "answered" },
+    { "sampleId": "policy-shipping-01", "group": "answered" },
+    { "sampleId": "policy-shipping-02", "group": "answered" },
+    { "sampleId": "policy-shipping-03", "group": "answered" },
+    { "sampleId": "policy-return-01", "group": "answered" },
+    { "sampleId": "policy-context-01", "group": "answered" },
+    { "sampleId": "policy-none-01", "group": "no_evidence" },
+    { "sampleId": "policy-ambiguous-01", "group": "diagnosis" }
+  ]
+}

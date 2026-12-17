@@ -1,0 +1,25 @@
+import { createHash } from 'node:crypto';
+
+export const PROMPTFOO_SUITES = ['intent', 'policy'] as const;
+export type PromptfooSuite = (typeof PROMPTFOO_SUITES)[number];
+
+/** 套件版本随公开题或分组变化更新；结果里记录指纹便于核对两侧是否同一题集。 */
+export const INTENT_SUITE_VERSION = 'intent-dev-v1';
+export const POLICY_SUITE_VERSION = 'policy-groups-v1';
+
+export const INTENT_PLANNED_COUNTS = {
+  core: 9,
+  near_neighbor: 6,
+  total: 15
+} as const;
+
+export const POLICY_PLANNED_COUNTS = {
+  answered: 10,
+  no_evidence: 1,
+  diagnosis: 1,
+  total: 12
+} as const;
+
+export function contentDigest(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 12);
+}

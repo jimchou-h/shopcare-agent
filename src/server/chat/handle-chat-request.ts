@@ -688,12 +688,17 @@ async function runChatRequest(
     return await runOrder(standaloneQuestion);
   }
 
-  // 当前流程的步骤补答不是新的单轮意图：只有流程自身能明确解析的答案才走这条入口。
+  // 当前流程的步骤补答不是新的单轮意图：只有服务端当前步骤能明确解析的答案才走这条入口。
   // 「质量问题可以换货吗？」虽然含步骤词，但属于政策插问，必须交给一次分类。
+  // 「帮我申请退货」等陈述句也不再因缺少问号就被当成补答，按整句分类一次。
+  const exchangeStep =
+    flowState === 'exchange' && session
+      ? deps.repository.findFlow(session.visitorId)?.step
+      : undefined;
   const inFlowStepAnswer =
     !!parsed.data.question &&
     (flowState === 'exchange'
-      ? isExchangeStepAnswer(parsed.data.question)
+      ? isExchangeStepAnswer(parsed.data.question, exchangeStep)
       : flowState === 'address' && isAddressStepAnswer(parsed.data.question)) &&
     classifyHandoffByRule(parsed.data.question) === 'no_signal' &&
     !isAuditedExchangeInstruction(parsed.data.question) &&

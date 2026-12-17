@@ -19,3 +19,17 @@
 - 在 `jimchou-h/shopcare-agent` 发布七张票，均以 `needs-triage` 创建：`1.1` #137、`1.2` #138、`2.1` #139、`2.2` #140、`2.3` #141、`2.4` #142、`3.1` #143。票面复制已确认的目标、AC、依赖与验证命令。
 - 按 [tasks.md 执行安排](tasks.md#workflow-follow-up)的依赖与放行记录：`#137`(1.1) 与 `#139`(2.1) 无依赖，标 `ready-for-agent`；`#138`(1.2) 待 #137；`#140`(2.2) 待 #138 与 #139；`#141`(2.3) 待 #139 与 #140；`#142`(2.4) 待 #140；`#143`(3.1) 待 #137/#138/#139/#140/#141/#142。依赖满足后沿用本记录放行，不再重复确认。
 - 分工：开发 Agent 处理 1.1–2.4；3.1 由独立评测方保管题集并执行对照。付费模型评测需另行预算授权，暂缓时标明未验项。
+
+## 2026-12-17 · 交付 2.1（#139，提交 `fd963d2`）
+
+- 交付：`reasonNote` 贯通原因→摘要→申请→回执→再次查单；200 Unicode 码点上限（超限提示修改、不截断），空白按未填，写入前用 `containsSensitiveInfo` 拦截手机号/身份证/邮箱/地址/单号且不回显原文。v14 迁移对三表加可空列并逐表幂等，兼容「回滚只删迁移记录却保留列」的旧数据卷。历史 NULL 行不生成说明字段。说明不入分类、检索、缓存、咨询记忆、工单、坐席、日志与追踪。
+- 口径收敛：`question` + 换货动作同传一律 `invalid_request`（页面本就只单独提交其中之一）。据此更新 `tests/intent-routing-adversarial.test.ts` 的旧断言，并验证纯动作仍可推进、混传不改进度。design.md 第 2 节与规格一致。
+- 证据：`pnpm typecheck` 通过；exchange-chat.api + exchange-persistence 134/134；相邻 exchange/intent-routing-release/flow-switch 227/227；intent-routing-adversarial 25/25。
+- `#137`(1.1) 保持 `ready-for-agent`；`#139` 已关。
+
+## 2026-12-17 · 交付 1.1（#137，提交待记）
+
+- 交付：`isStepAnswer` 改为按服务端真实步骤判断（`reason`/`declaration`/`confirmation`），删除「非疑问且非政策词即补答」的兜底；只放行整句控制指令、当前字段明确选项和有限验证过的疑问/冲突变体，未增加退货排除词。入口从 `findFlow().step` 读取步骤传入。政策插问、退货、转人工等新诉求由整句一次分类分流，原步骤进度保留；分类期间跨页取消重开时迟到结果不替换新卡。
+- 旧用例口径更正：原依赖被删兜底的陈述句改为 deepseek+分类器判 exchange 后重问（断言分类一次），「齐全 不齐全」冲突变体改到申报步骤按零分类重问覆盖。两条旧测试语义随规格调整，非掩盖回归。
+- 证据：`pnpm typecheck` 通过；intent-routing-release/exchange-chat.api/intent-routing-adversarial/flow-switch/exchange-flow 5 文件 238/238 通过；HTTP 与 SSE 三阶段退货/政策/明确选项均已覆盖。
+- `#138`(1.2) 依赖满足，按放行记录标 `ready-for-agent`。

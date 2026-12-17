@@ -193,28 +193,130 @@ function matchOption(segment: string): boolean | undefined {
 /** 商品状态选项词；用于识别选项的疑问变体，不据此推断顾客已选择。 */
 const DECLARATION_OPTION = /(?:不)?(?:齐全|完整|缺件)/u;
 
+/** 换货步骤；路由据此判断聊天框文字能否作为当前字段的补答。 */
+export type ExchangeStep = 'reason' | 'declaration' | 'confirmation';
+
+/** 分段允许剥离的原因语气前缀；不含任何业务诉求词，避免抢走整句。 */
+const REASON_TONE_PREFIX = /^(?:不是|并非|我不|我不要|我是|是|我要|我想|我|就是|想要)/u;
+const REASON_NEGATION_PREFIX = /^(?:不是|并非|我不|我不要)/u;
+/** 句末语气词只做有限白名单归一，不吞掉未知实词。 */
+const TONE_SUFFIX = /[吧啊呀哦嘛啦呢吗]+$/u;
+/** 申报选项疑问变体的有限包装词。 */
+const DECLARATION_QUESTION_PREFIX = /^(?:这个算|这是|是否|是不是|是)/u;
+const DECLARATION_QUESTION_SUFFIX = /(?:吗|呢|了|吧|啊|呀|哦|嘛|啦)+$/u;
+
+/** 整句分段结构与 parseDeclaration 共用，空白与常见分隔标点都视为边界。 */
+function splitSegments(text: string): string[] {
+  return text.split(/[\s，。、,!！：:；;？?]+/u).filter(Boolean);
+}
+
+/**
+ * 原因选项的疑问或冲突变体（如「不是质量问题，是我买错了」）。
+ *
+ * 整句每一段都必须能还原成已知原因词、语气词或礼貌语；夹带无法识别的
+ * 其它诉求（例如「帮我申请退货」）时返回 false，交给整句分类。
+ */
+function isReasonOptionVariant(text: string): boolean {
+  if (![...REASON_ANSWERS.keys()].some((word) => text.includes(word))) {
+    return false;
+  }
+  const segments = splitSegments(text);
+  if (!segments.length) {
+    return false;
+  }
+  const reasons = new Set<ExchangeReason>();
+  let negated = false;
+  for (const segment of segments) {
+    if (CONFIRMATION_SEGMENTS.has(segment) || POLITE_SEGMENTS.has(segment)) {
+      continue;
+    }
+    let value = segment;
+    for (let index = 0; index < 3; index += 1) {
+      if (REASON_NEGATION_PREFIX.test(value)) {
+        negated = true;
+      }
+      const next = value.replace(REASON_TONE_PREFIX, '');
+      if (next === value) {
+        break;
+      }
+      value = next;
+    }
+    value = value.replace(TONE_SUFFIX, '');
+    const reason = REASON_ANSWERS.get(value);
+    if (!reason) {
+      return false;
+    }
+    reasons.add(reason);
+  }
+  // 明确单一原因由 parseReason 接住；这里只接疑问、否定或选项冲突的就地重问。
+  return reasons.size > 1 || negated || isQuestionLike(text);
+}
+
+/**
+ * 申报选项的疑问或冲突变体（如「齐全？」「齐全 不齐全」「是否齐全」）。
+ *
+ * 整句每一段都必须能还原成明确选项、确认词或礼貌语；夹带其它诉求时
+ * 返回 false，交给整句分类，不因含「齐全」就抢走整句。
+ */
+function isDeclarationOptionVariant(text: string): boolean {
+  if (!DECLARATION_OPTION.test(text)) {
+    return false;
+  }
+  const segments = splitSegments(text);
+  if (!segments.length) {
+    return false;
+  }
+  const values: boolean[] = [];
+  for (const segment of segments) {
+    if (CONFIRMATION_SEGMENTS.has(segment) || POLITE_SEGMENTS.has(segment)) {
+      continue;
+    }
+    const value = matchOption(
+      segment.replace(DECLARATION_QUESTION_PREFIX, '').replace(DECLARATION_QUESTION_SUFFIX, '')
+    );
+    if (value === undefined) {
+      return false;
+    }
+    values.push(value);
+  }
+  if (!values.length) {
+    return false;
+  }
+  // 明确单一选项已由 parseDeclaration 接住；这里只接疑问或选项冲突。
+  return isQuestionLike(text) || values.some((value) => value !== values[0]);
+}
+
 /**
  * 当前换货步骤能否明确接住这条消息；只读判断，不推进状态。
  *
- * 政策插问即使含「质量」等步骤词也不能算补答；选项本身的疑问变体
- * （「齐全？」「这个算齐全吗」）仍由二选一步骤接住并重新提示。
+ * 只认明确控制指令、当前字段的明确选项，以及有限验证过的选项疑问/冲突
+ * 变体。陈述句不再因为缺少问号或政策词就自动落入补答，未命中时交回路由
+ * 按整句分类一次，让聊天框可以表达新诉求。步骤缺省时保持保守，只放行
+ * 控制指令，兼容不传步骤的旧调用。
  */
-export function isStepAnswer(question: string): boolean {
+export function isStepAnswer(question: string, step?: ExchangeStep): boolean {
   const text = question.trim();
+  // 整句控制指令（发起/继续/取消/确认）在任何步骤都保留零分类入口。
   if (detectIntent(text) !== null) {
     return true;
   }
-  if (parseReason(text) !== null) {
-    return !isQuestionLike(text);
+  if (!step) {
+    return false;
   }
-  if (parseDeclaration(text) !== null) {
-    return true;
+  if (step === 'reason') {
+    if (parseReason(text) !== null) {
+      return !isQuestionLike(text);
+    }
+    return isReasonOptionVariant(text);
   }
-  if (DECLARATION_OPTION.test(text) && !POLICY_TOPIC.test(text)) {
-    return true;
+  if (step === 'declaration') {
+    if (parseDeclaration(text) !== null) {
+      return true;
+    }
+    return isDeclarationOptionVariant(text);
   }
-  // 步骤中的非疑问回答尝试（即使无法解析）由流程继续补问，不当成新的单轮意图。
-  return !isQuestionLike(text) && !POLICY_TOPIC.test(text);
+  // 确认步骤不接收原因或申报；控制指令已在上方放行，其余按整句分类。
+  return false;
 }
 
 function parseDeclaration(question: string): ExchangeDeclaration | null {

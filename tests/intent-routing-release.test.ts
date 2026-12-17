@@ -467,7 +467,12 @@ describe('1.5 HTTP 与 SSE 复验', () => {
       expect((await harness.ask('查订单', cookie)).status).toBe('order_query');
       expect((await harness.ask(`查订单 ${orderId}`, cookie)).status).toBe('order_query');
       await harness.ask('我要换货', cookie);
-      expect((await harness.ask('齐全？', cookie)).status).toBe('exchange_flow');
+      // 当前步骤的明确原因零分类；跨步骤的选项疑问在申报步骤才就地重问。
+      expect((await harness.ask('质量问题', cookie)).status).toBe('exchange_flow');
+      const variant = await harness.ask('齐全？', cookie);
+      expect(variant.status).toBe('exchange_flow');
+      expect(variant.outcome).toBe('step');
+      expect(variant.step).toBe('declaration');
       expect(classifier.classify).not.toHaveBeenCalled();
     });
   });
@@ -548,5 +553,179 @@ it('口语查单在 HTTP 和 SSE 分类一次，补号轮调用原有查单入�
     });
     expect(classifier.classify).toHaveBeenCalledTimes(2);
     expect(generate.generate).not.toHaveBeenCalled();
+  });
+});
+
+describe('1.1 换货中聊天框表达新诉求（HTTP 与 SSE 对照）', () => {
+  type Stage = 'reason' | 'declaration' | 'confirmation';
+  const stages: Stage[] = ['reason', 'declaration', 'confirmation'];
+
+  async function reach(
+    transport: 'http' | 'sse', harness: Harness, cookie: string, stage: Stage
+  ) {
+    await send(transport, harness, '我要换货', cookie);
+    if (stage !== 'reason') {
+      await send(transport, harness, '质量问题', cookie);
+    }
+    if (stage === 'confirmation') {
+      await send(transport, harness, '齐全', cookie);
+    }
+  }
+
+  async function send(
+    transport: 'http' | 'sse', harness: Harness, question: string, cookie: string
+  ): Promise<Record<string, unknown>> {
+    return transport === 'http'
+      ? harness.ask(question, cookie)
+      : finalResponse(await harness.askSse(question, cookie));
+  }
+
+  function nextStepQuestion(stage: Stage): string {
+    return stage === 'reason' ? '质量问题' : stage === 'declaration' ? '齐全' : '确认';
+  }
+
+  function nextStepExpectation(stage: Stage): Record<string, unknown> {
+    return stage === 'reason'
+      ? { status: 'exchange_flow', step: 'declaration', reason: 'quality' }
+      : stage === 'declaration'
+        ? { status: 'exchange_flow', outcome: 'summary' }
+        : { status: 'exchange_flow', outcome: 'notice' };
+  }
+
+  it.each(['http', 'sse'] as const)(
+    '%s：原因、申报、确认三步提退货都整句分类一次并保留原进度',
+    async (transport) => {
+      for (const stage of stages) {
+        const classifier = classifierReturning('return_request');
+        await withHarness({ classifier }, async (harness) => {
+          const { cookie } = await harness.claim();
+          await reach(transport, harness, cookie, stage);
+          const question = stage === 'declaration'
+            ? '配件齐全，帮我申请退货'
+            : '帮我申请退货';
+          const body = await send(transport, harness, question, cookie);
+          expect(body).toMatchObject({ status: 'return_flow', outcome: 'notice' });
+          expect(String(body.message)).toContain('先完成或取消');
+          expect(classifier.classify).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ question, flowState: 'exchange' })
+          );
+          // 未自动取消、未写入字段、未启动退货：下一轮仍能按当前步骤继续。
+          const next = await send(transport, harness, nextStepQuestion(stage), cookie);
+          expect(next).toMatchObject(nextStepExpectation(stage));
+          expect(classifier.classify).toHaveBeenCalledTimes(1);
+        });
+      }
+    }
+  );
+
+  it.each(['http', 'sse'] as const)(
+    '%s：三个步骤的政策插问只分类一次、答复有出处，原步骤仍可继续',
+    async (transport) => {
+      for (const stage of stages) {
+        const classifier = classifierReturning('policy');
+        await withHarness({ classifier, generate: generatorReturning() }, async (harness) => {
+          const { cookie } = await harness.claim();
+          await reach(transport, harness, cookie, stage);
+          const question = stage === 'reason'
+            ? '质量问题换货谁付运费？'
+            : stage === 'declaration'
+              ? '配件不齐全还能退吗？'
+              : '寄回的运费怎么算？';
+          const body = await send(transport, harness, question, cookie);
+          // 政策链按证据决定直答还是澄清；本用例只要求让路给政策，不再被步骤吞掉。
+          expect(['answered', 'insufficient_evidence']).toContain(body.status);
+          expect(classifier.classify).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ question, flowState: 'exchange' })
+          );
+          const next = await send(transport, harness, nextStepQuestion(stage), cookie);
+          expect(next).toMatchObject(nextStepExpectation(stage));
+          expect(classifier.classify).toHaveBeenCalledTimes(1);
+        });
+      }
+    }
+  );
+
+  it.each(['http', 'sse'] as const)(
+    '%s：明确选项零分类，选项疑问与冲突只在当前步骤重问',
+    async (transport) => {
+      const classifier = classifierReturning('policy');
+      await withHarness({ classifier }, async (harness) => {
+        const { cookie } = await harness.claim();
+        await send(transport, harness, '我要换货', cookie);
+        expect(await send(transport, harness, '质量问题', cookie)).toMatchObject({
+          status: 'exchange_flow', step: 'declaration'
+        });
+        for (const variant of ['齐全？', '齐全 不齐全']) {
+          const reprompt = await send(transport, harness, variant, cookie);
+          expect(reprompt).toMatchObject({
+            status: 'exchange_flow', outcome: 'step', step: 'declaration',
+            options: ['齐全', '不齐全']
+          });
+        }
+        expect(await send(transport, harness, '齐全', cookie)).toMatchObject({
+          status: 'exchange_flow', outcome: 'summary'
+        });
+        expect(await send(transport, harness, '确认', cookie)).toMatchObject({
+          status: 'exchange_flow', outcome: 'notice'
+        });
+        expect(classifier.classify).not.toHaveBeenCalled();
+      });
+    }
+  );
+
+  it.each(['http', 'sse'] as const)(
+    '%s：本地预置模式无法判断退货诉求时只澄清并保留原步骤',
+    async (transport) => {
+      await withHarness({ config: { chatMode: 'preset' } }, async (harness) => {
+        const { cookie } = await harness.claim();
+        await reach(transport, harness, cookie, 'reason');
+        const body = await send(transport, harness, '帮我申请退货', cookie);
+        expect(body.status).toBe('insufficient_evidence');
+        expect(await send(transport, harness, '质量问题', cookie)).toMatchObject({
+          status: 'exchange_flow', step: 'declaration'
+        });
+
+        const second = await harness.claim();
+        await reach(transport, harness, second.cookie, 'declaration');
+        const mixed = await send(transport, harness, '配件齐全，帮我申请退货', second.cookie);
+        expect(mixed.status).toBe('insufficient_evidence');
+        expect(await send(transport, harness, '齐全', second.cookie)).toMatchObject({
+          status: 'exchange_flow', outcome: 'summary'
+        });
+      });
+    }
+  );
+
+  it('分类期间另一页取消并重开同单换货，迟到结果不替换新卡', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    // 迟到结果按 exchange 返回；即使新旧都在原因步骤，也只能改写服务端当前办理。
+    const classify = vi.fn(async () => {
+      await gate;
+      return 'exchange' as const;
+    });
+    await withHarness({ classifier: { classify } }, async (harness) => {
+      const { cookie } = await harness.claim();
+      const first = await harness.ask('我要换货', cookie);
+      const firstInteraction = first.interactionId as string;
+
+      // 本轮自由文本进入一次分类并被门控挂起。
+      const pending = harness.ask('配件齐全，帮我申请退货', cookie);
+      expect((await harness.ask('取消换货', cookie)).outcome).toBe('cancelled');
+      const fresh = await harness.ask('我要换货', cookie);
+      const freshInteraction = fresh.interactionId as string;
+      expect(freshInteraction).not.toBe(firstInteraction);
+
+      release();
+      const late = await pending;
+      expect(late).toMatchObject({
+        status: 'exchange_flow', step: 'reason', interactionId: freshInteraction
+      });
+      expect(classify).toHaveBeenCalledTimes(1);
+      // 迟到结果没有把整句写成原因，新卡上的明确原因仍可继续推进。
+      expect(await harness.ask('质量问题', cookie)).toMatchObject({
+        status: 'exchange_flow', step: 'declaration', reason: 'quality'
+      });
+    });
   });
 });

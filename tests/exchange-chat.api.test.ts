@@ -10,6 +10,7 @@ import type { ServerConfig } from '../src/server/config';
 import type { DeepSeekGenerator } from '../src/server/deepseek/client';
 import type { IntentClassifier } from '../src/server/chat/handoff';
 import type { DemoSessionResponse } from '../src/shared/orders';
+import { FAQ_CORPUS } from '../src/server/faq/corpus';
 
 const HOST = 'shopcare.test';
 const ORIGIN = `http://${HOST}`;
@@ -422,10 +423,11 @@ describe('POST /api/chat 在对话内办理换货', () => {
     '齐全，配件缺失',
     '齐全，已拆封',
     '齐全，包装破损',
-    '齐全 不齐全',
     '不是齐全',
     '齐全，随便吧'
-  ])('自由文本「%s」无法判断时继续询问选择', async (answer) => {
+  ])('自由文本「%s」按整句分类一次，判为换货时才重问当前步骤', async (answer) => {
+    // 收窄后陈述句不再按「缺少问号」被当作补答；先分类，模型确认仍在换货才就地重问。
+    const classify = vi.fn(async () => 'exchange' as const);
     await withHarness(async (harness) => {
       const { cookie, orderId } = await harness.claim();
       await harness.ask('我想换货', { cookie });
@@ -440,6 +442,9 @@ describe('POST /api/chat 在对话内办理换货', () => {
         reason: 'quality',
         options: ['齐全', '不齐全']
       });
+      expect(classify).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ question: answer, flowState: 'exchange' })
+      );
       expect(response.json()).not.toHaveProperty('confirmationId');
       expect(harness.readAll('SELECT * FROM exchange_summaries')).toEqual([]);
       expect(harness.readAll<{ step: string; reason: string }>(
@@ -453,6 +458,9 @@ describe('POST /api/chat 在对话内办理换货', () => {
         reason: 'condition_not_met'
       });
       expect(harness.readAll('SELECT * FROM exchange_applications')).toEqual([]);
+    }, {
+      config: { chatMode: 'deepseek', deepseekApiKey: 'sk-step-test' },
+      handoffClassifier: { classify }
     });
   });
 
@@ -758,8 +766,10 @@ describe('换货办理的指令否定与按钮边界', () => {
   );
 
   it.each(['不开始换货', '不申请换货', '不办理换货', '不继续换货'])(
-    '办理中「%s」不执行动作且不轮换标识',
+    '办理中「%s」分类判换货后仍不执行动作且不轮换标识',
     async (text) => {
+      // 否定句不是整句控制指令，按自由文本分类一次；判为当前换货才重问且保留标识。
+      const classify = vi.fn(async () => 'exchange' as const);
       await withHarness(async (harness) => {
         const { cookie } = await harness.claim();
         const interactionId = await reachDeclaration(harness, cookie);
@@ -771,6 +781,9 @@ describe('换货办理的指令否定与按钮边界', () => {
           step: 'declaration',
           interactionId
         });
+        expect(classify).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ question: text, flowState: 'exchange' })
+        );
         expect(harness.readAll<{ step: string; reason: string }>(
           'SELECT step, reason FROM exchange_flows'
         )).toEqual([{ step: 'declaration', reason: 'quality' }]);
@@ -781,6 +794,9 @@ describe('换货办理的指令否定与按钮边界', () => {
           { cookie }
         );
         expect(summary.json()).toMatchObject({ outcome: 'summary' });
+      }, {
+        config: { chatMode: 'deepseek', deepseekApiKey: 'sk-neg-test' },
+        handoffClassifier: { classify }
       });
     }
   );
@@ -1402,6 +1418,125 @@ describe('其他原因说明随换货申请保存', () => {
       });
       expect(second.json()).toEqual(first.json());
       expect(harness.readAll('SELECT * FROM exchange_applications')).toHaveLength(1);
+    });
+  });
+});
+
+describe('换货中聊天框的新诉求不写入当前字段', () => {
+  type Stage = 'reason' | 'declaration' | 'confirmation';
+
+  async function reach(
+    harness: Harness, cookie: string, stage: Stage
+  ): Promise<{ interactionId: string; confirmationId?: string }> {
+    const start = (await harness.ask('我想换货', { cookie })).json<{ interactionId: string }>();
+    if (stage === 'reason') return start;
+    const declaration = (await harness.ask('质量问题', { cookie }))
+      .json<{ interactionId: string }>();
+    if (stage === 'declaration') return declaration;
+    const summary = await harness.ask('齐全', { cookie });
+    return {
+      interactionId: declaration.interactionId,
+      confirmationId: summary.json<{ confirmationId: string }>().confirmationId
+    };
+  }
+
+  it.each(['reason', 'declaration', 'confirmation'] as const)(
+    '%s 阶段提退货只分类一次，提示先结束后原字段与进度保持不变',
+    async (stage) => {
+      const classify = vi.fn(async () => 'return_request' as const);
+      const generate = { generate: vi.fn() };
+      await withHarness(async (harness) => {
+        const { cookie } = await harness.claim();
+        const before = await reach(harness, cookie, stage);
+        const question = stage === 'declaration'
+          ? '配件齐全，帮我申请退货'
+          : '帮我申请退货';
+        const response = await harness.ask(question, { cookie });
+        expect(response.json()).toMatchObject({ status: 'return_flow', outcome: 'notice' });
+        expect(String(response.json().message)).toContain('先完成或取消');
+        expect(classify).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ question, flowState: 'exchange' })
+        );
+        expect(generate.generate).not.toHaveBeenCalled();
+
+        // 没有写入原因/申报，没有取消换货，也没有启动退货。
+        expect(harness.readAll<{ step: string; reason: string | null; reason_note: string | null }>(
+          'SELECT step, reason, reason_note FROM exchange_flows'
+        )).toEqual([{
+          step: stage,
+          reason: stage === 'reason' ? null : 'quality',
+          reason_note: null
+        }]);
+        // 原因和申报步骤的当前交互标识没有被轮换或撤销。
+        if (stage !== 'confirmation') {
+          expect(harness.readAll<{ interaction_id: string }>(
+            'SELECT interaction_id FROM exchange_flows'
+          )).toEqual([{ interaction_id: before.interactionId }]);
+        }
+        expect(harness.readAll('SELECT * FROM return_flows')).toEqual([]);
+        expect(harness.readAll('SELECT * FROM return_applications')).toEqual([]);
+        expect(harness.readAll('SELECT * FROM exchange_applications')).toEqual([]);
+
+        // 原步骤下一轮仍可完成；确认阶段的原摘要未被撤销或续期。
+        if (stage === 'reason') {
+          expect((await harness.ask('质量问题', { cookie })).json()).toMatchObject({
+            step: 'declaration', reason: 'quality'
+          });
+        } else if (stage === 'declaration') {
+          expect((await harness.ask('齐全', { cookie })).json()).toMatchObject({
+            outcome: 'summary'
+          });
+        } else {
+          expect((await harness.ask('确认', { cookie })).json()).toMatchObject({
+            status: 'exchange_flow', outcome: 'notice'
+          });
+          expect(
+            (await harness.confirm({ confirmationId: before.confirmationId }, { cookie })).json()
+          ).toMatchObject({ outcome: 'submitted' });
+        }
+        expect(classify).toHaveBeenCalledTimes(1);
+      }, {
+        config: { chatMode: 'deepseek', deepseekApiKey: 'sk-new-intent' },
+        handoffClassifier: { classify },
+        generate
+      });
+    }
+  );
+
+  it('申报步骤问政策时只分类一次，字段保持且无需重新发起', async () => {
+    const classify = vi.fn(async () => 'policy' as const);
+    const condition = FAQ_CORPUS.find((entry) => entry.id === 'faq-exchange-condition')!;
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      const declaration = await reachDeclaration(harness, cookie);
+      const response = await harness.ask('配件不齐全还能退吗？', { cookie });
+      expect(['answered', 'insufficient_evidence']).toContain(response.json().status);
+      expect(classify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        question: '配件不齐全还能退吗？', flowState: 'exchange'
+      }));
+      expect(harness.readAll<{ step: string; reason: string }>(
+        'SELECT step, reason FROM exchange_flows'
+      )).toEqual([{ step: 'declaration', reason: 'quality' }]);
+
+      const summary = await harness.action(
+        { type: 'exchange_declaration', interactionId: declaration, value: 'complete' },
+        { cookie }
+      );
+      expect(summary.json()).toMatchObject({ outcome: 'summary' });
+    }, {
+      config: {
+        chatMode: 'deepseek', deepseekApiKey: 'sk-policy',
+        retrievalStrategy: 'rule', policyAnswerChain: 'simplified'
+      },
+      handoffClassifier: { classify },
+      generate: {
+        generate: vi.fn(async () => ({
+          status: 'answered' as const,
+          faqId: condition.id,
+          evidenceQuote: condition.excerpt,
+          answer: condition.answer
+        }))
+      }
     });
   });
 });

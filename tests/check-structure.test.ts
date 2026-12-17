@@ -189,4 +189,43 @@ describe('check:structure 导航一致性检查', () => {
     expect(result.code).not.toBe(0);
     expect(result.out).toContain('漏登文件：src/订单.ts');
   });
+
+  it('先写正确路径再写大小写错误路径不被去重吞掉', () => {
+    const dir = makeRepo({
+      files: baseFiles,
+      rows: baseRows(),
+      body: '先看 [入口](src/app.ts)，再看 [再次](src/APP.ts)。'
+    });
+    const result = runCheck(dir);
+    expect(result.code).not.toBe(0);
+    expect(result.out).toContain('正文链接大小写错误：登记为 src/APP.ts，实际为 src/app.ts');
+  });
+
+  it('正文顶级目录大小写错误报出', () => {
+    const dir = makeRepo({ files: baseFiles, rows: baseRows(), body: '入口在 [SRC](SRC/app.ts)。' });
+    const result = runCheck(dir);
+    expect(result.code).not.toBe(0);
+    expect(result.out).toContain('正文链接大小写错误');
+  });
+
+  it('正文引用不存在的文档文件报失效', () => {
+    const dir = makeRepo({ files: baseFiles, rows: baseRows(), body: '手册见 [说明](docs/missing-guide.md)。' });
+    const result = runCheck(dir);
+    expect(result.code).not.toBe(0);
+    expect(result.out).toContain('正文链接失效：docs/missing-guide.md');
+  });
+
+  it('正文引用不存在的测试文件报失效', () => {
+    const dir = makeRepo({ files: baseFiles, rows: baseRows(), body: '回归见 [用例](tests/missing.test.ts)。' });
+    const result = runCheck(dir);
+    expect(result.code).not.toBe(0);
+    expect(result.out).toContain('正文链接失效：tests/missing.test.ts');
+  });
+
+  it('正文无尾斜杠的失效目录也报失效', () => {
+    const dir = makeRepo({ files: baseFiles, rows: baseRows(), body: '归档见 [目录](openspec/changes/absent)。' });
+    const result = runCheck(dir);
+    expect(result.code).not.toBe(0);
+    expect(result.out).toContain('正文链接失效：openspec/changes/absent');
+  });
 });

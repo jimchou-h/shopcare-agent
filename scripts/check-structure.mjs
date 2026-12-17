@@ -96,14 +96,13 @@ function resolveInRepo(link) {
 }
 
 /**
- * 核对正文（索引区之外）指向仓库内源码路径的 Markdown 链接。
+ * 核对正文（索引区之外）所有指向仓库内相对路径的 Markdown 链接。
  *
- * 正文允许重复引用同一文件（阅读路径会多次出现），因此这里只校验「引用必须可达且大小写正确」，
- * 不参与主条目的重复判定。 Checks whether a link that points into src/ or scripts/ really exists,
- * keeps directory links (trailing slash) valid, and reports case-only mismatches on a
- * case-insensitive filesystem via the worktree real-case map.
+ * 无论是源码、文档、测试还是规格，只要链接指向仓库内相对路径，都必须真实可达且大小写正确：
+ * 正文按目录导航时任何失效入口都会让维护者扑空。重复链接按「原始路径」去重（保留大小写），
+ * 因此先写正确的 src/app.ts 再写 src/APP.ts 不会被吞掉；完全相同的诊断只保留一条。
  */
-function checkBodyLinks(text, section, realCase, problems) {
+function checkBodyLinks(text, realCase, problems) {
   // 把索引区整段挖掉，避免正文检查与索引条目重复报告同一行。
   const start = text.indexOf(BEGIN);
   const end = text.indexOf(END);
@@ -111,35 +110,43 @@ function checkBodyLinks(text, section, realCase, problems) {
     ? text.slice(0, start) + text.slice(end + END.length)
     : text;
   const seen = new Set();
+  const diagnostics = new Set();
+  const report = (message) => {
+    if (!diagnostics.has(message)) {
+      diagnostics.add(message);
+      problems.push(message);
+    }
+  };
   for (const match of body.matchAll(BODY_LINK)) {
     const target = resolveInRepo(match[2]);
-    if (!target) continue;
-    const wantsDir = match[2].split('#')[0].split('?')[0].endsWith('/');
-    // 目录引用覆盖整个仓库（正文按目录导航）；文件引用只管源码与工具目录，
-    // 文档/规格/题集等文件按目录导航即可，避免正文大量相对链接要求逐一登记。
-    if (!wantsDir && !target.startsWith('src/') && !target.startsWith('scripts/')) continue;
-    const key = `${target.toLowerCase()}|${wantsDir}`;
-    if (seen.has(key)) continue; // 同一正文链接重复出现只报一次。
+    if (!target) continue; // 外部、协议或跳出仓库的链接按目录导航处理，不在本检查范围。
+    // 按原始链接路径去重，大小写不同视为不同引用，避免正确路径掩盖随后的错误写法。
+    const key = match[2].split('#')[0].split('?')[0];
+    if (seen.has(key)) continue;
     seen.add(key);
+
     const cased = realCase.get(target.toLowerCase());
-    if (wantsDir) {
-      // 目录链接：存在且必须是目录。
-      const full = join(REPO, target);
-      let isDir = false;
-      try {
-        isDir = statSync(full).isDirectory();
-      } catch {
-        isDir = false;
-      }
-      if (!isDir) problems.push(`正文目录链接失效：${target}`);
-      if (cased && cased !== target) problems.push(`正文链接大小写错误：登记为 ${target}，实际为 ${cased}`);
+    // 大小写不敏感文件系统上 existsSync 会放过 src/APP.ts → src/app.ts，
+    // 因此只要工作树存在同名而大小写不同的真实路径，就按大小写错误报告。
+    if (cased && cased !== target) {
+      report(`正文链接大小写错误：登记为 ${target}，实际为 ${cased}`);
       continue;
     }
-    // 文件链接：大小写不符（大小写不敏感文件系统上 existsSync 会放过）优先按大小写报错。
-    if (cased && cased !== target) {
-      problems.push(`正文链接大小写错误：登记为 ${target}，实际为 ${cased}`);
-    } else if (!existsSync(join(REPO, target))) {
-      problems.push(`正文链接失效：${target}`);
+
+    const full = join(REPO, target);
+    let isDir = false;
+    let isFile = false;
+    try {
+      isDir = statSync(full).isDirectory();
+      isFile = statSync(full).isFile();
+    } catch {
+      // 目标不存在：下面按是否带尾斜杠给出对应诊断。
+    }
+    // 带尾斜杠表示目录链接，必须指向真实目录；不带斜杠的文件/目录按存在性判定。
+    if (key.endsWith('/') && !isDir) {
+      report(`正文目录链接失效：${target}`);
+    } else if (!isDir && !isFile) {
+      report(`正文链接失效：${target}`);
     }
   }
 }
@@ -184,8 +191,8 @@ function main() {
     }
   }
 
-  // 正文里的源码链接也要可达：防止正文引用已移动/不存在的源码却因索引正确而漏报。
-  checkBodyLinks(text, markerError ? '' : parseIndex(text).section, realCase, problems);
+  // 正文里的仓库内相对链接也要可达：防止正文引用已移动/失效的路径却因索引正确而漏报。
+  checkBodyLinks(text, realCase, problems);
 
   if (problems.length > 0) {
     console.error('check:structure 失败：');

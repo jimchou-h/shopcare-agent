@@ -18,7 +18,6 @@ import { CHAT_CONTEXT_HEADER, CHAT_CONTEXT_STATE_HEADER } from '../src/shared/co
  */
 const HOST = 'eval.shopcare.test';
 const SAME_ORIGIN = { host: HOST, origin: `http://${HOST}` };
-const EXPIRED_HANDLE = 'x'.repeat(43);
 
 type Inject = Awaited<ReturnType<FastifyInstance['inject']>>;
 
@@ -28,7 +27,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function gatedApp(gate: Promise<void>, paused: () => void) {
+function gatedApp(gate: Promise<void>, paused: () => void, now?: () => number) {
   let gated = false;
   const classify = vi.fn(async (input: IntentClassifierInput) => {
     if (!gated && String(input.question).includes('Pro')) {
@@ -50,7 +49,8 @@ function gatedApp(gate: Promise<void>, paused: () => void) {
       retrievalStrategy: 'rrf-rerank'
     },
     handoffClassifier: { classify: classify as never },
-    generate
+    generate,
+    ...(now ? { now } : {})
   });
   return { app, classify };
 }
@@ -99,11 +99,11 @@ function answerOf(response: Inject, entry: 'json' | 'sse'): ChatResponse | undef
   return eventsOf(response).find((event) => event.type === 'final')?.response;
 }
 
-/** 配件回答落在哪款：L1 Pro 有磁吸充电线，L1 有 USB-C 充电线。 */
+/** 配件回答落在哪款：以来源 productId 判定，正文型号只作一致性佐证。 */
 function focusOf(answer: ChatResponse | undefined): 'l1-pro' | 'l1' | 'unknown' {
   if (answer?.status !== 'answered') return 'unknown';
-  if (answer.answer.includes('磁吸充电线')) return 'l1-pro';
-  if (answer.answer.includes('USB-C 充电线')) return 'l1';
+  if (answer.source.productId === 'l1-pro') return 'l1-pro';
+  if (answer.source.productId === 'l1') return 'l1';
   return 'unknown';
 }
 
@@ -156,21 +156,37 @@ describe('并发焦点基线：慢分类期间的空白插入', () => {
     expect(await slowProFocus('sse')).toBe('l1');
   });
 
-  it('空白问题带过期句柄：两端都 invalid_request，仅 SSE 写 reset 头', async () => {
+  it('真实句柄闲置过期后空白请求：两端都 invalid_request，仅 SSE 写 reset 头', async () => {
     for (const entry of ['json', 'sse'] as const) {
-      const { app } = gatedApp(Promise.resolve(), () => undefined);
+      // 可控时钟：签发时 t0，随后推进到 TTL 之后，句柄因闲置过期。
+      let current = 1_700_000_000_000;
+      const { app } = gatedApp(Promise.resolve(), () => undefined, () => current);
       try {
-        const headers = { ...SAME_ORIGIN, [CHAT_CONTEXT_HEADER]: EXPIRED_HANDLE };
+        const context = await issueContext(app);
+        current += 31 * 60 * 1000; // CHAT_CONTEXT_TTL_MS 为 30 分钟，越过即过期。
+
         const response = entry === 'json'
-          ? await ask(app, '   ', headers)
-          : await askSse(app, '   ', headers);
+          ? await ask(app, '   ', context.headers)
+          : await askSse(app, '   ', context.headers);
         expect(response.statusCode).toBe(400);
-        // JSON 先校验请求体再解析上下文，过期句柄不占用代次、不写 reset 头。
+        // 空白请求经 schema trim 后不合法：JSON 返回错误体，SSE 返回错误帧，内容一致。
         if (entry === 'json') {
+          expect(response.json<ChatResponse>().status).toBe('invalid_request');
+          // JSON 先校验请求体再解析上下文，过期句柄不占用代次、不写 reset 头。
           expect(response.headers[CHAT_CONTEXT_STATE_HEADER]).toBeUndefined();
         } else {
+          expect(eventsOf(response).find((event) => event.type === 'error')?.error?.status).toBe(
+            'invalid_request'
+          );
           // SSE 在写首帧前先解析上下文，过期句柄立即写 reset 头。
           expect(response.headers[CHAT_CONTEXT_STATE_HEADER]).toBe('reset');
+        }
+
+        // 过期后按无记忆处理：完整型号仍可独立回答，来源 productId 是该型号，而非沿用旧焦点。
+        const recover = answerOf(await ask(app, 'L1 的续航多久？', context.headers), 'json');
+        expect(recover?.status).toBe('answered');
+        if (recover?.status === 'answered') {
+          expect(recover.source.productId).toBe('l1');
         }
       } finally {
         await app.close();

@@ -31,7 +31,10 @@ export const POLICY_FAILURE_KINDS = [
   'ranking_miss',
   'evidence_rejected',
   'not_in_model_input',
-  'degraded_route'
+  'degraded_route',
+  'budget_exhausted',
+  'model_mismatch',
+  'blocked_destination'
 ] as const;
 export type PolicyFailureKind = (typeof POLICY_FAILURE_KINDS)[number];
 
@@ -61,6 +64,11 @@ export interface PolicyProviderOptions {
   /** 仅供故障注入反例替换检索替身；默认按公开语料与公开输入工作。 */
   embeddingClient?: ReturnType<typeof createPolicyEmbedding>;
   rerankClient?: ReturnType<typeof createPolicyRerank>;
+  /** 默认固定传输响应；显式真机模式时由预算守卫提供真实 fetch。 */
+  fetchImpl?: typeof fetch;
+  mode?: 'fixture' | 'real';
+  upstreamCallCount?: () => number;
+  upstreamFailure?: () => PolicyFailureKind | undefined;
 }
 
 export interface PolicyProvider extends ApiProvider {
@@ -97,7 +105,7 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
   const calls = new Map<string, number>();
 
   const provider: PolicyProvider = {
-    id: () => 'shopcare-policy-fixture',
+    id: () => (options.mode === 'real' ? 'shopcare-policy-real' : 'shopcare-policy-fixture'),
     async callApi(_prompt: string, context): Promise<{ output: string }> {
       const parsed = providerVarsSchema.safeParse(context?.vars ?? {});
       if (!parsed.success) {
@@ -105,12 +113,14 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
       }
       const { sampleId, question } = parsed.data;
       const transport = createPolicyTransport(options.fixtures, { endpoint: options.endpoint, apiKey });
+      const upstreamBefore = options.upstreamCallCount?.() ?? 0;
+      const fetchImpl = options.fetchImpl ?? transport.fetchImpl;
       const embedding = options.embeddingClient ?? createPolicyEmbedding();
       const rerank = options.rerankClient ?? createPolicyRerank();
       const routes: RetrievalObservation[] = [];
       const generate = createDeepSeekClient({
         apiKey,
-        fetchImpl: transport.fetchImpl,
+        fetchImpl,
         timeoutMs,
         ...(options.model ? { model: options.model } : {})
       });
@@ -137,7 +147,7 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         status: 'invalid_structure',
         httpStatus: 0,
         quoteLocatable: false,
-        generationCalls: transport.state.calls,
+        generationCalls: 0,
         candidates: [],
         modelInputCandidates: [],
         degraded: true
@@ -152,24 +162,26 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         observation.httpStatus = http.statusCode;
         // 上游异常被站内路由转成 502；按传输层记录的原因单列执行错误，不混入业务失败。
         if (http.statusCode >= 500) {
-          observation.failure = transport.state.failureKind ?? 'upstream_error';
+          observation.failure = options.upstreamFailure?.() ?? transport.state.failureKind ?? 'upstream_error';
           observation.status = observation.failure;
+        } else {
+          const parsedResponse = chatResponseSchema.safeParse(http.json<unknown>());
+          const response: ChatResponse | undefined = parsedResponse.success ? parsedResponse.data : undefined;
+          observation.status = response?.status ?? `http_${http.statusCode}`;
+          if (response?.status === 'answered') {
+            observation.sourceId = response.source.id;
+            observation.answer = response.answer;
+            observation.evidenceQuote = response.source.excerpt;
+            observation.mode = response.mode;
+          }
+          observation.quoteLocatable = quoteLocatable(observation.sourceId, observation.evidenceQuote);
         }
-        const parsedResponse = chatResponseSchema.safeParse(http.json<unknown>());
-        const response: ChatResponse | undefined = parsedResponse.success ? parsedResponse.data : undefined;
-        observation.status = response?.status ?? `http_${http.statusCode}`;
-        if (response?.status === 'answered') {
-          observation.sourceId = response.source.id;
-          observation.answer = response.answer;
-          observation.evidenceQuote = response.source.excerpt;
-          observation.mode = response.mode;
-        }
-        observation.quoteLocatable = quoteLocatable(observation.sourceId, observation.evidenceQuote);
       } catch (error) {
-        observation.failure = failureFromError(error, transport.state.failureKind);
+        observation.failure = failureFromError(error, options.upstreamFailure?.() ?? transport.state.failureKind);
         observation.status = observation.failure;
       } finally {
-        observation.generationCalls = transport.state.calls;
+        const upstreamAfter = options.upstreamCallCount?.() ?? transport.state.calls;
+        observation.generationCalls = Math.max(0, upstreamAfter - upstreamBefore);
         const route = routes.at(-1);
         observation.candidates = [...(route?.candidates ?? [])];
         observation.modelInputCandidates = [...(route?.modelInputCandidateIds ?? [])];

@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { EvaluateResult, EvaluateSummaryV2, EvaluateSummaryV3 } from 'promptfoo';
+import { createHandoffClassifier } from '../../../src/server/chat/handoff-classifier.js';
 import type { IntentFailureKind, IntentLabel, PolicyGroup, Verdict } from './contracts.js';
 import { readFrozenPolicySamples, readIntentDataset, type FrozenPolicySample } from './dataset.js';
 import { readIntentFixtures } from './intent-fixtures.js';
@@ -16,26 +17,38 @@ import {
 import { readPolicyFixtures } from './policy-fixtures.js';
 import { scorePolicyObservation, type PolicyFailureKind, type PolicyObservation } from './policy-provider.js';
 import { buildPolicyTestSuite } from './policy-suite.js';
+import {
+  createGuardedFetch,
+  newBudget,
+  parseRealModeArgs,
+  resolveRealMode,
+  type RealModeArgs,
+  type RealModeBudget,
+  type RealModeBudgetEvent,
+  type RealModeRequest
+} from './real-mode.js';
 import { scoreIntent, summarizeVerdicts } from './rubric.js';
 
 export interface PromptfooCliOptions {
-  suite: PromptfooSuite;
+  suite: PromptfooSuite | 'all';
   outDir: string;
   mode: 'fixture' | 'real';
+  realArgs: RealModeArgs;
 }
 
 export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions {
-  let suite: PromptfooSuite | undefined;
+  let suite: PromptfooSuite | 'all' = 'all';
   let outDir = 'reports/eval/promptfoo';
   let mode: 'fixture' | 'real' = 'fixture';
+  const realArgs: RealModeArgs = {};
 
   for (const arg of argv) {
     if (arg.startsWith('--suite=')) {
-      const value = arg.slice('--suite='.length) as PromptfooSuite;
-      if (!(PROMPTFOO_SUITES as readonly string[]).includes(value)) {
+      const value = arg.slice('--suite='.length);
+      if (value !== 'all' && !(PROMPTFOO_SUITES as readonly string[]).includes(value)) {
         throw new Error(`未知套件：${value}`);
       }
-      suite = value;
+      suite = value as PromptfooSuite | 'all';
     } else if (arg.startsWith('--out=')) {
       outDir = arg.slice('--out='.length);
       if (!outDir) throw new Error('--out 需要目录路径');
@@ -43,15 +56,21 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
       const value = arg.slice('--mode='.length);
       if (value !== 'fixture' && value !== 'real') throw new Error('--mode 只支持 fixture 或 real');
       mode = value;
+    } else if (
+      arg.startsWith('--step=') || arg.startsWith('--model=') ||
+      arg.startsWith('--max-calls=') || arg === '--confirm-budget'
+    ) {
+      parseRealModeArgs([arg], realArgs);
     } else {
+      // 未知参数一律拒绝：不允许隐式裁判、分享、缓存或外部配置。
       throw new Error(`未知参数：${arg}`);
     }
   }
 
-  if (!suite) throw new Error('必须显式指定 --suite intent 或 --suite policy');
-  // 真实模式仍在开发中：在请求前退出，绝不隐式用替身冒充真机结果。
-  if (mode === 'real') throw new Error('真实模式需单独的套件、模型与预算授权，当前未开放');
-  return { suite, outDir, mode };
+  if (mode === 'fixture' && Object.keys(realArgs).length > 0) {
+    throw new Error('离线模式不接受真机参数；请显式使用 --mode=real');
+  }
+  return { suite, outDir, mode, realArgs };
 }
 
 function configureOffline(outputDir: string): void {
@@ -62,12 +81,24 @@ function configureOffline(outputDir: string): void {
   process.env.PROMPTFOO_CACHE_PATH = resolve(outputDir, '.cache');
 }
 
+export interface RealRunInfo {
+  model: string;
+  step: 'classify' | 'generate';
+  planned: number;
+  calls: number;
+  maxCalls: number;
+  exhausted: boolean;
+  events: RealModeBudgetEvent[];
+  remaining: string[];
+}
+
 export interface PromptfooReport {
   suite: 'intent';
   suiteVersion: string;
   fixtureVersion: string;
   toolVersion: string;
-  mode: 'fixture';
+  mode: 'fixture' | 'real';
+  real?: RealRunInfo;
   node: string;
   planned: number;
   summary: ReturnType<typeof summarizeVerdicts>;
@@ -85,7 +116,8 @@ export interface PolicyPromptfooReport {
   suiteVersion: string;
   fixtureVersion: string;
   toolVersion: string;
-  mode: 'fixture';
+  mode: 'fixture' | 'real';
+  real?: RealRunInfo;
   node: string;
   planned: number;
   summary: ReturnType<typeof summarizeVerdicts>;
@@ -243,44 +275,141 @@ function printReport(report: AnyPromptfooReport, reportPath: string, callEntries
   process.stdout.write(`被测调用次数条目：${callEntries}\n`);
 }
 
-export async function runPromptfooEval(argv: readonly string[] = process.argv.slice(2)): Promise<AnyPromptfooReport> {
+export interface CombinedPromptfooReport {
+  suite: 'all';
+  mode: 'fixture' | 'real';
+  reports: AnyPromptfooReport[];
+}
+
+export type PromptfooRunResult = AnyPromptfooReport | CombinedPromptfooReport;
+
+export interface PromptfooRunDeps {
+  env?: NodeJS.ProcessEnv;
+  /** 仅供工程验收注入本地传输替身；默认使用真实 fetch，且只在显式真机模式下使用。 */
+  fetchImpl?: typeof fetch;
+}
+
+function realFailureOf(budget: RealModeBudget): IntentFailureKind | PolicyFailureKind | undefined {
+  const event = budget.events.filter((item) => item.kind !== 'request').at(-1);
+  if (!event) return undefined;
+  if (event.kind === 'budget_exhausted') return 'budget_exhausted';
+  if (event.kind === 'model_mismatch') return 'model_mismatch';
+  if (event.kind === 'blocked_destination') return 'blocked_destination';
+  return 'upstream_error';
+}
+
+function realInfoOf(request: RealModeRequest, budget: RealModeBudget, report: AnyPromptfooReport): RealRunInfo {
+  return {
+    model: request.model,
+    step: request.step,
+    planned: request.estimatedCalls,
+    calls: budget.calls,
+    maxCalls: budget.maxCalls,
+    exhausted: budget.exhausted,
+    events: [...budget.events],
+    remaining: report.results
+      .filter((result) => result.verdict === 'not_executed' || result.failureKind === 'budget_exhausted')
+      .map((result) => result.sampleId)
+  };
+}
+
+export async function runPromptfooEval(
+  argv: readonly string[] = process.argv.slice(2),
+  deps: PromptfooRunDeps = {}
+): Promise<PromptfooRunResult> {
   const options = parsePromptfooArgs(argv);
   const outputDir = resolve(options.outDir);
   mkdirSync(outputDir, { recursive: true });
   configureOffline(outputDir);
 
   const { default: promptfoo } = await import('promptfoo');
+  const suites: PromptfooSuite[] = options.suite === 'all' ? [...PROMPTFOO_SUITES] : [options.suite];
+  const reports: AnyPromptfooReport[] = [];
 
-  if (options.suite === 'intent') {
-    const dataset = await readIntentDataset();
-    const fixtures = await readIntentFixtures();
-    const expectedById = new Map(dataset.samples.map((sample) => [sample.id, sample.expectation.label]));
-    const suiteDir = resolve(outputDir, 'intent');
+  for (const suite of suites) {
+    const isReal = options.mode === 'real';
+    const suiteDir = resolve(outputDir, suite);
     mkdirSync(suiteDir, { recursive: true });
-    const { testSuite, provider } = buildIntentTestSuite(dataset, fixtures, {
-      outputPath: resolve(suiteDir, 'promptfoo-results.json')
+
+    if (suite === 'intent') {
+      const dataset = await readIntentDataset();
+      const fixtures = await readIntentFixtures();
+      const expectedById = new Map(dataset.samples.map((sample) => [sample.id, sample.expectation.label]));
+      const request = isReal
+        ? resolveRealMode({ ...options.realArgs, suite }, dataset.samples.length, deps.env)
+        : undefined;
+      const budget = request ? newBudget(request.maxCalls) : undefined;
+      const guarded = request && budget
+        ? createGuardedFetch(request, budget, deps.fetchImpl)
+        : undefined;
+      const { testSuite, provider } = buildIntentTestSuite(dataset, fixtures, {
+        outputPath: resolve(suiteDir, 'promptfoo-results.json'),
+        ...(request && budget && guarded
+          ? {
+              mode: 'real' as const,
+              model: request.model,
+              apiKey: request.apiKey,
+              fetchImpl: guarded,
+              upstreamCallCount: () => budget.calls,
+              upstreamFailure: () => realFailureOf(budget) as IntentFailureKind | undefined,
+              classifierFactory: ({ fetchImpl, apiKey, timeoutMs, model, endpoint }) =>
+                createHandoffClassifier({ fetchImpl, apiKey, timeoutMs, model, endpoint })
+            }
+          : {})
+      });
+      const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 4 });
+      const report = buildReport(await record.toEvaluateSummary(), expectedById);
+      report.mode = request ? 'real' : 'fixture';
+      if (request && budget) report.real = realInfoOf(request, budget, report);
+      const reportPath = resolve(suiteDir, 'report.json');
+      writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+      printReport(report, reportPath, provider.callCounts().size);
+      reports.push(report);
+      continue;
+    }
+
+    const samples = await readFrozenPolicySamples();
+    const fixtures = await readPolicyFixtures();
+    const request = isReal
+      ? resolveRealMode({ ...options.realArgs, suite }, samples.length, deps.env)
+      : undefined;
+    const budget = request ? newBudget(request.maxCalls) : undefined;
+    const guarded = request && budget
+      ? createGuardedFetch(request, budget, deps.fetchImpl)
+      : undefined;
+    const { testSuite, provider } = buildPolicyTestSuite(samples, fixtures, {
+      outputPath: resolve(suiteDir, 'promptfoo-results.json'),
+      ...(request && budget && guarded
+        ? {
+            mode: 'real' as const,
+            model: request.model,
+            apiKey: request.apiKey,
+            fetchImpl: guarded,
+            upstreamCallCount: () => budget.calls,
+            upstreamFailure: () => realFailureOf(budget) as PolicyFailureKind | undefined
+          }
+        : {})
     });
-    const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 4 });
-    const report = buildReport(await record.toEvaluateSummary(), expectedById);
+    const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 1 });
+    const report = buildPolicyReport(await record.toEvaluateSummary(), samples);
+    report.mode = request ? 'real' : 'fixture';
+    if (request && budget) report.real = realInfoOf(request, budget, report);
     const reportPath = resolve(suiteDir, 'report.json');
     writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
     printReport(report, reportPath, provider.callCounts().size);
-    return report;
+    reports.push(report);
   }
 
-  const samples = await readFrozenPolicySamples();
-  const fixtures = await readPolicyFixtures();
-  const suiteDir = resolve(outputDir, 'policy');
-  mkdirSync(suiteDir, { recursive: true });
-  const { testSuite, provider } = buildPolicyTestSuite(samples, fixtures, {
-    outputPath: resolve(suiteDir, 'promptfoo-results.json')
-  });
-  const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 1 });
-  const report = buildPolicyReport(await record.toEvaluateSummary(), samples);
-  const reportPath = resolve(suiteDir, 'report.json');
-  writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
-  printReport(report, reportPath, provider.callCounts().size);
-  return report;
+  if (options.suite === 'all') {
+    const combined: CombinedPromptfooReport = { suite: 'all', mode: options.mode, reports };
+    writeFileSync(
+      resolve(outputDir, 'summary.json'),
+      `${JSON.stringify(combined, null, 2)}\n`,
+      'utf8'
+    );
+    return combined;
+  }
+  return reports[0]!;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

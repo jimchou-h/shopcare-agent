@@ -21,6 +21,10 @@ export function buildPolicyTestSuite(
     timeoutMs?: number;
     embeddingClient?: Parameters<typeof createPolicyProvider>[0]['embeddingClient'];
     rerankClient?: Parameters<typeof createPolicyProvider>[0]['rerankClient'];
+    fetchImpl?: Parameters<typeof createPolicyProvider>[0]['fetchImpl'];
+    mode?: Parameters<typeof createPolicyProvider>[0]['mode'];
+    upstreamCallCount?: Parameters<typeof createPolicyProvider>[0]['upstreamCallCount'];
+    upstreamFailure?: Parameters<typeof createPolicyProvider>[0]['upstreamFailure'];
   } = {}
 ): PolicySuite {
   const provider = createPolicyProvider({ ...options, fixtures });

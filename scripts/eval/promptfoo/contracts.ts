@@ -130,6 +130,9 @@ export const INTENT_FAILURE_KINDS = [
   'invalid_structure',
   'timeout',
   'upstream_error',
-  'unmatched_fixture'
+  'unmatched_fixture',
+  'budget_exhausted',
+  'model_mismatch',
+  'blocked_destination'
 ] as const;
 export type IntentFailureKind = (typeof INTENT_FAILURE_KINDS)[number];

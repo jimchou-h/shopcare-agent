@@ -106,10 +106,11 @@ describe('2.2 政策回答套件', () => {
     }
   }, 240_000);
 
-  it('CLI 在调用前拒绝未知套件、真实模式与缺套件', () => {
+  it('CLI 在调用前拒绝未知套件、离线模式混入真机参数与未知参数', () => {
     expect(() => parsePromptfooArgs(['--suite=unknown'])).toThrow(/未知套件/);
-    expect(() => parsePromptfooArgs(['--suite=policy', '--mode=real'])).toThrow(/真实模式/);
-    expect(() => parsePromptfooArgs([])).toThrow(/必须显式指定/);
+    expect(() => parsePromptfooArgs(['--mode=fixture', '--model=deepseek-chat'])).toThrow(/离线模式/);
+    expect(() => parsePromptfooArgs(['--judge=llm-rubric'])).toThrow(/未知参数/);
+    expect(parsePromptfooArgs([]).suite).toBe('all');
   });
 });
 

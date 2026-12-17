@@ -7,7 +7,7 @@ import { readIntentDataset } from '../scripts/eval/promptfoo/dataset';
 import { readIntentFixtures, type IntentFixtures } from '../scripts/eval/promptfoo/intent-fixtures';
 import { createIntentProvider } from '../scripts/eval/promptfoo/intent-provider';
 import { buildIntentTestSuite } from '../scripts/eval/promptfoo/intent-suite';
-import { parsePromptfooArgs, runPromptfooEval } from '../scripts/eval/promptfoo/run';
+import { parsePromptfooArgs, runPromptfooEval, type PromptfooReport } from '../scripts/eval/promptfoo/run';
 import { removeTempDir } from './support/temp';
 
 // 测试直接导入 Promptfoo 前先关闭遥测与更新检查；CLI 在 configureOffline 中同样设置。
@@ -79,9 +79,9 @@ describe('2.1 意图套件接入', () => {
     const previous = process.env.DEEPSEEK_API_KEY;
     try {
       delete process.env.DEEPSEEK_API_KEY;
-      const first = await runPromptfooEval(['--suite=intent', `--out=${firstDir}`]);
+      const first = await runPromptfooEval(['--suite=intent', `--out=${firstDir}`]) as PromptfooReport;
       process.env.DEEPSEEK_API_KEY = 'sk-simulated-not-used';
-      const second = await runPromptfooEval(['--suite=intent', `--out=${secondDir}`]);
+      const second = await runPromptfooEval(['--suite=intent', `--out=${secondDir}`]) as PromptfooReport;
 
       expect(second.results).toEqual(first.results);
       expect(second.summary).toEqual(first.summary);
@@ -105,11 +105,12 @@ describe('2.1 意图套件接入', () => {
     }
   }, 120_000);
 
-  it('CLI 在调用前拒绝政策套件、真实模式、未知参数与非开发题集', () => {
-    expect(() => parsePromptfooArgs(['--suite=policy'])).toThrow(/仅开放/);
-    expect(() => parsePromptfooArgs(['--suite=intent', '--mode=real'])).toThrow(/真实模式/);
+  it('CLI 在调用前拒绝未知参数，默认同时跑两组', () => {
+    expect(parsePromptfooArgs(['--suite=policy']).suite).toBe('policy');
+    expect(() => parsePromptfooArgs(['--mode=fixture', '--confirm-budget'])).toThrow(/离线模式/);
     expect(() => parsePromptfooArgs(['--dataset=private.json'])).toThrow(/未知参数/);
     expect(() => parsePromptfooArgs(['--suite=unknown'])).toThrow(/未知套件/);
+    expect(parsePromptfooArgs([]).suite).toBe('all');
   });
 });
 

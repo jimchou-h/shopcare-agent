@@ -28,7 +28,10 @@ const FAILURE_REASON: Record<IntentFailureKind, string> = {
   invalid_structure: '上游响应结构非法',
   timeout: '分类请求超时',
   upstream_error: '上游请求失败',
-  unmatched_fixture: '固定响应与请求不匹配'
+  unmatched_fixture: '固定响应与请求不匹配',
+  budget_exhausted: '真实模式调用预算耗尽',
+  model_mismatch: '真实模式模型与声明不一致',
+  blocked_destination: '真实模式拒绝非官方端点'
 } as const;
 
 export function scoreIntent(observation: IntentObservation, expected: IntentLabel): IntentScore {

@@ -38,6 +38,12 @@ export interface IntentProviderOptions {
   timeoutMs?: number;
   model?: string;
   endpoint?: string;
+  /** 默认固定传输响应；显式真机模式时由预算守卫提供真实 fetch。 */
+  fetchImpl?: typeof fetch;
+  mode?: 'fixture' | 'real';
+  /** 真实模式下读取上游实际调用数与预调用拒绝原因，避免把预算中止误记为未调用。 */
+  upstreamCallCount?: () => number;
+  upstreamFailure?: () => IntentFailureKind | undefined;
   /**
    * 仅供故障注入反例使用。默认创建正式分类器并注入固定传输响应。
    */
@@ -79,7 +85,7 @@ export function createIntentProvider(options: IntentProviderOptions): IntentProv
   const calls = new Map<string, number>();
 
   const provider: IntentProvider = {
-    id: () => 'shopcare-intent-fixture',
+    id: () => (options.mode === 'real' ? 'shopcare-intent-real' : 'shopcare-intent-fixture'),
     async callApi(_prompt: string, context): Promise<ProviderResponse> {
       const parsed = providerVarsSchema.safeParse(context?.vars ?? {});
       if (!parsed.success) {
@@ -97,9 +103,11 @@ export function createIntentProvider(options: IntentProviderOptions): IntentProv
       };
 
       const transport = createFixtureTransport(options.fixtures, { endpoint, apiKey });
+      const fetchImpl = options.fetchImpl ?? transport.fetchImpl;
+      const upstreamBefore = options.upstreamCallCount?.() ?? 0;
       const classifier = options.classifierFactory
-        ? options.classifierFactory({ fetchImpl: transport.fetchImpl, apiKey, timeoutMs, model, endpoint })
-        : createHandoffClassifier({ fetchImpl: transport.fetchImpl, apiKey, timeoutMs, model, endpoint });
+        ? options.classifierFactory({ fetchImpl, apiKey, timeoutMs, model, endpoint })
+        : createHandoffClassifier({ fetchImpl, apiKey, timeoutMs, model, endpoint });
 
       let label: IntentLabel | undefined;
       let failureKind: IntentFailureKind | undefined;
@@ -109,21 +117,23 @@ export function createIntentProvider(options: IntentProviderOptions): IntentProv
         label = isIntentLabel(classification) ? classification : undefined;
         if (!label) failureKind = 'invalid_structure';
       } catch (error) {
-        failureKind = failureFromError(error, transport.state.failureKind);
-        if (transport.state.calls === 0) failureKind = 'not_called';
+        failureKind = failureFromError(error, options.upstreamFailure?.() ?? transport.state.failureKind);
+        if (fetchImpl === transport.fetchImpl && transport.state.calls === 0) failureKind = 'not_called';
       }
-      calls.set(sampleId, (calls.get(sampleId) ?? 0) + transport.state.calls);
+      const upstreamAfter = options.upstreamCallCount?.() ?? transport.state.calls;
+      const upstreamCalls = Math.max(0, upstreamAfter - upstreamBefore);
+      calls.set(sampleId, (calls.get(sampleId) ?? 0) + upstreamCalls);
 
       if (!label || failureKind) {
         const reason = failureKind ?? 'invalid_structure';
         return {
           output: `ERROR:${reason}`,
-          metadata: { verdict: 'execution_error', failureKind: reason, calls: transport.state.calls }
+          metadata: { verdict: 'execution_error', failureKind: reason, calls: upstreamCalls }
         };
       }
       return {
         output: label,
-        metadata: { verdict: 'called', failureKind: null, calls: transport.state.calls }
+        metadata: { verdict: 'called', failureKind: null, calls: upstreamCalls }
       };
     },
     callCounts: () => calls

@@ -14,6 +14,12 @@
 | 验收 | 各任务定向验证，最终候选做一次整合检查和一名独立验收者复核。拟仅做[本地对比视图实测](tasks.md#workflow-follow-up)，再提交用户签收 |
 | 暂不执行 | 安装与开发、远端发布、真实模型、云端分享、部署及归档 |
 
+## 2026-12-17 · 任务 3.1 交付
+
+- **范围**　只改 `scripts/eval/promptfoo/real-mode.ts`、`run.ts` 与 `tests/promptfoo-real-mode.test.ts`，并同步调整 2.1/2.2 测试中 CLI 断言；未修改生产业务文件、package.json、README 或 CI。开工时重构方的 `tests/check-structure.test.ts` 等文件正在变化，期间出现的类型错误由对方修复，本项未触碰。
+- **实现入口**　`real-mode.ts` 把「单套件 + 单步骤 + 显式模型 + 调用上限 + 预算确认 + 凭证」做成预检，缺任一项在任何请求前退出；`createGuardedFetch` 只访问 DeepSeek 官方端点，核对鉴权头与请求模型，计数到额立即抛稳定错误，事件只保留原因枚举。`run.ts` 默认 `all` 顺序跑两组并写 `summary.json`；真机模式把守卫注入正式分类器或正式生成客户端，报告记录模式、模型、步骤、预算事件与余项，不保存 Key。离线模式拒绝混入真机参数，未知参数（含外部裁判）一律拒绝。
+- **验证**　Node 24.9.0：`tests/promptfoo-real-mode.test.ts` 5/5。预检覆盖缺套件、缺模型、预算不足、未确认、缺 Key 与步骤错配；守卫验证官方端点、模型错配、到额停止与事件脱敏；用 `sk-synthetic-marker-do-not-leak` 跑完整真机意图套件（15 次本地替身外发），报告与结果文件均不含该标记。默认离线模式即使环境存在模拟凭证也不外发。`pnpm eval:promptfoo --out=<临时目录>` 实测 intent 15/15、policy 11/12（诊断题 needs_review）。全部 promptfoo 测试 24/24 通过，未发起真实付费请求。
+
 ## 2026-12-17 · 任务 2.2 交付
 
 - **并行核对**　开工时重构九项任务已全部勾选，最近提交 `19ebcbd` 为其验收记录，正在修复验收问题；政策模块路径与接口稳定。本项只新增 `scripts/eval/promptfoo/` 政策相关文件与对应测试，改动 `run.ts` 的套件分发；未碰生产业务文件、package.json、README、AGENTS.md 或 CI。

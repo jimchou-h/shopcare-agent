@@ -752,6 +752,7 @@ pnpm eval --real                    # 在默认模式外追加真实模型，需
 | [build-products.ts](scripts/build-products.ts) | 商品目录构建脚本 |
 | [smoke.mjs](scripts/smoke.mjs) | 容器就绪与问答冒烟检查 |
 | [verify-local.mjs](scripts/verify-local.mjs) | 本机 MCP 链路端到端检查 |
+| [check-structure.mjs](scripts/check-structure.mjs) | 只读核对 README 文件索引与工作树是否一致 |
 
 </details>
 

@@ -29,7 +29,8 @@
 - **3.2 已交付**　父版本 `7f1dab5`。`answer-question`、`simplified-answer`、`multi-policy`、`policy-reply-stream`、`validate-generation`、`query-rewrite` 整体迁入 `server/policy/`，逐文件比对除 import 路径外逻辑一致；policy 模块无反向导入 chat 入口。`answer-question` 继续对外导出 `collectGenerationCandidates`/`hasUniqueKeywordFocus`/`AnswerChatDeps`，测试与脚本导入路径同步更新（scripts/eval/shadow.ts 已改）。定向：policy-answer-chain、simplified-chain.api、direct-answer.api、answer-cache-isolation.api、validate-generation、multi-policy.api 共 6 文件 62 项通过；扩展回归 13 文件 142 项通过。
 - **4.1 已交付**　父版本 `f18401c`。工单/消息/订阅/历史/暂停接续五模块（handoff-store、handoff-conversation-store、handoff-conversation-route、handoff-route、handoff-pause）整批迁入 `server/handoff/`，逐文件哈希比对字节一致；`handoff.ts`（跨业务规则）与 `handoff-classifier.ts`（模型分类）按设计留在 chat。`demo-session/repository.ts`、`exchange/route.ts`、`address/route.ts`、`app.ts`、共用入口的引用同步更新，无反向导入入口。访客隔离、并发与接续逻辑未改。定向：handoff-chat/intent/return-handoff.api、handoff-chat/exit.web 共 5 文件 56 项通过；扩展 conversation-memory-flow、exchange-chat、address-chat、return-flow、handoff-history/scroll.web、chat.api、support-tracing 共 8 文件 162 项通过。实测 B 留最终候选统一走查。
 - **5.1 已交付**　父版本 `922ce14`。README 新增业务阅读路径（提交/展示、政策取证、商品追问、查单与三办理、转人工、追踪评测）与目录用途，文末追加成对 `structure:begin/end` 注释包裹的可折叠逐文件职责索引，覆盖 `src/**`、`scripts/**` 与 14 个根配置共 200 项，逐项中文职责；Git 清单核对无漏登/重复/失效，34 个路径链接与 200 个表内链接全部可达，现有启动/配置/部署/评测步骤保持原位。README 原有用户未提交的知识手册链接改动保留在工作树，未并入本提交。
-- **6.1 待办**　导航一致性检查脚本。
+- **6.1 已交付**　父版本 `29a45a8`。新增 `scripts/check-structure.mjs`：`git ls-files` 加未忽略新文件、按工作树排除已删除、保留真实大小写，核对 README 成对标记内的主条目，报告漏登/移动失效/重复/空职责/大小写错误/仓库外链接，成功返回零；只读、无模型调用、不改写工作区。配对 `package.json` 的 `check:structure` 与 CI 步骤，README 登记检查器自身，AGENTS.md 增加文件导航维护约定。`tests/check-structure.test.ts` 用临时 Git 仓库覆盖正常清单、漏登/移动/空职责、重复/大小写、同名不同目录与重复阅读链接不误报、仓库外链接共 5 项通过；本仓库 `pnpm check:structure` 通过（201 文件一致）。本地出现的未忽略 `.npmrc`（空代理配置）按本地产物加入 `.gitignore`，未登记为项目文件。README 与 AGENTS.md 的既有用户未提交改动均保留在工作树、未并入本提交。
+- **9 项任务已全部交付，待整合检查与独立验收。**
 
 ## 2026-12-17 · 起草，等待范围确认
 

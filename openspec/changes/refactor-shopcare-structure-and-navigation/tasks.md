@@ -40,7 +40,7 @@
 
 ## 6. 后续变更自动发现过时导航
 
-- [ ] 6.1 贡献者移动文件后能在本地和 CI 看到相同的修正提示。依赖 5.1。新增只读检查脚本、`package.json` 命令与 `.github/workflows/ci.yml` 步骤，并同步 README 和 AGENTS.md。先用临时仓库夹具覆盖正反例，再在本仓库运行 `pnpm check:structure`。
+- [x] 6.1 贡献者移动文件后能在本地和 CI 看到相同的修正提示。依赖 5.1。新增只读检查脚本、`package.json` 命令与 `.github/workflows/ci.yml` 步骤，并同步 README 和 AGENTS.md。先用临时仓库夹具覆盖正反例，再在本仓库运行 `pnpm check:structure`。
   - **AC**　正常清单返回零。未暂存新增、移动、删除、重复登记、空职责、错误大小写和失效路径均返回非零，并指出路径与原因。重复阅读链接、不同目录同名文件、测试新增及忽略产物不误报。检查器自身已登记，无模型调用，不改写工作区。
 
 ## Workflow follow-up

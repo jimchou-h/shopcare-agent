@@ -39,7 +39,9 @@ src/
     handoff/ 模拟坐席、人工消息、历史和工单订阅
     returns/ 对话中的退货选择、资格摘要与提交反馈
   server/    Fastify 启动、路由装配、业务用例和外部服务接入
-    chat/    站内问答路由
+    chat/    站内问答入口、共用处理、意图选择与咨询记忆
+    policy/  政策问答编排、候选收集、检索、生成验证与多事项回放
+    handoff/ 人工工单、消息、订阅、历史与暂停接续
     exchange/ 换货资格、确认提交与幂等申请
     returns/ 退货资格、办理进度与幂等提交
     faq/     政策语料、检索与引用证据
@@ -52,7 +54,12 @@ openspec/    进行中的 Change 和归档后的行为规格
 - `src/server/index.ts` 负责启动，`src/server/app.ts` 负责应用装配。复杂问答、查单、换货和转人工按业务能力就近组织，路由负责把 HTTP 请求交给对应业务入口。
 - 改问答时，从 `src/web/App.tsx` 或 `POST /api/chat` 开始，沿站内契约找到服务端用例，再看 FAQ 或模型接入，最后对照对应测试。改换货时，从 `src/web/exchange/exchange-panel.tsx` 或 `POST /api/exchange/preview` 开始，沿 `src/shared/exchange.ts` 找到 `src/server/exchange/` 的资格与幂等用例，最后对照换货测试。新增业务目录时同步更新这里的实际导航。
 - 改退货时，从 `src/web/App.tsx` 的退货入口或 `POST /api/chat` 开始，沿 `src/shared/returns.ts` 找到 `src/server/returns/` 的办理步骤和资格判断。确认由 `POST /api/returns/confirm` 接收，按编号回读走 `GET /api/returns/receipts/:applicationId`，退货工具在 `src/server/orders-mcp/` 注册。用 `tests/return-flow.api.test.ts` 核对办理过程。
-- 改人工接待时，从 `src/web/handoff/agent-page.tsx` 或 `GET /api/handoff/conversation` 开始。沿 `src/shared/handoff.ts` 找到 `src/server/chat/handoff-conversation-route.ts` 和工单存储。用 `tests/handoff-chat.api.test.ts` 验证消息和状态，用 `tests/handoff-intent.api.test.ts` 验证原办理接续。
+- 改人工接待时，从 `src/web/handoff/agent-page.tsx` 或 `GET /api/handoff/conversation` 开始。沿 `src/shared/handoff.ts` 找到 `src/server/handoff/handoff-conversation-route.ts` 和工单存储；通用意图规则仍在 `src/server/chat/handoff.ts`。用 `tests/handoff-chat.api.test.ts` 验证消息和状态，用 `tests/handoff-intent.api.test.ts` 验证原办理接续。
+
+## 文件导航维护
+
+- README 的「文件职责索引」是逐文件职责与路径的来源，`src/`、`scripts/` 和根配置每个文件都要有且仅有一个主条目。新增、移动、重命名或删除这些文件时，在同一提交内同步更新对应条目、业务阅读路径链接与本文件的实际目录导航，职责写明当前实现而非机械套用文件名。
+- 本地与 CI 以同一条 `pnpm check:structure` 核对索引与工作树：只读、无需凭证，正常返回零，漏登、失效路径、重复、空职责或大小写错误返回非零并指出路径。检查只证明覆盖与路径合法，职责准确性仍需人工走查；测试、语料、文档与规格按目录导航即可，不逐文件登记。
 
 ## 注释与代码回读
 

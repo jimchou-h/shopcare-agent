@@ -3,6 +3,12 @@ import type { DatabaseSync } from 'node:sqlite';
 interface Migration {
   version: number;
   sql: string;
+  /**
+   * 可选：执行 SQL 前的逐表幂等准备。
+   * SQLite 的 ADD COLUMN 不支持 IF NOT EXISTS，回滚只删迁移记录却保留列的旧数据卷
+   * 需要按列是否存在再决定是否加列，避免重复升级时报 duplicate column。
+   */
+  ensure?: (db: DatabaseSync) => void;
 }
 
 // SQLite 在实际写事务内校验交接状态，覆盖独立 SQL 与 BEGIN IMMEDIATE 路径。
@@ -298,6 +304,20 @@ const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE return_flows ADD COLUMN manual_reason TEXT CHECK (manual_reason IN ('quality', 'other'));
       ALTER TABLE return_flows ADD COLUMN paused_handoff_id TEXT;
     `
+  },
+  {
+    version: 14,
+    // 其他原因说明随办理、摘要和申请保存；列可空，历史行无须回填。
+    // 逐表检查列是否存在，兼容回滚只删迁移记录却保留列的旧数据卷。
+    sql: '',
+    ensure(db) {
+      for (const table of ['exchange_flows', 'exchange_summaries', 'exchange_applications']) {
+        const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+        if (!columns.some((column) => column.name === 'reason_note')) {
+          db.exec(`ALTER TABLE ${table} ADD COLUMN reason_note TEXT`);
+        }
+      }
+    }
   }
 ];
 
@@ -329,6 +349,7 @@ export function runMigrations(db: DatabaseSync): void {
         db.exec('COMMIT');
         continue;
       }
+      migration.ensure?.(db);
       db.exec(migration.sql);
       db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(
         migration.version,

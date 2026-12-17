@@ -7,6 +7,20 @@ export const exchangeReasonSchema = z.enum(['quality', 'other']);
 
 export type ExchangeReason = z.infer<typeof exchangeReasonSchema>;
 
+/** 其他原因说明的最大 Unicode 码点数；超限提示修改，不静默截断。 */
+export const EXCHANGE_REASON_NOTE_MAX_CODEPOINTS = 200;
+
+// 说明字段的固定错误文案：不回显违规原文，便于页面提示与修正。
+export const EXCHANGE_REASON_NOTE_TOO_LONG_MESSAGE =
+  `其他原因说明不能超过 ${EXCHANGE_REASON_NOTE_MAX_CODEPOINTS} 个字符，请修改后重试。`;
+export const EXCHANGE_REASON_NOTE_ON_QUALITY_MESSAGE = '质量问题不能填写说明，请修改后重试。';
+export const EXCHANGE_REASON_NOTE_WRONG_ACTION_MESSAGE =
+  '说明只能在「其他原因」动作中填写，请修改后重试。';
+export const EXCHANGE_ACTION_WITH_QUESTION_MESSAGE =
+  '其他原因说明不能与聊天问题一起提交，请分开提交。';
+export const EXCHANGE_REASON_NOTE_RESTRICTED_MESSAGE =
+  '其他原因说明含有限制填写的个人信息，请删除后重试。';
+
 /**
  * 顾客对商品现状的申报。服务端只按申报判断，无法核实实物；
  * 赠品是否齐全仅在订单含赠品时才有意义，演示订单没有赠品数据，因此不阻塞资格。
@@ -26,7 +40,9 @@ export const EXCHANGE_APPLICATION_ID_PATTERN = /^EX-[A-Z0-9]{12}$/;
 /** 已受理的换货申请回执；当前业务终态只有「已提交」。 */
 export const exchangeApplicationSchema = z.object({
   applicationId: z.string().regex(EXCHANGE_APPLICATION_ID_PATTERN),
-  status: z.literal('submitted')
+  status: z.literal('submitted'),
+  /** 其他原因说明仅在顾客填写且归属本人时出现；历史申请不含该字段。 */
+  reasonNote: z.string().optional()
 });
 
 export type ExchangeApplication = z.infer<typeof exchangeApplicationSchema>;
@@ -79,7 +95,9 @@ export const exchangeSummarySchema = z.object({
   reason: exchangeReasonSchema,
   reasonLabel: z.string(),
   shipping: exchangeShippingSchema,
-  sources: z.array(faqSourceSchema)
+  sources: z.array(faqSourceSchema),
+  /** 仅「其他原因」有值时附带说明，空值与历史摘要不生成该字段。 */
+  reasonNote: z.string().optional()
 });
 
 export type ExchangeSummary = z.infer<typeof exchangeSummarySchema>;

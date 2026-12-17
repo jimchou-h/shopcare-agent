@@ -14,6 +14,8 @@ export interface ExchangePreviewInput {
   reason: ExchangeReason;
   declaration: ExchangeDeclaration;
   now: number;
+  /** 其他原因说明；仅来自本人有效的「其他原因」动作，空值按未填处理。 */
+  reasonNote?: string;
   /** 对话内办理的关联标识；预览接口直接提交时为空。 */
   flowId?: string;
 }
@@ -26,6 +28,8 @@ export interface ExchangePreviewRecord {
 export interface ExchangeApplicationRecord {
   applicationId: string;
   status: 'submitted';
+  /** 其他原因说明；历史申请与未填写时不带该字段。 */
+  reasonNote?: string;
 }
 
 export interface ConfirmExchangeInput {
@@ -43,6 +47,8 @@ export interface ExchangeFlowRecord {
   orderId: string;
   step: ExchangeFlowStep;
   reason: ExchangeReason | null;
+  /** 当前已选原因的说明；历史进度或未填写为 null。 */
+  reasonNote: string | null;
   declaration: ExchangeDeclaration;
   /** 当前步骤的交互标识；为空表示迁移前的旧进度，恢复时会重新生成。 */
   interactionId: string | null;
@@ -112,8 +118,11 @@ export interface ExchangeStore {
   startFlow(input: StartExchangeFlowInput): string;
   /** 读取当前访客的办理进度；不存在时返回 null。 */
   findFlow(visitorId: string): ExchangeFlowRecord | null;
-  /** 记录换货原因并进入商品申报步骤，返回申报步骤的新交互标识。 */
-  setFlowReason(visitorId: string, reason: ExchangeReason, now: number): string;
+  /**
+   * 记录换货原因并进入商品申报步骤，返回申报步骤的新交互标识。
+   * 只有「其他原因」可带说明；传入空值会清除上一次的说明。
+   */
+  setFlowReason(visitorId: string, reason: ExchangeReason, now: number, reasonNote?: string): string;
   /** 为当前步骤生成新的交互标识；没有进度时返回 null。 */
   rotateFlowInteraction(visitorId: string, now: number): string | null;
   /** 保存商品申报；步骤保持为申报，直到生成摘要。 */
@@ -165,10 +174,18 @@ function createFlowId(): string {
   return `flow_${randomBytes(9).toString('base64url')}`;
 }
 
+/** 空值与历史行都不生成说明字段，避免向页面回传空串。 */
+function reasonNoteOf(row: Record<string, unknown>): string | undefined {
+  const value = row.reason_note;
+  return value === null || value === undefined || value === '' ? undefined : String(value);
+}
+
 function toApplication(row: Record<string, unknown>): ExchangeApplicationRecord {
+  const reasonNote = reasonNoteOf(row);
   return {
     applicationId: String(row.application_id),
-    status: 'submitted'
+    status: 'submitted',
+    ...(reasonNote ? { reasonNote } : {})
   };
 }
 
@@ -178,6 +195,7 @@ function toFlow(row: Record<string, unknown>): ExchangeFlowRecord {
     orderId: String(row.order_id),
     step: String(row.step) as ExchangeFlowStep,
     reason: row.reason === null || row.reason === undefined ? null : (String(row.reason) as ExchangeReason),
+    reasonNote: row.reason_note === null || row.reason_note === undefined ? null : String(row.reason_note),
     declaration: {
       itemIntact: Number(row.item_intact) === 1,
       accessoriesComplete: Number(row.accessories_complete) === 1,
@@ -211,28 +229,28 @@ function isUniqueConstraintError(error: unknown): boolean {
 /** 创建换货仓储：所有事务性 SQL 收在此处，预览与确认的原子性和幂等由实现保证。 */
 export function createExchangeStore(db: DatabaseSync): ExchangeStore {
   const findSummary = db.prepare(`
-    SELECT token_hash, visitor_id, order_id, reason,
+    SELECT token_hash, visitor_id, order_id, reason, reason_note,
            item_intact, accessories_complete, original_packaging, gift_complete,
            flow_trace_id, expires_at, superseded_at, consumed_at
     FROM exchange_summaries
     WHERE confirmation_id = ?
   `);
   const findApplicationByConfirmation = db.prepare(`
-    SELECT application_id, visitor_id, order_id, status
+    SELECT application_id, visitor_id, order_id, status, reason_note
     FROM exchange_applications
     WHERE confirmation_id = ?
   `);
   const findApplicationByOrder = db.prepare(`
-    SELECT application_id, visitor_id, status FROM exchange_applications WHERE order_id = ?
+    SELECT application_id, visitor_id, status, reason_note FROM exchange_applications WHERE order_id = ?
   `);
   const findOwnedApplication = db.prepare(`
-    SELECT application_id, status FROM exchange_applications WHERE order_id = ? AND visitor_id = ?
+    SELECT application_id, status, reason_note FROM exchange_applications WHERE order_id = ? AND visitor_id = ?
   `);
   const findOrderState = db.prepare(`
     SELECT visitor_id, signed_at FROM demo_orders WHERE order_id = ?
   `);
   const findFlowRow = db.prepare(`
-    SELECT visitor_id, order_id, step, reason,
+    SELECT visitor_id, order_id, step, reason, reason_note,
            item_intact, accessories_complete, original_packaging, gift_complete,
            interaction_id, confirmation_id, expires_at, flow_trace_id
     FROM exchange_flows
@@ -265,18 +283,20 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
 
         // 写入新摘要，绑定会话摘要、原因、商品状态与有效期供确认时复核。
         // 关联标识随摘要留存，确认请求即使换了一轮对话也能回查到同一办理。
+        // 说明随原因一起写入摘要，确认时从摘要还原，不依赖页面在确认时重发。
         db.prepare(
           `INSERT INTO exchange_summaries
-             (confirmation_id, token_hash, visitor_id, order_id, reason,
+             (confirmation_id, token_hash, visitor_id, order_id, reason, reason_note,
               item_intact, accessories_complete, original_packaging, gift_complete,
               flow_trace_id, created_at, expires_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           confirmationId,
           input.tokenHash,
           input.visitorId,
           input.orderId,
           input.reason,
+          input.reasonNote ?? null,
           toSqliteBoolean(input.declaration.itemIntact),
           toSqliteBoolean(input.declaration.accessoriesComplete),
           toSqliteBoolean(input.declaration.originalPackaging),
@@ -355,6 +375,8 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
           summary.flow_trace_id === null || summary.flow_trace_id === undefined
             ? undefined
             : String(summary.flow_trace_id);
+        // 申请采用摘要中的说明，确认请求无法替换；历史摘要的空值不生成说明字段。
+        const summaryReasonNote = reasonNoteOf(summary);
 
         // 同一订单已有申请时复用原结果，保持「一单一申请」；归属不符按无效确认处理。
         const applicationForOrder = findApplicationByOrder.get(orderId);
@@ -434,14 +456,15 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         const applicationId = createApplicationId();
         db.prepare(
           `INSERT INTO exchange_applications
-             (application_id, confirmation_id, visitor_id, order_id, reason, status, created_at)
-           VALUES (?, ?, ?, ?, ?, 'submitted', ?)`
+             (application_id, confirmation_id, visitor_id, order_id, reason, reason_note, status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'submitted', ?)`
         ).run(
           applicationId,
           input.confirmationId,
           input.visitorId,
           orderId,
           String(summary.reason),
+          summaryReasonNote ?? null,
           input.now
         );
         db.prepare(
@@ -454,7 +477,11 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         db.exec('COMMIT');
         return {
           outcome: 'submitted',
-          application: { applicationId, status: 'submitted' },
+          application: {
+            applicationId,
+            status: 'submitted',
+            ...(summaryReasonNote ? { reasonNote: summaryReasonNote } : {})
+          },
           firstWrite: true,
           ...(summaryFlowId ? { flowId: summaryFlowId } : {})
         };
@@ -524,6 +551,7 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
              order_id = excluded.order_id,
              step = 'reason',
              reason = NULL,
+             reason_note = NULL,
              item_intact = 0,
              accessories_complete = 0,
              original_packaging = 0,
@@ -548,14 +576,16 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
       return row ? toFlow(row) : null;
     },
 
-    setFlowReason(visitorId, reason, now) {
+    setFlowReason(visitorId, reason, now, reasonNote) {
       const interactionId = createInteractionId();
+      // 原因和说明同一次写入并轮换标识；改选其他原因或质量问题都会覆盖旧说明。
+      const note = reasonNote?.trim() || null;
       db.prepare(
         `UPDATE exchange_flows
-            SET step = 'declaration', reason = ?, interaction_id = ?,
+            SET step = 'declaration', reason = ?, reason_note = ?, interaction_id = ?,
                 confirmation_id = NULL, expires_at = NULL, updated_at = ?
           WHERE visitor_id = ?`
-      ).run(reason, interactionId, now, visitorId);
+      ).run(reason, note, interactionId, now, visitorId);
       return interactionId;
     },
 

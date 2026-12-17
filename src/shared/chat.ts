@@ -27,7 +27,12 @@ export const exchangeFlowActionSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('exchange_reason'),
     interactionId: z.string().trim().min(1),
-    value: z.enum(['quality', 'other'])
+    value: z.enum(['quality', 'other']),
+    /**
+     * 仅在「其他原因」动作中允许的选填说明。服务端统一 trim、校验长度与敏感信息；
+     * 这里只约束类型，空串按未填处理，超限与非 other 夹带在共用入口显式拒绝。
+     */
+    reasonNote: z.string().trim().optional()
   }),
   z.object({
     type: z.literal('exchange_declaration'),
@@ -197,6 +202,8 @@ const exchangeFlowStepSchema = z.object({
   interactionId: z.string(),
   message: z.string(),
   reason: exchangeReasonSchema.optional(),
+  /** 已记录的其他原因说明随步骤恢复回读，空值不生成该字段。 */
+  reasonNote: z.string().optional(),
   options: z.array(z.string())
 });
 

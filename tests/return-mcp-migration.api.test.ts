@@ -88,7 +88,7 @@ function freezeV10Schema(databasePath: string) {
       DROP TABLE return_applications;
       DROP TABLE return_authorizations;
       DROP TABLE return_flows;
-      DELETE FROM schema_migrations WHERE version BETWEEN 11 AND 13
+      DELETE FROM schema_migrations WHERE version > 10
     `);
     expect(volume.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.version).toBe(10);
     const returnObjects = volume.prepare("SELECT name FROM sqlite_schema WHERE tbl_name LIKE 'return_%'").all();

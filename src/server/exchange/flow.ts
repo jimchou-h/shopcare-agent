@@ -267,7 +267,8 @@ function reasonStep(orderId: string, interactionId: string): ExchangeFlowRespons
 function declarationStep(
   orderId: string,
   reason: ExchangeReason,
-  interactionId: string
+  interactionId: string,
+  reasonNote?: string
 ): ExchangeFlowResponse {
   return {
     status: 'exchange_flow',
@@ -276,6 +277,8 @@ function declarationStep(
     orderId,
     interactionId,
     reason,
+    // 说明按纯文本随步骤回读，只有填写过才生成字段。
+    ...(reasonNote ? { reasonNote } : {}),
     message: `已记录换货原因：${exchangeReasonLabel(reason)}。${EXCHANGE_FLOW_MESSAGES.declarationStep}`,
     options: DECLARATION_OPTIONS
   };
@@ -284,7 +287,8 @@ function declarationStep(
 function declarationUnknownStep(
   orderId: string,
   reason: ExchangeReason,
-  interactionId: string
+  interactionId: string,
+  reasonNote?: string
 ): ExchangeFlowResponse {
   return {
     status: 'exchange_flow',
@@ -293,6 +297,7 @@ function declarationUnknownStep(
     orderId,
     interactionId,
     reason,
+    ...(reasonNote ? { reasonNote } : {}),
     message: EXCHANGE_FLOW_MESSAGES.declarationUnknown,
     options: DECLARATION_OPTIONS
   };
@@ -304,6 +309,7 @@ function stepResponse(
     orderId: string;
     step: string;
     reason: ExchangeReason | null;
+    reasonNote?: string | null;
     interactionId: string | null;
   },
   deps: ExchangeFlowDeps,
@@ -316,7 +322,7 @@ function stepResponse(
   if (flow.step === 'reason' || !flow.reason) {
     return reasonStep(flow.orderId, currentInteractionId);
   }
-  return declarationStep(flow.orderId, flow.reason, currentInteractionId);
+  return declarationStep(flow.orderId, flow.reason, currentInteractionId, flow.reasonNote ?? undefined);
 }
 
 function summaryResponse(input: {
@@ -324,6 +330,7 @@ function summaryResponse(input: {
   reason: ExchangeReason;
   confirmationId: string;
   expiresAt: number;
+  reasonNote?: string;
 }): ExchangeFlowResponse {
   // 摘要展示用的原因名、运费承担与政策出处都取自 policies，保证与 FAQ 口径一致。
   const summary: ExchangeSummary = {
@@ -332,7 +339,8 @@ function summaryResponse(input: {
     reason: input.reason,
     reasonLabel: exchangeReasonLabel(input.reason),
     shipping: exchangeShippingNotice(input.reason),
-    sources: exchangeSummarySources()
+    sources: exchangeSummarySources(),
+    ...(input.reasonNote ? { reasonNote: input.reasonNote } : {})
   };
   return {
     status: 'exchange_flow',
@@ -427,7 +435,8 @@ function summaryFromFlow(
     order,
     reason: flow.reason,
     confirmationId: flow.confirmationId,
-    expiresAt: flow.expiresAt
+    expiresAt: flow.expiresAt,
+    reasonNote: flow.reasonNote ?? undefined
   });
 }
 
@@ -485,6 +494,8 @@ function completeDeclaration(
     reason: flow.reason,
     declaration,
     now: deps.now,
+    // 说明从办理进度复制到摘要，确认时从摘要还原。
+    ...(flow.reasonNote ? { reasonNote: flow.reasonNote } : {}),
     // 摘要继承办理的关联标识：确认请求无需再读进度也能回查到同一办理。
     ...(flow.flowId ? { flowId: flow.flowId } : {})
   });
@@ -504,7 +515,8 @@ function completeDeclaration(
     order,
     reason: flow.reason,
     confirmationId: preview.confirmationId,
-    expiresAt: preview.expiresAt
+    expiresAt: preview.expiresAt,
+    reasonNote: flow.reasonNote ?? undefined
   });
 }
 
@@ -516,7 +528,9 @@ function repromptCurrent(flow: FlowRecord, deps: ExchangeFlowDeps): ChatResponse
   if (flow.step === 'reason' || !flow.reason) {
     return reasonStep(flow.orderId, ensureInteraction(flow, deps));
   }
-  return declarationUnknownStep(flow.orderId, flow.reason, ensureInteraction(flow, deps));
+  return declarationUnknownStep(
+    flow.orderId, flow.reason, ensureInteraction(flow, deps), flow.reasonNote ?? undefined
+  );
 }
 
 /**
@@ -565,9 +579,12 @@ function handleAction(
     if (flow.step !== 'reason' || !tokenMatches) {
       return repromptCurrent(flow, deps);
     }
-    // 原因落库并拿到申报步骤的新标识，旧原因按钮随之失效。
-    const interactionId = deps.repository.setFlowReason(flow.visitorId, action.value, deps.now);
-    return declarationStep(flow.orderId, action.value, interactionId);
+    // 只有「其他原因」的整句说明会随原因落库；质量问题或未填一律清除旧说明。
+    const note = action.value === 'other' ? action.reasonNote?.trim() || undefined : undefined;
+    const interactionId = deps.repository.setFlowReason(
+      flow.visitorId, action.value, deps.now, note
+    );
+    return declarationStep(flow.orderId, action.value, interactionId, note);
   }
 
   // 申报按钮同样要求处于申报步骤、已有原因且标识匹配。

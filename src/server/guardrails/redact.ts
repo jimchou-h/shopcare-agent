@@ -1,4 +1,4 @@
-import { maskOrderTokens } from '../orders/order-id.js';
+import { containsOrderToken, maskOrderTokens } from '../orders/order-id.js';
 
 /**
  * 个人信息脱敏：手机号、身份证号、邮箱。
@@ -87,4 +87,13 @@ const STREET_PATTERN =
 export function redactPolicyText(text: string): string {
   const withoutOrders = maskOrderTokens(text);
   return redactPii(redactAddressInfo(withoutOrders)).replace(STREET_PATTERN, '[地址]');
+}
+
+/**
+ * 写入前判断纯文本是否含有可识别的受限个人信息：手机号、身份证号、邮箱、
+ * 中文地址或订单号。复用既有脱敏规则的命中结果，只返回布尔值，不回显命中原文。
+ * 规则无法识别的信息仍需页面提示顾客自行避免填写。
+ */
+export function containsSensitiveInfo(text: string): boolean {
+  return containsOrderToken(text) || redactPolicyText(text) !== text;
 }

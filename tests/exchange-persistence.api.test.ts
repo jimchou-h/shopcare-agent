@@ -1,6 +1,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { removeTempDir } from './support/temp';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/server/app';
@@ -137,6 +138,97 @@ describe('换货申请在数据卷重建后恢复', () => {
         });
       } finally {
         await rebuilt.close();
+      }
+    } finally {
+      removeTempDir(directory);
+    }
+  });
+
+  it('旧数据卷升级后历史空说明不生成字段，新说明仍可写入回读', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-exchange-note-migration-'));
+    const databasePath = join(directory, 'shopcare.sqlite');
+    const now = START;
+
+    try {
+      let cookie: string;
+      let orderId: string;
+
+      // 先用当前版本生成一笔不含说明的历史申请。
+      const seed = buildApp({ config: { chatMode: 'preset', databasePath }, now: () => now });
+      try {
+        const claimed = await post(seed, '/api/demo/session', {});
+        cookie = readCookie(claimed.headers);
+        orderId = claimed.json<DemoSessionResponse>().order.orderId;
+        const preview = await post(
+          seed, '/api/exchange/preview',
+          { orderId, reason: 'quality', declaration: DECLARATION }, cookie
+        );
+        const confirmationId = preview.json().confirmationId;
+        expect((await post(seed, '/api/exchange/confirm', { confirmationId }, cookie)).json())
+          .toMatchObject({ outcome: 'submitted' });
+      } finally {
+        await seed.close();
+      }
+
+      // 冻结到迁移 13：移除说明列并删除对应迁移记录，复刻升级前的数据卷。
+      const legacy = new DatabaseSync(databasePath);
+      try {
+        legacy.exec(`
+          ALTER TABLE exchange_flows DROP COLUMN reason_note;
+          ALTER TABLE exchange_summaries DROP COLUMN reason_note;
+          ALTER TABLE exchange_applications DROP COLUMN reason_note;
+          DELETE FROM schema_migrations WHERE version = 14;
+        `);
+        expect(legacy.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.version)
+          .toBe(13);
+      } finally {
+        legacy.close();
+      }
+
+      const upgraded = buildApp({ config: { chatMode: 'preset', databasePath }, now: () => now });
+      try {
+        const migrated = new DatabaseSync(databasePath, { readOnly: true });
+        try {
+          expect(migrated.prepare('SELECT 1 FROM schema_migrations WHERE version = 14').get())
+            .toBeDefined();
+          for (const table of ['exchange_flows', 'exchange_summaries', 'exchange_applications']) {
+            const columns = migrated.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+            expect(columns.map((column) => column.name)).toContain('reason_note');
+          }
+          expect(migrated.prepare('SELECT reason_note FROM exchange_applications').get())
+            .toEqual({ reason_note: null });
+        } finally {
+          migrated.close();
+        }
+
+        // 历史申请回读不出现说明字段。
+        const old = await ask(upgraded, `查订单 ${orderId}`, cookie);
+        expect(old.json().exchange).not.toHaveProperty('reasonNote');
+
+        // 升级后新办理仍能提交并回读带说明的申请。
+        const nextClaim = await post(upgraded, '/api/demo/session', {});
+        const nextCookie = readCookie(nextClaim.headers);
+        const start = await post(upgraded, '/api/chat', { question: '我想换货' }, nextCookie);
+        const reasonId = start.json<{ interactionId: string }>().interactionId;
+        const reason = await post(upgraded, '/api/chat', {
+          action: { type: 'exchange_reason', interactionId: reasonId, value: 'other', reasonNote: '尺码偏大' }
+        }, nextCookie);
+        const declarationId = reason.json<{ interactionId: string }>().interactionId;
+        const summary = await post(upgraded, '/api/chat', {
+          action: { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' }
+        }, nextCookie);
+        expect(summary.json()).toMatchObject({ summary: { reasonNote: '尺码偏大' } });
+        const submitted = await post(upgraded, '/api/exchange/confirm', {
+          confirmationId: summary.json().confirmationId
+        }, nextCookie);
+        expect(submitted.json()).toMatchObject({
+          outcome: 'submitted', application: { reasonNote: '尺码偏大' }
+        });
+        const nextOrderId = nextClaim.json<DemoSessionResponse>().order.orderId;
+        const receipt = await ask(upgraded, `查订单 ${nextOrderId}`, nextCookie);
+        expect(receipt.json().exchange).toMatchObject({ reasonNote: '尺码偏大' });
+      } finally {
+        await upgraded.close();
       }
     } finally {
       removeTempDir(directory);

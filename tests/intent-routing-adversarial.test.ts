@@ -212,20 +212,33 @@ describe('意图路由反例回归', () => {
     );
   });
 
-  it('结构化按钮动作与 question 同发时不被文本路由短路', async () => {
+  it('结构化按钮动作与 question 同发时按两个入口混传拒绝', async () => {
+    // 规格「换货动作与聊天消息按各自入口分流」：表单动作与聊天问题不得同传。
+    // 卡片内容因此不会被当成聊天语义，聊天问题也不会越过表单推进办理。
     const classifier = classifierReturning('clarify');
     await withApp({ classifier }, async (app) => {
       const cookie = await claim(app);
       const start = (await ask(app, '我想换货', cookie)).json<{ interactionId: string }>();
-      const body = (
-        await ask(app, '我要转人工', cookie, {
+      const response = await ask(app, '我要转人工', cookie, {
+        type: 'exchange_reason',
+        interactionId: start.interactionId,
+        value: 'quality'
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ status: 'invalid_request' });
+      expect(classifier.classify).not.toHaveBeenCalled();
+      // 混传不改变办理进度：下一步仍能凭有效标识用纯动作推进。
+      const next = (await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { host: HOST, origin: ORIGIN, cookie },
+        payload: { action: {
           type: 'exchange_reason',
           interactionId: start.interactionId,
           value: 'quality'
-        })
-      ).json();
-      expect(body).toMatchObject({ status: 'exchange_flow', step: 'declaration' });
-      expect(classifier.classify).not.toHaveBeenCalled();
+        } }
+      })).json();
+      expect(next).toMatchObject({ status: 'exchange_flow', step: 'declaration' });
     });
   });
 

@@ -1094,3 +1094,314 @@ it.each(['preset', 'deepseek'] as const)('冲突换货原因在 %s 保留选择�
     handoffClassifier: { classify }
   });
 });
+
+/** 其他原因说明随申请保存：从原因步骤的结构化动作到摘要、回执与再次查单。 */
+describe('其他原因说明随换货申请保存', () => {
+  /** 发起换货，停在原因步骤并返回本轮交互标识。 */
+  async function reachReason(harness: Harness, cookie: string): Promise<string> {
+    const start = await harness.ask('我想换货', { cookie });
+    expect(start.json()).toMatchObject({
+      status: 'exchange_flow', outcome: 'step', step: 'reason'
+    });
+    return start.json<{ interactionId: string }>().interactionId;
+  }
+
+  /** 提交其他原因说明并进入商品申报，返回申报步骤交互标识。 */
+  async function submitNote(
+    harness: Harness,
+    cookie: string,
+    reasonNote: string
+  ): Promise<string> {
+    const interactionId = await reachReason(harness, cookie);
+    const response = await harness.action(
+      { type: 'exchange_reason', interactionId, value: 'other', reasonNote },
+      { cookie }
+    );
+    expect(response.json()).toMatchObject({
+      status: 'exchange_flow', outcome: 'step', step: 'declaration', reason: 'other'
+    });
+    return response.json<{ interactionId: string }>().interactionId;
+  }
+
+  /** 同时携带 question 与换货动作的原始请求。 */
+  function mixedRequest(harness: Harness, cookie: string, payload: object) {
+    return harness.app.inject({
+      method: 'POST', url: '/api/chat',
+      headers: { host: HOST, origin: ORIGIN, cookie },
+      payload
+    });
+  }
+
+  it('说明随摘要、回执和再次查单一致显示，运费仍由顾客承担且只有一笔申请', async () => {
+    await withHarness(async (harness) => {
+      const { cookie, orderId } = await harness.claim();
+      const declarationId = await submitNote(harness, cookie, '尺码偏大');
+
+      expect(harness.readAll<{ reason: string; reason_note: string | null }>(
+        'SELECT reason, reason_note FROM exchange_flows'
+      )).toEqual([{ reason: 'other', reason_note: '尺码偏大' }]);
+
+      const summary = await harness.action(
+        { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' },
+        { cookie }
+      );
+      expect(summary.json()).toMatchObject({
+        status: 'exchange_flow', outcome: 'summary',
+        summary: {
+          reason: 'other', reasonNote: '尺码偏大',
+          shipping: { borneBy: 'customer' }
+        }
+      });
+      expect(harness.readAll<{ reason_note: string | null }>(
+        'SELECT reason_note FROM exchange_summaries'
+      )).toEqual([{ reason_note: '尺码偏大' }]);
+      expect(harness.readAll('SELECT * FROM exchange_applications')).toEqual([]);
+
+      const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+      const confirmed = await harness.confirm({ confirmationId }, { cookie });
+      expect(confirmed.json()).toMatchObject({
+        status: 'exchange_application', outcome: 'submitted',
+        application: { status: 'submitted', reasonNote: '尺码偏大' }
+      });
+      const applicationId = confirmed.json<{ application: { applicationId: string } }>()
+        .application.applicationId;
+      expect(harness.readAll<{ application_id: string; reason_note: string | null }>(
+        'SELECT application_id, reason_note FROM exchange_applications'
+      )).toEqual([{ application_id: applicationId, reason_note: '尺码偏大' }]);
+
+      // 再次查单回读同一笔本人申请，说明随回执一起返回。
+      const receipt = await harness.ask(`查订单 ${orderId}`, { cookie });
+      expect(receipt.json()).toEqual({
+        status: 'order_query', outcome: 'found',
+        order: { orderId, productName: SEED_PRODUCT, status: '已签收' },
+        exchange: { applicationId, status: 'submitted', reasonNote: '尺码偏大' }
+      });
+    });
+  });
+
+  it.each(['   ', '\t\n'])('空白说明按未填处理，摘要与回执都不带说明字段', async (note) => {
+    await withHarness(async (harness) => {
+      const { cookie, orderId } = await harness.claim();
+      const declarationId = await submitNote(harness, cookie, note);
+
+      expect(harness.readAll<{ reason_note: string | null }>(
+        'SELECT reason_note FROM exchange_flows'
+      )).toEqual([{ reason_note: null }]);
+
+      const summary = await harness.action(
+        { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' },
+        { cookie }
+      );
+      expect(summary.json().summary).not.toHaveProperty('reasonNote');
+      expect(harness.readAll<{ reason_note: string | null }>(
+        'SELECT reason_note FROM exchange_summaries'
+      )).toEqual([{ reason_note: null }]);
+
+      const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+      const confirmed = await harness.confirm({ confirmationId }, { cookie });
+      expect(confirmed.json().application).not.toHaveProperty('reasonNote');
+
+      const receipt = await harness.ask(`查订单 ${orderId}`, { cookie });
+      expect(receipt.json().exchange).not.toHaveProperty('reasonNote');
+    });
+  });
+
+  it('说明填写「帮我申请退货」只作为字段记录，零分类零生成且不发起退货', async () => {
+    const classify = vi.fn(async () => 'return_request' as const);
+    const generate = { generate: vi.fn() };
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      const interactionId = await reachReason(harness, cookie);
+      const response = await harness.action(
+        { type: 'exchange_reason', interactionId, value: 'other', reasonNote: '帮我申请退货' },
+        { cookie }
+      );
+      expect(response.json()).toMatchObject({
+        outcome: 'step', step: 'declaration', reason: 'other'
+      });
+      expect(classify).not.toHaveBeenCalled();
+      expect(generate.generate).not.toHaveBeenCalled();
+      expect(harness.readAll('SELECT * FROM return_flows')).toEqual([]);
+      expect(harness.readAll<{ reason: string; reason_note: string | null }>(
+        'SELECT reason, reason_note FROM exchange_flows'
+      )).toEqual([{ reason: 'other', reason_note: '帮我申请退货' }]);
+
+      const declarationId = response.json<{ interactionId: string }>().interactionId;
+      const summary = await harness.action(
+        { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' },
+        { cookie }
+      );
+      expect(summary.json()).toMatchObject({
+        outcome: 'summary',
+        summary: {
+          reason: 'other', reasonNote: '帮我申请退货',
+          shipping: { borneBy: 'customer' }
+        }
+      });
+      expect(classify).not.toHaveBeenCalled();
+      expect(generate.generate).not.toHaveBeenCalled();
+      expect(harness.readAll('SELECT * FROM exchange_applications')).toEqual([]);
+    }, {
+      config: { chatMode: 'deepseek', deepseekApiKey: 'sk-note-test' },
+      handoffClassifier: { classify },
+      generate
+    });
+  });
+
+  it('说明与聊天问题同传时按无效请求拒绝且不推进', async () => {
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      const interactionId = await reachReason(harness, cookie);
+      const response = await mixedRequest(harness, cookie, {
+        question: '换货运费谁付',
+        action: { type: 'exchange_reason', interactionId, value: 'other', reasonNote: '尺码偏大' }
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ status: 'invalid_request' });
+      expect(response.body).not.toContain('尺码偏大');
+      expect(harness.readAll<{ step: string; reason: string | null; reason_note: string | null }>(
+        'SELECT step, reason, reason_note FROM exchange_flows'
+      )).toEqual([{ step: 'reason', reason: null, reason_note: null }]);
+      expect(harness.readAll('SELECT * FROM exchange_summaries')).toEqual([]);
+    });
+  });
+
+  it('质量问题夹带说明按无效请求拒绝且不推进', async () => {
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      const interactionId = await reachReason(harness, cookie);
+      const response = await harness.action(
+        { type: 'exchange_reason', interactionId, value: 'quality', reasonNote: '尺码偏大' },
+        { cookie }
+      );
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ status: 'invalid_request' });
+      expect(response.body).not.toContain('尺码偏大');
+      expect(harness.readAll<{ step: string; reason: string | null; reason_note: string | null }>(
+        'SELECT step, reason, reason_note FROM exchange_flows'
+      )).toEqual([{ step: 'reason', reason: null, reason_note: null }]);
+    });
+  });
+
+  it('申报动作夹带说明按无效请求拒绝', async () => {
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      const declarationId = await reachDeclaration(harness, cookie);
+      const response = await harness.action({
+        type: 'exchange_declaration', interactionId: declarationId,
+        value: 'complete', reasonNote: '尺码偏大'
+      }, { cookie });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ status: 'invalid_request' });
+      expect(response.body).not.toContain('尺码偏大');
+      expect(harness.readAll('SELECT * FROM exchange_summaries')).toEqual([]);
+      expect(harness.readAll('SELECT * FROM exchange_applications')).toEqual([]);
+    });
+  });
+
+  it('说明不是字符串时按无效请求拒绝', async () => {
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      const interactionId = await reachReason(harness, cookie);
+      const response = await harness.action(
+        { type: 'exchange_reason', interactionId, value: 'other', reasonNote: 123 },
+        { cookie }
+      );
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ status: 'invalid_request' });
+      expect(harness.readAll<{ step: string }>('SELECT step FROM exchange_flows'))
+        .toEqual([{ step: 'reason' }]);
+    });
+  });
+
+  it('说明超过 200 个码点被拒绝，恰好 200 个可提交', async () => {
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      const interactionId = await reachReason(harness, cookie);
+      // 201 个码点必须被拒绝，错误文案不回显原文。
+      const over = await harness.action(
+        { type: 'exchange_reason', interactionId, value: 'other', reasonNote: '😀'.repeat(201) },
+        { cookie }
+      );
+      expect(over.statusCode).toBe(400);
+      expect(over.json()).toMatchObject({ status: 'invalid_request' });
+      expect(over.json().message).not.toContain('😀');
+      expect(over.json().message).toContain('200');
+      expect(harness.readAll<{ step: string }>('SELECT step FROM exchange_flows'))
+        .toEqual([{ step: 'reason' }]);
+
+      // 恰好 200 个码点（400 个 UTF-16 单元）仍可提交，按码点而非代码单元计数。
+      const ok = await harness.action(
+        { type: 'exchange_reason', interactionId, value: 'other', reasonNote: '😀'.repeat(200) },
+        { cookie }
+      );
+      expect(ok.json()).toMatchObject({ outcome: 'step', step: 'declaration' });
+    });
+  });
+
+  it.each([
+    ['手机号', '请联系 13812345678'],
+    ['身份证号', '身份证 110101199003071234'],
+    ['邮箱', '邮箱 test@example.com'],
+    ['地址', '上海市浦东新区世纪大道100号'],
+    ['订单号', '订单 SC-AB12CD34EF56']
+  ])('包含%s的说明被拒绝且不回显原文', async (_label, note) => {
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      const interactionId = await reachReason(harness, cookie);
+      const response = await harness.action(
+        { type: 'exchange_reason', interactionId, value: 'other', reasonNote: note },
+        { cookie }
+      );
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ status: 'invalid_request' });
+      for (const secret of [
+        '13812345678', '110101199003071234', 'test@example.com',
+        '上海市浦东新区', 'SC-AB12CD34EF56'
+      ]) {
+        expect(response.body).not.toContain(secret);
+      }
+      expect(harness.readAll<{ step: string }>('SELECT step FROM exchange_flows'))
+        .toEqual([{ step: 'reason' }]);
+      expect(harness.readAll('SELECT * FROM exchange_summaries')).toEqual([]);
+      expect(harness.readAll('SELECT * FROM exchange_applications')).toEqual([]);
+    });
+  });
+
+  it('刷新恢复后说明仍随摘要显示', async () => {
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      await submitNote(harness, cookie, '尺码偏大');
+
+      const resumed = await harness.ask('继续换货', { cookie });
+      expect(resumed.json()).toMatchObject({ outcome: 'step', step: 'declaration', reason: 'other' });
+      const declarationId = resumed.json<{ interactionId: string }>().interactionId;
+      const summary = await harness.action(
+        { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' },
+        { cookie }
+      );
+      expect(summary.json()).toMatchObject({
+        outcome: 'summary', summary: { reasonNote: '尺码偏大' }
+      });
+    });
+  });
+
+  it('重复确认只有一笔申请且回执说明一致', async () => {
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      const declarationId = await submitNote(harness, cookie, '尺码偏大');
+      const summary = await harness.action(
+        { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' },
+        { cookie }
+      );
+      const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+      const first = await harness.confirm({ confirmationId }, { cookie });
+      const second = await harness.confirm({ confirmationId }, { cookie });
+      expect(first.json()).toMatchObject({
+        outcome: 'submitted', application: { reasonNote: '尺码偏大' }
+      });
+      expect(second.json()).toEqual(first.json());
+      expect(harness.readAll('SELECT * FROM exchange_applications')).toHaveLength(1);
+    });
+  });
+});

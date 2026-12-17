@@ -84,7 +84,15 @@ import { resolveRequestContext } from './request-context.js';
 import type { ShadowIntentOptions } from '../policy-intent/shadow.js';
 import { runMultiPolicy, type MultiPolicyRuntime } from '../policy/multi-policy.js';
 import type { PolicyReplyOutput } from '../policy/policy-reply-stream.js';
-import { redactPolicyText } from '../guardrails/redact.js';
+import { containsSensitiveInfo, redactPolicyText } from '../guardrails/redact.js';
+import {
+  EXCHANGE_ACTION_WITH_QUESTION_MESSAGE,
+  EXCHANGE_REASON_NOTE_MAX_CODEPOINTS,
+  EXCHANGE_REASON_NOTE_ON_QUALITY_MESSAGE,
+  EXCHANGE_REASON_NOTE_RESTRICTED_MESSAGE,
+  EXCHANGE_REASON_NOTE_TOO_LONG_MESSAGE,
+  EXCHANGE_REASON_NOTE_WRONG_ACTION_MESSAGE
+} from '../../shared/exchange.js';
 import type { RequestTrace, SupportTracer } from '../tracing/index.js';
 
 const PUBLIC_POLICY_CORPUS = FAQ_CORPUS.filter((entry) => entry.access !== 'restricted');
@@ -178,6 +186,52 @@ function markContextReset(reply: FastifyReply): void {
 
 // 意图选择与咨询焦点的具体判断归各自模块；本入口只协调调用顺序与状态重读。
 
+type ParsedChatRequest = ReturnType<typeof chatRequestSchema.parse>;
+
+/**
+ * 换货动作语义校验：说明不与聊天问题混传，说明只属于「其他原因」，
+ * 去除首尾空白后按 Unicode 码点计数，并在写入前拦截可识别的敏感信息。
+ * 只返回固定文案，不回显顾客原文；说明不进入分类、检索、缓存或任何外部请求。
+ */
+function validateExchangeAction(
+  action: ParsedChatRequest['action'],
+  hasQuestion: boolean,
+  rawNotePresent: boolean
+): string | null {
+  if (!action || (action.type !== 'exchange_reason' && action.type !== 'exchange_declaration')) {
+    return null;
+  }
+  // zod 会剥掉未声明的字段，因此从原始报文判断说明是否被夹带到非「其他原因」动作。
+  if (
+    rawNotePresent &&
+    (action.type !== 'exchange_reason' || action.value !== 'other')
+  ) {
+    return EXCHANGE_REASON_NOTE_WRONG_ACTION_MESSAGE;
+  }
+  // 表单与聊天框分属两个入口：同一请求混传 question 与换货动作一律拒绝，
+  // 避免卡片内容被当作聊天语义、或聊天问题越过表单直接推进办理。页面只会单独提交其中之一。
+  if (hasQuestion) {
+    return EXCHANGE_ACTION_WITH_QUESTION_MESSAGE;
+  }
+  if (action.type !== 'exchange_reason') {
+    return null;
+  }
+  const note = action.reasonNote;
+  if (note === undefined) {
+    return null;
+  }
+  if (action.value !== 'other') {
+    return EXCHANGE_REASON_NOTE_ON_QUALITY_MESSAGE;
+  }
+  if (note.trim() === '') {
+    return null;
+  }
+  if ([...note].length > EXCHANGE_REASON_NOTE_MAX_CODEPOINTS) {
+    return EXCHANGE_REASON_NOTE_TOO_LONG_MESSAGE;
+  }
+  return containsSensitiveInfo(note) ? EXCHANGE_REASON_NOTE_RESTRICTED_MESSAGE : null;
+}
+
 export async function handleChatRequest(
   request: FastifyRequest,
   reply: FastifyReply,
@@ -261,6 +315,21 @@ async function runChatRequest(
       status: 'invalid_request',
       message: parsed.error.issues[0]?.message ?? '请求格式不正确，请提供 question 字段。'
     };
+    onResult?.(400, error);
+    return reply.code(400).send(error);
+  }
+
+  // 换货说明的语义校验在任何状态写入与模型调用之前完成，违规原文不入库、不进日志。
+  const rawAction = (request.body as { action?: unknown } | null)?.action;
+  const rawNotePresent =
+    typeof rawAction === 'object' && rawAction !== null && 'reasonNote' in rawAction;
+  const actionError = validateExchangeAction(
+    parsed.data.action, parsed.data.question !== undefined, rawNotePresent
+  );
+  if (actionError) {
+    startRoute('invalid');
+    routed('invalid');
+    const error: ChatErrorResponse = { status: 'invalid_request', message: actionError };
     onResult?.(400, error);
     return reply.code(400).send(error);
   }

@@ -6,6 +6,22 @@
 
 按知识点了解项目实现、待验证方向与常见误区，见 [AI Agent 工程知识地图](docs/ai-agent/README.md) 和 [XMind 思维导图](docs/ai-agent/shopcare-agent.xmind)。
 
+## 项目结构与导航
+
+仓库按「页面 → HTTP 入口 → 业务用例 → 外部服务」分层。源码在 `src/`，脚本在 `scripts/`，规格在 `openspec/`，语料在 `content/`，说明文档在 `docs/`。
+
+**业务阅读路径**（按一轮请求的实际调用顺序）：
+
+1. 提交与展示：[src/web/chat/customer-chat.tsx](src/web/chat/customer-chat.tsx) → [src/web/chat/use-chat.ts](src/web/chat/use-chat.ts) → [src/server/chat/route.ts](src/server/chat/route.ts) 与 [src/server/chat/stream-route.ts](src/server/chat/stream-route.ts) → [src/server/chat/handle-chat-request.ts](src/server/chat/handle-chat-request.ts)。意图判断见 [resolve-intent.ts](src/server/chat/resolve-intent.ts)，咨询焦点见 [conversation-focus.ts](src/server/chat/conversation-focus.ts)，展示见 [assistant-message.tsx](src/web/chat/assistant-message.tsx)。
+2. 政策取证与引用：[src/server/policy/collect-candidates.ts](src/server/policy/collect-candidates.ts) → [src/server/policy/answer-question.ts](src/server/policy/answer-question.ts) → [src/server/policy/validate-generation.ts](src/server/policy/validate-generation.ts)，语料在 [src/server/faq/corpus.ts](src/server/faq/corpus.ts)，向量预计算在 [src/server/faq/policy-vectors/](src/server/faq/policy-vectors/)。回归见 `tests/candidate-protection.test.ts` 与 `tests/policy-vector-runtime.test.ts`。
+3. 商品追问：[src/server/products/target.ts](src/server/products/target.ts) 与 [src/server/products/answer.ts](src/server/products/answer.ts)，联合问答见 [joint-answer.ts](src/server/products/joint-answer.ts)，回归见 `tests/product-policy-joint.api.test.ts`。
+4. 查单：[src/server/orders/query.ts](src/server/orders/query.ts) → [src/server/orders-mcp/client.ts](src/server/orders-mcp/client.ts)；换货见 [src/server/exchange/flow.ts](src/server/exchange/flow.ts)，退货见 [src/server/returns/flow.ts](src/server/returns/flow.ts)，改地址见 [src/server/address/flow.ts](src/server/address/flow.ts)。注意换货与退货各有同名 `flow.ts`、`store.ts`、`eligibility.ts`，按目录区分。
+5. 转人工与接续：[src/server/handoff/handoff-store.ts](src/server/handoff/handoff-store.ts)、[handoff-route.ts](src/server/handoff/handoff-route.ts) 与 [handoff-conversation-route.ts](src/server/handoff/handoff-conversation-route.ts)，通用意图规则仍留在 [src/server/chat/handoff.ts](src/server/chat/handoff.ts)，坐席页面见 [src/web/handoff/agent-page.tsx](src/web/handoff/agent-page.tsx)。
+6. 链路追踪：[src/server/tracing/index.ts](src/server/tracing/index.ts)；评测入口：[scripts/eval/index.ts](scripts/eval/index.ts)，复跑命令见下文「客服评测基线」。
+
+**目录用途**：`tests/` 为接口与界面回归，`content/` 为政策/FAQ/商品语料，`docs/` 为设计与排障文档，`openspec/changes/` 为进行中的 Change、`openspec/specs/` 为归档后的行为规格，`.github/workflows/` 为 CI。完整逐文件职责见文末「文件职责索引」。
+
+
 ## 容器启动（推荐验收方式）
 
 需要 Docker 与 Docker Compose。先在 `.env`（可复制 `.env.example`）中配置服务端 `DEEPSEEK_API_KEY`，然后在干净工作区执行：
@@ -322,3 +338,480 @@ pnpm eval --real                    # 在默认模式外追加真实模型，需
 ```
 
 真实模式必须显式启用并设置 `DEEPSEEK_API_KEY`，结果、模型与延迟与预置/替身分开呈现；没有 Key 时拒绝运行并只提示变量名。标注集位于 `scripts/eval/dataset/v1.json`，含稳定 ID、类别与开发/测试子集；变更样本或语料后应提升对应版本以保持报告可对照。
+
+## 文件职责索引
+
+<!-- structure:begin -->
+<details>
+<summary>根目录 · 配置与入口</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [AGENTS.md](AGENTS.md) | 仓库协作约定：分级流程、代码边界与验证要求 |
+| [CONTEXT.md](CONTEXT.md) | 领域术语表：顾客咨询、咨询焦点与办理对象的口径 |
+| [Dockerfile](Dockerfile) | 应用镜像构建步骤与运行入口 |
+| [docker-compose.yml](docker-compose.yml) | app、orders-mcp 与可选 redis 的服务编排 |
+| [package.json](package.json) | 包命令、依赖与引擎版本清单 |
+| [pnpm-lock.yaml](pnpm-lock.yaml) | pnpm 依赖锁定文件 |
+| [tsconfig.base.json](tsconfig.base.json) | TypeScript 严格编译公共配置 |
+| [tsconfig.json](tsconfig.json) | 前端、测试与脚本的类型检查配置 |
+| [tsconfig.server.json](tsconfig.server.json) | 服务端编译输出配置 |
+| [vite.config.ts](vite.config.ts) | Vite 前端构建与 /api 代理配置 |
+| [vitest.config.ts](vitest.config.ts) | Vitest 测试环境配置 |
+| [.env.example](.env.example) | 环境变量示例模板，不含真实凭证 |
+| [.gitignore](.gitignore) | Git 忽略规则，排除数据、产物与本地凭证 |
+| [.dockerignore](.dockerignore) | Docker 构建上下文忽略规则 |
+
+</details>
+
+<details>
+<summary>src/server · 应用装配</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [index.ts](src/server/index.ts) | 生产启动入口，读取配置并启动 Fastify |
+| [app.ts](src/server/app.ts) | 应用装配：构建依赖并向 JSON、SSE 等路由注册入口 |
+| [config.ts](src/server/config.ts) | 环境变量解析、校验与部署模式默认值 |
+
+</details>
+
+<details>
+<summary>src/server/chat · 问答入口与咨询记忆</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [route.ts](src/server/chat/route.ts) | 注册 JSON 问答入口，负责 HTTP 状态与请求 Trace |
+| [stream-route.ts](src/server/chat/stream-route.ts) | 注册 SSE 问答入口，负责响应头、阶段帧与终态 |
+| [handle-chat-request.ts](src/server/chat/handle-chat-request.ts) | JSON 与 SSE 共用的分流、状态重读与业务处理协调 |
+| [resolve-intent.ts](src/server/chat/resolve-intent.ts) | 单轮意图分流：快路径、模型分类与计划校验 |
+| [conversation-focus.ts](src/server/chat/conversation-focus.ts) | 咨询焦点推导、按代次提交与按访客作废 |
+| [request-context.ts](src/server/chat/request-context.ts) | 请求级咨询上下文档案，避免同轮重复读取 |
+| [context-route.ts](src/server/chat/context-route.ts) | 咨询上下文句柄签发与清除的 HTTP 路由 |
+| [context-store.ts](src/server/chat/context-store.ts) | 同页咨询焦点的进程内存储与代次校验 |
+| [handoff.ts](src/server/chat/handoff.ts) | 跨业务意图规则、多意图识别与澄清文案 |
+| [handoff-classifier.ts](src/server/chat/handoff-classifier.ts) | 转人工歧义的模型分类器 |
+| [input-guardrail.ts](src/server/chat/input-guardrail.ts) | 输入护栏：提示注入与跑题识别 |
+| [model-budget.ts](src/server/chat/model-budget.ts) | 演示模型并发与每日调用额度控制 |
+| [answer-cache.ts](src/server/chat/answer-cache.ts) | 答案缓存资格、指纹与命中判定 |
+| [redis-answer-cache.ts](src/server/chat/redis-answer-cache.ts) | Redis 答案缓存存储适配器 |
+| [candidate-evidence.ts](src/server/chat/candidate-evidence.ts) | 候选硬过滤与证据选择规则 |
+| [retrieval-route.ts](src/server/chat/retrieval-route.ts) | 检索路线类型与评测观测接口 |
+| [guardrail-samples.ts](src/server/chat/guardrail-samples.ts) | 护栏误拦与漏拦的固定评测样例 |
+
+</details>
+
+<details>
+<summary>src/server/policy · 政策回答与检索</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [answer-question.ts](src/server/policy/answer-question.ts) | 问答编排层：预置、生成、直答与降级 |
+| [collect-candidates.ts](src/server/policy/collect-candidates.ts) | 候选收集、召回融合、重排与证据门禁 |
+| [simplified-answer.ts](src/server/policy/simplified-answer.ts) | 简化版 C 回答链路 |
+| [multi-policy.ts](src/server/policy/multi-policy.ts) | 多事项回放编排 |
+| [policy-reply-stream.ts](src/server/policy/policy-reply-stream.ts) | 已核验正文的分段推送输出 |
+| [query-rewrite.ts](src/server/policy/query-rewrite.ts) | 检索问法改写，仅用于召回 |
+| [validate-generation.ts](src/server/policy/validate-generation.ts) | 生成正文的引用、事实与脱敏校验 |
+
+</details>
+
+<details>
+<summary>src/server/policy-intent · 意图提案</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [multi-plan.ts](src/server/policy-intent/multi-plan.ts) | 模型多事项计划的校验 |
+| [shadow.ts](src/server/policy-intent/shadow.ts) | 影子意图提案与确定性回退 |
+| [types.ts](src/server/policy-intent/types.ts) | 意图提案的公共类型 |
+
+</details>
+
+<details>
+<summary>src/server/faq · 政策语料与检索</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [answer.ts](src/server/faq/answer.ts) | 规则基线问答与证据不足判定 |
+| [bm25.ts](src/server/faq/bm25.ts) | 确定性中文 BM25 检索 |
+| [candidates.ts](src/server/faq/candidates.ts) | 关键词与主题候选收集 |
+| [capabilities.ts](src/server/faq/capabilities.ts) | FAQ 能力声明 |
+| [corpus.ts](src/server/faq/corpus.ts) | FAQ 语料装配、版本与索引清单 |
+| [build.ts](src/server/faq/corpus/build.ts) | 语料条款与问法的索引构建 |
+| [direct-answers.ts](src/server/faq/direct-answers.ts) | 已审核问法直答匹配与冻结集 |
+| [hybrid.ts](src/server/faq/hybrid.ts) | RRF 融合与重排调用 |
+| [policy-route-audit.ts](src/server/faq/policy-route-audit.ts) | 可跳过分类的审核问法清单 |
+| [retrieve.ts](src/server/faq/retrieve.ts) | FAQ 检索与条款适用判定 |
+| [validate.ts](src/server/faq/validate.ts) | 语料关联一致性校验 |
+| [vector.ts](src/server/faq/vector.ts) | 硅基流动向量适配器与精确余弦 |
+
+</details>
+
+<details>
+<summary>src/server/faq/policy-vectors · 政策向量预计算</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [artifact.ts](src/server/faq/policy-vectors/artifact.ts) | 向量制品的序列化与反序列化 |
+| [build.ts](src/server/faq/policy-vectors/build.ts) | 政策文档向量的离线构建 |
+| [cli.ts](src/server/faq/policy-vectors/cli.ts) | 向量构建命令行入口 |
+| [index.ts](src/server/faq/policy-vectors/index.ts) | 政策向量模块公共导出 |
+| [runtime.ts](src/server/faq/policy-vectors/runtime.ts) | 实例级索引加载、签名校验与三态结果 |
+| [types.ts](src/server/faq/policy-vectors/types.ts) | 向量索引与制品的类型 |
+| [verify.ts](src/server/faq/policy-vectors/verify.ts) | 向量制品一致性与版本校验 |
+
+</details>
+
+<details>
+<summary>src/server/products · 商品问答</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [answer.ts](src/server/products/answer.ts) | 商品单问回答，零生成 |
+| [joint-answer.ts](src/server/products/joint-answer.ts) | 商品与政策联合问答编排 |
+| [target.ts](src/server/products/target.ts) | 商品型号解析与回指判定 |
+| [catalog.ts](src/server/products/catalog.ts) | 版本化商品目录类型与查询 |
+| [catalog-format.ts](src/server/products/catalog-format.ts) | 商品目录格式校验 |
+| [catalog-import.ts](src/server/products/catalog-import.ts) | 商品目录导入 |
+| [corpus.ts](src/server/products/corpus.ts) | 商品语料加载入口 |
+
+</details>
+
+<details>
+<summary>src/server/exchange · 换货办理</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [eligibility.ts](src/server/exchange/eligibility.ts) | 依据签收时间与申报判断换货资格 |
+| [flow.ts](src/server/exchange/flow.ts) | 换货步骤状态机与动作处理 |
+| [messages.ts](src/server/exchange/messages.ts) | 换货流程回复文案 |
+| [policies.ts](src/server/exchange/policies.ts) | 换货政策约束 |
+| [route.ts](src/server/exchange/route.ts) | 换货预览与确认的 HTTP 路由 |
+| [store.ts](src/server/exchange/store.ts) | 换货申请与确认摘要持久化 |
+
+</details>
+
+<details>
+<summary>src/server/returns · 退货办理</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [eligibility.ts](src/server/returns/eligibility.ts) | 退货资格与质量问题的转人工判定 |
+| [flow.ts](src/server/returns/flow.ts) | 退货步骤状态机与恢复 |
+| [route.ts](src/server/returns/route.ts) | 退货提交与回执的 HTTP 路由 |
+| [store.ts](src/server/returns/store.ts) | 退货办理进度存储 |
+| [submission-store.ts](src/server/returns/submission-store.ts) | 退货提交幂等记录存储 |
+
+</details>
+
+<details>
+<summary>src/server/address · 改地址办理</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [demo-addresses.ts](src/server/address/demo-addresses.ts) | 演示用合成地址数据 |
+| [flow.ts](src/server/address/flow.ts) | 改地址步骤、资格与确认流程 |
+| [messages.ts](src/server/address/messages.ts) | 改地址流程回复文案 |
+| [parse.ts](src/server/address/parse.ts) | 改地址输入解析与字段校验 |
+| [route.ts](src/server/address/route.ts) | 改地址确认 HTTP 路由 |
+| [store.ts](src/server/address/store.ts) | 改地址申请持久化 |
+
+</details>
+
+<details>
+<summary>src/server/handoff · 人工接待</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [handoff-store.ts](src/server/handoff/handoff-store.ts) | 工单与办理暂停记录存储 |
+| [handoff-conversation-store.ts](src/server/handoff/handoff-conversation-store.ts) | 人工消息存储 |
+| [handoff-route.ts](src/server/handoff/handoff-route.ts) | 工单读写与状态的 HTTP 路由 |
+| [handoff-conversation-route.ts](src/server/handoff/handoff-conversation-route.ts) | 人工消息订阅与历史 SSE 路由 |
+| [handoff-pause.ts](src/server/handoff/handoff-pause.ts) | 办理暂停与工单冲突判定 |
+
+</details>
+
+<details>
+<summary>src/server/demo-session · 演示会话</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [repository.ts](src/server/demo-session/repository.ts) | 会话、订单、工单与办理进度仓储 |
+| [route.ts](src/server/demo-session/route.ts) | 演示会话领取 HTTP 路由 |
+| [token.ts](src/server/demo-session/token.ts) | 会话令牌摘要与哈希 |
+
+</details>
+
+<details>
+<summary>src/server/orders · 查单</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [order-id.ts](src/server/orders/order-id.ts) | 订单号提取与格式校验 |
+| [query.ts](src/server/orders/query.ts) | 查单用例与访客归属核验 |
+
+</details>
+
+<details>
+<summary>src/server/orders-mcp · 订单工具服务</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [client.ts](src/server/orders-mcp/client.ts) | 订单工具的 MCP 客户端 |
+| [delegation.ts](src/server/orders-mcp/delegation.ts) | 写操作委托签名 |
+| [index.ts](src/server/orders-mcp/index.ts) | 订单工具进程启动入口 |
+| [local-client.ts](src/server/orders-mcp/local-client.ts) | 本地直读订单客户端 |
+| [return-tool.ts](src/server/orders-mcp/return-tool.ts) | 退货提交工具 |
+| [server.ts](src/server/orders-mcp/server.ts) | MCP 服务端工具注册 |
+| [store.ts](src/server/orders-mcp/store.ts) | 工具侧退货申请存储 |
+
+</details>
+
+<details>
+<summary>src/server/db · 持久化</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [database.ts](src/server/db/database.ts) | SQLite 连接打开与关闭 |
+| [migrations.ts](src/server/db/migrations.ts) | SQLite 表结构迁移 |
+
+</details>
+
+<details>
+<summary>src/server/deepseek · 模型接入</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [client.ts](src/server/deepseek/client.ts) | DeepSeek 官方客户端与生成接口 |
+| [stream-output.ts](src/server/deepseek/stream-output.ts) | DeepSeek 流式输出解析 |
+
+</details>
+
+<details>
+<summary>src/server/http · HTTP 基础</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [cookies.ts](src/server/http/cookies.ts) | 同源 Cookie 读取与写入 |
+| [csp.ts](src/server/http/csp.ts) | 内容安全策略与 nonce 生成 |
+| [rate-limit.ts](src/server/http/rate-limit.ts) | 按来源 IP 的固定窗口限流 |
+| [same-origin.ts](src/server/http/same-origin.ts) | 请求来源信任判定 |
+
+</details>
+
+<details>
+<summary>src/server/guardrails · 脱敏</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [redact.ts](src/server/guardrails/redact.ts) | 正文与模型输入的个人信息脱敏 |
+| [redaction-samples.ts](src/server/guardrails/redaction-samples.ts) | 脱敏规则的固定样例 |
+
+</details>
+
+<details>
+<summary>src/server/tracing · 请求追踪</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [attributes.ts](src/server/tracing/attributes.ts) | Span 属性构造 |
+| [index.ts](src/server/tracing/index.ts) | 追踪装配、导出与 Trace 上下文 |
+| [langfuse.ts](src/server/tracing/langfuse.ts) | Langfuse 导出适配器 |
+| [recorder.ts](src/server/tracing/recorder.ts) | 阶段事件记录器 |
+| [timing.ts](src/server/tracing/timing.ts) | 分段计时与索引来源标记 |
+| [types.ts](src/server/tracing/types.ts) | 追踪公共类型 |
+
+</details>
+
+<details>
+<summary>src/server/flows · 流程运行</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [runner.ts](src/server/flows/runner.ts) | 通用办理流程运行器 |
+
+</details>
+
+<details>
+<summary>src/shared · 站内契约</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [chat.ts](src/shared/chat.ts) | 问答请求、响应与错误码契约 |
+| [chat-stream.ts](src/shared/chat-stream.ts) | SSE 阶段、增量与终态事件契约 |
+| [context.ts](src/shared/context.ts) | 咨询上下文句柄与状态头契约 |
+| [exchange.ts](src/shared/exchange.ts) | 换货动作、摘要与回执契约 |
+| [returns.ts](src/shared/returns.ts) | 退货动作与回执契约 |
+| [address.ts](src/shared/address.ts) | 改地址动作契约 |
+| [handoff.ts](src/shared/handoff.ts) | 人工工单与消息契约 |
+| [orders.ts](src/shared/orders.ts) | 会话领取与订单查询契约 |
+| [order-tool.ts](src/shared/order-tool.ts) | 订单工具调用契约 |
+| [faq.ts](src/shared/faq.ts) | FAQ 出处与引用契约 |
+
+</details>
+
+<details>
+<summary>src/web · 页面外壳</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [main.tsx](src/web/main.tsx) | 前端挂载入口与全局样式加载 |
+| [App.tsx](src/web/App.tsx) | 应用外壳：CSP nonce、主题与顾客/坐席页面选择 |
+| [index.html](src/web/index.html) | 页面 HTML 模板 |
+| [styles.css](src/web/styles.css) | 顾客页全局布局与组件样式 |
+
+</details>
+
+<details>
+<summary>src/web/chat · 顾客对话</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [customer-chat.tsx](src/web/chat/customer-chat.tsx) | 顾客对话页面：输入、滚动、草稿与人工订阅 |
+| [assistant-message.tsx](src/web/chat/assistant-message.tsx) | 助手消息按响应状态分发渲染 |
+| [failure-message.tsx](src/web/chat/failure-message.tsx) | 失败消息与单轮重试入口 |
+| [use-chat.ts](src/web/chat/use-chat.ts) | 聊天消息、草稿与请求状态管理 |
+| [context-client.ts](src/web/chat/context-client.ts) | 咨询上下文句柄的页面客户端 |
+| [policy-reply.tsx](src/web/chat/policy-reply.tsx) | 政策答复、出处与流式正文渲染 |
+| [process-panel.tsx](src/web/chat/process-panel.tsx) | 每轮处理流程与耗时展示 |
+| [stream-decoder.ts](src/web/chat/stream-decoder.ts) | SSE 事件解码与阶段归并 |
+
+</details>
+
+<details>
+<summary>src/web/orders · 订单展示</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [order-message.tsx](src/web/orders/order-message.tsx) | 查单命中卡片与未命中引导 |
+
+</details>
+
+<details>
+<summary>src/web/exchange · 换货展示</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [exchange-flow-message.tsx](src/web/exchange/exchange-flow-message.tsx) | 换货步骤、摘要、通知与回执卡片 |
+| [exchange-message.tsx](src/web/exchange/exchange-message.tsx) | 换货摘要、申请回执与出处列表 |
+
+</details>
+
+<details>
+<summary>src/web/returns · 退货展示</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [return-message.tsx](src/web/returns/return-message.tsx) | 退货办理消息与步骤卡片 |
+| [return-summary-card.tsx](src/web/returns/return-summary-card.tsx) | 退货摘要与提交反馈卡片 |
+
+</details>
+
+<details>
+<summary>src/web/address · 改地址展示</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [address-message.tsx](src/web/address/address-message.tsx) | 改地址办理消息卡片 |
+
+</details>
+
+<details>
+<summary>src/web/demo-session · 会话状态</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [use-demo-session.ts](src/web/demo-session/use-demo-session.ts) | 演示会话领取状态 Hook |
+
+</details>
+
+<details>
+<summary>src/web/handoff · 坐席接待</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [agent-page.tsx](src/web/handoff/agent-page.tsx) | 模拟坐席页面 |
+| [handoff-client.ts](src/web/handoff/handoff-client.ts) | 工单操作与人工消息客户端 |
+| [handoff-composer.tsx](src/web/handoff/handoff-composer.tsx) | 人工消息输入框 |
+| [handoff-history-client.ts](src/web/handoff/handoff-history-client.ts) | 历史工单加载客户端 |
+| [handoff-history.tsx](src/web/handoff/handoff-history.tsx) | 历史工单列表展示 |
+| [handoff-history.css](src/web/handoff/handoff-history.css) | 历史工单展示样式 |
+| [handoff-labels.ts](src/web/handoff/handoff-labels.ts) | 工单状态展示文案 |
+| [handoff-messages.tsx](src/web/handoff/handoff-messages.tsx) | 人工消息渲染 |
+| [handoff-transcript.tsx](src/web/handoff/handoff-transcript.tsx) | 实时人工对话记录 |
+| [use-handoff-conversation.ts](src/web/handoff/use-handoff-conversation.ts) | 工单订阅与消息状态 Hook |
+| [use-handoff-message-scroll.ts](src/web/handoff/use-handoff-message-scroll.ts) | 人工消息滚动位置 Hook |
+
+</details>
+
+<details>
+<summary>scripts · 开发与验证工具</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [dev.mjs](scripts/dev.mjs) | 一键启动订单工具、聊天服务与 Vite 的开发脚本 |
+| [build-products.ts](scripts/build-products.ts) | 商品目录构建脚本 |
+| [smoke.mjs](scripts/smoke.mjs) | 容器就绪与问答冒烟检查 |
+| [verify-local.mjs](scripts/verify-local.mjs) | 本机 MCP 链路端到端检查 |
+
+</details>
+
+<details>
+<summary>scripts/eval · 评测脚本</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [index.ts](scripts/eval/index.ts) | 客服评测命令入口 |
+| [runner.ts](scripts/eval/runner.ts) | 基线评测运行器 |
+| [chain-runner.ts](scripts/eval/chain-runner.ts) | 回答链路对照运行器 |
+| [diagnosis.ts](scripts/eval/diagnosis.ts) | 失败用例诊断 |
+| [contracts.ts](scripts/eval/contracts.ts) | 评测输入契约校验 |
+| [dataset.ts](scripts/eval/dataset.ts) | 标注数据集加载 |
+| [key-facts.ts](scripts/eval/key-facts.ts) | 关键事实判分 |
+| [report.ts](scripts/eval/report.ts) | 评测报告生成 |
+| [release.ts](scripts/eval/release.ts) | 发布评测入口 |
+| [release-decision.ts](scripts/eval/release-decision.ts) | 发布决策判定 |
+| [release-holdout.ts](scripts/eval/release-holdout.ts) | 留出集发布评测 |
+| [direct-answer-compare.ts](scripts/eval/direct-answer-compare.ts) | 直答对照评测 |
+| [after-sales-routing.ts](scripts/eval/after-sales-routing.ts) | 售后路由评测 |
+| [multi-policy.ts](scripts/eval/multi-policy.ts) | 多事项回放评测 |
+| [shadow.ts](scripts/eval/shadow.ts) | 影子意图评测入口 |
+| [shadow-contracts.ts](scripts/eval/shadow-contracts.ts) | 影子评测输入契约 |
+| [shadow-runner.ts](scripts/eval/shadow-runner.ts) | 影子评测运行器 |
+| [strategy-compare.ts](scripts/eval/strategy-compare.ts) | 检索策略对照 |
+| [strategy-runner.ts](scripts/eval/strategy-runner.ts) | 检索策略运行器 |
+| [strategy-types.ts](scripts/eval/strategy-types.ts) | 检索策略评测类型 |
+| [three-way.ts](scripts/eval/three-way.ts) | 三路对照评测入口 |
+| [three-way-contracts.ts](scripts/eval/three-way-contracts.ts) | 三路对照输入契约 |
+| [three-way-release.ts](scripts/eval/three-way-release.ts) | 三路发布评测 |
+| [three-way-runner.ts](scripts/eval/three-way-runner.ts) | 三路对照运行器 |
+| [three-way-runtime.ts](scripts/eval/three-way-runtime.ts) | 三路对照运行配置 |
+
+</details>
+
+<details>
+<summary>scripts/eval/dataset · 标注题集</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [v1.json](scripts/eval/dataset/v1.json) | 公开开发/测试标注题集 |
+| [multi-v1.json](scripts/eval/dataset/multi-v1.json) | 多事项标注题集 |
+| [shadow-v1.json](scripts/eval/dataset/shadow-v1.json) | 影子意图标注题集 |
+| [independent-holdout-subagent-v1.json](scripts/eval/dataset/independent-holdout-subagent-v1.json) | 独立留出题集样本 |
+
+</details>
+
+<details>
+<summary>scripts/eval/promptfoo · 意图与政策判分</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [contracts.ts](scripts/eval/promptfoo/contracts.ts) | promptfoo 评测样本契约与意图标签 |
+| [dataset.ts](scripts/eval/promptfoo/dataset.ts) | promptfoo 意图与政策题集加载 |
+| [manifest.ts](scripts/eval/promptfoo/manifest.ts) | promptfoo 套件版本、分组与题量清单 |
+| [rubric.ts](scripts/eval/promptfoo/rubric.ts) | promptfoo 判分口径与失败分类 |
+| [intent-dev-v1.json](scripts/eval/promptfoo/dataset/intent-dev-v1.json) | 意图判分开发题集 |
+| [policy-groups-v1.json](scripts/eval/promptfoo/dataset/policy-groups-v1.json) | 政策分组判分题集 |
+
+</details>
+
+<!-- structure:end -->

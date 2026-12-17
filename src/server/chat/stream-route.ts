@@ -13,7 +13,7 @@ import {
   CHAT_CONTEXT_STATE_HEADER,
   CHAT_CONTEXT_STATE_RESET
 } from '../../shared/context.js';
-import { handleChatRequest, type ChatRouteDeps } from './route.js';
+import { handleChatRequest, type ChatRouteDeps } from './handle-chat-request.js';
 import { resolveRequestContext } from './request-context.js';
 import {
   createProgressOnlyTrace,

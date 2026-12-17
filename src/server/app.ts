@@ -4,6 +4,7 @@ import { trustedRequestProtocol } from './http/same-origin.js';
 import { registerAddressRoute } from './address/route.js';
 import { openDatabase } from './db/database.js';
 import { registerChatRoute } from './chat/route.js';
+import { registerChatStreamRoute } from './chat/stream-route.js';
 import { registerChatContextRoute } from './chat/context-route.js';
 import { createChatContextStore } from './chat/context-store.js';
 import { createHandoffStore } from './chat/handoff-store.js';
@@ -392,10 +393,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     now: options.now
   });
   // 注册问答入口：查单、对话换货与政策问答统一由 /api/chat 分发。
-  // 预计算索引经 ChatRouteDeps 原样透传（路由内以 ...deps 展开到各问答用例），无需改动路由声明。
-  const chatRouteDeps: import('./chat/route.js').ChatRouteDeps & {
-    policyVectorIndex?: PolicyVectorIndexLoad;
-  } = {
+  // 预计算索引已显式纳入 ChatRouteDeps，JSON 与 SSE 两个入口共用同一份依赖对象。
+  const chatRouteDeps: import('./chat/route.js').ChatRouteDeps = {
     mode: config.chatMode,
     strategy: config.retrievalStrategy,
     answerChain: config.policyAnswerChain,
@@ -446,7 +445,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     now: options.now,
     policyVectorIndex
   };
+  // 两个入口在应用装配处并列注册：普通入口只管 HTTP 状态与 Trace，
+  // 流式入口只管响应头、断开信号与阶段帧，业务处理统一走 handle-chat-request。
   registerChatRoute(app, chatRouteDeps);
+  registerChatStreamRoute(app, chatRouteDeps);
   // 注册换货入口：提供换货预览与确认，资格和归属由服务端复核。
   registerExchangeRoute(app, {
     repository,

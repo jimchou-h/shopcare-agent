@@ -882,3 +882,82 @@ describe('正式 C 的 A/B 行为证据（deepseek + simplified + rrf-rerank）'
     expect(formalCVerification(aSse, bSse, FORMAL_C_EXPECTED_ID)).toEqual([]);
   });
 });
+
+/** 1.1 拆路由专项：两个入口都从应用装配拿到同一份预计算索引依赖。 */
+describe('拆路由后两个入口共用索引依赖', () => {
+  const askSseQuestion = async (app: FastifyInstance, question: string): Promise<ChatResponse> => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/chat/stream',
+      headers: { ...JSON_HEADERS, accept: 'text/event-stream' },
+      payload: { question }
+    });
+    expect(response.statusCode).toBe(200);
+    const events = response.body
+      .split('\n')
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trim())
+      .filter(Boolean)
+      .map((line) => chatStreamEventSchema.parse(JSON.parse(line)));
+    const final = events.at(-1);
+    if (!final || final.type !== 'final') throw new Error('SSE 缺少终态事件');
+    return final.response;
+  };
+
+  const buildBoth = (
+    index: PolicyVectorIndexLoad,
+    client: EmbeddingClient,
+    strategy: 'vector' | 'rrf' = 'vector'
+  ) =>
+    buildApp({
+      config: { chatMode: 'preset', retrievalStrategy: strategy } as never,
+      embeddingClient: client,
+      policyVectorIndex: index
+    } as never);
+
+  it('有效索引下 JSON 与 SSE 都不编码文档、各自只编码一次问题', async () => {
+    const load = await readyLoad();
+    const client = stubEmbedding();
+    const app = buildBoth(load, client);
+    try {
+      const json = await askJson(app, '换货期限是多久？');
+      const sse = await askSseQuestion(app, '退货邮费谁承担？');
+      expect(json.status).toBe('answered');
+      expect(sse).toBeDefined();
+      // 两次调用各是一个问段，没有一次是全库文档编码。
+      expect(client.calls).toHaveLength(2);
+      expect(client.calls.every((inputs) => inputs.length === 1)).toBe(true);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('配置失配时两个入口都不编码，未配置时两入口各自保留在线编码', async () => {
+    const unavailable: PolicyVectorIndexLoad = {
+      status: 'unavailable',
+      code: 'policy_vector_checksum_mismatch',
+      reason: 'policy_vector_index_unavailable:policy_vector_checksum_mismatch'
+    };
+    const mismatchClient = stubEmbedding();
+    const mismatchApp = buildBoth(unavailable, mismatchClient, 'rrf');
+    try {
+      expect((await askJson(mismatchApp, '换货期限是多久？')).status).toBe('answered');
+      expect(await askSseQuestion(mismatchApp, '退货邮费谁承担？')).toBeDefined();
+      expect(mismatchClient.calls).toHaveLength(0);
+    } finally {
+      await mismatchApp.close();
+    }
+
+    const onlineClient = stubEmbedding();
+    const onlineApp = buildBoth({ status: 'unset' }, onlineClient);
+    try {
+      expect((await askJson(onlineApp, '换货期限是多久？')).status).toBe('answered');
+      expect(onlineClient.calls[0]).toHaveLength(POLICY_INDEX.entries.length);
+      // 首轮在线编码后，随后问题仍按未配置路径逐次编码。
+      expect(await askSseQuestion(onlineApp, '退货邮费谁承担？')).toBeDefined();
+      expect(onlineClient.calls.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      await onlineApp.close();
+    }
+  });
+});

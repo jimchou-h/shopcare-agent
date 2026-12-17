@@ -1,0 +1,34 @@
+# refactor-shopcare-structure-and-navigation 流程记录
+
+## 本次执行方式
+
+2026-12-17 用户确认迁移到分级工作流。保留起草记录和九项验收条件。本次只更新规划，未批准开工。
+
+| 决定 | 本次安排 |
+| --- | --- |
+| 级别与跟踪 | L2 等价重构，保留业务判断、权限和状态时序。直接用 [tasks.md](tasks.md) 跟踪，默认不建 GitHub Issues |
+| 一次方案确认 | 一并确认提案范围、九项任务、依赖与[浏览器 A、B 路径](tasks.md#workflow-follow-up)。无额外分诊关卡 |
+| 并行边界 | 路由与前端可并行采集基线，独立文件可并行准备。保留任务整合顺序。共用入口、契约和文档由同一处整合，复核向量修复和换货规划的实际落地版本 |
+| 验收 | 最终候选集中跑整合检查，一名独立验收者核对原验收条件和相邻回归，再提交人工签收。复验只补缺陷及受影响路径 |
+| 评测 | 固定替身、公开开发集与自动化回归覆盖等价性。纯迁移不另跑留出集或付费模型。上线仍按发布基线执行 |
+
+## 2026-12-17 · 范围与任务粒度确认，授权开工
+
+- **依据**　用户原话「按最新版 unified-dev-workflow 开发 refactor-shopcare-structure-and-navigation。确认现有六阶段、九项任务及 A、B 两条浏览器验收路径。按 L2 等价重构执行，不额外拆 GitHub Issues，不新建分支。以最新 main（3c4cf70）为基线，更新已归档的向量预计算引用。严格保持现有业务行为、模型调用、检索策略、记忆和权限边界。保留其他未提交的改动，不混入换货表单 Change。分阶段提交，每项执行定向测试，最终统一全量检查和一次独立验收。不部署，完成后交给我验收。」
+- **确认范围**　提案、六阶段九项任务、[A、B 两条浏览器路径](tasks.md#workflow-follow-up)按现稿通过；L2 无票路径，直接用 tasks.md 跟踪，不拆 GitHub Issues、不新建分支，在 main 上分阶段提交。
+- **基线**　以 `3c4cf70` 为基线。该提交已归档政策向量预计算并同步检索、追踪与评测规格，工作区的 `AGENTS.md`、`CONTEXT.md`、`README.md`、`openspec/product-scope.md`、`openspec/roadmap.md` 的未提交改动属于此前工作流迁移，保留且不并入本 Change 的提交；`src/server/chat/route.ts` 的未提交差异仅为行尾换行，等价迁移时原样保留语义。换货表单 Change 为独立目录，不触碰。
+- **开工前定向基线（3c4cf70 工作树）**　`chat-stream.api`、`chat-stream-tools.api`、`support-tracing.api`、`policy-vector-runtime`、`conversation-memory.api` 五文件 65 项通过。并发与索引专项在 1.1 前用同条件再固定。
+
+## 2026-12-17 · 执行进度
+
+- **1.1 已交付**　父版本 `3c4cf70`（工作树保留既有未提交文档改动）。`app.ts` 并列注册两个入口，`route.ts` 瘦身为仅 JSON 注册并保留原导出契约，新增 `chat/handle-chat-request.ts` 承载 `ChatRouteDeps`、`handleChatRequest` 与全部共用业务处理；`policyVectorIndex` 显式纳入依赖契约，SSE 仅从共用入口导入，两路由无运行时互相导入。迁移前后逐字比对 `runChatRequest` 与 `resolveIntent` 函数体一致。定向测试：chat.api、chat-stream.api、chat-stream-tools.api、support-tracing.api、policy-vector-runtime（新增 2 项两入口索引三态用例）、conversation-memory.api、intent-routing-release 共 7 文件 135 项通过。并发基线：gated 复现确认慢分类期间插入空白问题会让焦点不提交，属原有差异，原样保留；reset 头与拒绝请求不写业务沿用既有 25 项记忆测试。
+- **1.2 待办**　提取意图选择与咨询焦点，入口保留分流顺序与状态重读。
+
+## 2026-12-17 · 起草，等待范围确认
+
+- **依据**　用户确认方向「可以，就按这个方案来，先规划一下 change 吧」，此前明确 README「逐个说明 src、scripts 和根配置，测试、资料和规格按目录导航」。本次授权为规划，尚未批准下面九项任务的具体粒度、实测或发布。
+- **本轮交付**　[提案](proposal.md)、[导航规格](specs/project-navigation/spec.md)、[设计和影响面](design.md)、[六阶段九项任务](tasks.md)。维护者有新的导航与检查入口，顾客和坐席规格保持原样。已完成 4/4 规划制品，执行进度 0/9。
+- **基线**　起草时 HEAD 为 `efd6d2a`。前次调研在该工作区跑过意图分流、换货聊天页面、应用页面和咨询记忆四个测试文件，115 项通过，1 项临时数据库重命名失败后单项复跑通过。仅作选例依据，各票仍需在实际父版本补齐同条件基线。未运行本 Change 的产品验收、浏览器实测或付费模型评测。
+- **相邻工作（起草时状态，已更新见上）**　向量预计算候选 `32beda0` 的真机评测暂缓、签收待定；现已在 `3c4cf70` 归档并同步规格，本 Change 按归档后的引用续接。换货表单仍为单独提案，不触碰。
+- **待确认**　提案范围、1.1 至 6.1 九项任务及 [A、B 两条浏览器路径](tasks.md#workflow-follow-up)。未建 GitHub Issues，未放行分诊或开发。后续确认时记录核准的制品版本与原话。
+- **校验**　`openspec validate refactor-shopcare-structure-and-navigation --strict` 通过。

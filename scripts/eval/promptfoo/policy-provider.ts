@@ -6,12 +6,14 @@ import { FAQ_CORPUS } from '../../../src/server/faq/corpus.js';
 import type { ChatResponse } from '../../../src/shared/chat.js';
 import { chatResponseSchema } from '../../../src/shared/chat.js';
 import type { RetrievalObservation } from '../../../src/server/chat/retrieval-route.js';
+import type { PolicyTraceObservation } from './policy-trace.js';
 import type { PolicySample } from '../contracts.js';
 import { diagnosePolicyOutcome } from '../diagnosis.js';
 import { keyFactsMatched } from '../key-facts.js';
 import type { FrozenPolicySample } from './dataset.js';
 import { createPolicyTransport, type PolicyFixtures } from './policy-fixtures.js';
 import { createPolicyEmbedding, createPolicyRerank } from './policy-retrieval.js';
+import { createPolicyTracer } from './policy-trace.js';
 
 const JSON_HEADERS = { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test' };
 
@@ -39,6 +41,7 @@ export const POLICY_FAILURE_KINDS = [
 export type PolicyFailureKind = (typeof POLICY_FAILURE_KINDS)[number];
 
 export interface PolicyObservation {
+  /** 端到端最终状态与出处。 */
   status: string;
   httpStatus: number;
   sourceId?: string;
@@ -47,8 +50,18 @@ export interface PolicyObservation {
   evidenceQuote?: string;
   quoteLocatable: boolean;
   generationCalls: number;
+  /** 检索阶段候选，与生成入模分开记录。 */
   candidates: string[];
+  /** 由 generation.answer 阶段观测到的实际入模 ID 与顺序。 */
   modelInputCandidates: string[];
+  generationObserved: boolean;
+  modelInputObserved: boolean;
+  /** 生成阶段原因码与引用校验诊断，来自业务已有回调。 */
+  generationStatus?: string;
+  generationReasonCode?: string;
+  validationProblem?: string;
+  validationDiagnostics: string[];
+  evidenceDecision?: PolicyTraceObservation['evidenceDecision'];
   route?: string;
   degraded: boolean;
   evidenceReason?: string;
@@ -117,6 +130,7 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
       const fetchImpl = options.fetchImpl ?? transport.fetchImpl;
       const embedding = options.embeddingClient ?? createPolicyEmbedding();
       const rerank = options.rerankClient ?? createPolicyRerank();
+      const { tracer, capture } = createPolicyTracer();
       const routes: RetrievalObservation[] = [];
       const generate = createDeepSeekClient({
         apiKey,
@@ -140,6 +154,7 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         embeddingClient: embedding,
         rerankClient: rerank,
         observeRoute: (event: RetrievalObservation) => { routes.push(event); },
+        tracer,
         rateLimit: { limit: 100_000, windowMs: 60_000 }
       } as never);
 
@@ -150,6 +165,9 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         generationCalls: 0,
         candidates: [],
         modelInputCandidates: [],
+        generationObserved: false,
+        modelInputObserved: false,
+        validationDiagnostics: [],
         degraded: true
       };
       let upstreamCalls = 0;
@@ -185,8 +203,18 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         upstreamCalls = Math.max(0, upstreamAfter - upstreamBefore);
         observation.generationCalls = upstreamCalls;
         const route = routes.at(-1);
-        observation.candidates = [...(route?.candidates ?? [])];
-        observation.modelInputCandidates = [...(route?.modelInputCandidateIds ?? [])];
+        const traced = capture.snapshot();
+        // 检索候选取 trace 的 retrieval.candidates；实际入模只取 generation.answer，
+        // 不用路由阶段的预选名单冒充生成器收到的证据。
+        observation.candidates = [...(traced.retrievalCandidateIds ?? route?.candidates ?? [])];
+        observation.modelInputCandidates = [...(traced.generation?.modelInputCandidateIds ?? [])];
+        observation.generationObserved = !!traced.generation;
+        observation.modelInputObserved = !!traced.generation?.modelInputCandidateIds;
+        observation.generationStatus = traced.generation?.status;
+        observation.generationReasonCode = traced.generation?.reasonCode;
+        observation.validationProblem = traced.generation?.validationProblem;
+        observation.validationDiagnostics = [...(traced.generation?.validationDiagnostics ?? [])];
+        observation.evidenceDecision = traced.evidenceDecision;
         observation.route = route?.route;
         observation.degraded = route?.degraded ?? true;
         observation.evidenceReason = route?.reason;
@@ -215,6 +243,21 @@ function readObservation(output: string): PolicyObservation | undefined {
         generationCalls: z.number(),
         candidates: z.array(z.string()),
         modelInputCandidates: z.array(z.string()),
+        generationObserved: z.boolean(),
+        modelInputObserved: z.boolean(),
+        generationStatus: z.string().optional(),
+        generationReasonCode: z.string().optional(),
+        validationProblem: z.string().optional(),
+        validationDiagnostics: z.array(z.string()),
+        evidenceDecision: z
+          .object({
+            decision: z.string(),
+            evidenceId: z.string().optional(),
+            status: z.string().optional(),
+            reasonCode: z.string().optional()
+          })
+          .strict()
+          .optional(),
         route: z.string().optional(),
         degraded: z.boolean(),
         evidenceReason: z.string().optional(),

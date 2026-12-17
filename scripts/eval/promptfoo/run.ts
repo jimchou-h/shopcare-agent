@@ -253,6 +253,9 @@ function buildPolicyReport(
           generationCalls: 0,
           candidates: [],
           modelInputCandidates: [],
+          generationObserved: false,
+          modelInputObserved: false,
+          validationDiagnostics: [],
           degraded: true,
           failure: 'invalid_structure'
         } satisfies PolicyObservation

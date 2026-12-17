@@ -1,5 +1,10 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-17 · 任务 4.2 交付
+
+- **实现入口**　`policy-trace.ts` 提供本地 `SupportTracer` 替身，只接收已审查的 span 属性；`policy-provider.ts` 注入 tracer，检索候选取 `retrieval.candidates`，实际入模严格取 `generation.answer` 的 `modelInputCandidateIds`，另记录生成状态、原因码、引用校验问题/诊断与最终引用决定。路由观测仍保留，但不再冒充生成入模。
+- **验证**　`tests/promptfoo-policy.test.ts` 8/8，新增 12 题按序与传输替身实际请求逐题比对；联合验收的 `repro.mjs` 报告 `mismatched` 从 12 降为 0，换货期限和无依据题两条已知差异均对齐。typecheck 通过，复现脚本写回的证据文件已恢复原样。
+
 ## 2026-12-17 · 任务 4.1 交付
 
 - **实现入口**　`run.ts` 在解析参数后即做真机预检：`--suite` 未显式给出或为 `all` 时先退出，不展开套件、不导入 Promptfoo、不构造 provider。通过后按冻结样本数校验参数/凭证/预算，只建一个预算对象和一个守卫 fetch。`real-mode.ts` 增加样本作用域，按样本 ID 记录调用数与失败原因；provider 不再用全局计数差值算单题次数，报告的调用数按逐题求和。

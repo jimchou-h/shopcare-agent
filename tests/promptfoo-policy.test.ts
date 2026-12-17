@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { readFrozenPolicySamples } from '../scripts/eval/promptfoo/dataset';
-import { readPolicyFixtures, questionDigest } from '../scripts/eval/promptfoo/policy-fixtures';
+import {
+  createPolicyTransport,
+  readPolicyFixtures,
+  questionDigest
+} from '../scripts/eval/promptfoo/policy-fixtures';
 import { scorePolicyObservation, type PolicyObservation } from '../scripts/eval/promptfoo/policy-provider';
 import { buildPolicyTestSuite } from '../scripts/eval/promptfoo/policy-suite';
 import { parsePromptfooArgs, runPromptfooEval, type PolicyPromptfooReport } from '../scripts/eval/promptfoo/run';
@@ -35,6 +39,39 @@ async function runPolicySuite(options: {
 function observationOf(result: { response?: { output?: string } } | undefined) {
   return JSON.parse(String(result?.response?.output ?? '')) as Record<string, unknown>;
 }
+
+describe('4.2 生成阶段证据观测', () => {
+  it('12 题实际入模 ID 与顺序逐题等同客户端请求', async () => {
+    const samples = await readFrozenPolicySamples();
+    const fixtures = await readPolicyFixtures();
+    const transport = createPolicyTransport(fixtures);
+    const { summary } = await runPolicySuite({
+      samples,
+      fixtures,
+      providerOptions: { fetchImpl: transport.fetchImpl }
+    });
+    expect(summary.results).toHaveLength(12);
+    expect(transport.state.requestCandidateIds).toHaveLength(12);
+    for (const [index, result] of summary.results.entries()) {
+      const observation = observationOf(result);
+      expect(observation.generationObserved).toBe(true);
+      expect(observation.modelInputCandidates).toEqual(transport.state.requestCandidateIds[index]);
+    }
+    // 已知差异：换货期限的目标条款实际排第 4，无依据题实际收到 5 条候选。
+    const window = observationOf(summary.results[0]);
+    expect(window.modelInputCandidates).toEqual([
+      'faq-exchange-process',
+      'faq-exchange-condition',
+      'faq-exchange-shipping',
+      'faq-exchange-window',
+      'faq-exchange-multiple'
+    ]);
+    const none = observationOf(
+      summary.results.find((item) => String(item?.vars?.sampleId ?? '') === 'policy-none-01')
+    );
+    expect((none.modelInputCandidates as string[]).length).toBeGreaterThan(0);
+  }, 180_000);
+});
 
 describe('2.2 政策回答套件', () => {
   it('先跑一题：正式流式客户端生成一次，候选、入模、出处均可核对', async () => {
@@ -157,6 +194,9 @@ describe('2.2 政策故障注入反例', () => {
       generationCalls: 1,
       candidates: ['faq-exchange-window'],
       modelInputCandidates: ['faq-exchange-process'],
+      generationObserved: true,
+      modelInputObserved: true,
+      validationDiagnostics: [],
       route: 'rrf-rerank',
       degraded: false
     };

@@ -1,8 +1,15 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { EvaluateResult, EvaluateSummaryV2, EvaluateSummaryV3 } from 'promptfoo';
 import { createHandoffClassifier } from '../../../src/server/chat/handoff-classifier.js';
+import {
+  applyIntentVariant,
+  compareReports,
+  readComparisonFixtures,
+  type ComparableReport,
+  type ComparisonResult
+} from './comparison.js';
 import type { IntentFailureKind, IntentLabel, PolicyGroup, Verdict } from './contracts.js';
 import { readFrozenPolicySamples, readIntentDataset, type FrozenPolicySample } from './dataset.js';
 import { readIntentFixtures } from './intent-fixtures.js';
@@ -34,12 +41,16 @@ export interface PromptfooCliOptions {
   outDir: string;
   mode: 'fixture' | 'real';
   realArgs: RealModeArgs;
+  variant?: 'base' | 'candidate';
+  compare?: { basePath: string; candidatePath: string };
 }
 
 export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions {
   let suite: PromptfooSuite | 'all' = 'all';
   let outDir = 'reports/eval/promptfoo';
   let mode: 'fixture' | 'real' = 'fixture';
+  let variant: 'base' | 'candidate' | undefined;
+  let compare: PromptfooCliOptions['compare'];
   const realArgs: RealModeArgs = {};
 
   for (const arg of argv) {
@@ -56,6 +67,18 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
       const value = arg.slice('--mode='.length);
       if (value !== 'fixture' && value !== 'real') throw new Error('--mode 只支持 fixture 或 real');
       mode = value;
+    } else if (arg.startsWith('--variant=')) {
+      const value = arg.slice('--variant='.length);
+      if (value !== 'base' && value !== 'candidate') throw new Error('--variant 只支持 base 或 candidate');
+      variant = value;
+    } else if (arg === '--compare') {
+      compare = compare ?? { basePath: '', candidatePath: '' };
+    } else if (arg.startsWith('--base=')) {
+      compare = compare ?? { basePath: '', candidatePath: '' };
+      compare.basePath = arg.slice('--base='.length);
+    } else if (arg.startsWith('--candidate=')) {
+      compare = compare ?? { basePath: '', candidatePath: '' };
+      compare.candidatePath = arg.slice('--candidate='.length);
     } else if (
       arg.startsWith('--step=') || arg.startsWith('--model=') ||
       arg.startsWith('--max-calls=') || arg === '--confirm-budget'
@@ -70,7 +93,14 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
   if (mode === 'fixture' && Object.keys(realArgs).length > 0) {
     throw new Error('离线模式不接受真机参数；请显式使用 --mode=real');
   }
-  return { suite, outDir, mode, realArgs };
+  if (variant && mode !== 'fixture') throw new Error('受控 variant 只允许离线模式');
+  if (variant && suite !== 'intent' && suite !== 'all') throw new Error('受控 variant 当前只支持 intent 套件');
+  if (compare) {
+    if (mode !== 'fixture') throw new Error('对照只读本地离线结果，不接受真机模式');
+    if (suite !== 'intent') throw new Error('当前受控对照只开放 intent 套件');
+    if (!compare.basePath || !compare.candidatePath) throw new Error('--compare 需要 --base 与 --candidate 报告路径');
+  }
+  return { suite, outDir, mode, realArgs, ...(variant ? { variant } : {}), ...(compare ? { compare } : {}) };
 }
 
 function configureOffline(outputDir: string): void {
@@ -99,6 +129,7 @@ export interface PromptfooReport {
   toolVersion: string;
   mode: 'fixture' | 'real';
   real?: RealRunInfo;
+  variant?: 'base' | 'candidate';
   node: string;
   planned: number;
   summary: ReturnType<typeof summarizeVerdicts>;
@@ -281,7 +312,7 @@ export interface CombinedPromptfooReport {
   reports: AnyPromptfooReport[];
 }
 
-export type PromptfooRunResult = AnyPromptfooReport | CombinedPromptfooReport;
+export type PromptfooRunResult = AnyPromptfooReport | CombinedPromptfooReport | ComparisonResult;
 
 export interface PromptfooRunDeps {
   env?: NodeJS.ProcessEnv;
@@ -322,18 +353,39 @@ export async function runPromptfooEval(
   mkdirSync(outputDir, { recursive: true });
   configureOffline(outputDir);
 
+  if (options.compare) {
+    const readReport = (path: string): ComparableReport => {
+      const resolved = resolve(path);
+      return JSON.parse(readFileSync(resolved, 'utf8')) as ComparableReport;
+    };
+    const result = compareReports(readReport(options.compare.basePath), readReport(options.compare.candidatePath));
+    const comparisonPath = resolve(outputDir, 'comparison.json');
+    writeFileSync(comparisonPath, `${JSON.stringify(result, null, 2)}\n`, 'utf8');
+    process.stdout.write(
+      `对照${result.comparable ? '可比' : '不可比'}：${result.transitions
+        .map((item) => `${item.sampleId}=${item.transition}`)
+        .join('，')}\n本地对照：${comparisonPath}\n${result.disclosure}\n`
+    );
+    if (!result.comparable) throw new Error(`对照不可比：${result.reasons.join('；')}`);
+    return result;
+  }
+
   const { default: promptfoo } = await import('promptfoo');
+  const variantFixtures = options.variant ? await readComparisonFixtures() : undefined;
   const suites: PromptfooSuite[] = options.suite === 'all' ? [...PROMPTFOO_SUITES] : [options.suite];
   const reports: AnyPromptfooReport[] = [];
 
   for (const suite of suites) {
     const isReal = options.mode === 'real';
-    const suiteDir = resolve(outputDir, suite);
+      const suiteDir = resolve(outputDir, options.variant ? `${options.variant}/${suite}` : suite);
     mkdirSync(suiteDir, { recursive: true });
 
     if (suite === 'intent') {
       const dataset = await readIntentDataset();
-      const fixtures = await readIntentFixtures();
+      const baseFixtures = await readIntentFixtures();
+      const fixtures = options.variant && variantFixtures
+        ? applyIntentVariant(baseFixtures, dataset, variantFixtures, options.variant)
+        : baseFixtures;
       const expectedById = new Map(dataset.samples.map((sample) => [sample.id, sample.expectation.label]));
       const request = isReal
         ? resolveRealMode({ ...options.realArgs, suite }, dataset.samples.length, deps.env)
@@ -344,6 +396,7 @@ export async function runPromptfooEval(
         : undefined;
       const { testSuite, provider } = buildIntentTestSuite(dataset, fixtures, {
         outputPath: resolve(suiteDir, 'promptfoo-results.json'),
+        writeLatestResults: !!options.variant,
         ...(request && budget && guarded
           ? {
               mode: 'real' as const,
@@ -361,6 +414,7 @@ export async function runPromptfooEval(
       const report = buildReport(await record.toEvaluateSummary(), expectedById);
       report.mode = request ? 'real' : 'fixture';
       if (request && budget) report.real = realInfoOf(request, budget, report);
+      if (options.variant) report.variant = options.variant;
       const reportPath = resolve(suiteDir, 'report.json');
       writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
       printReport(report, reportPath, provider.callCounts().size);

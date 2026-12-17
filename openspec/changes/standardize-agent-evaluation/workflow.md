@@ -14,6 +14,12 @@
 | 验收 | 各任务定向验证，最终候选做一次整合检查和一名独立验收者复核。拟仅做[本地对比视图实测](tasks.md#workflow-follow-up)，再提交用户签收 |
 | 暂不执行 | 安装与开发、远端发布、真实模型、云端分享、部署及归档 |
 
+## 2026-12-17 · 任务 3.2 交付
+
+- **实现入口**　`comparison.ts` 声明 `comparison-variants-v1`：四题只替换固定上游标签，不改期望、输入或判分。`run.ts` 的 `--variant` 把两次运行写入同一 `--out` 的本地 Promptfoo 历史、分别保存报告；`--compare` 只读两份 `report.json`，核对题量、ID 集合、模式、variant 与配置指纹，输出 `comparison.json` 的四类转移和守恒结果。`COMPARISON.md` 是复跑说明，含版本、分母、本地视图入口和故障注入披露。
+- **验证**　Node 24.9.0：`tests/promptfoo-comparison.test.ts` 4/4；两次真实 Promptfoo 离线命令得到 `intent-policy-01=improved`、`intent-exchange-01=regressed`、`intent-clarify-01=persistent_fail`、`intent-return-01=persistent_pass`，总分同为 13/15。原生查看器以 `PROMPTFOO_CONFIG_DIR=<out>/.promptfoo pnpm exec promptfoo view <dir> -n -p 15532` 启动，回环 HTTP 200，本地 `promptfoo.db` 保存两次历史。负例覆盖缺题、重复 ID、模式混用、同 variant 与判分变化。全部 promptfoo 测试 28/28；旧 `pnpm eval --subset=dev --modes=preset` 仍 40/40；`pnpm install --frozen-lockfile --offline` 与 `openspec validate ... --strict` 通过。
+- **共享文件与例外**　Promptfoo 原生视图需要 `better-sqlite3` 原生绑定，安装时该脚本默认被 pnpm 拦截；`package.json` 的 `pnpm.onlyBuiltDependencies` 只为这一项放开，未全局放开构建脚本，生产 `--prod` 安装不含 Promptfoo。确认 `package.json` 与锁文件当时无并发编辑，锁文件未变。`pnpm check:structure` 仍会因 `COMPARISON.md`、`comparison.ts`、`comparison-variants-v1.json` 未登记 README 而返回非零；按用户要求留待与重构方协调，不在本项修改 README/AGENTS/CI。受控变体是故障注入，不作为模型质量或发布依据。
+
 ## 2026-12-17 · 任务 3.1 交付
 
 - **范围**　只改 `scripts/eval/promptfoo/real-mode.ts`、`run.ts` 与 `tests/promptfoo-real-mode.test.ts`，并同步调整 2.1/2.2 测试中 CLI 断言；未修改生产业务文件、package.json、README 或 CI。开工时重构方的 `tests/check-structure.test.ts` 等文件正在变化，期间出现的类型错误由对方修复，本项未触碰。

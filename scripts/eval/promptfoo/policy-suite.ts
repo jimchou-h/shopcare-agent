@@ -17,6 +17,7 @@ export function buildPolicyTestSuite(
   fixtures: PolicyFixtures,
   options: {
     outputPath?: string;
+    writeLatestResults?: boolean;
     apiKey?: string;
     timeoutMs?: number;
     embeddingClient?: Parameters<typeof createPolicyProvider>[0]['embeddingClient'];
@@ -38,7 +39,7 @@ export function buildPolicyTestSuite(
       assert: [{ type: 'javascript', value: policyAssertion(sample) }]
     })),
     sharing: false,
-    writeLatestResults: false,
+    writeLatestResults: options.writeLatestResults ?? false,
     ...(options.outputPath ? { outputPath: options.outputPath } : {})
   };
   return { testSuite, provider };

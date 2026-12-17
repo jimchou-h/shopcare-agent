@@ -1,0 +1,14 @@
+{
+  "version": "comparison-variants-v1",
+  "description": "受控对照夹具：只替换固定上游响应，用于验证同题差异与本地对比视图；不代表真实模型效果。",
+  "cases": [
+    { "sampleId": "intent-policy-01", "variant": "base", "intent": "clarify" },
+    { "sampleId": "intent-policy-01", "variant": "candidate", "intent": "policy" },
+    { "sampleId": "intent-exchange-01", "variant": "base", "intent": "exchange" },
+    { "sampleId": "intent-exchange-01", "variant": "candidate", "intent": "policy" },
+    { "sampleId": "intent-clarify-01", "variant": "base", "intent": "order_query" },
+    { "sampleId": "intent-clarify-01", "variant": "candidate", "intent": "order_query" },
+    { "sampleId": "intent-return-01", "variant": "base", "intent": "return_request" },
+    { "sampleId": "intent-return-01", "variant": "candidate", "intent": "return_request" }
+  ]
+}

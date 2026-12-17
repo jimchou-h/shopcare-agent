@@ -15,7 +15,7 @@ export interface IntentSuite {
 export function buildIntentTestSuite(
   dataset: IntentDataset,
   fixtures: IntentFixtures,
-  options: Omit<IntentProviderOptions, 'fixtures'> & { outputPath?: string } = {}
+  options: Omit<IntentProviderOptions, 'fixtures'> & { outputPath?: string; writeLatestResults?: boolean } = {}
 ): IntentSuite {
   const provider = createIntentProvider({ ...options, fixtures });
   const testSuite: EvaluateTestSuite = {
@@ -34,7 +34,7 @@ export function buildIntentTestSuite(
       assert: [{ type: 'javascript', value: intentAssertion(sample.expectation.label) }]
     })),
     sharing: false,
-    writeLatestResults: false,
+    writeLatestResults: options.writeLatestResults ?? false,
     ...(options.outputPath ? { outputPath: options.outputPath } : {})
   };
   return { testSuite, provider };

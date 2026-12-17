@@ -22,6 +22,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "vitest run",
     "check:structure": "node scripts/check-structure.mjs",
+    "check:structure": "node scripts/check-structure.mjs",
     "eval": "tsx scripts/eval/index.ts",
     "eval:release": "tsx scripts/eval/release.ts",
     "eval:direct-answer-compare": "tsx scripts/eval/direct-answer-compare.ts",

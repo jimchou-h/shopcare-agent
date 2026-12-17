@@ -8,6 +8,7 @@ import {
   VECTOR_PHASES,
   type FrozenConfig,
   type MetricCount,
+  type PairingIntegrity,
   type PathCause,
   type PolicyVectorAdoptionReport,
   type PolicyVectorDataset,
@@ -86,8 +87,21 @@ export interface PairingStats {
   totalPairs: number;
   comparedPairs: number;
   turn: { faster: number; equal: number; slower: number; diffs: number[] };
-  retrieval: { faster: number; equal: number; slower: number; diffs: number[] };
+  retrieval: {
+    faster: number;
+    equal: number;
+    slower: number;
+    diffs: number[];
+    /** 双方都有检索耗时的同题交集 P95，避免按各臂独立分布互相掩盖。 */
+    p95A: number | null;
+    p95B: number | null;
+    denominator: number;
+  };
+  /** 双方都有首段的同题交集 P95：首段增幅必须按这批样本判定。 */
+  firstDelta: { p95A: number | null; p95B: number | null; denominator: number };
   determinism: { pairs: number; consistent: boolean };
+  /** 配对完整性计数，全部是数字，不含题集原文。 */
+  integrity: PairingIntegrity;
 }
 
 export interface PolicyVectorComparison {
@@ -281,28 +295,58 @@ function sameIds(left: readonly string[], right: readonly string[]): boolean {
 }
 
 function computePairing(
-  byKey: Map<string, Partial<Record<VectorArm, VectorObservation>>>
+  byKey: Map<string, Partial<Record<VectorArm, VectorObservation>>>,
+  p95: number
 ): PairingStats {
+  const integrity: PairingStats['integrity'] = {
+    pairedCount: 0,
+    pairedSampleIds: 0,
+    eligiblePairs: 0,
+    unpairedA: 0,
+    unpairedB: 0,
+    steadyPairs: 0,
+    memoryPairs: 0,
+    retrievalMissingEligibleA: 0,
+    retrievalMissingEligibleB: 0
+  };
   const pairing: PairingStats = {
     totalPairs: 0,
     comparedPairs: 0,
     turn: { faster: 0, equal: 0, slower: 0, diffs: [] },
-    retrieval: { faster: 0, equal: 0, slower: 0, diffs: [] },
-    determinism: { pairs: 0, consistent: true }
+    retrieval: {
+      faster: 0,
+      equal: 0,
+      slower: 0,
+      diffs: [],
+      p95A: null,
+      p95B: null,
+      denominator: 0
+    },
+    firstDelta: { p95A: null, p95B: null, denominator: 0 },
+    determinism: { pairs: 0, consistent: true },
+    integrity
   };
   const turnA: number[] = [];
   const turnB: number[] = [];
   const retrievalA: number[] = [];
   const retrievalB: number[] = [];
+  const firstDeltaA: number[] = [];
+  const firstDeltaB: number[] = [];
 
-  for (const pair of byKey.values()) {
+  for (const [key, pair] of byKey) {
     const a = pair.A;
     const b = pair.B;
     if (!a || !b) {
-      // 单边缺失按漏样本处理，不配对、不计入提速证据。
+      // 单边缺失按漏样本处理，不配对、不计入提速证据；只记计数，不记题集原文。
+      if (a) integrity.unpairedA += 1;
+      if (b) integrity.unpairedB += 1;
       continue;
     }
     pairing.totalPairs += 1;
+    integrity.pairedCount += 1;
+    integrity.pairedSampleIds += 1;
+    if (key.startsWith('steady:')) integrity.steadyPairs += 1;
+    if (key.startsWith('memory:')) integrity.memoryPairs += 1;
     if (a.fixedVectorCheck && b.fixedVectorCheck) {
       pairing.determinism.pairs += 1;
       const consistent =
@@ -311,19 +355,37 @@ function computePairing(
         sameIds(a.modelInputIds, b.modelInputIds);
       if (!consistent) pairing.determinism.consistent = false;
     }
+    // 双方都走 retrieval、未降级、无错误超时、都有首段的同题交集才算可比样本。
     if (!speedupEligible(a) || !speedupEligible(b)) {
       continue;
     }
     pairing.comparedPairs += 1;
+    integrity.eligiblePairs += 1;
     turnA.push(a.turnMs!);
     turnB.push(b.turnMs!);
+    firstDeltaA.push(a.firstDeltaMs!);
+    firstDeltaB.push(b.firstDeltaMs!);
+    // 任一侧缺预标检索耗时就记为缺测，不能靠另一侧的分布掩盖。
+    if (a.retrievalMs === null) integrity.retrievalMissingEligibleA += 1;
+    if (b.retrievalMs === null) integrity.retrievalMissingEligibleB += 1;
     if (a.retrievalMs !== null && b.retrievalMs !== null) {
       retrievalA.push(a.retrievalMs);
       retrievalB.push(b.retrievalMs);
     }
   }
   pairing.turn = diffSummary(turnA, turnB);
-  pairing.retrieval = diffSummary(retrievalA, retrievalB);
+  const retrievalDiff = diffSummary(retrievalA, retrievalB);
+  pairing.retrieval = {
+    ...retrievalDiff,
+    p95A: nearestRank(retrievalA, p95),
+    p95B: nearestRank(retrievalB, p95),
+    denominator: retrievalA.length
+  };
+  pairing.firstDelta = {
+    p95A: nearestRank(firstDeltaA, p95),
+    p95B: nearestRank(firstDeltaB, p95),
+    denominator: firstDeltaA.length
+  };
   // 未做固定向量一致性检查时不能声称一致。
   if (pairing.determinism.pairs === 0) pairing.determinism.consistent = false;
   return pairing;
@@ -389,7 +451,7 @@ export function runPolicyVectorComparison(
       comparable: configDifferences.length === 0
     },
     stats,
-    pairing: computePairing(byKey)
+    pairing: computePairing(byKey, p95)
   };
 }
 
@@ -408,6 +470,7 @@ export function buildAdoptionReport(
     evaluationSet: comparison.run.frozen.evaluationSet,
     configDifferences: comparison.run.configDifferences,
     determinism: comparison.pairing.determinism,
+    pairing: comparison.pairing.integrity,
     calls: {
       validIndexTurnsB: B.validIndexTurns,
       documentEncodeCallsB: B.validIndexDocumentCalls,
@@ -420,15 +483,20 @@ export function buildAdoptionReport(
       citationCorrectness: { a: A.citationCorrectness, b: B.citationCorrectness },
       turnPassRate: { a: A.turnPassRate, b: B.turnPassRate },
       noBasisFalseAnswer: { a: A.noBasisFalseAnswer, b: B.noBasisFalseAnswer },
-      criticalIssuesB: B.criticalIssues
+      criticalIssuesB: B.criticalIssues,
+      // Memory 保护组违规必须计入，任何一项跨访客/越权都是硬拒绝。
+      memoryCriticalIssuesB: memoryB.criticalIssues
     },
     recall: {
-      p95A: A.retrieval.p95Ms,
-      p95B: B.retrieval.p95Ms,
-      denominatorA: A.retrieval.denominator,
-      denominatorB: B.retrieval.denominator,
+      // 检索 P95 用双方都有检索耗时的同题交集，避免各臂独立分布互相掩盖。
+      p95A: comparison.pairing.retrieval.p95A,
+      p95B: comparison.pairing.retrieval.p95B,
+      denominatorA: comparison.pairing.retrieval.denominator,
+      denominatorB: comparison.pairing.retrieval.denominator,
       missingA: A.retrieval.missingCount,
       missingB: B.retrieval.missingCount,
+      missingEligibleA: comparison.pairing.integrity.retrievalMissingEligibleA,
+      missingEligibleB: comparison.pairing.integrity.retrievalMissingEligibleB,
       degradedA: A.degraded,
       degradedB: B.degraded,
       bypassA: A.pathCauses.bypass + A.pathCauses.cache,
@@ -443,10 +511,11 @@ export function buildAdoptionReport(
       turnP95B: B.turn.p95Ms,
       turnDenominatorA: A.turn.denominator,
       turnDenominatorB: B.turn.denominator,
-      firstDeltaP95A: A.firstDelta.p95Ms,
-      firstDeltaP95B: B.firstDelta.p95Ms,
-      firstDeltaDenominatorA: A.firstDelta.denominator,
-      firstDeltaDenominatorB: B.firstDelta.denominator,
+      // 首段 P95 用双方都有首段的同题交集重算；原分组独立分布会掩盖同题劣化。
+      firstDeltaP95A: comparison.pairing.firstDelta.p95A,
+      firstDeltaP95B: comparison.pairing.firstDelta.p95B,
+      firstDeltaDenominatorA: comparison.pairing.firstDelta.denominator,
+      firstDeltaDenominatorB: comparison.pairing.firstDelta.denominator,
       firstDeltaMissingA: A.firstDelta.missingCount,
       firstDeltaMissingB: B.firstDelta.missingCount,
       memoryTurnP95A: memoryA.turn.p95Ms,
@@ -567,15 +636,27 @@ export function formatPolicyVectorMarkdown(comparison: PolicyVectorComparison): 
   return lines.join('\n');
 }
 
-/** 写聚合报告；不含逐题原文，也不写向量制品与凭证。 */
+/**
+ * 写聚合报告；不含逐题原文，也不写向量制品与凭证。
+ *
+ * 同时写出 adoption report，使 `eval:policy-vector-decision --report=<adoption.json>`
+ * 可以直接消费同一份聚合结果，不需要调用方手工搬运字段。
+ */
 export function writePolicyVectorReport(
   comparison: PolicyVectorComparison,
   outputDir: string
-): { json: string; markdown: string } {
+): { json: string; markdown: string; adoption: string } {
   mkdirSync(outputDir, { recursive: true });
   const json = join(outputDir, 'policy-vector-comparison.json');
   const markdown = join(outputDir, 'policy-vector-comparison.md');
+  const adoption = join(outputDir, 'policy-vector-adoption.json');
   writeFileSync(json, `${JSON.stringify(comparison, null, 2)}\n`, 'utf8');
   writeFileSync(markdown, formatPolicyVectorMarkdown(comparison), 'utf8');
-  return { json, markdown };
+  // 判据输入经同一函数构造，保证与内嵌结论完全一致。
+  writeFileSync(
+    adoption,
+    `${JSON.stringify(buildAdoptionReport(comparison, comparison.run.id), null, 2)}\n`,
+    'utf8'
+  );
+  return { json, markdown, adoption };
 }

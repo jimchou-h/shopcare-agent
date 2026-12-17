@@ -19,6 +19,9 @@ import {
 } from '../src/server/faq/vector';
 import {
   buildAndPublishPolicyVectors,
+  buildPolicyVectorArtifact,
+  checksumOf,
+  verifyArtifact,
   verifyPolicyVectorFile,
   type VerifyPolicyVectorFileOptions,
   type VerifyResult
@@ -79,7 +82,15 @@ function indexWithRestricted(version = '2026-12-17.1'): PolicyIndex {
   };
 }
 
-type StubFault = 'missing' | 'duplicate' | 'out_of_range' | 'zero' | 'nan' | 'wrong_dimension';
+type StubFault =
+  | 'missing'
+  | 'duplicate'
+  | 'out_of_range'
+  | 'zero'
+  | 'nan'
+  | 'wrong_dimension'
+  | 'huge_component'
+  | 'sum_overflow';
 
 interface StubOptions {
   fault?: StubFault;
@@ -113,6 +124,10 @@ function stubClient(options: StubOptions = {}): EmbeddingClient & { calls: strin
         if (options.fault === 'zero') return [0, 0, 0];
         if (options.fault === 'nan') return [Number.NaN, 1, 1];
         if (options.fault === 'wrong_dimension') return [1, 2];
+        // 单个分量本身有限但平方溢出：1e308² = Infinity。
+        if (options.fault === 'huge_component') return [1e308, 1, 0.5];
+        // 每个分量平方仍有限，但平方和溢出：3 × 1e308 = Infinity。
+        if (options.fault === 'sum_overflow') return [1e154, 1e154, 1e154];
         return [index + 1, callIndex, 0.5];
       });
       return options.shuffle ? rows.reverse() : rows;
@@ -213,6 +228,8 @@ describe('公开政策向量离线构建', () => {
     ['序号越界', { fault: 'out_of_range' as const }, 'invalid_response'],
     ['零向量', { fault: 'zero' as const }, 'policy_vector_invalid_vector'],
     ['非有限向量', { fault: 'nan' as const }, 'policy_vector_invalid_vector'],
+    ['单个分量平方溢出', { fault: 'huge_component' as const }, 'policy_vector_invalid_vector'],
+    ['平方和溢出', { fault: 'sum_overflow' as const }, 'policy_vector_invalid_vector'],
     ['维度错误', { fault: 'wrong_dimension' as const }, 'policy_vector_dimension_mismatch'],
     ['超时', { timeout: true }, 'timeout']
   ])('%s 时构建失败且上一版文件字节不变', async (_label, options, code) => {
@@ -353,6 +370,46 @@ describe('政策向量文件离线核验', () => {
       ok: false,
       code: 'policy_vector_artifact_too_large'
     });
+  });
+
+  it('极端数值向量即使校验和正确也必须在核验时被拒绝', async () => {
+    const dir = tempDir();
+    const index = indexWithRestricted();
+    const artifact = await buildPolicyVectorArtifact({
+      index,
+      client: stubClient(),
+      outputPath: resolve(dir, 'unused.json')
+    });
+    // 基线：正常向量可核验；随后只替换向量并重算校验和，确保拒绝来自数值校验而非摘要失配。
+    expect(verifyArtifact(artifact, index).ok).toBe(true);
+
+    const extremeVectors = [
+      [1e308, 1, 0.5], // 单个分量平方溢出
+      [1e154, 1e154, 1e154] // 每个平方有限但平方和溢出
+    ];
+    for (const vector of extremeVectors) {
+      const tampered = {
+        ...artifact,
+        rows: artifact.rows.map((row) => ({ clauseId: row.clauseId, vector: [...vector] })),
+        checksum: ''
+      };
+      tampered.checksum = checksumOf(tampered);
+      const result = verifyArtifact(tampered, index);
+      expect(result.ok, `向量 ${vector.join(',')} 应被拒绝`).toBe(false);
+      if (!result.ok) {
+        expect(result.code).toBe('policy_vector_artifact_mismatch');
+        expect(result.reasons.some((reason) => reason.includes('溢出'))).toBe(true);
+      }
+    }
+
+    // 有限且范数不溢出的大向量仍应通过，避免修复引入过度拒绝。
+    const largeButFinite = {
+      ...artifact,
+      rows: artifact.rows.map((row) => ({ clauseId: row.clauseId, vector: [1e150, 1e150, 1e150] })),
+      checksum: ''
+    };
+    largeButFinite.checksum = checksumOf(largeButFinite);
+    expect(verifyArtifact(largeButFinite, index).ok).toBe(true);
   });
 
   it('重复发布同一版本原样复用；有效旧文件不会被不同内容覆盖', async () => {

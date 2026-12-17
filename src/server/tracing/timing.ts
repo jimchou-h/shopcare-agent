@@ -88,12 +88,15 @@ export class RequestTimingLog {
     });
   }
 
-  /** 按操作与可选问段取事件；未带问段时包含该操作全部事件。 */
+  /**
+   * 按操作与问段精确取事件。
+   *
+   * 带问段的 Span 只统计该问段的外呼；无标签事件只属于全局 Span。问段与全局
+   * 事件集合互斥，父/子 Span 才不会把同一次外呼重复累计。
+   */
   of(operation: UpstreamOperation, label?: string): UpstreamTimingEvent[] {
     return this.events.filter(
-      (event) =>
-        event.operation === operation &&
-        (label === undefined || event.label === label || event.label === undefined)
+      (event) => event.operation === operation && event.label === label
     );
   }
 }
@@ -101,6 +104,15 @@ export class RequestTimingLog {
 const logStorage = new AsyncLocalStorage<RequestTimingLog>();
 const labelStorage = new AsyncLocalStorage<string>();
 const operationStorage = new AsyncLocalStorage<UpstreamOperation>();
+
+/**
+ * 本次外呼的采集标记：官方适配器在消费点写入观测后置位，
+ * 外层替身包装据此判断是否还需要补记，避免同一次调用被记两遍。
+ */
+interface UpstreamCallState {
+  recorded: boolean;
+}
+const callStateStorage = new AsyncLocalStorage<UpstreamCallState>();
 
 /**
  * 在追踪句柄创建时进入请求级作用域。
@@ -126,7 +138,39 @@ export function withTimingLabel<T>(label: string, run: () => T): T {
 
 /** 标记当前外呼操作；由适配器在真正调用供应商的地方包裹。 */
 export function withUpstreamOperation<T>(operation: UpstreamOperation, run: () => T): T {
-  return operationStorage.run(operation, run);
+  // 每次外呼建立独立的采集标记，确保并发问段互不串味。
+  return operationStorage.run(operation, () => callStateStorage.run({ recorded: false }, run));
+}
+
+/**
+ * 包裹一次供应商外呼：标记操作类型，并为不带内部采集点的替身补记一条观测。
+ *
+ * 官方适配器在作用域内自行 recordUpstream 并置位，补记会自动跳过；注入的替身
+ * 没有内部采集，则由这里按操作、问段标签补记一次。业务返回值与异常原样透传，
+ * 不改变任何检索或降级行为。
+ */
+export async function withUpstreamCall<T>(
+  operation: UpstreamOperation,
+  run: () => Promise<T>
+): Promise<T> {
+  return withUpstreamOperation(operation, async () => {
+    const started = performance.now();
+    let result: UpstreamResult = 'ok';
+    try {
+      return await run();
+    } catch (error) {
+      result = errorResult(error);
+      throw error;
+    } finally {
+      // 只有官方适配器未写入观测（即注入替身）时才补记，避免双重累计。
+      if (!callStateStorage.getStore()?.recorded) {
+        // 替身对外只暴露一次 embed 调用，无法区分文档编码与查询编码；
+        // 统一记为查询编码，使问段的 queryEncodeCalls 等于该问段实际向量外呼数。
+        const recordedOperation = operation === 'document_embed' ? 'query_embed' : operation;
+        recordUpstream({ operation: recordedOperation, completeMs: elapsedMs(started), result });
+      }
+    }
+  });
 }
 
 /** 适配器在消费点写入一次外呼观测。未进入请求作用域时静默丢弃。 */
@@ -140,6 +184,11 @@ export function recordUpstream(
   }
   const label = labelStorage.getStore();
   const { operation: _operation, ...rest } = input;
+  // 只要采集点写入了本次观测，就置位标记，替身包装不再补记，防止重复累计。
+  const state = callStateStorage.getStore();
+  if (state) {
+    state.recorded = true;
+  }
   // 预算拦截的 fetch 从未到供应商；即使适配器在 finally 里补记，也要改记为
   // budget_rejected 且清掉耗时，保证"被拒尝试"与"真实发出的调用"分开。
   if (log.budgetDenied) {

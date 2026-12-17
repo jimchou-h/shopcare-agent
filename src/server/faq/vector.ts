@@ -6,7 +6,7 @@ import {
   elapsedMs,
   httpStatusResult,
   recordUpstream,
-  withUpstreamOperation,
+  withUpstreamCall,
   type UpstreamResult
 } from '../tracing/timing.js';
 
@@ -202,7 +202,7 @@ export async function vectorIndex(
   client: EmbeddingClient
 ): Promise<VectorIndex> {
   // 标记本次外呼为文档编码；本地索引命中不会走到这里，也就不算远程调用。
-  const vectors = await withUpstreamOperation('document_embed', () =>
+  const vectors = await withUpstreamCall('document_embed', () =>
     client.embed(entries.map(entryText))
   );
   if (vectors.length !== entries.length) {
@@ -247,7 +247,7 @@ export async function vectorRetrieve(
   budget = 10
 ): Promise<RankedCandidate[]> {
   // 只编码本轮问题，标记与文档编码分开；预计算命中时这里仍是一次真实外呼。
-  const [queryVector] = await withUpstreamOperation('query_embed', () =>
+  const [queryVector] = await withUpstreamCall('query_embed', () =>
     client.embed([question])
   );
   if (!queryVector) {

@@ -39,6 +39,7 @@ export async function main(): Promise<void> {
 
   process.stdout.write(`聚合报告：${paths.markdown}\n`);
   process.stdout.write(`汇总数据：${paths.json}\n`);
+  process.stdout.write(`判据输入：${paths.adoption}\n`);
   // 替身数据必然未评估；明确提示真机对照尚未执行，需确认预算后由独立方运行。
   if (decision.status === 'not_evaluated') {
     process.stdout.write('提示：真机评测未运行，需用户确认预算后由独立评测方执行。\n');

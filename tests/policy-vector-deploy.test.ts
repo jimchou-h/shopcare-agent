@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -63,7 +64,34 @@ function loadDist<T>(relativePath: string): Promise<T> {
   return import(/* @vite-ignore */ pathToFileURL(join(ROOT, relativePath)).href) as Promise<T>;
 }
 
+/**
+ * 干净克隆里 CI 顺序是 typecheck → test → build，跑本文件时 dist 尚不存在。
+ * 演练要验证镜像中实际执行的编译产物，因此在缺少产物时按需编译一次服务端，
+ * 等价于 pnpm build:server（仅 tsc、不联网、不需要向量密钥），让本文件在
+ * “未先 build”的干净环境也能自足通过。仍从 dist 加载，部署契约不被弱化。
+ */
+function ensureServerDist(): void {
+  const required = [join(ROOT, 'dist/server/app.js'), DIST_CLI];
+  if (required.every((file) => existsSync(file))) return;
+
+  // 直接调用本地 tsc：跨平台无需依赖 pnpm/npm 可执行文件在 PATH 上的解析。
+  const localRequire = createRequire(pathToFileURL(join(ROOT, 'package.json')));
+  const tscBin = localRequire.resolve('typescript/bin/tsc');
+  const result = spawnSync(process.execPath, [tscBin, '-p', join(ROOT, 'tsconfig.server.json')], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    windowsHide: true
+  });
+  if (result.status !== 0) {
+    throw new Error(
+      `按需编译服务端失败，无法进行部署演练：\n${result.error?.message ?? ''}\n${result.stdout ?? ''}\n${result.stderr ?? ''}`
+    );
+  }
+}
+
 beforeAll(async () => {
+  // 先保证编译产物就位，再加载 dist；整段只编译一次，放宽钩子超时避免误判。
+  ensureServerDist();
   const appModule = await loadDist<{ buildApp: (options: DrillBuildOptions) => DrillApp }>(
     'dist/server/app.js'
   );
@@ -90,8 +118,8 @@ beforeAll(async () => {
   loadRuntimePolicyVectorIndex = policyVectorsModule.loadRuntimePolicyVectorIndex;
   DEFAULT_EMBEDDING_DIMENSIONS = embeddingModule.DEFAULT_EMBEDDING_DIMENSIONS;
   DEFAULT_EMBEDDING_MODEL = embeddingModule.DEFAULT_EMBEDDING_MODEL;
-  // 全量并行时编译模块加载会变慢，显式放宽钩子超时避免误判。
-}, 60_000);
+  // 冷环境需先 tsc 编译一次，且全量并行时模块加载变慢，放宽钩子超时避免误判。
+}, 180_000);
 
 function read(relativePath: string): string {
   return readFileSync(join(ROOT, relativePath), 'utf8');
@@ -220,7 +248,7 @@ function drillConfig(dir: string) {
 
 describe('隔离发布的构建与镜像契约', () => {
   it('普通构建不调用向量构建命令，编译产物包含可直接调用的 CLI', () => {
-    // 不在这里触发全量 tsc：并行任务可能正在编辑其它服务端文件。
+    // dist 由 beforeAll 按需编译就位；这里只校验产物与构建契约本身。
     // 普通构建的无密钥证据由 package.json/Dockerfile 契约与独立 pnpm build 验证。
     expect(existsSync(DIST_CLI)).toBe(true);
 

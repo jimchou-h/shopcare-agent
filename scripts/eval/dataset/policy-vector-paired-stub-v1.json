@@ -1,0 +1,56 @@
+{
+  "frozen": {
+    "schemaVersion": "1.0",
+    "datasetVersion": "paired-stub-v1",
+    "candidateVersion": "candidate-stub",
+    "corpusVersion": "corpus-stub",
+    "codeVersion": "code-stub",
+    "runOrder": "ABBA",
+    "evaluator": "stub-regression",
+    "generationMode": "stub",
+    "evaluationSet": "public_dev",
+    "costCap": {
+      "documentEncodeCalls": null,
+      "queryEncodeCalls": null,
+      "rerankCalls": null,
+      "generationCalls": null,
+      "estimatedCostCny": null
+    },
+    "p": { "p50": 0.5, "p95": 0.95 }
+  },
+  "build": {
+    "enabled": true,
+    "corpusVersion": "corpus-stub",
+    "model": "stub-eval-embed",
+    "dimensions": 3,
+    "rows": 2,
+    "batches": 1,
+    "documentEncodeCalls": 1,
+    "elapsedMs": 1,
+    "bytes": 256
+  },
+  "load": { "status": "ready", "readMs": 1, "verifyMs": 1, "readyMs": 1 },
+  "configDifferences": [],
+  "samples": [
+    {
+      "sampleId": "pair-001",
+      "phase": "steady",
+      "category": "policy",
+      "question": "退货期限是多久？",
+      "hasEvidence": true,
+      "targetPolicyIds": ["faq-return-window"],
+      "necessaryClauseIds": ["faq-return-window"],
+      "noBasis": false
+    },
+    {
+      "sampleId": "pair-002",
+      "phase": "memory",
+      "category": "policy",
+      "question": "换货需要什么条件？",
+      "hasEvidence": true,
+      "targetPolicyIds": ["faq-exchange-condition"],
+      "necessaryClauseIds": ["faq-exchange-condition"],
+      "noBasis": false
+    }
+  ]
+}

@@ -127,8 +127,42 @@ function payloadOf(artifact: PolicyVectorArtifact): PolicyVectorPayload {
   return payload;
 }
 
-function finiteNonZero(vector: readonly number[]): boolean {
-  return vector.every((value) => Number.isFinite(value)) && vector.some((value) => value !== 0);
+/**
+ * 构建端与离线校验共用的向量数值校验：分量有限、向量非零，且平方和不能溢出。
+ *
+ * 余弦检索直接累加分量平方，极端分量会让平方和变成 Infinity，
+ * 随后 Infinity / Infinity 得到 NaN。先用最大绝对分量归一化再求和，
+ * 使校验本身不溢出；再按 sqrt(Number.MAX_VALUE / 归一化平方和) 判断
+ * 真实平方和是否仍在有限范围内，避免构建与校验两端口径漂移。
+ */
+export function isValidPolicyVector(vector: readonly number[]): boolean {
+  if (vector.length === 0) {
+    return false;
+  }
+  let maxAbs = 0;
+  for (const value of vector) {
+    if (!Number.isFinite(value)) {
+      return false;
+    }
+    const abs = Math.abs(value);
+    if (abs > maxAbs) {
+      maxAbs = abs;
+    }
+  }
+  if (maxAbs === 0) {
+    return false;
+  }
+  // 归一化后每个比值落在 [-1, 1]，平方和至多为维度数，不会溢出。
+  let scaledSumSq = 0;
+  for (const value of vector) {
+    const ratio = value / maxAbs;
+    scaledSumSq += ratio * ratio;
+  }
+  if (!Number.isFinite(scaledSumSq) || scaledSumSq <= 0) {
+    return false;
+  }
+  // 真实平方和为 scaledSumSq × maxAbs²；超过上限会在余弦里溢出为 Infinity。
+  return maxAbs <= Math.sqrt(Number.MAX_VALUE / scaledSumSq);
 }
 
 function sameContent(left: PolicyVectorArtifact, right: PolicyVectorArtifact): boolean {
@@ -242,8 +276,8 @@ export function verifyArtifact(
   if (artifact.rows.some((row) => row.vector.length !== artifact.dimensions)) {
     reasons.push('存在维度与 dimensions 不一致的向量');
   }
-  if (artifact.rows.some((row) => !finiteNonZero(row.vector))) {
-    reasons.push('存在空向量、零向量或非有限分量');
+  if (artifact.rows.some((row) => !isValidPolicyVector(row.vector))) {
+    reasons.push('存在空向量、零向量、非有限分量或平方和溢出的向量');
   }
   const ids = new Set(artifact.rows.map((row) => row.clauseId));
   if (ids.size !== artifact.rows.length) {

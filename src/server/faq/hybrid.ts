@@ -5,7 +5,7 @@ import {
   errorResult,
   httpStatusResult,
   recordUpstream,
-  withUpstreamOperation
+  withUpstreamCall
 } from '../tracing/timing.js';
 
 const SILICONFLOW_RERANK_URL = 'https://api.siliconflow.cn/v1/rerank';
@@ -190,7 +190,7 @@ export async function rerankCandidates(
   });
   try {
     // 标记本次外呼为精排；缺适配器或空候选分支不会走到这里，不算已发出的调用。
-    const ranked = await withUpstreamOperation('rerank', () =>
+    const ranked = await withUpstreamCall('rerank', () =>
       client.rank(
         query,
         limited.map((candidate) => candidate.excerpt)

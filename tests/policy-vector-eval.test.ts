@@ -206,7 +206,18 @@ describe('#136 预计算向量配对评测（替身）', () => {
       generationMode: 'real',
       evaluationSet: 'independent_holdout',
       configDifferences: [],
-      determinism: { pairs: 20, consistent: true },
+      determinism: { pairs: 100, consistent: true },
+      pairing: {
+        pairedCount: 100,
+        pairedSampleIds: 100,
+        eligiblePairs: 90,
+        unpairedA: 0,
+        unpairedB: 0,
+        steadyPairs: 100,
+        memoryPairs: 20,
+        retrievalMissingEligibleA: 0,
+        retrievalMissingEligibleB: 0
+      },
       calls: { validIndexTurnsB: 100, documentEncodeCallsB: 0, queryOneCallsB: 100 },
       quality: {
         hitAt5PreRerank: { a: { numerator: 90, denominator: 100, value: 0.9 }, b: { numerator: 90, denominator: 100, value: 0.9 } },
@@ -215,11 +226,12 @@ describe('#136 预计算向量配对评测（替身）', () => {
         citationCorrectness: { a: { numerator: 95, denominator: 100, value: 0.95 }, b: { numerator: 96, denominator: 100, value: 0.96 } },
         turnPassRate: { a: { numerator: 90, denominator: 100, value: 0.9 }, b: { numerator: 91, denominator: 100, value: 0.91 } },
         noBasisFalseAnswer: { a: { numerator: 1, denominator: 20, value: 0.05 }, b: { numerator: 1, denominator: 20, value: 0.05 } },
-        criticalIssuesB: 0
+        criticalIssuesB: 0,
+        memoryCriticalIssuesB: 0
       },
       recall: {
         p95A: 200, p95B: 160, denominatorA: 100, denominatorB: 100,
-        missingA: 0, missingB: 0, degradedA: 2, degradedB: 2,
+        missingA: 0, missingB: 0, missingEligibleA: 0, missingEligibleB: 0, degradedA: 2, degradedB: 2,
         bypassA: 1, bypassB: 1, timeoutsA: 1, timeoutsB: 1,
         eligibleA: 96, eligibleB: 96
       },

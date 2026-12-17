@@ -56,6 +56,7 @@ const FAILURE_REASONS: Record<string, string> = {
   turn_pass_not_below_a: 'turn_pass_below_a',
   no_basis_false_answer_not_increased: 'no_basis_false_answer_increased',
   no_critical_issue: 'critical_issue_found',
+  memory_no_critical_issue: 'critical_issue_found',
   recall_p95_improvement: 'recall_p95_improvement_below_15pct',
   degraded_bypass_timeout_not_increased: 'degraded_bypass_timeout_increased',
   eligible_coverage_not_reduced: 'eligible_coverage_reduced',
@@ -85,6 +86,25 @@ export function decidePolicyVectorAdoption(
   if (data.configDifferences.length > 0) notEvaluatedReasons.push('config_mismatch');
   if (data.determinism.pairs === 0) notEvaluatedReasons.push('determinism_not_evaluated');
   if (data.calls.validIndexTurnsB === 0) notEvaluatedReasons.push('valid_index_not_evaluated');
+
+  // 证据完整性门槛（design §5）：先挡住样本不足、题集不一致与检索缺测，
+  // 任一命中即 not_evaluated，不能用「分组各自达标」掩盖没有同题证据。
+  const pairing = data.pairing;
+  if (
+    pairing.steadyPairs < ADOPTION_THRESHOLDS.minSteadyPairs ||
+    pairing.pairedCount < ADOPTION_THRESHOLDS.minSteadyPairs
+  ) {
+    notEvaluatedReasons.push('insufficient_samples');
+  }
+  if (pairing.memoryPairs < ADOPTION_THRESHOLDS.minMemoryPairs) {
+    notEvaluatedReasons.push('memory_insufficient');
+  }
+  if (pairing.unpairedA > 0 || pairing.unpairedB > 0 || pairing.pairedCount === 0) {
+    notEvaluatedReasons.push('question_set_mismatch');
+  }
+  if (pairing.retrievalMissingEligibleA > 0 || pairing.retrievalMissingEligibleB > 0) {
+    notEvaluatedReasons.push('retrieval_evidence_missing');
+  }
 
   const qualityPairs = [
     data.quality.hitAt5PreRerank,
@@ -206,6 +226,13 @@ export function decidePolicyVectorAdoption(
       threshold: '0'
     },
     {
+      // Memory 保护组单独硬拒绝：跨访客、越权、错误写入、错版引用都不能被稳态均值掩盖。
+      code: 'memory_no_critical_issue',
+      passed: q.memoryCriticalIssuesB === 0,
+      actual: String(q.memoryCriticalIssuesB),
+      threshold: '0'
+    },
+    {
       code: 'recall_p95_improvement',
       passed: recallRatio <= 1 - ADOPTION_THRESHOLDS.recallP95MinImprovement,
       actual: `${r.p95B} vs A ${r.p95A} ms（降 ${((1 - recallRatio) * 100).toFixed(1)}%）`,
@@ -290,6 +317,8 @@ export interface PolicyVectorDecisionCliOptions {
 export function parsePolicyVectorDecisionArgs(argv: readonly string[]): PolicyVectorDecisionCliOptions {
   let reportPath: string | undefined;
   for (const arg of argv) {
+    // pnpm run -- <args> 会把 '--' 本身透传，这里忽略分隔符。
+    if (arg === '--') continue;
     if (!arg.startsWith('--report=')) {
       throw new Error(`未知评测参数：${arg}`);
     }
@@ -303,11 +332,21 @@ export function parsePolicyVectorDecisionArgs(argv: readonly string[]): PolicyVe
 
 export async function main(): Promise<void> {
   const options = parsePolicyVectorDecisionArgs(process.argv.slice(2));
-  const raw: unknown = JSON.parse(await readFile(options.reportPath, 'utf8'));
+  // 兼容两种路径：直接给 adoption.json，或给报告目录自动取 adoption.json。
+  const reportPath = options.reportPath.endsWith('/') || options.reportPath.endsWith('\\')
+    ? `${options.reportPath}policy-vector-adoption.json`
+    : options.reportPath;
+  const raw: unknown = JSON.parse(await readFile(reportPath, 'utf8'));
   const parsed = parsePolicyVectorAdoptionReport(raw);
-  const decision = parsed.success
-    ? decidePolicyVectorAdoption(parsed.data)
-    : notEvaluated(['invalid_report']);
+  let decision: PolicyVectorAdoptionDecision;
+  if (parsed.success) {
+    decision = decidePolicyVectorAdoption(parsed.data);
+  } else if (raw && typeof raw === 'object' && 'stats' in raw) {
+    // 误把 comparison.json 当判据输入时给出明确指引，不静默判采用。
+    decision = notEvaluated(['comparison_report_not_adoption']);
+  } else {
+    decision = notEvaluated(['invalid_report']);
+  }
   process.stdout.write(`${formatPolicyVectorDecision(decision)}\n`);
 }
 

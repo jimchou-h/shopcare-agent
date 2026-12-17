@@ -253,8 +253,64 @@ describe('并发问段隔离与聚合', () => {
     expect(q1.queryEncodeCompleteMs).toBe(20);
     expect(q2.queryEncodeCompleteMs).toBe(40);
     const all = upstreamTimingAttributes('retrieval.candidates', log);
-    expect(all.queryEncodeCalls).toBe(2);
-    expect(all.queryEncodeCompleteMs).toBe(40);
+    // 全局 Span 只收无标签事件；带问段的外呼由各自的 Span 统计，二者不得重叠。
+    expect(all.queryEncodeCalls).toBeUndefined();
+    expect(all.queryEncodeCompleteMs).toBeUndefined();
+    expect(Number(q1.queryEncodeCalls) + Number(q2.queryEncodeCalls)).toBe(2);
+  });
+
+  it('双问并行各一次：问段 Span 只计本问段，合计等于实际外呼 2 次', () => {
+    const log = enterWithRequestTiming();
+    withTimingLabel('q1', () => {
+      withUpstreamOperation('query_embed', () => {
+        recordUpstream({ headersMs: 5, completeMs: 20, result: 'ok' });
+      });
+      withUpstreamOperation('document_embed', () => {
+        recordUpstream({ headersMs: 4, completeMs: 15, result: 'ok' });
+      });
+    });
+    withTimingLabel('q2', () => {
+      withUpstreamOperation('query_embed', () => {
+        recordUpstream({ headersMs: 8, completeMs: 40, result: 'ok' });
+      });
+      withUpstreamOperation('document_embed', () => {
+        recordUpstream({ headersMs: 7, completeMs: 30, result: 'ok' });
+      });
+    });
+    const q1 = upstreamTimingAttributes('retrieval.candidates', log, 'q1');
+    const q2 = upstreamTimingAttributes('retrieval.candidates', log, 'q2');
+    const global = upstreamTimingAttributes('retrieval.candidates', log);
+    expect(q1.queryEncodeCalls).toBe(1);
+    expect(q2.queryEncodeCalls).toBe(1);
+    expect(q1.documentEncodeCalls).toBe(1);
+    expect(q2.documentEncodeCalls).toBe(1);
+    expect(q1.queryEncodeCompleteMs).toBe(20);
+    expect(q2.queryEncodeCompleteMs).toBe(40);
+    // 问段各一次 + 全局无标签事件零次，Trace 合计与实际两次外呼一致。
+    expect(Number(q1.queryEncodeCalls) + Number(q2.queryEncodeCalls) + Number(global.queryEncodeCalls ?? 0)).toBe(2);
+  });
+
+  it('全局一次外呼不被并发问段重复计入：合计修复前高于实际，修复后等于实际 2 次', () => {
+    const log = enterWithRequestTiming();
+    // 双问并行：q1 的外呼带有问段标识，另一问段的外呼落在全局作用域。
+    withTimingLabel('q1', () => {
+      withUpstreamOperation('query_embed', () => {
+        recordUpstream({ headersMs: 6, completeMs: 22, result: 'ok' });
+      });
+    });
+    withUpstreamOperation('query_embed', () => {
+      recordUpstream({ headersMs: 7, completeMs: 26, result: 'ok' });
+    });
+    expect(log.events.filter((event) => event.operation === 'query_embed' && event.result === 'ok')).toHaveLength(2);
+
+    const q1 = upstreamTimingAttributes('retrieval.candidates', log, 'q1');
+    const global = upstreamTimingAttributes('retrieval.candidates', log);
+    // 修复前 q1 与全局 Span 都把同一次全局外呼算进去，分别显示 2 次；
+    // 验收中的「合计 3 次」即这类跨问段重复。修复后两类 Span 互斥，合计恰为实际 2 次。
+    expect(q1.queryEncodeCalls).toBe(1);
+    expect(q1.queryEncodeCompleteMs).toBe(22);
+    expect(global.queryEncodeCalls).toBe(1);
+    expect(Number(q1.queryEncodeCalls) + Number(global.queryEncodeCalls)).toBe(2);
   });
 
   it('缺测事件不带耗时字段，聚合也不补零', () => {

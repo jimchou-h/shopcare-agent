@@ -73,3 +73,13 @@
   - **P2 / #132 向量校验**：极端数值向量可通过校验，后续余弦计算可能产生 `NaN`。
 - 验证结果：typecheck/build/全量测试(1408 通过 2 跳过)/openspec strict 均通过；**干净环境 CI 失败**；Docker 隔离部署因 npm 网络重置未完成；真机评测按决定暂缓。
 - 处置（按工作流「复验推翻 AC → 重开原票、恢复 task 待办、先复现再修」）：`tasks.md` 将 1.1/1.3/2.1/2.2 恢复为待办，1.2 无发现保持完成；#132/#134/#135/#136 保持 open 并追加缺陷评论（不另建行）。先在缺陷版本写合成反例回归，再逐项修到绿。所有票仍未推送。
+
+## 2026-12-17 · 缺陷修复与复验
+
+- **P1 / #136 评测判据**：`policy-vector-eval-contracts/decision/runner.ts` 增加配对完整性（pairedCount/question_set_mismatch/检索缺测门槛）、Memory 组 criticalIssue（跨访客）硬拒绝、首段 P95 改为双方有首段的同题交集。五个反例全部改判：`tests/policy-vector-eval-decision.test.ts` 8 红→8 绿（2 对→not_evaluated、异题→question_set_mismatch、缺检索耗时→retrieval_evidence_missing、Memory 违规→keep_baseline、同题首段 100→500→keep_baseline）。阈值来自 design §5，未降门槛；替身数据仍为 not_evaluated。
+- **P1 / #136 工具链**：新增 `policy-vector-paired-run.ts`（正式 C 入口 + 注入替身，ABBA/BAAB，零付费），`eval:policy-vector-paired` → observations → `eval:policy-vector` → `policy-vector-adoption.json` → `eval:policy-vector-decision` 端到端可串；新增配对题集 fixture `policy-vector-paired-stub-v1.json` 并修正 CLI 默认值（此前误指观测数据集，实测报 `Unrecognized key: observations`），加默认数据集回归。报告脱敏：哨兵问句/正文/凭证/路径在所有输出 grep 均无，strict schema 拒绝夹带。
+- **P1 / #135 Trace**：`tracing/timing.ts` 的 `of()` 改为标签精确归属；`withUpstreamCall` 在官方适配器自采集与替身补记间去重；`chat/multi-policy.ts` 在并发双问各自 `withTimingLabel(item.id,...)`。关键复现：`tests/policy-vector-trace-realtime.test.ts`（真实 `/api/chat` 双问 + 计数 Embedding）曾实际 4 次/追踪 0 次，修后 q1=2、q2=2 合计 4，连续 5 次稳定。`upstream-timing` 19/19、`multi-policy-trace-timing` 6/6 通过。
+- **P1 / #134 干净环境 CI**：`tests/policy-vector-deploy.test.ts` 新增 `ensureServerDist()` 在缺 dist 时按需本地 tsc 编译一次（无密钥/网络），移走 dist 后 4/4 通过，构建后亦 4/4。
+- **P2 / #132 数值校验**：`policy-vectors/artifact.ts` 导出共用 `isValidPolicyVector`（逐分量有限、按最大绝对分量归一后平方和有限且>0），build 复用同函数；1e308、1e154×3 溢出向量被拒，1e150×3 有限向量仍放行。构建与校验 20/20。
+- **复验**：`pnpm typecheck`、`pnpm build`、`openspec validate precompute-policy-vectors --strict` 通过；全量 `pnpm test` 143 文件、1423 例通过（1 文件 2 例 `ANSWER_CACHE_TEST_URL` 基线跳过）。端到端工具链实跑产出 not_evaluated（stub 正确行为）。tasks.md 五项恢复勾选。真机配对评测仍按用户决定暂缓，不宣称 P95 已实际改善。
+- **待人工**：修复后候选需再做一次独立最终验收；真机评测与最终签收/归档仍需用户授权。所有票仍未推送。

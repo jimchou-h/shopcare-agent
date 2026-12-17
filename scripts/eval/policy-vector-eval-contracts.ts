@@ -238,6 +238,31 @@ export function parsePolicyVectorDataset(raw: unknown): PolicyVectorDataset {
 /** 采用判据的输入报告：只读聚合值，strict 拒绝题集、正文与向量。 */
 const pairedMetric = z.object({ a: metricCountSchema, b: metricCountSchema }).strict();
 
+/**
+ * 配对完整性：全部是计数/布尔，不存题集 ID 原文、问句或路径。
+ *
+ * - pairedCount / steadyPairs / memoryPairs 用来挡「要求 100 对只给几对」和
+ *   「AB 题目完全不同」：只有同 `phase:sampleId` 两臂都存在的才算一对。
+ * - unpairedA / unpairedB 非零说明两臂题集不一致，不能当成同题对照。
+ * - eligiblePairs 是双方都走 retrieval、未降级、无错误超时、都有首段的同题交集。
+ * - retrievalMissingEligibleA/B 统计「本该有检索耗时却缺测」的同题交集轮次，
+ *   任一非零即不能判定检索收益通过（design §5）。
+ */
+export const pairingIntegritySchema = z
+  .object({
+    pairedCount: count,
+    pairedSampleIds: count,
+    eligiblePairs: count,
+    unpairedA: count,
+    unpairedB: count,
+    steadyPairs: count,
+    memoryPairs: count,
+    retrievalMissingEligibleA: count,
+    retrievalMissingEligibleB: count
+  })
+  .strict();
+export type PairingIntegrity = z.infer<typeof pairingIntegritySchema>;
+
 export const policyVectorAdoptionReportSchema = z
   .object({
     schemaVersion: z.literal('1.0'),
@@ -246,6 +271,7 @@ export const policyVectorAdoptionReportSchema = z
     evaluationSet: z.enum(['public_dev', 'independent_holdout']),
     configDifferences: z.array(safeLabel),
     determinism: z.object({ pairs: count, consistent: z.boolean() }).strict(),
+    pairing: pairingIntegritySchema,
     calls: z
       .object({
         validIndexTurnsB: count,
@@ -261,7 +287,10 @@ export const policyVectorAdoptionReportSchema = z
         citationCorrectness: pairedMetric,
         turnPassRate: pairedMetric,
         noBasisFalseAnswer: pairedMetric,
-        criticalIssuesB: count
+        /** 主测稳态两臂的关键违规数。 */
+        criticalIssuesB: count,
+        /** Memory 保护组的关键违规数：任一违规都是硬拒绝，不能只看稳态。 */
+        memoryCriticalIssuesB: count
       })
       .strict(),
     recall: z
@@ -272,6 +301,9 @@ export const policyVectorAdoptionReportSchema = z
         denominatorB: count,
         missingA: count,
         missingB: count,
+        /** 同题交集中本该有检索耗时却缺测的轮次；任一非零即不判检索收益通过。 */
+        missingEligibleA: count,
+        missingEligibleB: count,
         degradedA: count,
         degradedB: count,
         bypassA: count,
@@ -306,11 +338,46 @@ export type PolicyVectorAdoptionReport = z.infer<typeof policyVectorAdoptionRepo
 
 /** 判据冻结值，来自 design §5，替身与真机共用，不随运行改动。 */
 export const ADOPTION_THRESHOLDS = {
+  /** 稳态主测预标 100 对（80 普通政策 + 20 商品与政策联合）。 */
+  minSteadyPairs: 100,
+  /** Memory 保护组独立 20 个单问。 */
+  minMemoryPairs: 20,
   recallP95MinImprovement: 0.15,
   turnP95MaxRatio: 1,
   firstDeltaP95MaxIncrease: 0.2,
   memoryP95MaxIncrease: 0.2
 } as const;
+
+/**
+ * 冻结题集：配对运行入口的输入。question 只用于向正式 /api/chat 发请求，
+ * 绝不在任何输出中出现；strict 解析拒绝额外字段（问句之外的夹带）。
+ */
+export const pairedSampleSchema = z
+  .object({
+    sampleId,
+    phase: z.enum(['cold', 'steady', 'bypass', 'memory']),
+    category: safeLabel,
+    question: z.string().min(1).max(500),
+    hasEvidence: z.boolean(),
+    targetPolicyIds: faqIds,
+    necessaryClauseIds: faqIds,
+    noBasis: z.boolean()
+  })
+  .strict();
+
+export const policyVectorPairedDatasetSchema = z
+  .object({
+    frozen: frozenConfigSchema,
+    build: buildReportSchema,
+    load: loadReportSchema,
+    configDifferences: z.array(safeLabel).default([]),
+    samples: z.array(pairedSampleSchema).min(1)
+  })
+  .strict()
+  .refine((value) => value.frozen.generationMode === 'stub', {
+    message: '配对运行入口固定为 stub；真机运行需独立方与预算确认，不在此入口提供'
+  });
+export type PolicyVectorPairedDataset = z.infer<typeof policyVectorPairedDatasetSchema>;
 
 export interface VectorEvalCliOptions {
   datasetPath: string;
@@ -324,6 +391,8 @@ export function parseVectorEvalArgs(argv: readonly string[]): VectorEvalCliOptio
     outputDir: 'reports/eval/policy-vector'
   };
   for (const arg of argv) {
+    // pnpm run -- <args> 会把 '--' 本身透传，这里忽略分隔符。
+    if (arg === '--') continue;
     if (arg.startsWith('--dataset=')) {
       options.datasetPath = arg.slice('--dataset='.length);
     } else if (arg.startsWith('--out=')) {

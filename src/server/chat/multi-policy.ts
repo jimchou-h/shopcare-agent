@@ -7,7 +7,7 @@ import {
 } from '../deepseek/client.js';
 import { FAQ_CORPUS, type FaqEntry } from '../faq/corpus.js';
 import { redactPolicyText } from '../guardrails/redact.js';
-import type { RequestTrace } from '../tracing/index.js';
+import { withTimingLabel, type RequestTrace } from '../tracing/index.js';
 import type { AnswerChatDeps } from './answer-question.js';
 import { collectGenerationCandidates } from './answer-question.js';
 import { validateGeneration } from './validate-generation.js';
@@ -279,13 +279,17 @@ export async function runMultiPolicy(
       const rerankWatch: RerankWatch = {};
       trace.startSpan('retrieval.candidates', { itemId: item.id });
       try {
-        const retrieved = await retrieveItem(
-          text,
-          { ...deps, corpus },
-          timeoutMs,
-          trace,
-          item.id,
-          rerankWatch
+        // 并发问段各自建立独立的 ALS 标签作用域：本问段的向量/精排外呼事件带上
+        // 自己的 item.id，Promise.all 下互不串味；共享生成调用在作用域外保持无标签。
+        const retrieved = await withTimingLabel(item.id, () =>
+          retrieveItem(
+            text,
+            { ...deps, corpus },
+            timeoutMs,
+            trace,
+            item.id,
+            rerankWatch
+          )
         );
         const entries = retrieved.entries;
         trace.addSpan(

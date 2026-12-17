@@ -3,7 +3,14 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { basename, dirname, join } from 'node:path';
 import { EmbeddingError, entryText, type EmbeddingClient } from '../vector.js';
 import type { FaqEntry, PolicyIndex } from '../corpus/build.js';
-import { checksumOf, inputDigestOf, publicEntries, sameContent, verifyArtifact } from './artifact.js';
+import {
+  checksumOf,
+  inputDigestOf,
+  isValidPolicyVector,
+  publicEntries,
+  sameContent,
+  verifyArtifact
+} from './artifact.js';
 import {
   POLICY_VECTOR_DEFAULT_BATCH_SIZE,
   POLICY_VECTOR_ENCODING_VERSION,
@@ -41,11 +48,7 @@ function embeddingFailure(error: unknown): never {
   fail(POLICY_VECTOR_ERROR_CODES.embeddingFailed, '向量服务调用失败');
 }
 
-function finiteNonZero(vector: readonly number[]): boolean {
-  return vector.every((value) => Number.isFinite(value)) && vector.some((value) => value !== 0);
-}
-
-/** 一批响应必须逐条维度正确、有限且非零；错维与零向量都不允许落盘。 */
+/** 一批响应必须逐条维度正确、有限且非零、平方和不溢出；错维与异常向量都不允许落盘。 */
 function validateVectors(vectors: readonly number[][], count: number, dimensions: number): void {
   if (vectors.length !== count) {
     fail(POLICY_VECTOR_ERROR_CODES.invalidResponse, '供应商返回向量条数与批次不一致');
@@ -54,8 +57,8 @@ function validateVectors(vectors: readonly number[][], count: number, dimensions
     if (!Array.isArray(vector) || vector.length !== dimensions) {
       fail(POLICY_VECTOR_ERROR_CODES.dimensionMismatch, '供应商返回向量维度不匹配');
     }
-    if (!finiteNonZero(vector)) {
-      fail(POLICY_VECTOR_ERROR_CODES.invalidVector, '供应商返回空向量、零向量或非有限分量');
+    if (!isValidPolicyVector(vector)) {
+      fail(POLICY_VECTOR_ERROR_CODES.invalidVector, '供应商返回空向量、零向量、非有限分量或平方和溢出的向量');
     }
   }
 }

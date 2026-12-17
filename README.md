@@ -12,8 +12,9 @@
 
 **业务阅读路径**（按一轮请求的实际调用顺序）：
 
-1. 提交与展示：[src/web/chat/customer-chat.tsx](src/web/chat/customer-chat.tsx) → [src/web/chat/use-chat.ts](src/web/chat/use-chat.ts) → [src/server/chat/route.ts](src/server/chat/route.ts) 与 [src/server/chat/stream-route.ts](src/server/chat/stream-route.ts) → [src/server/chat/handle-chat-request.ts](src/server/chat/handle-chat-request.ts)。意图判断见 [resolve-intent.ts](src/server/chat/resolve-intent.ts)，咨询焦点见 [conversation-focus.ts](src/server/chat/conversation-focus.ts)，展示见 [assistant-message.tsx](src/web/chat/assistant-message.tsx)。
-2. 政策取证与引用：[src/server/policy/collect-candidates.ts](src/server/policy/collect-candidates.ts) → [src/server/policy/answer-question.ts](src/server/policy/answer-question.ts) → [src/server/policy/validate-generation.ts](src/server/policy/validate-generation.ts)，语料在 [src/server/faq/corpus.ts](src/server/faq/corpus.ts)，向量预计算在 [src/server/faq/policy-vectors/](src/server/faq/policy-vectors/)。回归见 `tests/candidate-protection.test.ts` 与 `tests/policy-vector-runtime.test.ts`。
+1. 提交与展示：[src/web/chat/customer-chat.tsx](src/web/chat/customer-chat.tsx) → [src/web/chat/use-chat.ts](src/web/chat/use-chat.ts) → [src/server/chat/route.ts](src/server/chat/route.ts) 与 [src/server/chat/stream-route.ts](src/server/chat/stream-route.ts) → [src/server/chat/handle-chat-request.ts](src/server/chat/handle-chat-request.ts)。意图判断见 [resolve-intent.ts](src/server/chat/resolve-intent.ts)，咨询焦点（含商品与联合焦点的写入判断）见 [conversation-focus.ts](src/server/chat/conversation-focus.ts)，请求句柄与代次解析见 [request-context.ts](src/server/chat/request-context.ts)，展示见 [assistant-message.tsx](src/web/chat/assistant-message.tsx)。
+   记忆读取时机：SSE 入口在写首帧之前先解析咨询上下文，以便句柄失效时在首帧前写出 `x-shopcare-context-state: reset`；JSON 入口先校验请求体，再解析上下文。一次请求只解析一次、共用同一代次。因此慢分类期间插入一条空白问题时两者行为不同：无插入或 JSON 空白后 Pro 焦点照常写入，SSE 空白后不写入；空白请求本身两端都返回 `invalid_request`，但只有 SSE 带 reset 头。这一既有并发基线由 `tests/concurrency-baseline.test.ts` 固定，逐场景回归入口也在「客服评测基线」一节的回归命令中。
+2. 政策取证与引用：编排入口 [src/server/policy/answer-question.ts](src/server/policy/answer-question.ts) 的 `answerChatQuestion` → 候选收集 [src/server/policy/collect-candidates.ts](src/server/policy/collect-candidates.ts) 的 `collectGenerationCandidates`（召回、精排与证据筛选）→ 生成后由 [src/server/policy/validate-generation.ts](src/server/policy/validate-generation.ts) 的 `validateGeneration` 核验；语料在 [src/server/faq/corpus.ts](src/server/faq/corpus.ts)，向量预计算在 [src/server/faq/policy-vectors/](src/server/faq/policy-vectors/)。回归见 `tests/candidate-protection.test.ts` 与 `tests/policy-vector-runtime.test.ts`。
 3. 商品追问：[src/server/products/target.ts](src/server/products/target.ts) 与 [src/server/products/answer.ts](src/server/products/answer.ts)，联合问答见 [joint-answer.ts](src/server/products/joint-answer.ts)，回归见 `tests/product-policy-joint.api.test.ts`。
 4. 查单：[src/server/orders/query.ts](src/server/orders/query.ts) → [src/server/orders-mcp/client.ts](src/server/orders-mcp/client.ts)；换货见 [src/server/exchange/flow.ts](src/server/exchange/flow.ts)，退货见 [src/server/returns/flow.ts](src/server/returns/flow.ts)，改地址见 [src/server/address/flow.ts](src/server/address/flow.ts)。注意换货与退货各有同名 `flow.ts`、`store.ts`、`eligibility.ts`，按目录区分。
 5. 转人工与接续：[src/server/handoff/handoff-store.ts](src/server/handoff/handoff-store.ts)、[handoff-route.ts](src/server/handoff/handoff-route.ts) 与 [handoff-conversation-route.ts](src/server/handoff/handoff-conversation-route.ts)，通用意图规则仍留在 [src/server/chat/handoff.ts](src/server/chat/handoff.ts)，坐席页面见 [src/web/handoff/agent-page.tsx](src/web/handoff/agent-page.tsx)。
@@ -391,7 +392,7 @@ pnpm eval --real                    # 在默认模式外追加真实模型，需
 | [context-route.ts](src/server/chat/context-route.ts) | 咨询上下文句柄签发与清除的 HTTP 路由 |
 | [context-store.ts](src/server/chat/context-store.ts) | 同页咨询焦点的进程内存储与代次校验 |
 | [handoff.ts](src/server/chat/handoff.ts) | 跨业务意图规则、多意图识别与澄清文案 |
-| [handoff-classifier.ts](src/server/chat/handoff-classifier.ts) | 转人工歧义的模型分类器 |
+| [handoff-classifier.ts](src/server/chat/handoff-classifier.ts) | 多业务意图的模型分类器：单轮归一类，涵盖政策、换货、退货、改地址、查单、商品问答与转人工 |
 | [input-guardrail.ts](src/server/chat/input-guardrail.ts) | 输入护栏：提示注入与跑题识别 |
 | [model-budget.ts](src/server/chat/model-budget.ts) | 演示模型并发与每日调用额度控制 |
 | [answer-cache.ts](src/server/chat/answer-cache.ts) | 答案缓存资格、指纹与命中判定 |
@@ -564,7 +565,7 @@ pnpm eval --real                    # 在默认模式外追加真实模型，需
 | [local-client.ts](src/server/orders-mcp/local-client.ts) | 本地直读订单客户端 |
 | [return-tool.ts](src/server/orders-mcp/return-tool.ts) | 退货提交工具 |
 | [server.ts](src/server/orders-mcp/server.ts) | MCP 服务端工具注册 |
-| [store.ts](src/server/orders-mcp/store.ts) | 工具侧退货申请存储 |
+| [store.ts](src/server/orders-mcp/store.ts) | 订单工具侧按访客与单号只读查单的仓储；退货申请的写入不在此处 |
 
 </details>
 
@@ -815,9 +816,15 @@ pnpm eval --real                    # 在默认模式外追加真实模型，需
 | [intent-fixtures.ts](scripts/eval/promptfoo/intent-fixtures.ts) | 意图套件固定上游响应夹具加载 |
 | [intent-provider.ts](scripts/eval/promptfoo/intent-provider.ts) | promptfoo 意图分类 provider 与断言 |
 | [intent-suite.ts](scripts/eval/promptfoo/intent-suite.ts) | 意图评测测试套件构造 |
-| [run.ts](scripts/eval/promptfoo/run.ts) | 意图评测运行入口与报告落盘 |
+| [policy-fixtures.ts](scripts/eval/promptfoo/policy-fixtures.ts) | 政策套件固定上游流式响应夹具加载 |
+| [policy-provider.ts](scripts/eval/promptfoo/policy-provider.ts) | promptfoo 政策判分 provider 与断言 |
+| [policy-retrieval.ts](scripts/eval/promptfoo/policy-retrieval.ts) | 政策评测的固定检索替身，无网络无 Key |
+| [policy-suite.ts](scripts/eval/promptfoo/policy-suite.ts) | 政策评测测试套件构造 |
+| [real-mode.ts](scripts/eval/promptfoo/real-mode.ts) | 真机模式边界：单套件单步骤、显式模型与调用上限，外呼前校验凭证与预算 |
+| [run.ts](scripts/eval/promptfoo/run.ts) | 意图与政策评测运行入口与报告落盘 |
 | [intent-dev-v1.json](scripts/eval/promptfoo/dataset/intent-dev-v1.json) | 意图判分开发题集 |
 | [intent-fixtures-v1.json](scripts/eval/promptfoo/dataset/intent-fixtures-v1.json) | 意图套件固定上游响应题集 |
+| [policy-fixtures-v1.json](scripts/eval/promptfoo/dataset/policy-fixtures-v1.json) | 政策套件固定上游流式响应题集 |
 | [policy-groups-v1.json](scripts/eval/promptfoo/dataset/policy-groups-v1.json) | 政策分组判分题集 |
 
 </details>

@@ -22,7 +22,8 @@
 ## 2026-12-17 · 执行进度
 
 - **1.1 已交付**　父版本 `3c4cf70`（工作树保留既有未提交文档改动）。`app.ts` 并列注册两个入口，`route.ts` 瘦身为仅 JSON 注册并保留原导出契约，新增 `chat/handle-chat-request.ts` 承载 `ChatRouteDeps`、`handleChatRequest` 与全部共用业务处理；`policyVectorIndex` 显式纳入依赖契约，SSE 仅从共用入口导入，两路由无运行时互相导入。迁移前后逐字比对 `runChatRequest` 与 `resolveIntent` 函数体一致。定向测试：chat.api、chat-stream.api、chat-stream-tools.api、support-tracing.api、policy-vector-runtime（新增 2 项两入口索引三态用例）、conversation-memory.api、intent-routing-release 共 7 文件 135 项通过。并发基线：gated 复现确认慢分类期间插入空白问题会让焦点不提交，属原有差异，原样保留；reset 头与拒绝请求不写业务沿用既有 25 项记忆测试。
-- **1.2 待办**　提取意图选择与咨询焦点，入口保留分流顺序与状态重读。
+- **1.2 已交付**　父版本 `69fce1e`。`resolve-intent.ts` 承载快路径+分类器+计划校验，只接收 `IntentDeps`；`conversation-focus.ts` 承载提示生成、焦点推导、按代次提交与按访客作废，只接收 `FocusDeps`。两模块不反向导入共用入口；入口保留分流顺序、状态重读、取消/失败时的焦点边界与调用回调。逐字比对 `resolveIntent`、`commitChatFocus` 函数体一致（仅签名改窄与导出）。调用顺序：入参解析→焦点提示→意图判断→状态重读→业务处理器→焦点提交。分类入口 `handoff.ts`、存储 `context-store.ts`、请求缓存 `request-context.ts` 未改。定向测试：intent-routing-release、conversation-memory.api/joint/flow、chat-stream.api、policy-vector-runtime 共 6 文件 127 项通过；相邻 chat.api、chat-stream-tools、support-tracing、chat-guardrail-intent-boundary、chat-redaction 共 5 文件 71 项通过。并发对照沿用 1.1 基线，JSON 取消与待补单号旧差异未改。
+- **2.1 待办**　拆分顾客页面与消息展示。
 
 ## 2026-12-17 · 起草，等待范围确认
 

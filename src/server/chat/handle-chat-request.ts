@@ -54,18 +54,21 @@ import { classifyInputGuardrail } from './input-guardrail.js';
 import {
   CLASSIFY_RETRY_MESSAGE,
   classifyHandoffByRule,
-  classifyIntentByRule,
   clarifyMessageFor,
   hasExplicitStart,
-  hasMultipleBusinessIntents,
   hasSelectedAddressInstruction,
   isAuditedExchangeInstruction,
-  MULTI_INTENT_CLARIFY_MESSAGE,
   type FlowState,
-  type HandoffClassifier,
-  type IntentContextHint,
-  type IntentName
+  type HandoffClassifier
 } from './handoff.js';
+import {
+  commitChatFocus,
+  exitChatFocus,
+  intentContextHintOf,
+  invalidateVisitorFocus,
+  policyFocusOf
+} from './conversation-focus.js';
+import { resolveIntent } from './resolve-intent.js';
 import type { HandoffStore } from './handoff-store.js';
 import { currentHandoff, handoffPausedResponse, isHandoffBlocked } from './handoff-pause.js';
 import type { EmbeddingClient } from '../faq/vector.js';
@@ -75,9 +78,8 @@ import { answerProductQuestion } from '../products/answer.js';
 import { answerProductPolicyQuestion } from '../products/joint-answer.js';
 import { productCatalog } from '../products/corpus.js';
 import type { ChatContextStore, ChatFocus } from './context-store.js';
-import { resolveRequestContext, type ResolvedChatContext } from './request-context.js';
+import { resolveRequestContext } from './request-context.js';
 import type { ShadowIntentOptions } from '../policy-intent/shadow.js';
-import { verifyModelPolicyPlan, type VerifiedMultiPlan } from '../policy-intent/multi-plan.js';
 import { runMultiPolicy, type MultiPolicyRuntime } from './multi-policy.js';
 import type { PolicyReplyOutput } from './policy-reply-stream.js';
 import { redactPolicyText } from '../guardrails/redact.js';
@@ -172,261 +174,7 @@ function markContextReset(reply: FastifyReply): void {
   }
 }
 
-/**
- * 分类提示：只带已核实的咨询类型与公开型号/政策主题。
- *
- * 型号从当前目录回读，不在会话里维护第二份映射；目录不可用时只带咨询类型。
- * 历史问句、候选列表、页句柄与上一轮答复都不进入提示。
- */
-function buildIntentContextHint(
-  focus: ChatFocus | undefined,
-  deps: ChatRouteDeps
-): IntentContextHint | undefined {
-  if (!focus) return undefined;
-  if (focus.kind === 'policy') {
-    return focus.policyTopic ? { kind: 'policy', policyTopic: focus.policyTopic } : undefined;
-  }
-  if (!focus.productId) return undefined;
-  const catalog = deps.productCatalog ?? productCatalog();
-  // 目录换版后旧焦点不能复用（解析器同样按指纹拒绝），提示也不能指向新目录的型号。
-  if (focus.catalogFingerprint !== catalog.fingerprint) return undefined;
-  const model = catalog.product(focus.productId)?.model;
-  return { kind: focus.kind, ...(model ? { model } : {}) };
-}
-
-/**
- * 焦点提交：只在业务结果边界写入，并且必须带回读取时捕获的代次。
- *
- * 代次不符（同一页有更新的请求）、记录已过期或绑定变化时提交失败，
- * 迟到结果因此无法覆盖更新的焦点，也无法重建已清除的记录。
- */
-function commitChatFocus(
-  deps: ChatRouteDeps,
-  context: ResolvedChatContext,
-  focus: ChatFocus | undefined,
-  now: number
-): void {
-  const snapshot = context.snapshot;
-  if (!snapshot || !deps.chatContext) return;
-  try {
-    deps.chatContext.commit(snapshot, { ...(focus ? { focus } : {}), now });
-  } catch {
-    // 记忆不可用不阻断业务响应：本轮照常返回结果，下一轮自然按无记忆处理。
-  }
-}
-
-/**
- * 进入查单、办理或人工交接时退出当前页的咨询焦点。
- *
- * 业务状态与提交权限只依据服务端会话与流程记录；咨询记忆不随办理延续。
- * 人工接管还要作废该访客其它页面的焦点，由调用方在建单成功后另行触发。
- */
-function exitChatFocus(
-  deps: ChatRouteDeps,
-  context: ResolvedChatContext,
-  now: number
-): void {
-  commitChatFocus(deps, context, undefined, now);
-}
-
-/** 人工建单后让该访客所有页面上已确认的商品或政策焦点失效。 */
-function invalidateVisitorFocus(deps: ChatRouteDeps, visitorId: string): void {
-  if (!deps.chatContext) return;
-  try {
-    deps.chatContext.invalidateVisitor(visitorId);
-  } catch {
-    // 记忆清理失败不影响业务交接：旧焦点最迟在 30 分钟内自然过期。
-  }
-}
-
-/**
- * 独立政策答复的可沿用焦点。
- *
- * 成功答复一律换成政策焦点并清除 SKU；只有全部政策出处都能映射到唯一公开主题时
- * 才带 `policyTopic` 与语料版本，多主题或无法映射时不任选其一。
- * 证据不足与失败不提交，避免把没有结论的轮次当成一次有效咨询。
- */
-function policyFocusOf(
-  response: ChatResponse,
-  corpus: readonly FaqEntry[]
-): { commit: boolean; focus?: ChatFocus } {
-  if (response.status !== 'answered') return { commit: false };
-  const topics = new Set<string>();
-  let mappable = true;
-  for (const source of response.sources ?? [response.source]) {
-    // 商品出处不属于政策主题；联合问答的焦点由商品与政策两侧共同决定。
-    if (source.kind === 'product') continue;
-    const entry = corpus.find((candidate) => candidate.id === source.id);
-    if (!entry) {
-      mappable = false;
-      continue;
-    }
-    topics.add(entry.topic);
-  }
-  const topic = mappable && topics.size === 1 ? [...topics][0] : undefined;
-  return {
-    commit: true,
-    focus: {
-      kind: 'policy',
-      ...(topic ? { policyTopic: topic, corpusVersion: FAQ_CORPUS_VERSION } : {})
-    }
-  };
-}
-
-interface IntentResolution {
-  intent: IntentName | 'continue';
-  source: 'none' | 'rule' | 'model';
-  reason: string;
-  /** 分类选中的办理入口：流程本身仍负责参数、归属和确认。 */
-  forcedFlow?: BusinessFlow;
-  /** 多意图澄清等特殊文案；缺省由流程状态决定。 */
-  message?: string;
-  /** 分类服务超时或不可用时只提示重试，不臆造澄清结论。 */
-  error?: boolean;
-  /** 已核验的双诉求计划；只有它存在时才进入多诉求编排。 */
-  multiPlan?: VerifiedMultiPlan;
-}
-
-/** 旧替身的三分类结果映射到统一意图；未知值按不确定处理。 */
-function normalizeIntent(value: unknown): IntentName | undefined {
-  if (
-    value === 'policy' ||
-    value === 'exchange' ||
-    value === 'address' ||
-    value === 'return_request' ||
-    value === 'handoff' ||
-    value === 'order_query' ||
-    value === 'product_qa' ||
-    value === 'product_policy_qa' ||
-    value === 'clarify'
-  ) {
-    return value;
-  }
-  if (value === 'continue_route') {
-    return 'policy';
-  }
-  return undefined;
-}
-
-/**
- * 统一单轮路由：规则给出明确诉求时零分类，未判定时最多一次模型分流。
- * 明确转人工优先于同句办理请求；分类与生成分开写轨迹，互不冒用。
- */
-async function resolveIntent(
-  question: string,
-  deps: ChatRouteDeps,
-  trace: RequestTrace,
-  context: {
-    flowState: FlowState;
-    hasSession: boolean;
-    replayPlan: boolean;
-    policyText: string;
-    /** 已核实的咨询类型与公开标识；只作提示，不替顾客确认型号。 */
-    contextHint?: IntentContextHint;
-  }
-): Promise<IntentResolution> {
-  const rule = classifyIntentByRule(question, {
-    directAnswerEnabled: Boolean(!deps.policyPreclassificationEnabled && deps.directAnswer?.enabled)
-  });
-  if (rule.outcome === 'matched' && rule.intent === 'handoff') {
-    const started = performance.now();
-    trace.startSpan('chat.intent_route', {});
-    trace.addSpan(
-      'chat.intent_route',
-      { decision: 'handoff', intent: 'handoff', routeSource: 'rule', reason: rule.reason },
-      performance.now() - started
-    );
-    return { intent: 'handoff', source: 'rule', reason: rule.reason };
-  }
-  if (rule.outcome === 'matched') {
-    return {
-      intent: 'continue',
-      source: 'rule',
-      reason: rule.reason,
-      ...(rule.flow ? { forcedFlow: rule.flow } : {})
-    };
-  }
-
-  const multiIntent = hasMultipleBusinessIntents(question);
-  // 本地预置模式没有分类器：政策问法沿用既有问答，其余只澄清，不伪造模型结论。
-  if (deps.mode !== 'deepseek' || !deps.handoffClassifier) {
-    if (rule.fallbackIntent === 'policy') {
-      return {
-        intent: 'continue',
-        source: 'rule',
-        reason: 'policy_fallback'
-      };
-    }
-    return { intent: 'clarify', source: 'none', reason: 'intent_unavailable' };
-  }
-
-  const started = performance.now();
-  trace.startSpan('chat.intent_route', {});
-  let intent: IntentName = 'clarify';
-  let reason = 'intent_unavailable';
-  let failed = false;
-  let rawPlan: unknown;
-  let rawConfidence: unknown;
-  if (deps.mode === 'deepseek' && deps.handoffClassifier) {
-    try {
-      const classification = await deps.handoffClassifier.classify({
-        question: context.policyText,
-        flowState: context.flowState,
-        hasSession: context.hasSession,
-        // 提示走独立字段：分类器输入不掺入历史消息、候选或上一轮答复。
-        ...(context.contextHint ? { contextHint: context.contextHint } : {}),
-        ...(context.replayPlan ? { policyPlanning: true } : {})
-      });
-      const result = normalizeIntent(typeof classification === 'object' && classification
-        ? classification.intent : classification);
-      if (result) {
-        intent = result;
-        reason = 'intent_model';
-        if (context.replayPlan && result === 'policy' && typeof classification === 'object' && classification) {
-          rawPlan = classification.policyPlan;
-          rawConfidence = classification.splitConfidence;
-        }
-      } else {
-        failed = true;
-      }
-    } catch {
-      // 服务超时/异常与普通不确定分开：前者提示重试，后者才问主诉。
-      failed = true;
-    }
-  }
-  trace.addSpan(
-    'chat.intent_route',
-    {
-      decision: failed ? 'error' : intent,
-      intent,
-      routeSource: reason === 'intent_model' ? 'model' : 'none',
-      reason
-    },
-    performance.now() - started
-  );
-  let multiPlan: IntentResolution['multiPlan'];
-  if (intent === 'policy' && context.replayPlan) {
-    const planStarted = performance.now();
-    trace.startSpan('chat.policy_plan', {});
-    const verified = verifyModelPolicyPlan(context.policyText, rawPlan, rawConfidence);
-    multiPlan = verified.plan;
-    trace.addSpan(
-      'chat.policy_plan',
-      verified.diagnostic,
-      performance.now() - planStarted
-    );
-  }
-
-  return {
-    intent,
-    source: reason === 'intent_model' ? 'model' : 'none',
-    reason,
-    ...(multiIntent ? { message: MULTI_INTENT_CLARIFY_MESSAGE } : {}),
-    ...(failed ? { error: true } : {}),
-    ...(intent === 'exchange' || intent === 'address' || intent === 'return_request' ? { forcedFlow: intent } : {}),
-    ...(multiPlan ? { multiPlan } : {})
-  };
-}
+// 意图选择与咨询焦点的具体判断归各自模块；本入口只协调调用顺序与状态重读。
 
 export async function handleChatRequest(
   request: FastifyRequest,
@@ -535,7 +283,7 @@ async function runChatRequest(
     isStandalonePublicQuestion(parsed.data.question, PUBLIC_POLICY_CORPUS);
   const focusNeedsContext = chatContext.snapshot?.focus !== undefined && !standalonePublic;
   const contextHint = focusNeedsContext
-    ? buildIntentContextHint(chatContext.snapshot?.focus, deps)
+    ? intentContextHintOf(chatContext.snapshot?.focus, deps)
     : undefined;
 
   // 提示注入必须先拦截；普通跑题延迟到交接状态检查之后决定。

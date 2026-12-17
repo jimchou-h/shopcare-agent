@@ -10,7 +10,7 @@
   - **AC · 入口**　应用各注册一次，路由不互相运行时导入。相同有效输入与相同初始状态下，JSON 业务结果与 SSE 终态一致，阶段先于终态，Trace 归属、重置头、错误码映射和模型预算同各自基线。无效输入、跨来源与限流不产生业务写入。核对请求数、工具调用次数及实现导入方向。
   - **AC · 索引**　共用依赖显式声明 `policyVectorIndex`。从 `buildApp` 经 JSON 和 SSE 运行并按需扩展 `tests/policy-vector-runtime.test.ts`，用替身统计并发首问的实际调用。有效索引下文档编码 0 次，每个实际向量问段只编码问题 1 次。配置失配时两类编码均为 0，不重建，RRF 按原原因降级到 BM25。未配置时保留原有在线编码路径。
   - **AC · 并发**　拆分前用 `tests/conversation-memory.api.test.ts` 固定[同页并发与拒绝请求的基线](design.md#同页并发与拒绝请求的基线)。对照正常切换、慢请求期间插入 JSON 或 SSE 空白问题后的追问型号，另核对过期句柄下两入口的错误和重置头。每种场景分别比较迁移前后结果，已有差异单列。
-- [ ] 1.2 顾客问完 L1 后切换 Pro、插问政策或进入办理，原有记忆与进度边界保持有效。依赖 1.1。将共用处理中的主诉选择与咨询焦点处理分别提取，沿 `chat/request-context.ts`、`chat/context-store.ts` 核对。运行 `tests/intent-routing-release.test.ts`、`tests/conversation-memory.api.test.ts`、`tests/conversation-memory-joint.api.test.ts` 和 `tests/conversation-memory-flow.api.test.ts`。
+- [x] 1.2 顾客问完 L1 后切换 Pro、插问政策或进入办理，原有记忆与进度边界保持有效。依赖 1.1。将共用处理中的主诉选择与咨询焦点处理分别提取，沿 `chat/request-context.ts`、`chat/context-store.ts` 核对。运行 `tests/intent-routing-release.test.ts`、`tests/conversation-memory.api.test.ts`、`tests/conversation-memory-joint.api.test.ts` 和 `tests/conversation-memory-flow.api.test.ts`。
   - **AC**　明确指令与自由文本分类次数不变，分类故障仍可重试。L1 →「那 Pro 呢」→「它的配件呢」沿用正确型号，独立政策成功后不回到旧款。清除、跨页转人工和 SSE 取消后的迟到结果不覆盖现态。咨询对象不改变办理绑定。单列 JSON 取消和待补单号旧差异，禁止混入行为修订。
   - **AC · 职责**　复跑 1.1 的并发对照。分别沿商品追问与政策问答核对[共用入口的职责边界](design.md#共用入口的职责边界)，在交付记录列出调用顺序、判断所在模块和对应测试。入口保留分流顺序与状态重读，意图选择和焦点推导有独立实现且不反向依赖入口。只搬迁原函数或在入口重复实现业务判断均不通过。
 

@@ -31,11 +31,20 @@ import {
 import { registerDemoSessionRoute } from './demo-session/route.js';
 import { createDeepSeekClient, type DeepSeekGenerator } from './deepseek/client.js';
 import { registerExchangeRoute } from './exchange/route.js';
-import { FAQ_CORPUS, FAQ_CORPUS_PROBLEMS, FAQ_CORPUS_VERSION } from './faq/corpus.js';
+import {
+  FAQ_CORPUS,
+  FAQ_CORPUS_PROBLEMS,
+  FAQ_CORPUS_VERSION,
+  POLICY_INDEX
+} from './faq/corpus.js';
 import {
   createSiliconFlowEmbeddings,
   type EmbeddingClient
 } from './faq/vector.js';
+import {
+  loadRuntimePolicyVectorIndex,
+  type PolicyVectorIndexLoad
+} from './faq/policy-vectors/runtime.js';
 import {
   createSiliconFlowRerank,
   type RerankClient
@@ -59,6 +68,8 @@ export interface BuildAppOptions {
   generate?: DeepSeekGenerator;
   /** 向量适配器替身；未提供且有硅基流动 Key 时构造官方适配器。 */
   embeddingClient?: EmbeddingClient;
+  /** 实例级预计算索引加载结果替身；未提供时按配置路径在启动时只读加载一次。 */
+  policyVectorIndex?: PolicyVectorIndexLoad;
   /** 重排适配器替身；未提供且显式启用重排并有 Key 时构造官方适配器。 */
   rerankClient?: RerankClient;
   /** 仅用于同题评测。只变更交给精排器的候选数，生成预算不变。 */
@@ -234,6 +245,18 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         })
       : undefined);
 
+  // 预计算索引只在显式配置路径时于启动时只读加载一次：校验失败保持不可用，
+  // 绝不在访客请求内重建或外呼。模型与维度按实际查询适配器核对，禁止混用向量空间。
+  const policyVectorIndex =
+    options.policyVectorIndex ??
+    loadRuntimePolicyVectorIndex({
+      path: config.policyVectorIndexPath,
+      index: POLICY_INDEX,
+      ...(embeddingClient
+        ? { expected: { model: embeddingClient.model, dimensions: embeddingClient.dimensions } }
+        : {})
+    });
+
   // 重排默认关闭；只有显式开启且有凭证时才构造官方适配器。
   const rerankClient =
     options.rerankClient ??
@@ -363,7 +386,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     now: options.now
   });
   // 注册问答入口：查单、对话换货与政策问答统一由 /api/chat 分发。
-  registerChatRoute(app, {
+  // 预计算索引经 ChatRouteDeps 原样透传（路由内以 ...deps 展开到各问答用例），无需改动路由声明。
+  const chatRouteDeps: import('./chat/route.js').ChatRouteDeps & {
+    policyVectorIndex?: PolicyVectorIndexLoad;
+  } = {
     mode: config.chatMode,
     strategy: config.retrievalStrategy,
     answerChain: config.policyAnswerChain,
@@ -411,8 +437,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     returnStore,
     returnSubmissionStore,
     addressDemoOnly: serverDemo,
-    now: options.now
-  });
+    now: options.now,
+    policyVectorIndex
+  };
+  registerChatRoute(app, chatRouteDeps);
   // 注册换货入口：提供换货预览与确认，资格和归属由服务端复核。
   registerExchangeRoute(app, {
     repository,

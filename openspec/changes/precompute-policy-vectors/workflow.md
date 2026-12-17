@@ -27,3 +27,11 @@
 - 验证证据：定向 `npx vitest run tests/policy-vector-build.test.ts tests/policy-corpus.test.ts tests/vector-adapter.test.ts` 31/31 通过；全量 `pnpm test` 136 文件 / 1364 例通过（1 文件 2 例跳过，需 `ANSWER_CACHE_TEST_URL`）；`pnpm typecheck`、`pnpm build`、`openspec validate precompute-policy-vectors --strict` 通过。编译后 CLI 离线校验退出 0、缺 Key 构建退出 1。全程替身，零真实付费请求。
 - 交付状态：本地提交（pending_push）；按仓库近期实践，票待整 change 验收后统一推送并关闭，#132 暂保持 open。1.2 可直接读产物：`verifyPolicyVectorFile(path,index,options)` / `verifyArtifact(raw,index,options)`，行按 ID 升序。
 - 遗留：语料 Markdown 仍不解析 `access`/有效期，测试按 `FaqEntry` 注入；不影响 1.1 契约。
+
+## 2026-12-17 · #133 交付（task 1.2）
+
+- 开发者按逐行为 TDD 完成：新增 `src/server/faq/policy-vectors/runtime.ts`（实例级只读索引加载与语料签名），调整 `config.ts`（`POLICY_VECTOR_INDEX_PATH`，空串按未设置）、`app.ts`（启动只读加载一次并注入）、`chat/answer-question.ts`（四处向量点改为复用共享文档索引、仅编码问题）、`faq/corpus.ts`（导出 `POLICY_INDEX`）、`policy-vectors/index.ts`；新增 `tests/policy-vector-runtime.test.ts`。`tasks.md` 勾选 1.2。
+- 关键实现：`loadRuntimePolicyVectorIndex` 三态 `unset/ready/unavailable`，启动时校验不发外呼；本轮以 `corpusVersion + corpusSignatureOf`（覆盖含受限条款的全量语料、access、有效期）判定能否复用，注入语料/不同权限集合不匹配即不可用；`unavailable` 时不编码问题、不重建、走 BM25 并记录稳定原因；有效索引每问段只编码一次问题、文档编码为 0；临时失败、无客户端、精排失败、预算拒绝各走原路线。未设置路径保留逐次在线构建旧行为。
+- 验证证据：定向 `policy-vector-build/runtime/vector-retrieve` 38/38；相关 8 文件（JSON/SSE/联合/多问/缓存/预算/降级）75/75；全量 `pnpm test` 137 文件、1380 例通过（1 文件 2 例跳过，需 `ANSWER_CACHE_TEST_URL`）；`pnpm typecheck`、`openspec validate precompute-policy-vectors --strict` 通过。全程替身，零付费外呼。
+- 交付状态：本地提交（pending_push），票待整 change 验收后统一推送关闭。给 1.3 入口：配置 `POLICY_VECTOR_INDEX_PATH`；`loadRuntimePolicyVectorIndex({path,index:POLICY_INDEX,expected})`，失败态 `{status:'unavailable',code,reason}`。
+- 并发改动：`AGENTS.md`、`README.md` 及新增 `docs/shopcare-knowledge.md` 属他人并行工作，未纳入本票。

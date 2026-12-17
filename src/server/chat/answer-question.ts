@@ -24,8 +24,13 @@ import {
   EmbeddingError,
   vectorIndex,
   vectorRetrieve,
-  type EmbeddingClient
+  type EmbeddingClient,
+  type VectorIndex
 } from '../faq/vector.js';
+import {
+  corpusSignatureOf,
+  type PolicyVectorIndexLoad
+} from '../faq/policy-vectors/runtime.js';
 import {
   POLICY_RERANK_POOL,
   reciprocalRankFusion,
@@ -82,6 +87,11 @@ export interface AnswerChatDeps {
   answerChain?: PolicyAnswerChain;
   /** 硅基流动向量适配器；缺失或失败时向量策略降级到 BM25。 */
   embeddingClient?: EmbeddingClient;
+  /**
+   * 实例级预计算文档向量索引的启动加载结果；未设置时沿用逐次在线构建。
+   * 只提供文档向量，不授予访问权；注入语料与索引语料不一致时禁止复用。
+   */
+  policyVectorIndex?: PolicyVectorIndexLoad;
   rerankEnabled?: boolean;
   rerankClient?: RerankClient;
   /** 简化链路的精排输入对照。普通政策和联合问答的入模预算各自独立。 */
@@ -103,6 +113,54 @@ export interface AnswerChatDeps {
   candidateSelectionProfile?: 'current' | 'frozen';
   /** 受控评测注入的硬过滤上下文；普通请求使用当前版本与当前日期。 */
   candidateEvidenceContext?: Partial<CandidateEvidenceContext>;
+}
+
+/**
+ * 本轮向量检索的文档索引来源。
+ *
+ * `online` 沿用逐次在线构建（未启用预计算）；`reuse` 只读复用实例级索引；
+ * `unavailable` 表示已启用但不可用，调用方必须走 BM25 且不编码问题、不重建索引。
+ */
+type DocumentIndexSource =
+  | { readonly kind: 'online' }
+  | { readonly kind: 'reuse'; readonly index: VectorIndex }
+  | { readonly kind: 'unavailable'; readonly reason: string };
+
+/** 注入语料、不同权限集合或不匹配子集不得借用全库向量，一律按不可用处理。 */
+function resolveDocumentIndexSource(
+  deps: AnswerChatDeps,
+  corpus: readonly FaqEntry[],
+  corpusVersion: string
+): DocumentIndexSource {
+  const load = deps.policyVectorIndex;
+  if (!load || load.status === 'unset') {
+    return { kind: 'online' };
+  }
+  if (load.status === 'unavailable') {
+    return { kind: 'unavailable', reason: load.reason };
+  }
+  if (
+    corpusVersion !== load.value.corpusVersion ||
+    corpusSignatureOf(corpus) !== load.value.corpusSignature
+  ) {
+    return {
+      kind: 'unavailable',
+      reason: 'policy_vector_index_unavailable:corpus_mismatch'
+    };
+  }
+  return { kind: 'reuse', index: load.value.index };
+}
+
+/** 按来源取得文档索引：只有 `online` 才发起整库文档编码。 */
+async function documentIndexFor(
+  source: DocumentIndexSource,
+  corpus: readonly FaqEntry[],
+  corpusVersion: string,
+  client: EmbeddingClient
+): Promise<VectorIndex> {
+  return source.kind === 'reuse'
+    ? source.index
+    : vectorIndex(corpus, corpusVersion, client);
 }
 
 /** 把检索分支里发生的降级累积下来，最后统一上报一条可核对的路线。 */
@@ -375,11 +433,20 @@ async function answerFromHybrid(
 ): Promise<FaqAnswer> {
   const bm25 = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
   let vectorCandidates: ReturnType<typeof bm25Retrieve> = [];
-  if (!deps.embeddingClient) {
+  const documentSource = resolveDocumentIndexSource(deps, corpus, FAQ_CORPUS_VERSION);
+  if (documentSource.kind === 'unavailable') {
+    // 已启用预计算但索引不可用：不编码问题、不重建，避免用查询去匹配无效索引。
+    routeState.vectorReason = documentSource.reason;
+  } else if (!deps.embeddingClient) {
     routeState.vectorReason = '向量适配器未配置';
   } else {
     try {
-      const index = await vectorIndex(corpus, FAQ_CORPUS_VERSION, deps.embeddingClient);
+      const index = await documentIndexFor(
+        documentSource,
+        corpus,
+        FAQ_CORPUS_VERSION,
+        deps.embeddingClient
+      );
       vectorCandidates = await vectorRetrieve(question, index, deps.embeddingClient);
       routeState.vectorUsed = true;
     } catch (error) {
@@ -472,15 +539,21 @@ async function answerFromVector(
   question: string,
   corpus: readonly FaqEntry[],
   client: EmbeddingClient | undefined,
-  routeState: RouteState
+  routeState: RouteState,
+  deps: AnswerChatDeps
 ): Promise<FaqAnswer> {
+  const documentSource = resolveDocumentIndexSource(deps, corpus, FAQ_CORPUS_VERSION);
+  if (documentSource.kind === 'unavailable') {
+    routeState.vectorReason = documentSource.reason;
+    return answerFromBm25(question, corpus, routeState);
+  }
   if (!client) {
     routeState.vectorReason = '向量适配器未配置';
     return answerFromBm25(question, corpus, routeState);
   }
   try {
-    // 小语料每次构建精确索引，适配器可替换为硅基流动向量库而无需改业务用例。
-    const index = await vectorIndex(corpus, FAQ_CORPUS_VERSION, client);
+    // 有效预计算索引只读复用；未启用时才逐次构建精确索引。
+    const index = await documentIndexFor(documentSource, corpus, FAQ_CORPUS_VERSION, client);
     const candidates = await vectorRetrieve(question, index, client);
     routeState.vectorUsed = true;
     routeState.candidates = candidates.map((candidate) => candidate.id);
@@ -647,6 +720,8 @@ export async function collectGenerationCandidates(
 }> {
   const strategy = deps.strategy ?? 'rule';
   const chain = deps.answerChain ?? 'legacy';
+  // 一次判定本轮文档索引来源；同轮多问段共用同一份只读向量，各自独立编码问题。
+  const documentSource = resolveDocumentIndexSource(deps, corpus, FAQ_CORPUS_VERSION);
   // 改写只用于召回与重排；规则判歧义、证据判定和模型提问都继续用用户原问。
   const retrievalQuestion = chain === 'legacy' ? question : rewritePolicyQuery(question);
   const retrievalStarted = performance.now();
@@ -723,14 +798,24 @@ export async function collectGenerationCandidates(
     ranked = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
     settleRetrieval();
   } else if (strategy === 'vector') {
-    if (!deps.embeddingClient) {
+    if (documentSource.kind === 'unavailable') {
+      // 索引失配时禁止用查询编码去匹配无效索引，也不在线重建。
+      vectorReason = documentSource.reason;
+      ranked = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
+      settleRetrieval();
+    } else if (!deps.embeddingClient) {
       vectorReason = '向量适配器未配置';
       ranked = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
       // 没有适配器也实际跑了 BM25，召回耗时要如实结算，不能记成 0ms。
       settleRetrieval();
     } else {
       try {
-        const index = await vectorIndex(corpus, FAQ_CORPUS_VERSION, deps.embeddingClient);
+        const index = await documentIndexFor(
+          documentSource,
+          corpus,
+          FAQ_CORPUS_VERSION,
+          deps.embeddingClient
+        );
         ranked = await vectorRetrieve(retrievalQuestion, index, deps.embeddingClient);
         vectorUsed = true;
         settleRetrieval();
@@ -744,9 +829,16 @@ export async function collectGenerationCandidates(
     // rrf / rrf-rerank：双路召回后融合，重排失败保留融合排序。
     const bm25 = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
     let vector: ReturnType<typeof bm25Retrieve> = [];
-    if (deps.embeddingClient) {
+    if (documentSource.kind === 'unavailable') {
+      vectorReason = documentSource.reason;
+    } else if (deps.embeddingClient) {
       try {
-        const index = await vectorIndex(corpus, FAQ_CORPUS_VERSION, deps.embeddingClient);
+        const index = await documentIndexFor(
+          documentSource,
+          corpus,
+          FAQ_CORPUS_VERSION,
+          deps.embeddingClient
+        );
         vector = await vectorRetrieve(retrievalQuestion, index, deps.embeddingClient);
         vectorUsed = true;
       } catch (error) {
@@ -1085,7 +1177,7 @@ export async function answerChatQuestion(
       strategy === 'bm25'
         ? answerFromBm25(question, corpus, routeState)
         : strategy === 'vector'
-          ? await answerFromVector(question, corpus, deps.embeddingClient, routeState)
+          ? await answerFromVector(question, corpus, deps.embeddingClient, routeState, deps)
           : strategy === 'rrf' || strategy === 'rrf-rerank'
           ? await answerFromHybrid(question, corpus, deps, routeState, strategy === 'rrf-rerank')
           : answerFromFaq(question, corpus);

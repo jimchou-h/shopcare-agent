@@ -13,6 +13,14 @@ export {
 } from './build.js';
 export { verifyPolicyVectorFile, type VerifyPolicyVectorFileOptions } from './verify.js';
 export {
+  corpusSignatureOf,
+  loadRuntimePolicyVectorIndex,
+  readyPolicyVectorIndex,
+  type LoadRuntimePolicyVectorIndexOptions,
+  type PolicyVectorIndexLoad,
+  type ReadyPolicyVectorIndex
+} from './runtime.js';
+export {
   POLICY_VECTOR_FORMAT_VERSION,
   POLICY_VECTOR_ENCODING_VERSION,
   POLICY_VECTOR_PROVIDER,

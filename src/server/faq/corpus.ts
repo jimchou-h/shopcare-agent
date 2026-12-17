@@ -24,6 +24,9 @@ export const FAQ_CORPUS_VERSION = INDEX.version;
 /** 按条款 ID 去重后的政策条目，供规则检索与语义候选复用。 */
 export const FAQ_CORPUS: readonly FaqEntry[] = INDEX.entries;
 
+/** 完整语料索引（含版本、指纹与校验问题）；实例级预计算向量加载据此核验制品。 */
+export const POLICY_INDEX: PolicyIndex = INDEX;
+
 /** 构建期产生的关联问题；为空表示 Markdown 与能力声明之间的引用一致。 */
 export const FAQ_CORPUS_PROBLEMS: readonly string[] = INDEX.problems;
 

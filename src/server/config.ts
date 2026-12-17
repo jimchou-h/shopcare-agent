@@ -83,6 +83,8 @@ export interface ServerConfig {
   siliconFlowApiKey?: string;
   /** 向量模型名；缺省使用 BAAI/bge-large-zh-v1.5。 */
   embeddingModel?: string;
+  /** 预计算政策向量文件路径；未设置或空串时沿用逐次在线编码，作为回滚路径。 */
+  policyVectorIndexPath?: string;
   /** RRF 之后是否启用重排；缺省关闭，收益不足不改变默认。 */
   rerankEnabled?: boolean;
   /** 重排模型名；缺省使用 BAAI/bge-reranker-v2-m3。 */
@@ -418,6 +420,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   }
   const siliconFlowApiKey = env.SILICONFLOW_API_KEY?.trim() || undefined;
   const embeddingModel = env.EMBEDDING_MODEL?.trim() || undefined;
+  // 空串按未设置处理：显式撤销路径并重启即可回到逐次在线编码的原路线。
+  const policyVectorIndexPath = env.POLICY_VECTOR_INDEX_PATH?.trim() || undefined;
   const rerankEnabled = env.RERANK_ENABLED?.trim().toLowerCase() === 'true';
   const rerankModel = env.RERANK_MODEL?.trim() || undefined;
   const directAnswer = rawMode === 'deepseek' ? parseDirectAnswerConfig(env) : undefined;
@@ -437,6 +441,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       ...(policyAnswerChain ? { policyAnswerChain } : {}),
       ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
       ...(embeddingModel ? { embeddingModel } : {}),
+      ...(policyVectorIndexPath ? { policyVectorIndexPath } : {}),
       ...(rerankEnabled ? { rerankEnabled } : {}),
       ...(rerankModel ? { rerankModel } : {}),
       ...traceConfig,
@@ -464,6 +469,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(policyAnswerChain ? { policyAnswerChain } : {}),
     ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
     ...(embeddingModel ? { embeddingModel } : {}),
+    ...(policyVectorIndexPath ? { policyVectorIndexPath } : {}),
     ...(rerankEnabled ? { rerankEnabled } : {}),
     ...(rerankModel ? { rerankModel } : {}),
     ...(directAnswer ? { directAnswer } : {}),

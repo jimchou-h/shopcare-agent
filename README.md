@@ -822,6 +822,9 @@ pnpm eval --real                    # 在默认模式外追加真实模型，需
 | [policy-suite.ts](scripts/eval/promptfoo/policy-suite.ts) | 政策评测测试套件构造 |
 | [real-mode.ts](scripts/eval/promptfoo/real-mode.ts) | 真机模式边界：单套件单步骤、显式模型与调用上限，外呼前校验凭证与预算 |
 | [run.ts](scripts/eval/promptfoo/run.ts) | 意图与政策评测运行入口与报告落盘 |
+| [COMPARISON.md](scripts/eval/promptfoo/COMPARISON.md) | 复跑两组离线意图评测并在本地查看逐题差异 |
+| [comparison.ts](scripts/eval/promptfoo/comparison.ts) | 加载受控变体，核对两份意图报告并按样本 ID 比较判分变化 |
+| [comparison-variants-v1.json](scripts/eval/promptfoo/dataset/comparison-variants-v1.json) | 定义基线和候选的固定分类响应，用于复现改善、退化、持续失败和持续通过 |
 | [intent-dev-v1.json](scripts/eval/promptfoo/dataset/intent-dev-v1.json) | 意图判分开发题集 |
 | [intent-fixtures-v1.json](scripts/eval/promptfoo/dataset/intent-fixtures-v1.json) | 意图套件固定上游响应题集 |
 | [policy-fixtures-v1.json](scripts/eval/promptfoo/dataset/policy-fixtures-v1.json) | 政策套件固定上游流式响应题集 |

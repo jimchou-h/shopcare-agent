@@ -30,7 +30,7 @@
 
 ## 4. 人工接待与办理接续
 
-- [ ] 4.1 顾客办理中转人工，坐席接单、双向回复并交还会话。依赖 1.2，排在 3.2 后。迁移 `chat/handoff-route.ts`、工单和会话存储、订阅与暂停逻辑，核对 `demo-session/repository.ts`、退换货和改地址入口，保留通用分类职责。运行 `tests/handoff-chat.api.test.ts`、`tests/handoff-intent.api.test.ts`、`tests/return-handoff.api.test.ts`、`tests/handoff-chat.web.test.tsx`、`tests/handoff-exit.web.test.tsx`，对照实测 B。
+- [x] 4.1 顾客办理中转人工，坐席接单、双向回复并交还会话。依赖 1.2，排在 3.2 后。迁移 `chat/handoff-route.ts`、工单和会话存储、订阅与暂停逻辑，核对 `demo-session/repository.ts`、退换货和改地址入口，保留通用分类职责。运行 `tests/handoff-chat.api.test.ts`、`tests/handoff-intent.api.test.ts`、`tests/return-handoff.api.test.ts`、`tests/handoff-chat.web.test.tsx`、`tests/handoff-exit.web.test.tsx`，对照实测 B。
   - **AC**　当前访客可接单与收发消息，另一访客无法读写。接管时暂停原办理，结单与发送并发保持原结果，交还后只接续有效进度。回到 AI 后不重复订阅或发送。原通用分类与无关业务不依赖工单实现。
 
 ## 5. 项目首页可查到完整代码路径

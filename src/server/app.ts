@@ -7,8 +7,8 @@ import { registerChatRoute } from './chat/route.js';
 import { registerChatStreamRoute } from './chat/stream-route.js';
 import { registerChatContextRoute } from './chat/context-route.js';
 import { createChatContextStore } from './chat/context-store.js';
-import { createHandoffStore } from './chat/handoff-store.js';
-import { registerHandoffReadRoutes } from './chat/handoff-route.js';
+import { createHandoffStore } from './handoff/handoff-store.js';
+import { registerHandoffReadRoutes } from './handoff/handoff-route.js';
 import { createHandoffClassifier } from './chat/handoff-classifier.js';
 import { createModelBudget, DEFAULT_MODEL_BUDGET } from './chat/model-budget.js';
 import type { MultiPolicyRuntime } from './policy/multi-policy.js';
@@ -86,7 +86,7 @@ export interface BuildAppOptions {
   /** 测试可注入版本化商品目录；未提供时用仓库 SQLite 快照。 */
   productCatalog?: import('./products/catalog.js').ProductCatalog;
   /** 工单存储替身，与注入的演示会话仓储配合使用。 */
-  handoffStore?: import('./chat/handoff-store.js').HandoffStore;
+  handoffStore?: import('./handoff/handoff-store.js').HandoffStore;
   /** 同页咨询记忆替身；未提供时创建进程内实例，重启即为空。 */
   chatContextStore?: import('./chat/context-store.js').ChatContextStore;
   /** 测试可注入改地址存储；未提供时按配置打开同一 SQLite 文件。 */

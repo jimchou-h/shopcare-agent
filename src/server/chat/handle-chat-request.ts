@@ -69,8 +69,8 @@ import {
   policyFocusOf
 } from './conversation-focus.js';
 import { resolveIntent } from './resolve-intent.js';
-import type { HandoffStore } from './handoff-store.js';
-import { currentHandoff, handoffPausedResponse, isHandoffBlocked } from './handoff-pause.js';
+import type { HandoffStore } from '../handoff/handoff-store.js';
+import { currentHandoff, handoffPausedResponse, isHandoffBlocked } from '../handoff/handoff-pause.js';
 import type { EmbeddingClient } from '../faq/vector.js';
 import type { RerankClient } from '../faq/hybrid.js';
 import type { RouteObserver } from './retrieval-route.js';

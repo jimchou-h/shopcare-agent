@@ -2,7 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from '../db/database.js';
 import { createExchangeStore, type ExchangeStore } from '../exchange/store.js';
-import { createHandoffStore, type HandoffStore } from '../chat/handoff-store.js';
+import { createHandoffStore, type HandoffStore } from '../handoff/handoff-store.js';
 
 /** 公开演示的会话有效期；固定 24 小时，避免公开实例长期积累身份。 */
 export const DEFAULT_SESSION_TTL_MS = 24 * 60 * 60 * 1000;

@@ -12,8 +12,8 @@ import type { RateLimiter } from '../http/rate-limit.js';
 import { isTrustedSameOrigin } from '../http/same-origin.js';
 import { ADDRESS_FLOW_MESSAGES } from './messages.js';
 import type { AddressStore } from './store.js';
-import type { HandoffStore } from '../chat/handoff-store.js';
-import { handoffPausedResponse, isHandoffBlocked } from '../chat/handoff-pause.js';
+import type { HandoffStore } from '../handoff/handoff-store.js';
+import { handoffPausedResponse, isHandoffBlocked } from '../handoff/handoff-pause.js';
 
 export interface AddressRouteDeps {
   store: AddressStore;

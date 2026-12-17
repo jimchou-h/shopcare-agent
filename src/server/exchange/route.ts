@@ -12,8 +12,8 @@ import type { RateLimiter } from '../http/rate-limit.js';
 import { isTrustedSameOrigin } from '../http/same-origin.js';
 import { evaluateExchangeEligibility, type ExchangeIneligibleReason } from './eligibility.js';
 import { EXCHANGE_MESSAGES } from './messages.js';
-import { currentHandoff, isHandoffBlocked } from '../chat/handoff-pause.js';
-import type { HandoffStore } from '../chat/handoff-store.js';
+import { currentHandoff, isHandoffBlocked } from '../handoff/handoff-pause.js';
+import type { HandoffStore } from '../handoff/handoff-store.js';
 import {
   NOOP_REQUEST_TRACE,
   TRACE_HEADER,

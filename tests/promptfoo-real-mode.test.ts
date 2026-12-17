@@ -7,7 +7,8 @@ import {
   createGuardedFetch,
   newBudget,
   RealModeBudgetError,
-  resolveRealMode
+  resolveRealMode,
+  runWithSampleScope
 } from '../scripts/eval/promptfoo/real-mode';
 import { runPromptfooEval, type PromptfooReport } from '../scripts/eval/promptfoo/run';
 import { removeTempDir } from './support/temp';
@@ -135,6 +136,47 @@ describe('3.1 预算守卫', () => {
       removeTempDir(dir);
     }
   }, 180_000);
+
+  it('4.1 缺套件或 all 时预算 15 也零调用退出', async () => {
+    const dir = tempDir();
+    const spy = vi.fn(async () => classifierResponse());
+    const common = ['--mode=real', '--model=deepseek-chat', '--max-calls=15', '--confirm-budget', `--out=${dir}`];
+    try {
+      await expect(runPromptfooEval(common, {
+        env: { DEEPSEEK_API_KEY: SECRET_MARKER }, fetchImpl: spy as unknown as typeof fetch
+      })).rejects.toThrow(/单个 --suite/);
+      await expect(runPromptfooEval(['--suite=all', ...common], {
+        env: { DEEPSEEK_API_KEY: SECRET_MARKER }, fetchImpl: spy as unknown as typeof fetch
+      })).rejects.toThrow(/all/);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      removeTempDir(dir);
+    }
+  }, 60_000);
+
+  it('4.1 并发时按样本归属调用，耗尽与中止保留具体原因', async () => {
+    const budget = newBudget(3);
+    const spy = vi.fn(async () => classifierResponse());
+    const guarded = createGuardedFetch(request(), budget, spy as unknown as typeof fetch);
+    const init = {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${SECRET_MARKER}` },
+      body: JSON.stringify({ model: 'deepseek-chat' })
+    };
+    await Promise.all([
+      runWithSampleScope('a', () => guarded(DEEPSEEK_ENDPOINT, init)),
+      runWithSampleScope('b', () => guarded(DEEPSEEK_ENDPOINT, init)),
+      runWithSampleScope('a', () => guarded(DEEPSEEK_ENDPOINT, init))
+    ]);
+    expect(budget.calls).toBe(3);
+    expect(budget.callsBySample.get('a')).toBe(2);
+    expect(budget.callsBySample.get('b')).toBe(1);
+    await expect(runWithSampleScope('b', () => guarded(DEEPSEEK_ENDPOINT, init)))
+      .rejects.toThrow(/budget_exhausted/);
+    expect(budget.failuresBySample.get('b')).toBe('budget_exhausted');
+    expect(budget.callsBySample.get('b')).toBe(1);
+    expect(budget.events.filter((event) => event.sampleId === 'a')).toHaveLength(2);
+  });
 
   it('有模拟凭证时默认模式仍是离线，不外发', async () => {
     const dir = tempDir();

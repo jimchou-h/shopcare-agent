@@ -1,5 +1,16 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { DEEPSEEK_ENDPOINT } from '../../../src/server/deepseek/client.js';
 import type { PromptfooSuite } from './manifest.js';
+
+/**
+ * 并发评测时把当前样本 ID 绑到异步调用链。预算守卫据此把每次外发归属到题目，
+ * 单题调用数直接读取自己的计数，不用全局计数前后差推算。
+ */
+const sampleScope = new AsyncLocalStorage<string>();
+
+export function runWithSampleScope<T>(sampleId: string, run: () => T): T {
+  return sampleScope.run(sampleId, run);
+}
 
 /**
  * 真机模式的边界：一次只开放一个套件和一个被测步骤，显式模型与调用上限，
@@ -28,10 +39,14 @@ export interface RealModeBudget {
   maxCalls: number;
   exhausted: boolean;
   events: RealModeBudgetEvent[];
+  /** 按样本 ID 记录的实际上游调用数；并发时各题独立，不与总数互相推算。 */
+  callsBySample: Map<string, number>;
+  /** 按样本 ID 保留最后一次具体失败原因，避免全局事件串到别的题。 */
+  failuresBySample: Map<string, RealModeBudgetEvent['kind']>;
 }
 
 export class RealModeBudgetError extends Error {
-  constructor(readonly kind: 'budget_exhausted' | 'blocked_destination' | 'model_mismatch') {
+  constructor(readonly kind: RealModeBudgetEvent['kind']) {
     super(`真实模式调用被拒绝：${kind}`);
     this.name = 'RealModeBudgetError';
   }
@@ -111,39 +126,42 @@ export function createGuardedFetch(
   budget: RealModeBudget,
   fetchImpl: typeof fetch = fetch
 ): typeof fetch {
+  // 事件只记稳定原因、样本 ID 与序号；不记 Key、请求体或响应正文。
+  const reject = (kind: RealModeBudgetEvent['kind']): never => {
+    const sampleId = sampleScope.getStore();
+    budget.events.push({ kind, ...(sampleId ? { sampleId } : {}) });
+    if (sampleId && kind !== 'request') budget.failuresBySample.set(sampleId, kind);
+    if (kind === 'budget_exhausted') budget.exhausted = true;
+    throw new RealModeBudgetError(kind);
+  };
   return async (input, init) => {
-    if (String(input) !== DEEPSEEK_ENDPOINT) {
-      budget.events.push({ kind: 'blocked_destination' });
-      throw new RealModeBudgetError('blocked_destination');
-    }
-    if (budget.calls >= budget.maxCalls) {
-      budget.exhausted = true;
-      budget.events.push({ kind: 'budget_exhausted' });
-      throw new RealModeBudgetError('budget_exhausted');
-    }
+    if (String(input) !== DEEPSEEK_ENDPOINT) reject('blocked_destination');
+    if (budget.calls >= budget.maxCalls) reject('budget_exhausted');
     const headers = new Headers(init?.headers);
-    if (headers.get('authorization') !== `Bearer ${request.apiKey}`) {
-      budget.events.push({ kind: 'aborted' });
-      throw new RealModeBudgetError('blocked_destination');
-    }
+    if (headers.get('authorization') !== `Bearer ${request.apiKey}`) reject('aborted');
     let body: unknown;
     try {
       body = JSON.parse(String(init?.body ?? ''));
     } catch {
-      budget.events.push({ kind: 'aborted' });
-      throw new RealModeBudgetError('model_mismatch');
+      reject('aborted');
     }
     const model = (body as { model?: unknown } | null)?.model;
-    if (model !== request.model) {
-      budget.events.push({ kind: 'model_mismatch' });
-      throw new RealModeBudgetError('model_mismatch');
-    }
+    if (model !== request.model) reject('model_mismatch');
     budget.calls += 1;
-    budget.events.push({ kind: 'request' });
+    const sampleId = sampleScope.getStore();
+    if (sampleId) budget.callsBySample.set(sampleId, (budget.callsBySample.get(sampleId) ?? 0) + 1);
+    budget.events.push({ kind: 'request', ...(sampleId ? { sampleId } : {}) });
     return fetchImpl(input, init);
   };
 }
 
 export function newBudget(maxCalls: number): RealModeBudget {
-  return { calls: 0, maxCalls, exhausted: false, events: [] };
+  return {
+    calls: 0,
+    maxCalls,
+    exhausted: false,
+    events: [],
+    callsBySample: new Map(),
+    failuresBySample: new Map()
+  };
 }

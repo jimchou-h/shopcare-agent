@@ -41,9 +41,9 @@ export interface IntentProviderOptions {
   /** 默认固定传输响应；显式真机模式时由预算守卫提供真实 fetch。 */
   fetchImpl?: typeof fetch;
   mode?: 'fixture' | 'real';
-  /** 真实模式下读取上游实际调用数与预调用拒绝原因，避免把预算中止误记为未调用。 */
-  upstreamCallCount?: () => number;
-  upstreamFailure?: () => IntentFailureKind | undefined;
+  /** 真实模式下按样本读取上游实际调用数与预调用拒绝原因，避免全局计数串题。 */
+  upstreamCallCount?: (sampleId?: string) => number;
+  upstreamFailure?: (sampleId?: string) => IntentFailureKind | undefined;
   /**
    * 仅供故障注入反例使用。默认创建正式分类器并注入固定传输响应。
    */
@@ -104,7 +104,7 @@ export function createIntentProvider(options: IntentProviderOptions): IntentProv
 
       const transport = createFixtureTransport(options.fixtures, { endpoint, apiKey });
       const fetchImpl = options.fetchImpl ?? transport.fetchImpl;
-      const upstreamBefore = options.upstreamCallCount?.() ?? 0;
+      const upstreamBefore = options.upstreamCallCount?.(sampleId) ?? 0;
       const classifier = options.classifierFactory
         ? options.classifierFactory({ fetchImpl, apiKey, timeoutMs, model, endpoint })
         : createHandoffClassifier({ fetchImpl, apiKey, timeoutMs, model, endpoint });
@@ -117,10 +117,10 @@ export function createIntentProvider(options: IntentProviderOptions): IntentProv
         label = isIntentLabel(classification) ? classification : undefined;
         if (!label) failureKind = 'invalid_structure';
       } catch (error) {
-        failureKind = failureFromError(error, options.upstreamFailure?.() ?? transport.state.failureKind);
+        failureKind = failureFromError(error, options.upstreamFailure?.(sampleId) ?? transport.state.failureKind);
         if (fetchImpl === transport.fetchImpl && transport.state.calls === 0) failureKind = 'not_called';
       }
-      const upstreamAfter = options.upstreamCallCount?.() ?? transport.state.calls;
+      const upstreamAfter = options.upstreamCallCount?.(sampleId) ?? transport.state.calls;
       const upstreamCalls = Math.max(0, upstreamAfter - upstreamBefore);
       calls.set(sampleId, (calls.get(sampleId) ?? 0) + upstreamCalls);
 

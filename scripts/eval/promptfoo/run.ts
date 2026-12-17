@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { EvaluateResult, EvaluateSummaryV2, EvaluateSummaryV3 } from 'promptfoo';
+import type { EvaluateResult, EvaluateSummaryV2, EvaluateSummaryV3, EvaluateTestSuite } from 'promptfoo';
 import { createHandoffClassifier } from '../../../src/server/chat/handoff-classifier.js';
 import {
   applyIntentVariant,
@@ -29,6 +29,7 @@ import {
   newBudget,
   parseRealModeArgs,
   resolveRealMode,
+  runWithSampleScope,
   type RealModeArgs,
   type RealModeBudget,
   type RealModeBudgetEvent,
@@ -38,6 +39,8 @@ import { scoreIntent, summarizeVerdicts } from './rubric.js';
 
 export interface PromptfooCliOptions {
   suite: PromptfooSuite | 'all';
+  /** 是否由调用方显式传入 --suite；真机模式以此区分缺省 all 与显式单套件。 */
+  suiteExplicit: boolean;
   outDir: string;
   mode: 'fixture' | 'real';
   realArgs: RealModeArgs;
@@ -47,6 +50,7 @@ export interface PromptfooCliOptions {
 
 export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions {
   let suite: PromptfooSuite | 'all' = 'all';
+  let suiteExplicit = false;
   let outDir = 'reports/eval/promptfoo';
   let mode: 'fixture' | 'real' = 'fixture';
   let variant: 'base' | 'candidate' | undefined;
@@ -60,6 +64,7 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
         throw new Error(`未知套件：${value}`);
       }
       suite = value as PromptfooSuite | 'all';
+      suiteExplicit = true;
     } else if (arg.startsWith('--out=')) {
       outDir = arg.slice('--out='.length);
       if (!outDir) throw new Error('--out 需要目录路径');
@@ -100,7 +105,7 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
     if (suite !== 'intent') throw new Error('当前受控对照只开放 intent 套件');
     if (!compare.basePath || !compare.candidatePath) throw new Error('--compare 需要 --base 与 --candidate 报告路径');
   }
-  return { suite, outDir, mode, realArgs, ...(variant ? { variant } : {}), ...(compare ? { compare } : {}) };
+  return { suite, suiteExplicit, outDir, mode, realArgs, ...(variant ? { variant } : {}), ...(compare ? { compare } : {}) };
 }
 
 function configureOffline(outputDir: string): void {
@@ -303,7 +308,7 @@ function printReport(report: AnyPromptfooReport, reportPath: string, callEntries
     );
   }
   process.stdout.write(`本地报告：${reportPath}\n`);
-  process.stdout.write(`被测调用次数条目：${callEntries}\n`);
+  process.stdout.write(`被测调用次数：${callEntries}\n`);
 }
 
 export interface CombinedPromptfooReport {
@@ -320,12 +325,17 @@ export interface PromptfooRunDeps {
   fetchImpl?: typeof fetch;
 }
 
-function realFailureOf(budget: RealModeBudget): IntentFailureKind | PolicyFailureKind | undefined {
-  const event = budget.events.filter((item) => item.kind !== 'request').at(-1);
-  if (!event) return undefined;
-  if (event.kind === 'budget_exhausted') return 'budget_exhausted';
-  if (event.kind === 'model_mismatch') return 'model_mismatch';
-  if (event.kind === 'blocked_destination') return 'blocked_destination';
+function realFailureOf(
+  budget: RealModeBudget,
+  sampleId?: string
+): IntentFailureKind | PolicyFailureKind | undefined {
+  // 优先使用本题绑定的原因；并发时不能用最后一条全局事件覆盖其他题。
+  const kind = (sampleId ? budget.failuresBySample.get(sampleId) : undefined) ??
+    budget.events.filter((item) => item.kind !== 'request' && (!sampleId || item.sampleId === sampleId)).at(-1)?.kind;
+  if (!kind) return undefined;
+  if (kind === 'budget_exhausted') return 'budget_exhausted';
+  if (kind === 'model_mismatch') return 'model_mismatch';
+  if (kind === 'blocked_destination') return 'blocked_destination';
   return 'upstream_error';
 }
 
@@ -342,6 +352,20 @@ function realInfoOf(request: RealModeRequest, budget: RealModeBudget, report: An
       .filter((result) => result.verdict === 'not_executed' || result.failureKind === 'budget_exhausted')
       .map((result) => result.sampleId)
   };
+}
+
+/** 真机模式下把当前样本 ID 绑到 provider 的异步链，预算守卫据此按题计数。 */
+function bindSampleScope(testSuite: EvaluateTestSuite): void {
+  const wrap = (entry: unknown): unknown => {
+    if (typeof entry !== 'function') return entry;
+    const call = entry as (...args: unknown[]) => unknown;
+    return (prompt: string, context: { vars?: Record<string, unknown> } | undefined, ...rest: unknown[]) =>
+      runWithSampleScope(String(context?.vars?.sampleId ?? ''), () => call(prompt, context, ...rest));
+  };
+  const providers: unknown = testSuite.providers;
+  (testSuite as { providers?: unknown }).providers = Array.isArray(providers)
+    ? providers.map(wrap)
+    : wrap(providers);
 }
 
 export async function runPromptfooEval(
@@ -370,14 +394,30 @@ export async function runPromptfooEval(
     return result;
   }
 
+  // 4.1：真实模式的套件选择必须在展开套件和导入框架之前确认；缺省或 all 一律零调用退出。
+  let realRequest: RealModeRequest | undefined;
+  let realBudget: RealModeBudget | undefined;
+  let realFetch: typeof fetch | undefined;
+  if (options.mode === 'real') {
+    if (!options.suiteExplicit || options.suite === 'all') {
+      throw new Error('真实模式必须显式指定单个 --suite intent 或 --suite policy，禁止缺省或 all');
+    }
+    const planned = options.suite === 'intent'
+      ? (await readIntentDataset()).samples.length
+      : (await readFrozenPolicySamples()).length;
+    realRequest = resolveRealMode({ ...options.realArgs, suite: options.suite }, planned, deps.env ?? process.env);
+    // 一次运行共用一个预算对象，不能每个套件各分配一份额度。
+    realBudget = newBudget(realRequest.maxCalls);
+    realFetch = createGuardedFetch(realRequest, realBudget, deps.fetchImpl);
+  }
+
   const { default: promptfoo } = await import('promptfoo');
   const variantFixtures = options.variant ? await readComparisonFixtures() : undefined;
   const suites: PromptfooSuite[] = options.suite === 'all' ? [...PROMPTFOO_SUITES] : [options.suite];
   const reports: AnyPromptfooReport[] = [];
 
   for (const suite of suites) {
-    const isReal = options.mode === 'real';
-      const suiteDir = resolve(outputDir, options.variant ? `${options.variant}/${suite}` : suite);
+    const suiteDir = resolve(outputDir, options.variant ? `${options.variant}/${suite}` : suite);
     mkdirSync(suiteDir, { recursive: true });
 
     if (suite === 'intent') {
@@ -387,29 +427,25 @@ export async function runPromptfooEval(
         ? applyIntentVariant(baseFixtures, dataset, variantFixtures, options.variant)
         : baseFixtures;
       const expectedById = new Map(dataset.samples.map((sample) => [sample.id, sample.expectation.label]));
-      const request = isReal
-        ? resolveRealMode({ ...options.realArgs, suite }, dataset.samples.length, deps.env)
-        : undefined;
-      const budget = request ? newBudget(request.maxCalls) : undefined;
-      const guarded = request && budget
-        ? createGuardedFetch(request, budget, deps.fetchImpl)
-        : undefined;
+      const request = realRequest;
+      const budget = realBudget;
       const { testSuite, provider } = buildIntentTestSuite(dataset, fixtures, {
         outputPath: resolve(suiteDir, 'promptfoo-results.json'),
         writeLatestResults: !!options.variant,
-        ...(request && budget && guarded
+        ...(request && budget && realFetch
           ? {
               mode: 'real' as const,
               model: request.model,
               apiKey: request.apiKey,
-              fetchImpl: guarded,
-              upstreamCallCount: () => budget.calls,
-              upstreamFailure: () => realFailureOf(budget) as IntentFailureKind | undefined,
+              fetchImpl: realFetch,
+              upstreamCallCount: (sampleId?: string) => budget.callsBySample.get(sampleId ?? '') ?? 0,
+              upstreamFailure: (sampleId?: string) => realFailureOf(budget, sampleId) as IntentFailureKind | undefined,
               classifierFactory: ({ fetchImpl, apiKey, timeoutMs, model, endpoint }) =>
                 createHandoffClassifier({ fetchImpl, apiKey, timeoutMs, model, endpoint })
             }
           : {})
       });
+      if (request) bindSampleScope(testSuite);
       const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 4 });
       const report = buildReport(await record.toEvaluateSummary(), expectedById);
       report.mode = request ? 'real' : 'fixture';
@@ -417,40 +453,36 @@ export async function runPromptfooEval(
       if (options.variant) report.variant = options.variant;
       const reportPath = resolve(suiteDir, 'report.json');
       writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
-      printReport(report, reportPath, provider.callCounts().size);
+      printReport(report, reportPath, [...provider.callCounts().values()].reduce((sum, value) => sum + value, 0));
       reports.push(report);
       continue;
     }
 
     const samples = await readFrozenPolicySamples();
     const fixtures = await readPolicyFixtures();
-    const request = isReal
-      ? resolveRealMode({ ...options.realArgs, suite }, samples.length, deps.env)
-      : undefined;
-    const budget = request ? newBudget(request.maxCalls) : undefined;
-    const guarded = request && budget
-      ? createGuardedFetch(request, budget, deps.fetchImpl)
-      : undefined;
+    const request = realRequest;
+    const budget = realBudget;
     const { testSuite, provider } = buildPolicyTestSuite(samples, fixtures, {
       outputPath: resolve(suiteDir, 'promptfoo-results.json'),
-      ...(request && budget && guarded
+      ...(request && budget && realFetch
         ? {
             mode: 'real' as const,
             model: request.model,
             apiKey: request.apiKey,
-            fetchImpl: guarded,
-            upstreamCallCount: () => budget.calls,
-            upstreamFailure: () => realFailureOf(budget) as PolicyFailureKind | undefined
+            fetchImpl: realFetch,
+            upstreamCallCount: (sampleId?: string) => budget.callsBySample.get(sampleId ?? '') ?? 0,
+            upstreamFailure: (sampleId?: string) => realFailureOf(budget, sampleId) as PolicyFailureKind | undefined
           }
         : {})
     });
+    if (request) bindSampleScope(testSuite);
     const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 1 });
     const report = buildPolicyReport(await record.toEvaluateSummary(), samples);
     report.mode = request ? 'real' : 'fixture';
     if (request && budget) report.real = realInfoOf(request, budget, report);
     const reportPath = resolve(suiteDir, 'report.json');
     writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
-    printReport(report, reportPath, provider.callCounts().size);
+    printReport(report, reportPath, [...provider.callCounts().values()].reduce((sum, value) => sum + value, 0));
     reports.push(report);
   }
 

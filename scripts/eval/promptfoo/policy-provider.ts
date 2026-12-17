@@ -66,9 +66,9 @@ export interface PolicyProviderOptions {
   rerankClient?: ReturnType<typeof createPolicyRerank>;
   /** 默认固定传输响应；显式真机模式时由预算守卫提供真实 fetch。 */
   fetchImpl?: typeof fetch;
+  upstreamCallCount?: (sampleId?: string) => number;
+  upstreamFailure?: (sampleId?: string) => PolicyFailureKind | undefined;
   mode?: 'fixture' | 'real';
-  upstreamCallCount?: () => number;
-  upstreamFailure?: () => PolicyFailureKind | undefined;
 }
 
 export interface PolicyProvider extends ApiProvider {
@@ -113,7 +113,7 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
       }
       const { sampleId, question } = parsed.data;
       const transport = createPolicyTransport(options.fixtures, { endpoint: options.endpoint, apiKey });
-      const upstreamBefore = options.upstreamCallCount?.() ?? 0;
+      const upstreamBefore = options.upstreamCallCount?.(sampleId) ?? 0;
       const fetchImpl = options.fetchImpl ?? transport.fetchImpl;
       const embedding = options.embeddingClient ?? createPolicyEmbedding();
       const rerank = options.rerankClient ?? createPolicyRerank();
@@ -152,6 +152,7 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         modelInputCandidates: [],
         degraded: true
       };
+      let upstreamCalls = 0;
       try {
         const http = await app.inject({
           method: 'POST',
@@ -162,7 +163,7 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         observation.httpStatus = http.statusCode;
         // 上游异常被站内路由转成 502；按传输层记录的原因单列执行错误，不混入业务失败。
         if (http.statusCode >= 500) {
-          observation.failure = options.upstreamFailure?.() ?? transport.state.failureKind ?? 'upstream_error';
+          observation.failure = options.upstreamFailure?.(sampleId) ?? transport.state.failureKind ?? 'upstream_error';
           observation.status = observation.failure;
         } else {
           const parsedResponse = chatResponseSchema.safeParse(http.json<unknown>());
@@ -177,11 +178,12 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
           observation.quoteLocatable = quoteLocatable(observation.sourceId, observation.evidenceQuote);
         }
       } catch (error) {
-        observation.failure = failureFromError(error, options.upstreamFailure?.() ?? transport.state.failureKind);
+        observation.failure = failureFromError(error, options.upstreamFailure?.(sampleId) ?? transport.state.failureKind);
         observation.status = observation.failure;
       } finally {
-        const upstreamAfter = options.upstreamCallCount?.() ?? transport.state.calls;
-        observation.generationCalls = Math.max(0, upstreamAfter - upstreamBefore);
+        const upstreamAfter = options.upstreamCallCount?.(sampleId) ?? transport.state.calls;
+        upstreamCalls = Math.max(0, upstreamAfter - upstreamBefore);
+        observation.generationCalls = upstreamCalls;
         const route = routes.at(-1);
         observation.candidates = [...(route?.candidates ?? [])];
         observation.modelInputCandidates = [...(route?.modelInputCandidateIds ?? [])];
@@ -190,7 +192,7 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         observation.evidenceReason = route?.reason;
         await app.close();
       }
-      calls.set(sampleId, (calls.get(sampleId) ?? 0) + 1);
+      calls.set(sampleId, upstreamCalls);
       return { output: JSON.stringify(observation) };
     },
     callCounts: () => calls

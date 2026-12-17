@@ -1,5 +1,10 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-17 · 任务 4.1 交付
+
+- **实现入口**　`run.ts` 在解析参数后即做真机预检：`--suite` 未显式给出或为 `all` 时先退出，不展开套件、不导入 Promptfoo、不构造 provider。通过后按冻结样本数校验参数/凭证/预算，只建一个预算对象和一个守卫 fetch。`real-mode.ts` 增加样本作用域，按样本 ID 记录调用数与失败原因；provider 不再用全局计数差值算单题次数，报告的调用数按逐题求和。
+- **验证**　在联合验收同一份 `repro.mjs` + 本地替身下，预算 15 且省略套件从 27 次变为零调用退出；`tests/promptfoo-real-mode.test.ts` 7/7，新增并发归属、预算耗尽按样本归因两例；typecheck 通过。复现脚本写回的 `evidence.json` 已恢复原样，验收材料未被改写。
+
 ## 2026-12-17 · 联合验收整改开工
 
 复核 `fda1e0e` 的联合验收，接受对当前 Change 的整改建议：保留已交付的 1.1–3.2 架构，只新增 4.1–4.6 修复任务。父提交 `fda1e0e`。已按用户要求先把决策写入 `design.md`，把六项任务、验收与验证写入 `tasks.md`，把新增行为场景写入 `specs/support-evaluation-baseline/spec.md`，再按顺序开发。

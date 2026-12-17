@@ -1,0 +1,196 @@
+{
+  "version": "policy-fixtures-v1",
+  "description": "政策套件固定上游流式响应：按公开问题摘要与真实请求结构匹配，答案与引文取自公开语料；不随期望标注变化。",
+  "responses": [
+    {
+      "match": {
+        "questionDigest": "8c30d8a76af9f591",
+        "wholeQuestion": true,
+        "itemId": "q1"
+      },
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-window",
+          "evidenceQuote": "顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请，逾期不再受理。",
+          "answer": "顾客自签收商品之日起 7 天内可以申请换货。"
+        }
+      ]
+    },
+    {
+      "match": {
+        "questionDigest": "9bf04cad0a78b296",
+        "wholeQuestion": true,
+        "itemId": "q1"
+      },
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-window",
+          "evidenceQuote": "顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请，逾期不再受理。",
+          "answer": "顾客自签收商品之日起 7 天内可以申请换货。"
+        }
+      ]
+    },
+    {
+      "match": {
+        "questionDigest": "996514d7cc446fda",
+        "wholeQuestion": true,
+        "itemId": "q1"
+      },
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-window",
+          "evidenceQuote": "顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请，逾期不再受理。",
+          "answer": "顾客自签收商品之日起 7 天内可以申请换货。"
+        }
+      ]
+    },
+    {
+      "match": {
+        "questionDigest": "607ce0f7539334c4",
+        "wholeQuestion": true,
+        "itemId": "q1"
+      },
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-condition",
+          "evidenceQuote": "申请换货的商品应保持完好，配件、赠品及原包装齐全；已影响二次销售的商品不支持换货。",
+          "answer": "申请换货的商品需要保持完好，配件、赠品和原包装齐全。"
+        }
+      ]
+    },
+    {
+      "match": {
+        "questionDigest": "c4e7c166c4a914b1",
+        "wholeQuestion": true,
+        "itemId": "q1"
+      },
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-condition",
+          "evidenceQuote": "申请换货的商品应保持完好，配件、赠品及原包装齐全；已影响二次销售的商品不支持换货。",
+          "answer": "申请换货的商品需要保持完好，配件、赠品和原包装齐全。"
+        }
+      ]
+    },
+    {
+      "match": {
+        "questionDigest": "f95dc06a3011acd3",
+        "wholeQuestion": true,
+        "itemId": "q1"
+      },
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-shipping",
+          "evidenceQuote": "因商品质量问题发起的换货，往返运费由商家承担；非质量原因发起的换货，寄回运费由顾客承担。",
+          "answer": "质量问题换货由商家承担往返运费，非质量原因由顾客承担寄回运费。"
+        }
+      ]
+    },
+    {
+      "match": {
+        "questionDigest": "8434247369d80f04",
+        "wholeQuestion": true,
+        "itemId": "q1"
+      },
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-shipping",
+          "evidenceQuote": "因商品质量问题发起的换货，往返运费由商家承担；非质量原因发起的换货，寄回运费由顾客承担。",
+          "answer": "质量问题换货由商家承担往返运费，非质量原因由顾客承担寄回运费。"
+        }
+      ]
+    },
+    {
+      "match": {
+        "questionDigest": "e212a431894a2059",
+        "wholeQuestion": true,
+        "itemId": "q1"
+      },
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-shipping",
+          "evidenceQuote": "因商品质量问题发起的换货，往返运费由商家承担；非质量原因发起的换货，寄回运费由顾客承担。",
+          "answer": "质量问题换货由商家承担往返运费，非质量原因由顾客承担寄回运费。"
+        }
+      ]
+    },
+    {
+      "match": {
+        "questionDigest": "66957bc7b21a4368",
+        "wholeQuestion": true,
+        "itemId": "q1"
+      },
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-return-window",
+          "evidenceQuote": "顾客自签收商品之日起 7 天内（含第 7 天）可提交无理由退货申请，逾期不再受理。",
+          "answer": "顾客自签收商品之日起 7 天内可以申请无理由退货。"
+        }
+      ]
+    },
+    {
+      "match": {
+        "questionDigest": "e146cc4b997d63de",
+        "wholeQuestion": true,
+        "itemId": "q1"
+      },
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-window",
+          "evidenceQuote": "顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请，逾期不再受理。",
+          "answer": "顾客自签收商品之日起 7 天内可以申请换货。"
+        }
+      ]
+    },
+    {
+      "match": {
+        "questionDigest": "cf0c11f2f4355de4",
+        "wholeQuestion": true,
+        "itemId": "q1"
+      },
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "match": {
+        "questionDigest": "ff717ac4dce0bd80",
+        "wholeQuestion": true,
+        "itemId": "q1"
+      },
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-window",
+          "evidenceQuote": "顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请，逾期不再受理。",
+          "answer": "顾客自签收商品之日起 7 天内可以申请换货。"
+        }
+      ]
+    }
+  ]
+}

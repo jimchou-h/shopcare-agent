@@ -16,9 +16,10 @@
   - **验证**　核对 Node 24、pnpm 冻结安装和本地结果读取。用无凭证和模拟凭证分别回放，断言无外发、无缓存替代，比较两次分组和逐题判定。分别注入一次错误结果和一次解析失败，核对 ID、失败原因和分母。
   - **交付证据（2026-12-17）**　`package.json` 固定 `promptfoo@0.120.0` 为 devDependency 并新增 `eval:promptfoo`。`intent-fixtures.ts` 在传输层按公开输入与请求结构匹配固定响应（未匹配即失败、遵守 AbortSignal），`intent-provider.ts` 复用正式 `createHandoffClassifier` 并逐题记录调用数，`intent-suite.ts` 只把问句与允许上下文交给被测方，期望标签留在断言闭包，`run.ts` 在动态导入前关闭遥测/更新检查、禁用缓存与分享并写本地报告。一题与全量 15 题分别验证；`tests/promptfoo-intent.test.ts` 5/5 通过，错标签、未调用、非法结构、超时、替身未匹配五类输出互不相同。Node 24.9.0 / pnpm 10.28.2 下 `pnpm install --frozen-lockfile --offline`、`pnpm typecheck` 与 `openspec validate ... --strict` 通过；无凭证与模拟凭证两次回放逐题结果和分母一致，外部 fetch 零调用。依赖窗口核对时 `package.json`/锁文件无他人未提交改动，且只保留本项两处改动。
 
-- [ ] 2.2 维护者能用 `pnpm eval:promptfoo --suite policy` 核实证据进入生成和最终作答。依赖 2.1 的共用入口，政策接口稳定后整合。使用内存应用、固定检索与正式 C 的生成客户端。
+- [x] 2.2 维护者能用 `pnpm eval:promptfoo --suite policy` 核实证据进入生成和最终作答。依赖 2.1 的共用入口，政策接口稳定后整合。使用内存应用、固定检索与正式 C 的生成客户端。
   - **验收**　报告能区分候选、实际入模顺序、生成结论和最终出处。正例核对指定条款和关键事实，无答案题验证真实拒答路径。只返回 HTTP 200、分类澄清、缓存命中或两版同错均不能代替正例。诊断组不影响当前单问判分。
   - **验证**　用公开题回放正确引用、错引、目标未入模、无依据误答和生成超时。对照实际请求与响应、生成阶段观测和既有判据，核对没有复用演示数据或跨题会话。复跑相关 `eval-diagnosis` 与正式 C 测试。
+  - **交付证据（2026-12-17）**　`policy-fixtures.ts` 以公开问题摘要和流式请求结构匹配固定响应，`policy-retrieval.ts` 用公开语料的字符摘要与词面重叠做固定检索，`policy-provider.ts` 每题新建 `:memory:` 应用并以正式 `createDeepSeekClient().streamPolicy` 走 `deepseek + simplified + rrf-rerank`，关闭直答、缓存与预分类捷径；`policy-suite.ts`/`run.ts` 输出候选、实际入模顺序、生成次数、最终出处与关键事实。`tests/promptfoo-policy.test.ts` 7/7：一题接入、12 题分组 10/1/1（11 通过 + 1 诊断待复核）、无凭证与模拟凭证一致、外部 fetch 零调用，以及错引、目标未入模、无依据误答判据、生成超时与替身未匹配反例。既有 `eval-diagnosis`、`policy-vector-runtime`、`policy-answer-chain` 三文件 37/37 通过。未改生产业务文件；README 登记与 `check:structure` 留待与重构方协调。
 
 ## 3. 在本地复核同题差异
 

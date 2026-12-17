@@ -14,6 +14,14 @@
 | 验收 | 各任务定向验证，最终候选做一次整合检查和一名独立验收者复核。拟仅做[本地对比视图实测](tasks.md#workflow-follow-up)，再提交用户签收 |
 | 暂不执行 | 安装与开发、远端发布、真实模型、云端分享、部署及归档 |
 
+## 2026-12-17 · 任务 2.2 交付
+
+- **并行核对**　开工时重构九项任务已全部勾选，最近提交 `19ebcbd` 为其验收记录，正在修复验收问题；政策模块路径与接口稳定。本项只新增 `scripts/eval/promptfoo/` 政策相关文件与对应测试，改动 `run.ts` 的套件分发；未碰生产业务文件、package.json、README、AGENTS.md 或 CI。
+- **父版本与基线**　开工 HEAD `19ebcbd`。沿用 1.1 冻结的 v1 开发集与分组，固定响应与公开问题摘要一一对应，答案与引文取自公开语料；没有为正确条款人工加分，也不读独立留出集。既有 `eval-diagnosis`、`policy-vector-runtime`、`policy-answer-chain` 先跑 37/37 通过，实现后同条件复跑仍 37/37。
+- **实现入口**　`policy-fixtures.ts`（匹配公开问题摘要 + 核对真实流式请求结构，未匹配即失败）、`policy-retrieval.ts`（固定编码与词面精排）、`policy-provider.ts`（每题独立内存应用、正式流式客户端、逐题观测）、`policy-suite.ts` 与 `run.ts` 的政策分支。报告按样本列出候选顺序、实际入模顺序、生成调用数、最终状态/出处与引文可定位性，诊断组标 `needs_review` 不进计分。
+- **验证**　Node 24.9.0：`pnpm exec vitest run tests/promptfoo-policy.test.ts` 7/7；`pnpm eval:promptfoo --suite=policy --out=<临时目录>` 12 题，10 条有依据与 1 条无依据均通过，1 条历史诊断待复核。外部 `fetch` 间谍零调用；无凭证与模拟凭证逐题一致；错引、目标未入模、无依据误答判据、生成超时与替身未匹配均可区分。测试期间发现正式链路的候选保护会保持目标入模，故将「目标未入模/无依据误答」反例固定在共用判据层；超时被站内路由转为 HTTP 502，provider 按传输层记录单列为 `generation_timeout`。
+- **已知集成项**　新增政策文件尚未登记到 README 文件职责索引，`check:structure` 会返回非零；按用户要求与重构方协调后再更新共享文件。3.1/3.2 与最终全量检查、独立验收仍未执行。
+
 ## 2026-12-17 · 任务 2.1 交付
 
 - **并行与依赖窗口**　1.1 提交 `f3ba145` 后开工。重构方在 `922ce14`–`99c361e` 完成 5.1/6.1，把 `check:structure` 写入 `package.json` 与 CI；本项安装前核对两文件无他人未提交改动。首次尝试 `promptfoo@0.126.0` 会重解析生产 `@langfuse/otel` 的 OTel peer，已回退并改锁 `0.120.0`（engines `>=20`）；最终 `package.json` diff 只有 `eval:promptfoo` 脚本与该 devDependency，`check:structure` 原样保留。锁文件只有新增依赖及 vite/vitest 的 peer 后缀变化，生产依赖版本未变；Dockerfile 运行层仍 `--prod --frozen-lockfile`，不含 Promptfoo。

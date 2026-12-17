@@ -66,7 +66,9 @@ import {
   exitChatFocus,
   intentContextHintOf,
   invalidateVisitorFocus,
-  policyFocusOf
+  jointFocusOf,
+  policyFocusOf,
+  productFocusOf
 } from './conversation-focus.js';
 import { resolveIntent } from './resolve-intent.js';
 import type { HandoffStore } from '../handoff/handoff-store.js';
@@ -77,7 +79,7 @@ import type { RouteObserver } from './retrieval-route.js';
 import { answerProductQuestion } from '../products/answer.js';
 import { answerProductPolicyQuestion } from '../products/joint-answer.js';
 import { productCatalog } from '../products/corpus.js';
-import type { ChatContextStore, ChatFocus } from './context-store.js';
+import type { ChatContextStore } from './context-store.js';
 import { resolveRequestContext } from './request-context.js';
 import type { ShadowIntentOptions } from '../policy-intent/shadow.js';
 import { runMultiPolicy, type MultiPolicyRuntime } from '../policy/multi-policy.js';
@@ -722,19 +724,9 @@ async function runChatRequest(
       // 句柄不可用时以「重置」为准：本轮的无记忆结果是失效造成的，而不是沿用判断。
       const memoryDecision = chatContext.reset ? 'reset' : answer.decision;
       trace.setAttribute('memoryDecision', memoryDecision);
-      // 提交边界：只有 answered 且唯一 SKU 才写入焦点（指纹取自同一目录实例，
-      // 换版后旧指纹自然失效）；歧义、未收录、资料不可用与澄清都清除可沿用的旧焦点，
-      // 避免下一轮又跳回上一轮的旧款。
-      const answerFocus: ChatFocus | undefined =
-        answer.response.status === 'answered' && answer.productId
-          ? {
-              kind: 'product',
-              productId: answer.productId,
-              catalogFingerprint: catalog.fingerprint
-            }
-          : undefined;
+      // 只有 answered 且唯一 SKU 才写入焦点，判断归位到 focus 模块；入口只管提交时机。
       // 客户端已断开（SSE 取消）时不提交本轮焦点，避免迟到结果改变下一轮。
-      if (!clientGone()) commitChatFocus(deps, chatContext, answerFocus, now());
+      if (!clientGone()) commitChatFocus(deps, chatContext, productFocusOf(answer, catalog), now());
       const attributes = {
         capability: 'product_qa',
         status: answer.response.status,
@@ -763,20 +755,8 @@ async function runChatRequest(
         // 句柄不可用时以「重置」为准：本轮的无记忆结果是失效造成的，不是沿用判断。
         const memoryDecision = chatContext.reset ? 'reset' : answer.decision;
         trace.setAttribute('memoryDecision', memoryDecision);
-        // 提交边界：只有 answered 且带出唯一 SKU 才写联合焦点；政策主题只在唯一时附带。
-        // 歧义、未收录、资料不可用与澄清都清除可沿用的旧对象，避免下一轮跳回旧款。
-        const answerFocus: ChatFocus | undefined =
-          answer.response.status === 'answered' && answer.productId
-            ? {
-                kind: 'joint',
-                productId: answer.productId,
-                catalogFingerprint: catalog.fingerprint,
-                ...(answer.policyTopic
-                  ? { policyTopic: answer.policyTopic, corpusVersion: FAQ_CORPUS_VERSION }
-                  : {})
-              }
-            : undefined;
-        if (!clientGone()) commitChatFocus(deps, chatContext, answerFocus, now());
+        // 只有 answered 且带出唯一 SKU 才写联合焦点，判断归位到 focus 模块；入口只管提交时机。
+        if (!clientGone()) commitChatFocus(deps, chatContext, jointFocusOf(answer, catalog), now());
         const attributes = {
           capability: 'product_policy_qa',
           status: answer.response.status,

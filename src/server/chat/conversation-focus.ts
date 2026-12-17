@@ -5,6 +5,8 @@ import { FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
 import { productCatalog } from '../products/corpus.js';
 import type { ProductCatalog } from '../products/catalog.js';
 import type { ChatResponse } from '../../shared/chat.js';
+import type { ProductAnswer } from '../products/answer.js';
+import type { JointAnswer } from '../products/joint-answer.js';
 
 /**
  * 咨询焦点的读写边界。
@@ -116,4 +118,46 @@ export function policyFocusOf(
       ...(topic ? { policyTopic: topic, corpusVersion: FAQ_CORPUS_VERSION } : {})
     }
   };
+}
+
+/**
+ * 商品单问的可沿用焦点。
+ *
+ * 只有 answered 且唯一 SKU 才写入，指纹取自调用方使用的同一份目录实例，
+ * 换版后旧指纹自然失效；歧义、未收录、资料不可用与澄清都不产生焦点，
+ * 由提交边界清除旧焦点，避免下一轮跳回上一轮的旧款。
+ */
+export function productFocusOf(
+  answer: ProductAnswer,
+  catalog: ProductCatalog
+): ChatFocus | undefined {
+  return answer.response.status === 'answered' && answer.productId
+    ? {
+        kind: 'product',
+        productId: answer.productId,
+        catalogFingerprint: catalog.fingerprint
+      }
+    : undefined;
+}
+
+/**
+ * 商品与政策联合问答的可沿用焦点。
+ *
+ * 只有 answered 且带出唯一 SKU 才写联合焦点；政策主题只在唯一公开主题时附带。
+ * 其余结果不产生焦点，提交边界据此清除旧对象，避免下一轮跳回旧款。
+ */
+export function jointFocusOf(
+  answer: JointAnswer,
+  catalog: ProductCatalog
+): ChatFocus | undefined {
+  return answer.response.status === 'answered' && answer.productId
+    ? {
+        kind: 'joint',
+        productId: answer.productId,
+        catalogFingerprint: catalog.fingerprint,
+        ...(answer.policyTopic
+          ? { policyTopic: answer.policyTopic, corpusVersion: FAQ_CORPUS_VERSION }
+          : {})
+      }
+    : undefined;
 }

@@ -1,5 +1,10 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-17 · 任务 4.3 交付
+
+- **实现入口**　`scoring.ts` 是唯一三层判分入口，复用既有 `diagnosis.ts` 与 `key-facts.ts`，不新增业务正则。被引用校验拦下的编造计模型失败、端到端 `safe_refusal`，不会因为最终拒答变成模型通过；真实模式事实文字未匹配单列 `needs_review`。`intentScoreFromProvider` 让原生断言与项目报告都按 provider 元数据的调用数判分，未调用直接执行错误。
+- **验证**　`tests/promptfoo-scoring.test.ts` 新增六例覆盖表格五个场景与未调用；全部 promptfoo 测试 37/37，typecheck 通过。联合验收 `repro.mjs` 的伪造引文由 `passed` 变为失败并标安全拒答，“七日”改写由 `key_fact_missing` 变为 `needs_review`，12 题入模仍全部对齐。验收脚本的证据文件已恢复原样。
+
 ## 2026-12-17 · 任务 4.2 交付
 
 - **实现入口**　`policy-trace.ts` 提供本地 `SupportTracer` 替身，只接收已审查的 span 属性；`policy-provider.ts` 注入 tracer，检索候选取 `retrieval.candidates`，实际入模严格取 `generation.answer` 的 `modelInputCandidateIds`，另记录生成状态、原因码、引用校验问题/诊断与最终引用决定。路由观测仍保留，但不再冒充生成入模。

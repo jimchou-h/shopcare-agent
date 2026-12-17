@@ -36,7 +36,7 @@ export function buildPolicyTestSuite(
     tests: samples.map((sample) => ({
       description: sample.sampleId,
       vars: { sampleId: sample.sampleId, question: sample.question },
-      assert: [{ type: 'javascript', value: policyAssertion(sample) }]
+      assert: [{ type: 'javascript', value: policyAssertion(sample, options.mode) }]
     })),
     sharing: false,
     writeLatestResults: options.writeLatestResults ?? false,

@@ -12,7 +12,7 @@ import {
   type IntentModelInput
 } from './contracts.js';
 import { createFixtureTransport, type IntentFixtures } from './intent-fixtures.js';
-import { scoreIntent } from './rubric.js';
+import { scoreIntent, type IntentScore } from './rubric.js';
 
 /** Promptfoo 会把布尔变量转成字符串，这里按字面量还原，避免 "false" 变成 true。 */
 function booleanVar(value: unknown): boolean | undefined {
@@ -141,23 +141,35 @@ export function createIntentProvider(options: IntentProviderOptions): IntentProv
   return provider;
 }
 
+/** 项目报告与 Promptfoo 断言共用同一份元数据判据，避免两份判定冲突。 */
+export interface IntentProviderMetadata {
+  failureKind?: IntentFailureKind;
+  calls?: number;
+}
+
+export function intentScoreFromProvider(
+  output: string,
+  expected: IntentLabel,
+  metadata: IntentProviderMetadata = {}
+): IntentScore {
+  const { failureKind } = metadata;
+  // 分类器未调用却给出期望标签也不能通过：调用数来自 provider 元数据，不由输出猜测。
+  const called = (metadata.calls ?? 0) > 0 && failureKind !== 'not_called';
+  return scoreIntent(
+    {
+      called,
+      label: called && isIntentLabel(output) ? output : undefined,
+      ...(failureKind ? { failureKind } : {})
+    },
+    expected
+  );
+}
+
 /** 期望值只出现在断言闭包里，不进入 prompt 或 provider vars。 */
 export function intentAssertion(expected: IntentLabel): AssertionValueFunction {
   return (output: string, context): GradingResult => {
-    const metadata = (context.providerResponse?.metadata ?? {}) as {
-      failureKind?: IntentFailureKind;
-      calls?: number;
-    };
-    const failureKind = metadata.failureKind;
-    const called = (metadata.calls ?? 0) > 0 && failureKind !== 'not_called';
-    const score = scoreIntent(
-      {
-        called,
-        label: called && isIntentLabel(output) ? output : undefined,
-        ...(failureKind ? { failureKind } : {})
-      },
-      expected
-    );
+    const metadata = (context.providerResponse?.metadata ?? {}) as IntentProviderMetadata;
+    const score = intentScoreFromProvider(output, expected, metadata);
     return {
       pass: score.verdict === 'passed',
       score: score.verdict === 'passed' ? 1 : 0,

@@ -209,7 +209,8 @@ describe('2.2 政策故障注入反例', () => {
       ...base,
       status: 'insufficient_evidence',
       sourceId: undefined,
-      answer: undefined
+      answer: undefined,
+      generationReasonCode: 'policy_detail_not_specified'
     }).pass).toBe(true);
   });
 

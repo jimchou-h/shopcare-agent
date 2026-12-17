@@ -13,6 +13,7 @@ import {
 import type { IntentFailureKind, IntentLabel, PolicyGroup, Verdict } from './contracts.js';
 import { readFrozenPolicySamples, readIntentDataset, type FrozenPolicySample } from './dataset.js';
 import { readIntentFixtures } from './intent-fixtures.js';
+import { intentScoreFromProvider, type IntentProviderMetadata } from './intent-provider.js';
 import { buildIntentTestSuite } from './intent-suite.js';
 import {
   INTENT_SUITE_VERSION,
@@ -22,7 +23,7 @@ import {
   type PromptfooSuite
 } from './manifest.js';
 import { readPolicyFixtures } from './policy-fixtures.js';
-import { scorePolicyObservation, type PolicyFailureKind, type PolicyObservation } from './policy-provider.js';
+import type { PolicyFailureKind, PolicyObservation } from './policy-provider.js';
 import { buildPolicyTestSuite } from './policy-suite.js';
 import {
   createGuardedFetch,
@@ -36,6 +37,13 @@ import {
   type RealModeRequest
 } from './real-mode.js';
 import { scoreIntent, summarizeVerdicts } from './rubric.js';
+import {
+  gradePolicyObservation,
+  type PolicyCitationVerdict,
+  type PolicyEndToEnd,
+  type PolicyFactVerdict,
+  type PolicyModelVerdict
+} from './scoring.js';
 
 export interface PromptfooCliOptions {
   suite: PromptfooSuite | 'all';
@@ -168,6 +176,11 @@ export interface PolicyPromptfooReport {
     };
     actual: string;
     verdict: Verdict;
+    /** 三层判分：模型表现、服务端引用校验、端到端结果互不代替。 */
+    modelVerdict: PolicyModelVerdict;
+    citationVerdict: PolicyCitationVerdict;
+    factVerdict: PolicyFactVerdict;
+    endToEnd: PolicyEndToEnd;
     failureKind?: PolicyFailureKind;
     observation: PolicyObservation;
   }>;
@@ -177,19 +190,17 @@ export type AnyPromptfooReport = PromptfooReport | PolicyPromptfooReport;
 
 function buildReport(
   summary: EvaluateSummaryV3 | EvaluateSummaryV2,
-  expectedById: Map<string, IntentLabel>
+  expectedById: Map<string, IntentLabel>,
+  mode: 'fixture' | 'real'
 ): PromptfooReport {
   const results = summary.results.map((result: EvaluateResult) => {
     const sampleId = String(result.vars?.sampleId ?? '');
     const expected = expectedById.get(sampleId);
-    if (!expected) throw new Error(`结果出现未冻结的样本 ID：${sampleId}`);
+    if (!expected) throw new Error(`结果出现未冻结的意图样本 ID：${sampleId}`);
     const actual = String(result.response?.output ?? '');
-    const failureKind = actual.startsWith('ERROR:')
-      ? (actual.slice('ERROR:'.length) as IntentFailureKind)
-      : undefined;
-    const score = failureKind
-      ? scoreIntent({ called: failureKind !== 'not_called', failureKind }, expected)
-      : scoreIntent({ called: true, label: actual as IntentLabel }, expected);
+    const metadata = (result.response?.metadata ?? {}) as IntentProviderMetadata;
+    // 与原生断言共用 intentScoreFromProvider：未调用时不会因输出碰巧正确而通过。
+    const score = intentScoreFromProvider(actual, expected, metadata);
     return {
       sampleId,
       expected,
@@ -203,7 +214,7 @@ function buildReport(
     suiteVersion: INTENT_SUITE_VERSION,
     fixtureVersion: 'intent-fixtures-v1',
     toolVersion: PROMPTFOO_VERSION,
-    mode: 'fixture',
+    mode,
     node: process.version,
     planned: results.length,
     summary: summarizeVerdicts(results.map((result) => result.verdict)),
@@ -223,7 +234,8 @@ function parsePolicyObservation(output: string): PolicyObservation | undefined {
 
 function buildPolicyReport(
   summary: EvaluateSummaryV3 | EvaluateSummaryV2,
-  samples: readonly FrozenPolicySample[]
+  samples: readonly FrozenPolicySample[],
+  mode: 'fixture' | 'real'
 ): PolicyPromptfooReport {
   const byId = new Map(samples.map((sample) => [sample.sampleId, sample]));
   const groupVerdicts: Record<PolicyGroup, Verdict[]> = {
@@ -237,47 +249,35 @@ function buildPolicyReport(
     if (!sample) throw new Error(`结果出现未冻结的政策样本 ID：${sampleId}`);
     const output = String(result.response?.output ?? '');
     const observation = parsePolicyObservation(output);
-    if (!observation) {
-      groupVerdicts[sample.group].push('execution_error');
-      return {
-        sampleId,
-        group: sample.group,
-        expected: sample.expectation,
-        actual: output,
-        verdict: 'execution_error' as Verdict,
-        failureKind: 'invalid_structure' as PolicyFailureKind,
-        observation: {
-          status: 'invalid_structure',
-          httpStatus: 0,
-          quoteLocatable: false,
-          generationCalls: 0,
-          candidates: [],
-          modelInputCandidates: [],
-          generationObserved: false,
-          modelInputObserved: false,
-          validationDiagnostics: [],
-          degraded: true,
-          failure: 'invalid_structure'
-        } satisfies PolicyObservation
-      };
-    }
-    const score = scorePolicyObservation(sample, observation);
-    const verdict: Verdict = observation.failure
-      ? 'execution_error'
-      : sample.group === 'diagnosis'
-        ? 'needs_review'
-        : score.pass
-          ? 'passed'
-          : 'failed';
-    groupVerdicts[sample.group].push(verdict);
+    // 判分只走 scoring.ts：原生断言和项目报告读到的是同一份三层结论。
+    const score = gradePolicyObservation(sample, observation, mode);
+    groupVerdicts[sample.group].push(score.verdict);
     return {
       sampleId,
       group: sample.group,
       expected: sample.expectation,
-      actual: `${observation.status}|出处=${observation.sourceId ?? 'none'}|生成=${observation.generationCalls}`,
-      verdict,
-      ...(observation.failure ? { failureKind: observation.failure } : {}),
-      observation
+      actual: observation
+        ? `${observation.status}|出处=${observation.sourceId ?? 'none'}|生成=${observation.generationCalls}`
+        : output,
+      verdict: score.verdict,
+      modelVerdict: score.modelVerdict,
+      citationVerdict: score.citationVerdict,
+      factVerdict: score.factVerdict,
+      endToEnd: score.endToEnd,
+      ...(score.failureKind ? { failureKind: score.failureKind } : {}),
+      observation: observation ?? {
+        status: 'invalid_structure',
+        httpStatus: 0,
+        quoteLocatable: false,
+        generationCalls: 0,
+        candidates: [],
+        modelInputCandidates: [],
+        generationObserved: false,
+        modelInputObserved: false,
+        validationDiagnostics: [],
+        degraded: true,
+        failure: 'invalid_structure'
+      } satisfies PolicyObservation
     };
   });
   return {
@@ -285,7 +285,7 @@ function buildPolicyReport(
     suiteVersion: POLICY_SUITE_VERSION,
     fixtureVersion: 'policy-fixtures-v1',
     toolVersion: PROMPTFOO_VERSION,
-    mode: 'fixture',
+    mode,
     node: process.version,
     planned: results.length,
     summary: summarizeVerdicts(results.map((result) => result.verdict)),
@@ -450,7 +450,7 @@ export async function runPromptfooEval(
       });
       if (request) bindSampleScope(testSuite);
       const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 4 });
-      const report = buildReport(await record.toEvaluateSummary(), expectedById);
+      const report = buildReport(await record.toEvaluateSummary(), expectedById, options.mode);
       report.mode = request ? 'real' : 'fixture';
       if (request && budget) report.real = realInfoOf(request, budget, report);
       if (options.variant) report.variant = options.variant;
@@ -480,7 +480,7 @@ export async function runPromptfooEval(
     });
     if (request) bindSampleScope(testSuite);
     const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 1 });
-    const report = buildPolicyReport(await record.toEvaluateSummary(), samples);
+    const report = buildPolicyReport(await record.toEvaluateSummary(), samples, options.mode);
     report.mode = request ? 'real' : 'fixture';
     if (request && budget) report.real = realInfoOf(request, budget, report);
     const reportPath = resolve(suiteDir, 'report.json');

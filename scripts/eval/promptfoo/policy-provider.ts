@@ -8,12 +8,11 @@ import { chatResponseSchema } from '../../../src/shared/chat.js';
 import type { RetrievalObservation } from '../../../src/server/chat/retrieval-route.js';
 import type { PolicyTraceObservation } from './policy-trace.js';
 import type { PolicySample } from '../contracts.js';
-import { diagnosePolicyOutcome } from '../diagnosis.js';
-import { keyFactsMatched } from '../key-facts.js';
 import type { FrozenPolicySample } from './dataset.js';
 import { createPolicyTransport, type PolicyFixtures } from './policy-fixtures.js';
 import { createPolicyEmbedding, createPolicyRerank } from './policy-retrieval.js';
 import { createPolicyTracer } from './policy-trace.js';
+import { gradePolicyObservation } from './scoring.js';
 
 const JSON_HEADERS = { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test' };
 
@@ -41,6 +40,8 @@ export const POLICY_FAILURE_KINDS = [
 export type PolicyFailureKind = (typeof POLICY_FAILURE_KINDS)[number];
 
 export interface PolicyObservation {
+  /** 本次运行模式；判分据此区分确定性替身与真实答复的事实匹配口径。 */
+  runMode?: 'fixture' | 'real';
   /** 端到端最终状态与出处。 */
   status: string;
   httpStatus: number;
@@ -159,6 +160,7 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
       } as never);
 
       const observation: PolicyObservation = {
+        runMode: options.mode,
         status: 'invalid_structure',
         httpStatus: 0,
         quoteLocatable: false,
@@ -233,6 +235,7 @@ function readObservation(output: string): PolicyObservation | undefined {
     const raw: unknown = JSON.parse(output);
     const parsed = z
       .object({
+        runMode: z.enum(['fixture', 'real']).optional(),
         status: z.string(),
         httpStatus: z.number(),
         sourceId: z.string().optional(),
@@ -271,77 +274,25 @@ function readObservation(output: string): PolicyObservation | undefined {
   }
 }
 
-/** 判分主体。期望条款、关键事实与分组只进入这里，不随 vars 或 prompt 发给被测方。 */
-function gradePolicy(sample: FrozenPolicySample, output: string): GradingResult {
-    const rawOutput = String(output);
-    const observed = readObservation(rawOutput);
-    if (!observed) {
-      return { pass: false, score: 0, reason: 'execution_error: 输出结构非法' };
-    }
-    if (observed.failure) {
-      return { pass: false, score: 0, reason: `execution_error: ${observed.failure}` };
-    }
-    // 历史边界题只展示实际状态与出处，不并入有答案或无答案的正确率。
-    if (sample.group === 'diagnosis') {
-      return {
-        pass: true,
-        score: 0,
-        reason: `needs_review: 实际状态 ${observed.status}，出处 ${observed.sourceId ?? 'none'}`
-      };
-    }
-
-    const expectedAnswered = sample.expectation.response === 'answered';
-    const expectedIds = sample.expectation.evidenceIds;
-    const answer = observed.answer ?? '';
-    const factsMatched = expectedAnswered ? keyFactsMatched(sample.expectation.keyFacts, answer) : true;
-    const diagnosis = diagnosePolicyOutcome({
-      expectAnswered: expectedAnswered,
-      expectedIds,
-      keyFacts: sample.expectation.keyFacts,
-      status: observed.status,
-      ...(observed.sourceId ? { evidenceId: observed.sourceId } : {}),
-      candidates: observed.candidates,
-      keyFactsMatched: factsMatched,
-      ...(observed.evidenceReason ? { evidenceReason: observed.evidenceReason } : {})
-    });
-
-    const commonFailures: string[] = [];
-    if (observed.httpStatus !== 200) commonFailures.push(`http_${observed.httpStatus}`);
-    if (observed.generationCalls !== 1) commonFailures.push(`generation_calls=${observed.generationCalls}`);
-    if (observed.degraded || observed.route !== 'rrf-rerank') commonFailures.push('degraded_route');
-
-    if (!expectedAnswered) {
-      if (observed.status !== 'insufficient_evidence' || observed.sourceId) {
-        commonFailures.push('false_answer');
-      }
-      const reason = commonFailures.length ? `failed: ${commonFailures.join(';')}` : 'passed: 正确拒答';
-      return { pass: commonFailures.length === 0, score: commonFailures.length ? 0 : 1, reason };
-    }
-
-    // 命中候选但未实际入模不能算正例；文献出处已核验也要核对生成器确实收到了目标。
-    const targetInModelInput = expectedIds.some((id) => observed.modelInputCandidates.includes(id));
-    if (!targetInModelInput) commonFailures.push('not_in_model_input');
-    if (observed.mode !== 'generated') commonFailures.push(`mode=${observed.mode ?? 'none'}`);
-    if (!observed.quoteLocatable) commonFailures.push('citation_validation_failed');
-    if (diagnosis.failureCategory) commonFailures.push(diagnosis.reason ?? diagnosis.failureCategory);
-
-    return {
-      pass: commonFailures.length === 0,
-      score: commonFailures.length ? 0 : 1,
-      reason: commonFailures.length ? `failed: ${commonFailures.join(';')}` : 'passed: 证据入模且引用核验通过'
-    };
+/** 原生断言只做一次判分：与项目报告共用 scoring.ts 的三层口径。 */
+export function policyAssertion(
+  sample: FrozenPolicySample,
+  mode?: 'fixture' | 'real'
+): AssertionValueFunction {
+  return (output: string) => {
+    const score = gradePolicyObservation(sample, readObservation(output), mode);
+    return { pass: score.pass, score: score.score, reason: score.reason };
+  };
 }
 
-export function policyAssertion(sample: FrozenPolicySample): AssertionValueFunction {
-  return (output: string) => gradePolicy(sample, output);
-}
-
-/** 供 2.2 定向测试直接构造断言输入，避免复制判分逻辑。 */
+/** 供定向测试直接构造判分输入，不复制判分逻辑。 */
 export function scorePolicyObservation(
   sample: FrozenPolicySample,
-  observation: PolicyObservation
+  observation: PolicyObservation,
+  mode?: 'fixture' | 'real'
 ): GradingResult {
-  return gradePolicy(sample, JSON.stringify(observation));
+  const score = gradePolicyObservation(sample, observation, mode);
+  return { pass: score.pass, score: score.score, reason: score.reason };
 }
 
 export type PolicySampleExpectation = PolicySample['expectation'];

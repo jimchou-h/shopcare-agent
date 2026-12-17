@@ -33,6 +33,29 @@
   - **验证**　用真实安装的 Promptfoo 跑两次离线命令，检查保存结果、原生对比视图与分组摘要。验证旧命令、CI 和生产依赖边界。核对重构后导入与 README 说明，不把验证工具的故障注入数据当作模型效果。
   - **交付证据（2026-12-17）**　`comparison.ts` 用受控夹具只替换固定上游标签，`run.ts` 的 `--variant=base|candidate` 与 `--compare` 只读本地报告并按题给出改善/退化/持续失败/持续通过；缺题、重复、模式混用、variant 未声明或判分变化均写 `comparable:false` 和原因，不生成发布结论。`scripts/eval/promptfoo/COMPARISON.md` 给出两次离线命令、版本、分母、失败定位与 `http://127.0.0.1:15532/` 原生视图入口。`tests/promptfoo-comparison.test.ts` 4/4；全部 promptfoo 测试 28/28，`pnpm eval --subset=dev --modes=preset` 仍 40/40，`openspec validate ... --strict` 通过。原生视图依赖 `better-sqlite3`，`package.json` 的 `pnpm.onlyBuiltDependencies` 只为它放开构建脚本，生产安装仍 `--prod` 且不含 Promptfoo。README 登记留待与重构方协调。
 
+## 4. 验收问题整改（2026-12-17 联合复验）
+
+以下六项只修评测工具，不重新设计架构。全程公开开发集 + 本地传输替身，不改业务、Prompt、检索、引用校验或线上 API。每项独立验证后按文件范围提交，完成后交用户独立验收。
+
+- [ ] 4.1 修复真实模型调用预算。依赖既有 3.1。真实模式必须在展开套件之前要求显式单个 `--suite`，缺省或 `all` 零调用退出；预检参数、凭证和预算后，按整次运行统一计数；并发调用按样本 ID 独立记录，保留超时、中止、预算耗尽等具体失败原因。
+  - **验收**　预算 15 且未指定套件时零调用退出，不重现分类 15 + 生成 12 共 27 次。报告的被测调用总和与预算计数一致，单题调用不因共享计数差值失真。
+  - **验证**　用 `reports/local-verification/dual-fda1e0e-6e274/repro.mjs` 的本地替身复现脚本核对修复前后计数；覆盖多套件并发、超时、中止和预算耗尽的失败归因；确认真机与替身报告均可追溯。
+- [ ] 4.2 修复政策评测的证据观测。依赖 2.2、既有 `generation.answer` 观测点。参考 `src/server/policy/answer-question.ts` 生成阶段，分别记录检索候选 ID/顺序、实际入模 ID/顺序、生成结论与原因码、引用校验结果、最终状态与出处；不使用路由阶段候选名单替代实际入模。
+  - **验收**　12 道政策题逐题对照真实模型请求，入模 ID 与顺序完全一致。
+  - **验证**　用传输替身记录的请求逐题比对报告，覆盖换货期限实际第 4 而报告第 1、分期付款实际 5 条而报告 0 条两个已知差异；复跑政策相关既有测试。
+- [ ] 4.3 修复评测判分逻辑。依赖 4.2。模型表现、服务端引用校验和端到端结果分别统计；分类器未调用不得判通过；语义正确但关键事实文本不匹配进 `needs_review` 并单列事实匹配；无答案题必须核实模型明确拒答；Promptfoo 原生断言与项目报告复用同一判据。禁止增加业务正则或修改线上回答逻辑提高通过率。
+  - **验收**　正确拒答=模型通过/端到端通过；编造被拦截=模型失败/端到端安全拒答；错误回答未拦截=两者失败；未调用=执行异常；超时=执行异常。注入伪造引文与“七日”改写后的判定符合上表。
+  - **验证**　逐条回放五个场景，核对两份报告逐题判定一致；复用 `diagnosis.ts`、`key-facts.ts` 既有判据，不复制判分实现。
+- [ ] 4.4 修复分母与版本对照。依赖 4.3。以运行前冻结样本清单确定分母，未执行、异常、待复核保留；校验报告 schema、样本 ID、分组、题集摘要、判分版本、模型配置、语料版本、运行模式与 base/candidate 角色；按 ID 对齐，不依赖顺序；未执行变通过单列，不计业务改善。
+  - **验收**　同题同缺、双方同缺版本、角色对调、未声明模型或判分变化均判不可比；两侧持续答错仍为持续失败。
+  - **验证**　实现复现脚本列出的五个反例，按 ID 打乱顺序结果不变；缺项保留原分母和原因，不从未执行或成功交集重算。
+- [ ] 4.5 修复离线运行与数据安全边界。依赖 3.1。默认离线禁止非必要外呼（含 Promptfoo 遥测）；框架首次导入前启用外呼监控，并用独立冷启动进程验证；查看器只监听 `127.0.0.1`；模型正文在评测器内部判分，持久化只保留允许的脱敏摘要、证据 ID、判分与原因码；非法参数、未知样本 ID 和异常不回显原始敏感内容；默认复跑按运行 ID 隔离不覆盖历史；项目报告与原生视图区分真机和替身。
+  - **验收**　合成敏感标记不出现在项目报告、原生结果、日志和导出文件；冷启动拦截无遥测外发；重复运行保留两次报告。
+  - **验证**　用新进程在导入前安装外呼监控，检查回环视图启动参数；扫描各类产物中的标记；核查运行目录隔离与模式标注。
+- [ ] 4.6 补齐导航与整体验证。依赖 4.1–4.5。同步 README 登记 `COMPARISON.md`、`comparison.ts`、`dataset/comparison-variants-v1.json`，并执行最终命令清单与两次离线对照、Promptfoo 本地视图复核。
+  - **验收**　`pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm check:structure`、`pnpm eval --subset=dev --modes=preset`、`pnpm eval:promptfoo`、`openspec validate standardize-agent-evaluation --strict` 全部通过；目录导航一致。
+  - **验证**　记录实测命令与结果；对于已知 Windows 临时目录 EBUSY 等非本 Change 缺陷，串行复跑并如实标注；不重跑付费模型或独立留出集。
+
 ## Workflow follow-up
 
 - **整合**　最终候选统一运行 `pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm eval --subset=dev --modes=preset --out=reports/eval/ci`、`pnpm eval:promptfoo` 和 `openspec validate standardize-agent-evaluation --strict`。重构的 `pnpm check:structure` 可用后一起运行。核对生产安装不包含 Promptfoo，复用同候选的冻结安装及 Docker 构建检查。

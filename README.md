@@ -291,8 +291,10 @@ RETRIEVAL_STRATEGY=rrf-rerank POLICY_ANSWER_CHAIN=simplified pnpm start
 pnpm typecheck
 pnpm test
 pnpm build
+pnpm check:structure
 ```
 
+`pnpm check:structure` 只读核对 README 文件职责索引与实际工作树：新增、移动或删除 `src/`、`scripts/` 与根配置文件后，它会指出漏登、失效路径、重复主条目、空职责或大小写错误并退出非零；本地与 CI 使用同一条命令。
 MCP 查单链路的端到端检查：
 
 ```bash
@@ -810,7 +812,12 @@ pnpm eval --real                    # 在默认模式外追加真实模型，需
 | [dataset.ts](scripts/eval/promptfoo/dataset.ts) | promptfoo 意图与政策题集加载 |
 | [manifest.ts](scripts/eval/promptfoo/manifest.ts) | promptfoo 套件版本、分组与题量清单 |
 | [rubric.ts](scripts/eval/promptfoo/rubric.ts) | promptfoo 判分口径与失败分类 |
+| [intent-fixtures.ts](scripts/eval/promptfoo/intent-fixtures.ts) | 意图套件固定上游响应夹具加载 |
+| [intent-provider.ts](scripts/eval/promptfoo/intent-provider.ts) | promptfoo 意图分类 provider 与断言 |
+| [intent-suite.ts](scripts/eval/promptfoo/intent-suite.ts) | 意图评测测试套件构造 |
+| [run.ts](scripts/eval/promptfoo/run.ts) | 意图评测运行入口与报告落盘 |
 | [intent-dev-v1.json](scripts/eval/promptfoo/dataset/intent-dev-v1.json) | 意图判分开发题集 |
+| [intent-fixtures-v1.json](scripts/eval/promptfoo/dataset/intent-fixtures-v1.json) | 意图套件固定上游响应题集 |
 | [policy-groups-v1.json](scripts/eval/promptfoo/dataset/policy-groups-v1.json) | 政策分组判分题集 |
 
 </details>

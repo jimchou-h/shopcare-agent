@@ -1,0 +1,144 @@
+import { Alert, Button, Card, Flex, Space, Typography } from 'antd';
+import type { ChatResponse, ExchangeFlowAction } from '../../shared/chat';
+import { ApplicationReceipt, ExchangeSummaryCard, SourceList } from './exchange-message';
+import type { TurnProcess } from '../chat/stream-decoder';
+
+type ExchangeFlow = Extract<ChatResponse, { status: 'exchange_flow' }>;
+
+export function ExchangeFlowMessage({
+  response,
+  onSend,
+  onAction,
+  onClaim,
+  claimPending,
+  traceId,
+  onProcess
+}: {
+  response: ExchangeFlow;
+  onSend: (question: string) => void;
+  onAction: (action: ExchangeFlowAction, label: string) => void;
+  onClaim: () => void;
+  claimPending: boolean;
+  traceId?: string;
+  onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
+}) {
+  // 换货分支：按办理结果分别渲染步骤引导、摘要、不可换货、已提交、通知和需领取会话。
+  switch (response.outcome) {
+    // 步骤分支：展示当前办理步骤与选项按钮，引导用户完成换货。
+    case 'step': {
+      const step = response;
+      // 按钮提交绑定本轮步骤的交互标识；标识缺失时才退回文本，兼容旧响应。
+      function selectOption(option: string) {
+        // 无标识：旧响应没有交互标识，退回按文本提交选项。
+        if (!step.interactionId) {
+          onSend(option);
+          return;
+        }
+        // 原因步骤：把选项映射成 exchange_reason 动作，走结构化提交。
+        if (step.step === 'reason') {
+          onAction(
+            {
+              type: 'exchange_reason',
+              interactionId: step.interactionId,
+              value: option === '质量问题' ? 'quality' : 'other'
+            },
+            option
+          );
+          return;
+        }
+        // 申报步骤：把选项映射成 exchange_declaration 动作，绑定本轮交互标识。
+        onAction(
+          {
+            type: 'exchange_declaration',
+            interactionId: step.interactionId,
+            value: option === '齐全' ? 'complete' : 'incomplete'
+          },
+          option
+        );
+      }
+
+      return (
+        <Card size="small" className="flow-card" data-testid="exchange-step">
+          <Typography.Text type="secondary">换货办理 · 本地引导</Typography.Text>
+          <Typography.Paragraph type="secondary" style={{ margin: '4px 0 8px' }}>
+            示例订单 · <span className="mono">{step.orderId}</span>
+          </Typography.Paragraph>
+          <Typography.Paragraph strong data-testid="exchange-step-message" style={{ marginBottom: 8 }}>
+            {step.message}
+          </Typography.Paragraph>
+          <Space wrap>
+            {step.options.map((option) => (
+              <Button key={option} size="small" className="flow-option" onClick={() => selectOption(option)}>
+                {option}
+              </Button>
+            ))}
+          </Space>
+          <Typography.Paragraph type="secondary" style={{ margin: '10px 0 0', fontSize: 12 }}>
+            回复「继续换货」恢复当前步骤，回复「取消换货」结束办理。
+          </Typography.Paragraph>
+        </Card>
+      );
+    }
+    // 摘要分支：复用 ExchangeSummaryCard，让用户确认后再提交换货申请。
+    case 'summary':
+      return (
+        <ExchangeSummaryCard
+          confirmationId={response.confirmationId}
+          summary={response.summary}
+          traceId={traceId}
+          onProcess={onProcess}
+        />
+      );
+    // 不符合分支：展示不可换货警告与支撑结论的政策出处。
+    case 'ineligible':
+      return (
+        <Flex vertical gap={8} data-testid="exchange-ineligible">
+          <Alert
+            className="notice-card"
+            type="warning"
+            showIcon
+            title="暂不能申请换货"
+            description={<span data-testid="exchange-flow-message">{response.message}</span>}
+          />
+          <SourceList sources={response.sources} />
+        </Flex>
+      );
+    // 已提交分支：展示换货申请回执，提示用户无需重复办理。
+    case 'already_submitted':
+      return (
+        <Flex vertical gap={8} data-testid="exchange-flow-message">
+          <Typography.Text>{response.message}</Typography.Text>
+          <ApplicationReceipt application={response.application} />
+        </Flex>
+      );
+    // 通知分支：取消换货与普通通知共用警告提示，只展示服务端文案。
+    case 'cancelled':
+    case 'notice':
+      return (
+        <Alert
+          className="notice-card"
+          type="warning"
+          showIcon
+          data-testid="exchange-notice"
+          title={<span data-testid="exchange-flow-message">{response.message}</span>}
+        />
+      );
+    // 需领取分支：提示先领取示例订单，按钮触发领取流程。
+    case 'session_required':
+      return (
+        <Alert
+          className="notice-card"
+          type="warning"
+          showIcon
+          data-testid="exchange-notice"
+          title={response.message}
+          action={
+            <Button size="small" onClick={onClaim} loading={claimPending}>
+              去领取示例订单
+            </Button>
+          }
+        />
+      );
+  }
+}
+

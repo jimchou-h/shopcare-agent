@@ -25,6 +25,16 @@ export const POLICY_GROUPS = ['answered', 'no_evidence', 'diagnosis'] as const;
 export type IntentGroup = (typeof INTENT_GROUPS)[number];
 export type PolicyGroup = (typeof POLICY_GROUPS)[number];
 
+/** 与正式分类器一致：只允许已核实的咨询类型与公开标识。 */
+export const intentContextHintSchema = z
+  .object({
+    kind: z.enum(['product', 'joint', 'policy']),
+    model: z.string().min(1).optional(),
+    policyTopic: z.string().min(1).optional()
+  })
+  .strict();
+export type IntentContextHint = z.infer<typeof intentContextHintSchema>;
+
 const intentSampleSchema = z
   .object({
     id: z.string().regex(/^intent-[a-z0-9][a-z0-9-]*$/),
@@ -33,7 +43,7 @@ const intentSampleSchema = z
     question: z.string().min(1),
     flowState: z.enum(FLOW_STATES),
     hasSession: z.boolean(),
-    contextHint: z.string().min(1).optional(),
+    contextHint: intentContextHintSchema.optional(),
     expectation: z
       .object({ label: z.enum(INTENT_LABELS) })
       .strict()

@@ -117,7 +117,7 @@
       "question": "它的原装配件有哪些？",
       "flowState": "none",
       "hasSession": true,
-      "contextHint": "最近咨询过 L1 的规格",
+      "contextHint": { "kind": "product", "model": "L1" },
       "expectation": { "label": "product_qa" }
     },
     {

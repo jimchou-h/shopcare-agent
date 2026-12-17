@@ -6,6 +6,8 @@ export type PromptfooSuite = (typeof PROMPTFOO_SUITES)[number];
 /** 套件版本随公开题或分组变化更新；结果里记录指纹便于核对两侧是否同一题集。 */
 export const INTENT_SUITE_VERSION = 'intent-dev-v1';
 export const POLICY_SUITE_VERSION = 'policy-groups-v1';
+/** 与 package.json 的开发依赖固定版本一致，写入报告便于对照。 */
+export const PROMPTFOO_VERSION = '0.120.0';
 
 export const INTENT_PLANNED_COUNTS = {
   core: 9,

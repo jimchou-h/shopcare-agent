@@ -14,6 +14,13 @@
 | 验收 | 各任务定向验证，最终候选做一次整合检查和一名独立验收者复核。拟仅做[本地对比视图实测](tasks.md#workflow-follow-up)，再提交用户签收 |
 | 暂不执行 | 安装与开发、远端发布、真实模型、云端分享、部署及归档 |
 
+## 2026-12-17 · 任务 2.1 交付
+
+- **并行与依赖窗口**　1.1 提交 `f3ba145` 后开工。重构方在 `922ce14`–`99c361e` 完成 5.1/6.1，把 `check:structure` 写入 `package.json` 与 CI；本项安装前核对两文件无他人未提交改动。首次尝试 `promptfoo@0.126.0` 会重解析生产 `@langfuse/otel` 的 OTel peer，已回退并改锁 `0.120.0`（engines `>=20`）；最终 `package.json` diff 只有 `eval:promptfoo` 脚本与该 devDependency，`check:structure` 原样保留。锁文件只有新增依赖及 vite/vitest 的 peer 后缀变化，生产依赖版本未变；Dockerfile 运行层仍 `--prod --frozen-lockfile`，不含 Promptfoo。
+- **实现入口**　`scripts/eval/promptfoo/intent-fixtures.ts`、`intent-provider.ts`、`intent-suite.ts`、`run.ts` 与 `dataset/intent-fixtures-v1.json`。先以一题跑通再扩到 15 题。固定响应按分类器真实请求里的公开输入匹配，并核对方法、目的地、鉴权头、JSON 响应格式与消息结构；未匹配即失败，不复制线上 System Prompt，不读取订单或坐席接口。
+- **验证**　Node 24.9.0 / pnpm 10.28.2：`pnpm typecheck` 通过，`pnpm exec vitest run tests/promptfoo-intent.test.ts` 5/5 通过，`pnpm eval:promptfoo --suite=intent --out=<临时目录>` 15/15 通过且每题一次调用；`pnpm install --frozen-lockfile --offline` 通过。`tests/promptfoo-intent.test.ts` 覆盖一题切片、全量、无凭证/模拟凭证、CLI 预调用拒绝，以及错标签、未调用、非法结构、超时、替身未匹配的五类反例；外部 `fetch` 间谍零调用，结果写入本地 `reports` 风格目录，无缓存目录。诊断期间发现并修复两处问题：测试直接导入 Promptfoo 时需先关闭遥测（CLI 已在动态导入前设置），固定响应延迟需遵守 AbortSignal 才能触发超时分支。
+- **已知集成项**　`pnpm check:structure` 当前会因 2.1 新增五个文件未登记而返回非零；按用户要求，README/导航/CI 共享文件的整合留到后续任务，本项不改这些文件。全量测试、构建、浏览器对比与独立验收按任务约定在整个 Change 完成后统一执行，本项不声称已覆盖。
+
 ## 2026-12-17 · 任务 1.1 交付
 
 - **并行核对**　开工时重构已完成 1.1–2.2，随后在其提交 `7f1dab5`、`f18401c`、`53d3d22` 完成 3.1–4.1，当前停在 5.1；分类器 `src/server/chat/handoff-classifier.ts` 路径与导出未变。本项只在 `scripts/eval/promptfoo/` 与对应测试新增文件，`tasks.md`/`workflow.md` 是本 Change 自有记录；未碰 `README.md`、`AGENTS.md`、CI 或重构中的业务文件。

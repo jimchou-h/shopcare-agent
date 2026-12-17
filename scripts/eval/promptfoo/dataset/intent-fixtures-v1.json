@@ -1,0 +1,160 @@
+{
+  "version": "intent-fixtures-v1",
+  "description": "意图套件固定上游响应：按分类器实际请求中的公开输入匹配，未匹配即失败；不随期望标注变化。",
+  "responses": [
+    {
+      "match": {
+        "question": "怎么申请退货？",
+        "flowState": "none",
+        "hasSession": false
+      },
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "match": {
+        "question": "帮我申请换货，收到的商品有破损",
+        "flowState": "none",
+        "hasSession": false
+      },
+      "completion": {
+        "intent": "exchange"
+      }
+    },
+    {
+      "match": {
+        "question": "帮我申请退货",
+        "flowState": "none",
+        "hasSession": false
+      },
+      "completion": {
+        "intent": "return_request"
+      }
+    },
+    {
+      "match": {
+        "question": "帮我把收货地址改成公司地址",
+        "flowState": "none",
+        "hasSession": false
+      },
+      "completion": {
+        "intent": "address"
+      }
+    },
+    {
+      "match": {
+        "question": "我的商品现在送到哪里了？",
+        "flowState": "none",
+        "hasSession": false
+      },
+      "completion": {
+        "intent": "order_query"
+      }
+    },
+    {
+      "match": {
+        "question": "我要转人工客服",
+        "flowState": "none",
+        "hasSession": false
+      },
+      "completion": {
+        "intent": "handoff"
+      }
+    },
+    {
+      "match": {
+        "question": "L1 的原装配件有哪些？",
+        "flowState": "none",
+        "hasSession": false
+      },
+      "completion": {
+        "intent": "product_qa"
+      }
+    },
+    {
+      "match": {
+        "question": "L1 的原配充电线丢了还能无理由退货吗？",
+        "flowState": "none",
+        "hasSession": false
+      },
+      "completion": {
+        "intent": "product_policy_qa"
+      }
+    },
+    {
+      "match": {
+        "question": "这个要怎么处理一下？",
+        "flowState": "none",
+        "hasSession": false
+      },
+      "completion": {
+        "intent": "clarify"
+      }
+    },
+    {
+      "match": {
+        "question": "换货期限是多久？帮我转人工",
+        "flowState": "none",
+        "hasSession": false
+      },
+      "completion": {
+        "intent": "handoff"
+      }
+    },
+    {
+      "match": {
+        "question": "我不想转人工，只问退货期限",
+        "flowState": "none",
+        "hasSession": false
+      },
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "match": {
+        "question": "顺便问下，换货期限是多久？",
+        "flowState": "exchange",
+        "hasSession": true
+      },
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "match": {
+        "question": "它的原装配件有哪些？",
+        "flowState": "none",
+        "hasSession": true,
+        "contextHint": {
+          "kind": "product",
+          "model": "L1"
+        }
+      },
+      "completion": {
+        "intent": "product_qa"
+      }
+    },
+    {
+      "match": {
+        "question": "原装配件有哪些？",
+        "flowState": "none",
+        "hasSession": false
+      },
+      "completion": {
+        "intent": "product_qa"
+      }
+    },
+    {
+      "match": {
+        "question": "退货和换货我都要办",
+        "flowState": "none",
+        "hasSession": false
+      },
+      "completion": {
+        "intent": "clarify"
+      }
+    }
+  ]
+}

@@ -8,7 +8,8 @@
 | --- | --- |
 | 意图题集 | `intent-dev-v1`，15 题（`core` 9 + `near_neighbor` 6） |
 | 固定响应 | `intent-fixtures-v1`；受控变体由 `comparison-variants-v1` 声明 |
-| 判分 | `rubric.ts`、`summarizeVerdicts`，`planned = passed + failed + execution_error + needs_review + not_executed` |
+| 判分 | `scoring-v2` + `rubric.ts`、`summarizeVerdicts`，`planned = passed + failed + execution_error + needs_review + not_executed` |
+| 冻结清单 | `frozen-manifest.ts` 按题 ID、分组、内容摘要生成分母，报告写入 `identity` 记录题集/夹具/判分/语料版本、模型配置与运行模式 |
 | 工具 | `promptfoo@0.120.0`（devDependency），Node 24，pnpm 冻结安装 |
 | 对照组 | 意图 15 题两侧各 15 题；四道受控题为重点定位对象 |
 
@@ -30,7 +31,7 @@ pnpm eval:promptfoo --compare --suite=intent \
 
 - 逐题与分组摘要：`reports/eval/promptfoo/compare/{base,candidate}/intent/report.json`
 - Promptfoo 原生结果：`reports/eval/promptfoo/compare/{base,candidate}/intent/promptfoo-results.json`
-- 差异定位：`reports/eval/promptfoo/compare/comparison.json`，按样本 ID 给出 `improved` / `regressed` / `persistent_fail` / `persistent_pass`
+- 差异定位：`reports/eval/promptfoo/compare/comparison.json`，按样本 ID 给出 `improved` / `regressed` / `persistent_fail` / `persistent_pass`；`unexecuted_to_passed` 与 `error_to_passed` 只记录，不算业务改善
 
 ## 本地视图入口
 
@@ -54,6 +55,6 @@ PROMPTFOO_CONFIG_DIR=reports/eval/promptfoo/compare/.promptfoo \
 | `intent-clarify-01` | `order_query` | `order_query` | 持续失败 |
 | `intent-return-01` | `return_request` | `return_request` | 持续通过 |
 
-`comparison.json` 的 `transitions` 保存两侧实际标签与结论，`conservation` 校验两侧题量和分母守恒。缺题、重复 ID、模式混用、配置或判分变化会写入 `comparable:false` 与原因，不能据此得出优劣结论。
+`comparison.json` 的 `transitions` 按样本 ID 保存两侧判定与变化类别；实际标签、期望与失败原因在两侧报告的 `results` 中逐题查看。`conservation` 校验两侧题量和分母守恒。比较器先按冻结清单校验题集内容摘要、分组、样本 ID、判分与夹具版本、语料版本、模型配置、运行模式及 base/candidate 角色，再按 ID 对齐；两侧同时缺同一题、同时缺版本、角色对调或未声明的配置变化都会写入 `comparable:false` 与具体原因，不能据此得出优劣结论。
 
 **重要**：上述变体只替换固定上游响应，用于验证差异展示与查看器路径。它们是故障注入，不是模型效果、不是真实优化，也不能用作发布依据。真实质量结论仍按产品验收基线另行取得。

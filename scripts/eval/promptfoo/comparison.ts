@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import type { IntentDataset } from './contracts.js';
+import { frozenManifestOf } from './frozen-manifest.js';
 import type { IntentFixtures } from './intent-fixtures.js';
 
 /** 比较只读本地保存的报告，不重新执行被测方，也不生成发布决定。 */
@@ -64,23 +65,54 @@ export function applyIntentVariant(
   return next;
 }
 
-export interface ComparableReport {
-  suite: string;
-  suiteVersion: string;
-  fixtureVersion: string;
-  toolVersion: string;
-  mode: string;
-  variant?: string;
-  planned: number;
-  results: Array<{
-    sampleId: string;
-    expected: unknown;
-    verdict: string;
-    failureKind?: string;
-  }>;
-}
+const identitySchema = z
+  .object({
+    suite: z.enum(['intent', 'policy']),
+    suiteVersion: z.string().min(1),
+    fixtureVersion: z.string().min(1),
+    toolVersion: z.string().min(1),
+    scoringVersion: z.string().min(1),
+    corpusVersion: z.string().min(1),
+    datasetDigest: z.string().regex(/^[0-9a-f]{12}$/),
+    groups: z.record(z.string(), z.number().int().nonnegative()),
+    mode: z.enum(['fixture', 'real']),
+    model: z.string().min(1),
+    step: z.enum(['classify', 'generate']),
+    runId: z.string().min(1)
+  })
+  .strict();
 
-export type Transition = 'improved' | 'regressed' | 'persistent_fail' | 'persistent_pass';
+const comparableReportSchema = z
+  .object({
+    suite: z.enum(['intent', 'policy']),
+    identity: identitySchema,
+    variant: z.enum(['base', 'candidate']),
+    planned: z.number().int().positive(),
+    results: z.array(
+      z
+        .object({
+          sampleId: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
+          expected: z.unknown(),
+          verdict: z.enum(['passed', 'failed', 'execution_error', 'needs_review', 'not_executed']),
+          failureKind: z.string().optional(),
+          group: z.string().optional()
+        })
+        // 报告还含实际结果、观测等字段；对照只读必要字段，不要求它们消失。
+        .passthrough()
+    )
+  })
+  // 报告自身还有 suiteVersion、summary、node 等字段，对照只读上面的必要字段。
+  .passthrough();
+
+export type ComparableReport = z.infer<typeof comparableReportSchema>;
+
+export type Transition =
+  | 'improved'
+  | 'regressed'
+  | 'persistent_fail'
+  | 'persistent_pass'
+  | 'unexecuted_to_passed'
+  | 'error_to_passed';
 
 export interface ComparisonResult {
   comparable: boolean;
@@ -97,6 +129,8 @@ export interface ComparisonResult {
     candidateVerdict: string;
     transition: Transition;
   }>;
+  /** 未执行变通过只作为记录，不计入业务改善。 */
+  nonBusinessChanges: string[];
   disclosure: string;
 }
 
@@ -105,21 +139,22 @@ function isPassed(verdict: string): boolean {
 }
 
 function transitionOf(base: string, candidate: string): Transition {
+  if (base === 'not_executed' && isPassed(candidate)) return 'unexecuted_to_passed';
+  if (base === 'execution_error' && isPassed(candidate)) return 'error_to_passed';
   if (!isPassed(base) && isPassed(candidate)) return 'improved';
   if (isPassed(base) && !isPassed(candidate)) return 'regressed';
   return isPassed(base) ? 'persistent_pass' : 'persistent_fail';
 }
 
-/** 判分与夹具版本参与指纹；受控 variant 单独声明，不混进配置指纹。 */
+/** 判分、题集、分组、模型与语料版本参与指纹；运行 ID 与 variant 角色不参与。 */
 export function configFingerprint(report: ComparableReport): string {
+  const { runId: _runId, ...identity } = report.identity;
   const stable = {
+    identity,
     suite: report.suite,
-    suiteVersion: report.suiteVersion,
-    fixtureVersion: report.fixtureVersion,
-    toolVersion: report.toolVersion,
-    mode: report.mode,
-    planned: report.planned,
-    expected: report.results.map((item) => [item.sampleId, item.expected])
+    expected: [...report.results]
+      .sort((a, b) => a.sampleId.localeCompare(b.sampleId))
+      .map((item) => [item.sampleId, item.expected])
   };
   return createHash('sha256').update(JSON.stringify(stable)).digest('hex').slice(0, 16);
 }
@@ -134,6 +169,12 @@ function conservationOf(report: ComparableReport): boolean {
   return total === report.planned && report.results.length === report.planned;
 }
 
+function parseReport(report: ComparableReport): ComparableReport | undefined {
+  const parsed = comparableReportSchema.safeParse(report);
+  return parsed.success ? parsed.data : undefined;
+}
+
+/** 冻结清单先校验，再按 ID 对齐；任何缺题、版本缺失或角色/配置变化都不可比。 */
 export function compareReports(base: ComparableReport, candidate: ComparableReport): ComparisonResult {
   const reasons: string[] = [];
   const result: ComparisonResult = {
@@ -145,26 +186,60 @@ export function compareReports(base: ComparableReport, candidate: ComparableRepo
     planned: base.planned,
     conservation: { base: conservationOf(base), candidate: conservationOf(candidate) },
     transitions: [],
+    nonBusinessChanges: [],
     disclosure: '受控故障注入对照，仅验证差异定位与本地视图；不代表模型质量或发布建议。'
   };
+  const parsedBase = parseReport(base);
+  const parsedCandidate = parseReport(candidate);
+  if (!parsedBase || !parsedCandidate) {
+    reasons.push('报告 schema 或版本字段缺失/非法');
+  }
+  if (base.suite !== candidate.suite) reasons.push('两侧套件不同');
+  const manifest = frozenManifestOf(base.suite === 'policy' ? 'policy' : 'intent');
+  const frozenIds = new Set(manifest.samples.map((item) => item.sampleId));
 
+  if (base.variant !== 'base' || candidate.variant !== 'candidate') {
+    reasons.push('基线与候选角色不正确或对调');
+  }
   if (!result.conservation.base) reasons.push('基线计分组不守恒或题量不一致');
   if (!result.conservation.candidate) reasons.push('候选计分组不守恒或题量不一致');
-  if (base.mode !== 'fixture' || candidate.mode !== 'fixture') {
+  if (base.identity.mode !== 'fixture' || candidate.identity.mode !== 'fixture') {
     reasons.push('替身与真实模式不可混用，本地对照只接受两次离线运行');
   }
-  if (!base.variant || !candidate.variant || base.variant === candidate.variant) {
-    reasons.push('必须声明并区分基线与候选 variant');
+  if (base.planned !== manifest.planned || candidate.planned !== manifest.planned) {
+    reasons.push('预定题量与冻结清单不一致，不得按实际返回数反推分母');
   }
+  if (JSON.stringify(base.identity.groups) !== JSON.stringify(manifest.groups) ||
+      JSON.stringify(candidate.identity.groups) !== JSON.stringify(manifest.groups)) {
+    reasons.push('分组与冻结清单不一致');
+  }
+  for (const key of [
+    'suiteVersion', 'fixtureVersion', 'toolVersion', 'scoringVersion',
+    'corpusVersion', 'datasetDigest', 'mode', 'model', 'step'
+  ] as const) {
+    if (base.identity[key] !== candidate.identity[key]) reasons.push(`未声明的${key}变化`);
+  }
+  if (base.identity.suiteVersion !== manifest.version || candidate.identity.suiteVersion !== manifest.version) {
+    reasons.push('题集版本与冻结清单不一致');
+  }
+  if (base.identity.datasetDigest !== manifest.datasetDigest ||
+      candidate.identity.datasetDigest !== manifest.datasetDigest) {
+    reasons.push('题集内容摘要与冻结清单不一致');
+  }
+
   const baseIds = base.results.map((item) => item.sampleId);
   const candidateIds = candidate.results.map((item) => item.sampleId);
   if (new Set(baseIds).size !== baseIds.length || new Set(candidateIds).size !== candidateIds.length) {
     reasons.push('样本 ID 重复');
   }
-  if (base.planned !== candidate.planned) reasons.push('两侧预定题量不同');
-  if (baseIds.length !== candidateIds.length || baseIds.some((id) => !candidateIds.includes(id))) {
-    reasons.push('两侧样本 ID 集合不一致，缺题时不得从成功交集重取分母');
+  const missingBase = manifest.samples.filter((item) => !baseIds.includes(item.sampleId)).map((item) => item.sampleId);
+  const missingCandidate = manifest.samples.filter((item) => !candidateIds.includes(item.sampleId)).map((item) => item.sampleId);
+  const unknown = [...baseIds, ...candidateIds].filter((id) => !frozenIds.has(id));
+  if (missingBase.length || missingCandidate.length) {
+    reasons.push(`缺题：基线[${missingBase.join(',')}]、候选[${missingCandidate.join(',')}]`);
   }
+  if (unknown.length) reasons.push(`未冻结的样本 ID：${[...new Set(unknown)].join(',')}`);
+
   const baseFingerprint = configFingerprint(base);
   const candidateFingerprint = configFingerprint(candidate);
   if (baseFingerprint !== candidateFingerprint) {
@@ -176,12 +251,16 @@ export function compareReports(base: ComparableReport, candidate: ComparableRepo
   for (const item of base.results) {
     const other = byId.get(item.sampleId);
     if (!other) continue;
+    const transition = transitionOf(item.verdict, other.verdict);
     result.transitions.push({
       sampleId: item.sampleId,
       baseVerdict: item.verdict,
       candidateVerdict: other.verdict,
-      transition: transitionOf(item.verdict, other.verdict)
+      transition
     });
+    if (transition === 'unexecuted_to_passed' || transition === 'error_to_passed') {
+      result.nonBusinessChanges.push(item.sampleId);
+    }
   }
   result.comparable = reasons.length === 0;
   return result;

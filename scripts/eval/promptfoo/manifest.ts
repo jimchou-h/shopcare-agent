@@ -8,6 +8,8 @@ export const INTENT_SUITE_VERSION = 'intent-dev-v1';
 export const POLICY_SUITE_VERSION = 'policy-groups-v1';
 /** 与 package.json 的开发依赖固定版本一致，写入报告便于对照。 */
 export const PROMPTFOO_VERSION = '0.120.0';
+/** 判分口径版本；三/四层判分变化时递增，对照两侧必须一致。 */
+export const SCORING_VERSION = 'scoring-v2';
 
 export const INTENT_PLANNED_COUNTS = {
   core: 9,

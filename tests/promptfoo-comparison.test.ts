@@ -10,6 +10,7 @@ import {
   type ComparisonResult
 } from '../scripts/eval/promptfoo/comparison';
 import { readIntentDataset } from '../scripts/eval/promptfoo/dataset';
+import { frozenManifestOf } from '../scripts/eval/promptfoo/frozen-manifest';
 import { readIntentFixtures } from '../scripts/eval/promptfoo/intent-fixtures';
 import { runPromptfooEval, type PromptfooReport } from '../scripts/eval/promptfoo/run';
 import { removeTempDir } from './support/temp';
@@ -18,23 +19,34 @@ process.env.PROMPTFOO_DISABLE_TELEMETRY = '1';
 process.env.PROMPTFOO_DISABLE_UPDATE = '1';
 
 function tempDir(): string {
-  const directory = join(tmpdir(), `shopcare-pf-compare-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-  return directory;
+  return join(tmpdir(), `shopcare-pf-compare-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 }
 
-function reportFixture(): ComparableReport {
+function reportFixture(variant: 'base' | 'candidate' = 'base'): ComparableReport {
+  const manifest = frozenManifestOf('intent');
   return {
     suite: 'intent',
-    suiteVersion: 'intent-dev-v1',
-    fixtureVersion: 'intent-fixtures-v1',
-    toolVersion: '0.120.0',
-    mode: 'fixture',
-    variant: 'base',
-    planned: 2,
-    results: [
-      { sampleId: 'a', expected: 'policy', verdict: 'failed' },
-      { sampleId: 'b', expected: 'clarify', verdict: 'passed' }
-    ]
+    identity: {
+      suite: 'intent',
+      suiteVersion: manifest.version,
+      fixtureVersion: 'intent-fixtures-v1',
+      toolVersion: '0.120.0',
+      scoringVersion: 'scoring-v2',
+      corpusVersion: 'v1',
+      datasetDigest: manifest.datasetDigest,
+      groups: { ...manifest.groups },
+      mode: 'fixture',
+      model: 'fixture-transport',
+      step: 'classify',
+      runId: `run-${variant}`
+    },
+    variant,
+    planned: manifest.planned,
+    results: manifest.samples.map((sample) => ({
+      sampleId: sample.sampleId,
+      expected: sample.digest,
+      verdict: 'failed' as const
+    }))
   };
 }
 
@@ -55,30 +67,93 @@ describe('3.2 受控对照夹具', () => {
 
   it('缺题、重复、混用模式、同 variant 与判分变化均判不可比', () => {
     const base = reportFixture();
-    const candidate: ComparableReport = {
-      ...base,
-      variant: 'candidate',
-      results: [
-        { sampleId: 'a', expected: 'policy', verdict: 'passed' },
-        { sampleId: 'b', expected: 'clarify', verdict: 'failed' }
-      ]
-    };
+    const candidate: ComparableReport = { ...reportFixture('candidate') };
     expect(compareReports(base, candidate).comparable).toBe(true);
 
-    const missing = { ...candidate, results: candidate.results.slice(1), planned: 1 };
-    expect(compareReports(base, missing).reasons.join()).toMatch(/题量|ID 集合/);
+    const missing = { ...candidate, results: candidate.results.slice(1), planned: candidate.planned - 1 };
+    expect(compareReports(base, missing).reasons.join()).toMatch(/缺题|题量/);
 
-    const duplicated = { ...candidate, results: [candidate.results[0]!, candidate.results[0]!] };
-    expect(compareReports(base, duplicated).reasons).toContain('样本 ID 重复');
+    const duplicated = { ...candidate, results: [candidate.results[0]!, ...candidate.results] };
+    expect(compareReports(base, duplicated).reasons.join()).toMatch(/缺题|重复/);
 
-    const mixed = { ...candidate, mode: 'real' };
+    const mixed = { ...candidate, identity: { ...candidate.identity, mode: 'real' as const } };
     expect(compareReports(base, mixed).reasons.join()).toMatch(/模式/);
 
-    const sameVariant = { ...candidate, variant: 'base' };
-    expect(compareReports(base, sameVariant).reasons.join()).toMatch(/variant/);
+    const sameVariant = { ...candidate, variant: 'base' as const };
+    expect(compareReports(base, sameVariant).reasons.join()).toMatch(/角色/);
 
-    const changedRubric = { ...candidate, results: [{ ...candidate.results[0]!, expected: 'exchange' }, candidate.results[1]!] };
+    const changedRubric = {
+      ...candidate,
+      identity: { ...candidate.identity, scoringVersion: 'scoring-v3' }
+    };
     expect(compareReports(base, changedRubric).reasons.join()).toMatch(/配置或判分/);
+  });
+});
+
+describe('4.4 冻结清单与五个反例', () => {
+  it('两侧同时缺失同一道题仍不可比', () => {
+    const base = reportFixture();
+    const candidate: ComparableReport = {
+      ...reportFixture('candidate'),
+      results: reportFixture('candidate').results.slice(1),
+      planned: reportFixture('candidate').planned - 1
+    };
+    const result = compareReports(base, candidate);
+    expect(result.comparable).toBe(false);
+    expect(result.reasons.join()).toMatch(/缺题/);
+  });
+
+  it('两侧同时缺失版本信息不可比', () => {
+    const base = reportFixture();
+    const candidate = reportFixture('candidate');
+    delete (candidate.identity as Record<string, unknown>).suiteVersion;
+    const result = compareReports(base, candidate);
+    expect(result.comparable).toBe(false);
+    expect(result.reasons.join()).toMatch(/schema 或版本/);
+  });
+
+  it('对调基线与候选角色不可比', () => {
+    const base = reportFixture();
+    const candidate = reportFixture('candidate');
+    const result = compareReports(candidate, base);
+    expect(result.comparable).toBe(false);
+    expect(result.reasons.join()).toMatch(/角色/);
+  });
+
+  it('未声明的模型或判分配置变化不可比', () => {
+    const base = reportFixture();
+    const candidate = reportFixture('candidate');
+    candidate.identity.model = 'other-model';
+    expect(compareReports(base, candidate).reasons.join()).toMatch(/model变化|配置或判分/);
+    const scoring = reportFixture('candidate');
+    scoring.identity.scoringVersion = 'scoring-v3';
+    expect(compareReports(base, scoring).reasons.join()).toMatch(/scoringVersion变化|配置或判分/);
+  });
+
+  it('两侧持续答错按 ID 记为持续失败，未执行变通过单列不算改善', () => {
+    const base = reportFixture();
+    const candidate = reportFixture('candidate');
+    const failed = compareReports(base, candidate);
+    expect(failed.comparable).toBe(true);
+    expect(failed.transitions.every((item) => item.transition === 'persistent_fail')).toBe(true);
+
+    const unexecuted = reportFixture('candidate');
+    unexecuted.results[0] = { ...unexecuted.results[0]!, verdict: 'passed' };
+    const target = unexecuted.results[0]!.sampleId;
+    base.results[0] = { ...base.results[0]!, verdict: 'not_executed' };
+    const changed = compareReports(base, unexecuted);
+    expect(changed.transitions.find((item) => item.sampleId === target)?.transition).toBe('unexecuted_to_passed');
+    expect(changed.transitions.some((item) => item.transition === 'improved')).toBe(false);
+    expect(changed.nonBusinessChanges).toContain(target);
+  });
+
+  it('按 ID 对齐，报告顺序变化不影响结论', () => {
+    const base = reportFixture();
+    const candidate = reportFixture('candidate');
+    candidate.results[0] = { ...candidate.results[0]!, verdict: 'passed' };
+    const forward = compareReports(base, candidate);
+    const reversed: ComparableReport = { ...candidate, results: [...candidate.results].reverse() };
+    expect(compareReports(base, reversed).transitions).toEqual(forward.transitions);
   });
 });
 

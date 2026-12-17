@@ -1,5 +1,10 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-17 · 任务 4.4 交付
+
+- **实现入口**　`frozen-manifest.ts` 同步读取公开开发集与政策分组，给出固定题量、分组和内容摘要；`run.ts` 把摘要、版本、模型配置、语料版本、模式与运行 ID 写进报告 `identity`。`comparison.ts` 以 zod 校验报告、禁止角色对调、按冻结 ID 集合检查缺题与未冻结 ID，再按 ID 对齐；执行错误/未执行转通过单列为非业务变化。
+- **验证**　`tests/promptfoo-comparison.test.ts` 10/10，覆盖用户列出的五个反例及报告顺序打乱；两次真实 Promptfoo 离线运行仍得改善/退化/持续失败/持续通过四格。`COMPARISON.md` 更新分母、identity 与单列转移说明，typecheck 通过。比较不再按实际返回题数反推分母。
+
 ## 2026-12-17 · 任务 4.3 交付
 
 - **实现入口**　`scoring.ts` 是唯一三层判分入口，复用既有 `diagnosis.ts` 与 `key-facts.ts`，不新增业务正则。被引用校验拦下的编造计模型失败、端到端 `safe_refusal`，不会因为最终拒答变成模型通过；真实模式事实文字未匹配单列 `needs_review`。`intentScoreFromProvider` 让原生断言与项目报告都按 provider 元数据的调用数判分，未调用直接执行错误。

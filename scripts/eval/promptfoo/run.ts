@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { EvaluateResult, EvaluateSummaryV2, EvaluateSummaryV3, EvaluateTestSuite } from 'promptfoo';
 import { createHandoffClassifier } from '../../../src/server/chat/handoff-classifier.js';
+import { FAQ_CORPUS_VERSION } from '../../../src/server/faq/corpus.js';
 import {
   applyIntentVariant,
   compareReports,
@@ -12,6 +14,7 @@ import {
 } from './comparison.js';
 import type { IntentFailureKind, IntentLabel, PolicyGroup, Verdict } from './contracts.js';
 import { readFrozenPolicySamples, readIntentDataset, type FrozenPolicySample } from './dataset.js';
+import { frozenManifestOf } from './frozen-manifest.js';
 import { readIntentFixtures } from './intent-fixtures.js';
 import { intentScoreFromProvider, type IntentProviderMetadata } from './intent-provider.js';
 import { buildIntentTestSuite } from './intent-suite.js';
@@ -20,6 +23,7 @@ import {
   POLICY_SUITE_VERSION,
   PROMPTFOO_VERSION,
   PROMPTFOO_SUITES,
+  SCORING_VERSION,
   type PromptfooSuite
 } from './manifest.js';
 import { readPolicyFixtures } from './policy-fixtures.js';
@@ -135,8 +139,25 @@ export interface RealRunInfo {
   remaining: string[];
 }
 
+/** 对照前的身份核验：分母、版本、分组、模型与运行模式都来自运行前冻结信息。 */
+export interface ReportIdentity {
+  suite: PromptfooSuite;
+  suiteVersion: string;
+  fixtureVersion: string;
+  toolVersion: string;
+  scoringVersion: string;
+  corpusVersion: string;
+  datasetDigest: string;
+  groups: Record<string, number>;
+  mode: 'fixture' | 'real';
+  model: string;
+  step: 'classify' | 'generate';
+  runId: string;
+}
+
 export interface PromptfooReport {
   suite: 'intent';
+  identity: ReportIdentity;
   suiteVersion: string;
   fixtureVersion: string;
   toolVersion: string;
@@ -157,6 +178,7 @@ export interface PromptfooReport {
 
 export interface PolicyPromptfooReport {
   suite: 'policy';
+  identity: ReportIdentity;
   suiteVersion: string;
   fixtureVersion: string;
   toolVersion: string;
@@ -191,7 +213,7 @@ export type AnyPromptfooReport = PromptfooReport | PolicyPromptfooReport;
 function buildReport(
   summary: EvaluateSummaryV3 | EvaluateSummaryV2,
   expectedById: Map<string, IntentLabel>,
-  mode: 'fixture' | 'real'
+  identity: ReportIdentity
 ): PromptfooReport {
   const results = summary.results.map((result: EvaluateResult) => {
     const sampleId = String(result.vars?.sampleId ?? '');
@@ -211,10 +233,11 @@ function buildReport(
   });
   return {
     suite: 'intent',
+    identity,
     suiteVersion: INTENT_SUITE_VERSION,
     fixtureVersion: 'intent-fixtures-v1',
     toolVersion: PROMPTFOO_VERSION,
-    mode,
+    mode: identity.mode,
     node: process.version,
     planned: results.length,
     summary: summarizeVerdicts(results.map((result) => result.verdict)),
@@ -235,8 +258,9 @@ function parsePolicyObservation(output: string): PolicyObservation | undefined {
 function buildPolicyReport(
   summary: EvaluateSummaryV3 | EvaluateSummaryV2,
   samples: readonly FrozenPolicySample[],
-  mode: 'fixture' | 'real'
+  identity: ReportIdentity
 ): PolicyPromptfooReport {
+  const mode = identity.mode;
   const byId = new Map(samples.map((sample) => [sample.sampleId, sample]));
   const groupVerdicts: Record<PolicyGroup, Verdict[]> = {
     answered: [],
@@ -282,6 +306,7 @@ function buildPolicyReport(
   });
   return {
     suite: 'policy',
+    identity,
     suiteVersion: POLICY_SUITE_VERSION,
     fixtureVersion: 'policy-fixtures-v1',
     toolVersion: PROMPTFOO_VERSION,
@@ -357,6 +382,29 @@ function realInfoOf(request: RealModeRequest, budget: RealModeBudget, report: An
   };
 }
 
+function reportIdentityOf(
+  suite: PromptfooSuite,
+  request: RealModeRequest | undefined,
+  runId: string
+): ReportIdentity {
+  const manifest = frozenManifestOf(suite);
+  const isIntent = suite === 'intent';
+  return {
+    suite,
+    suiteVersion: manifest.version,
+    fixtureVersion: isIntent ? 'intent-fixtures-v1' : 'policy-fixtures-v1',
+    toolVersion: PROMPTFOO_VERSION,
+    scoringVersion: SCORING_VERSION,
+    corpusVersion: FAQ_CORPUS_VERSION,
+    datasetDigest: manifest.datasetDigest,
+    groups: { ...manifest.groups },
+    mode: request ? 'real' : 'fixture',
+    model: request?.model ?? 'fixture-transport',
+    step: request?.step ?? (isIntent ? 'classify' : 'generate'),
+    runId
+  };
+}
+
 /** 真机模式下把当前样本 ID 绑到 provider 的异步链，预算守卫据此按题计数。 */
 function bindSampleScope(testSuite: EvaluateTestSuite): void {
   const wrap = (entry: unknown): unknown => {
@@ -416,6 +464,7 @@ export async function runPromptfooEval(
 
   const { default: promptfoo } = await import('promptfoo');
   const variantFixtures = options.variant ? await readComparisonFixtures() : undefined;
+  const runId = randomUUID();
   const suites: PromptfooSuite[] = options.suite === 'all' ? [...PROMPTFOO_SUITES] : [options.suite];
   const reports: AnyPromptfooReport[] = [];
 
@@ -450,8 +499,9 @@ export async function runPromptfooEval(
       });
       if (request) bindSampleScope(testSuite);
       const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 4 });
-      const report = buildReport(await record.toEvaluateSummary(), expectedById, options.mode);
-      report.mode = request ? 'real' : 'fixture';
+      const identity = reportIdentityOf('intent', request, runId);
+      const report = buildReport(await record.toEvaluateSummary(), expectedById, identity);
+      report.mode = identity.mode;
       if (request && budget) report.real = realInfoOf(request, budget, report);
       if (options.variant) report.variant = options.variant;
       const reportPath = resolve(suiteDir, 'report.json');
@@ -480,8 +530,8 @@ export async function runPromptfooEval(
     });
     if (request) bindSampleScope(testSuite);
     const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 1 });
-    const report = buildPolicyReport(await record.toEvaluateSummary(), samples, options.mode);
-    report.mode = request ? 'real' : 'fixture';
+    const report = buildPolicyReport(await record.toEvaluateSummary(), samples, reportIdentityOf('policy', request, runId));
+    report.mode = report.identity.mode;
     if (request && budget) report.real = realInfoOf(request, budget, report);
     const reportPath = resolve(suiteDir, 'report.json');
     writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');

@@ -8,6 +8,7 @@ import { chatResponseSchema } from '../../../src/shared/chat.js';
 import type { RetrievalObservation } from '../../../src/server/chat/retrieval-route.js';
 import type { PolicyTraceObservation } from './policy-trace.js';
 import type { PolicySample } from '../contracts.js';
+import { keyFactsMatched } from '../key-facts.js';
 import type { FrozenPolicySample } from './dataset.js';
 import { createPolicyTransport, type PolicyFixtures } from './policy-fixtures.js';
 import { createPolicyEmbedding, createPolicyRerank } from './policy-retrieval.js';
@@ -47,8 +48,11 @@ export interface PolicyObservation {
   httpStatus: number;
   sourceId?: string;
   mode?: string;
+  /** 仅供判分单测构造输入；provider 不把正文写进可持久化 observation。 */
   answer?: string;
   evidenceQuote?: string;
+  /** 模型正文在评测器内判分后只保留事实命中布尔值。 */
+  keyFactsMatched?: boolean;
   quoteLocatable: boolean;
   generationCalls: number;
   /** 检索阶段候选，与生成入模分开记录。 */
@@ -71,6 +75,8 @@ export interface PolicyObservation {
 
 export interface PolicyProviderOptions {
   fixtures: PolicyFixtures;
+  /** 公开冻结样本：仅在评测器内存中用于事实判分，不进入被测请求。 */
+  samples?: readonly FrozenPolicySample[];
   apiKey?: string;
   timeoutMs?: number;
   model?: string;
@@ -116,6 +122,7 @@ function quoteLocatable(sourceId: string | undefined, quote: string | undefined)
 export function createPolicyProvider(options: PolicyProviderOptions): PolicyProvider {
   const apiKey = options.apiKey ?? 'fixture-key';
   const timeoutMs = options.timeoutMs ?? 2_000;
+  const sampleById = new Map((options.samples ?? []).map((item) => [item.sampleId, item]));
   const calls = new Map<string, number>();
 
   const provider: PolicyProvider = {
@@ -189,13 +196,18 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
           const parsedResponse = chatResponseSchema.safeParse(http.json<unknown>());
           const response: ChatResponse | undefined = parsedResponse.success ? parsedResponse.data : undefined;
           observation.status = response?.status ?? `http_${http.statusCode}`;
+          let rawQuote: string | undefined;
           if (response?.status === 'answered') {
             observation.sourceId = response.source.id;
-            observation.answer = response.answer;
-            observation.evidenceQuote = response.source.excerpt;
             observation.mode = response.mode;
+            rawQuote = response.source.excerpt;
+            // 正文只在内存中判分，不写入输出；预期事实来自公开冻结集，不发给被测方。
+            const frozen = sampleById.get(sampleId);
+            if (frozen) {
+              observation.keyFactsMatched = keyFactsMatched(frozen.expectation.keyFacts, response.answer);
+            }
           }
-          observation.quoteLocatable = quoteLocatable(observation.sourceId, observation.evidenceQuote);
+          observation.quoteLocatable = quoteLocatable(observation.sourceId, rawQuote);
         }
       } catch (error) {
         observation.failure = failureFromError(error, options.upstreamFailure?.(sampleId) ?? transport.state.failureKind);
@@ -242,6 +254,7 @@ function readObservation(output: string): PolicyObservation | undefined {
         mode: z.string().optional(),
         answer: z.string().optional(),
         evidenceQuote: z.string().optional(),
+        keyFactsMatched: z.boolean().optional(),
         quoteLocatable: z.boolean(),
         generationCalls: z.number(),
         candidates: z.array(z.string()),

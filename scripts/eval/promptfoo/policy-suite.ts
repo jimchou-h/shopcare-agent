@@ -28,7 +28,7 @@ export function buildPolicyTestSuite(
     upstreamFailure?: Parameters<typeof createPolicyProvider>[0]['upstreamFailure'];
   } = {}
 ): PolicySuite {
-  const provider = createPolicyProvider({ ...options, fixtures });
+  const provider = createPolicyProvider({ ...options, fixtures, samples });
   const testSuite: EvaluateTestSuite = {
     description: 'ShopCare 公开政策回答开发集（正式流式客户端 + 本地传输响应）',
     prompts: [{ raw: '{{question}}', label: '公开问句' }],

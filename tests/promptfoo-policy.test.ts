@@ -99,7 +99,7 @@ describe('2.2 政策回答套件', () => {
       throw new Error('政策评测不允许外部请求');
     });
     try {
-      const report = await runPromptfooEval(['--suite=policy', `--out=${dir}`]) as PolicyPromptfooReport;
+      const report = await runPromptfooEval(['--suite=policy', '--run-id=main', `--out=${dir}`]) as PolicyPromptfooReport;
       expect(report.planned).toBe(12);
       expect(report.summary).toMatchObject({ passed: 11, needsReview: 1, failed: 0, executionErrors: 0 });
       expect(report.groups.answered).toMatchObject({ planned: 10, passed: 10 });
@@ -109,7 +109,7 @@ describe('2.2 政策回答套件', () => {
         'insufficient_evidence'
       );
       expect(spy).not.toHaveBeenCalled();
-      expect(readFileSync(join(dir, 'policy', 'promptfoo-results.json'), 'utf8')).toContain('policy-window-01');
+      expect(readFileSync(join(dir, 'main', 'policy', 'promptfoo-results.json'), 'utf8')).toContain('policy-window-01');
     } finally {
       spy.mockRestore();
       removeTempDir(dir);

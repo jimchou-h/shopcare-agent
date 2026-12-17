@@ -161,18 +161,19 @@ describe('3.2 两次离线命令与本地对照', () => {
   it('四题受控对照出现改善、退化、持续失败与持续通过，且视图历史保存在本地', async () => {
     const root = tempDir();
     try {
-      const base = await runPromptfooEval(['--suite=intent', '--variant=base', `--out=${root}`]) as PromptfooReport;
-      const candidate = await runPromptfooEval(['--suite=intent', '--variant=candidate', `--out=${root}`]) as PromptfooReport;
+      const base = await runPromptfooEval(['--suite=intent', '--variant=base', '--run-id=controlled', `--out=${root}`]) as PromptfooReport;
+      const candidate = await runPromptfooEval(['--suite=intent', '--variant=candidate', '--run-id=controlled', `--out=${root}`]) as PromptfooReport;
       expect(base.variant).toBe('base');
       expect(candidate.variant).toBe('candidate');
-      expect(base.results).toEqual((JSON.parse(readFileSync(join(root, 'base', 'intent', 'report.json'), 'utf8')) as PromptfooReport).results);
-      expect(candidate.results).toEqual((JSON.parse(readFileSync(join(root, 'candidate', 'intent', 'report.json'), 'utf8')) as PromptfooReport).results);
+      expect(base.results).toEqual((JSON.parse(readFileSync(join(root, 'controlled', 'base', 'intent', 'report.json'), 'utf8')) as PromptfooReport).results);
+      expect(candidate.results).toEqual((JSON.parse(readFileSync(join(root, 'controlled', 'candidate', 'intent', 'report.json'), 'utf8')) as PromptfooReport).results);
 
       const comparison = await runPromptfooEval([
         '--compare',
         '--suite=intent',
-        `--base=${join(root, 'base', 'intent', 'report.json')}`,
-        `--candidate=${join(root, 'candidate', 'intent', 'report.json')}`,
+        '--run-id=controlled',
+        `--base=${join(root, 'controlled', 'base', 'intent', 'report.json')}`,
+        `--candidate=${join(root, 'controlled', 'candidate', 'intent', 'report.json')}`,
         `--out=${root}`
       ]) as ComparisonResult;
 
@@ -185,9 +186,9 @@ describe('3.2 两次离线命令与本地对照', () => {
       expect(byId.get('intent-return-01')).toBe('persistent_pass');
       expect(comparison.disclosure).toMatch(/不代表模型质量/);
 
-      const saved = JSON.parse(readFileSync(join(root, 'comparison.json'), 'utf8')) as ComparisonResult;
+      const saved = JSON.parse(readFileSync(join(root, 'controlled', 'comparison.json'), 'utf8')) as ComparisonResult;
       expect(saved).toEqual(comparison);
-      expect(readFileSync(join(root, '.promptfoo', 'promptfoo.db'), 'utf8').length).toBeGreaterThan(0);
+      expect(readFileSync(join(root, 'controlled', '.promptfoo', 'promptfoo.db'), 'utf8').length).toBeGreaterThan(0);
     } finally {
       removeTempDir(root);
     }

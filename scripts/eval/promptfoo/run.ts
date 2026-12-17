@@ -18,6 +18,7 @@ import { frozenManifestOf } from './frozen-manifest.js';
 import { readIntentFixtures } from './intent-fixtures.js';
 import { intentScoreFromProvider, type IntentProviderMetadata } from './intent-provider.js';
 import { buildIntentTestSuite } from './intent-suite.js';
+import { installOfflineFetchGuard } from './offline-guard.js';
 import {
   INTENT_SUITE_VERSION,
   POLICY_SUITE_VERSION,
@@ -56,6 +57,7 @@ export interface PromptfooCliOptions {
   outDir: string;
   mode: 'fixture' | 'real';
   realArgs: RealModeArgs;
+  runId?: string;
   variant?: 'base' | 'candidate';
   compare?: { basePath: string; candidatePath: string };
 }
@@ -65,6 +67,7 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
   let suiteExplicit = false;
   let outDir = 'reports/eval/promptfoo';
   let mode: 'fixture' | 'real' = 'fixture';
+  let runId: string | undefined;
   let variant: 'base' | 'candidate' | undefined;
   let compare: PromptfooCliOptions['compare'];
   const realArgs: RealModeArgs = {};
@@ -73,7 +76,7 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
     if (arg.startsWith('--suite=')) {
       const value = arg.slice('--suite='.length);
       if (value !== 'all' && !(PROMPTFOO_SUITES as readonly string[]).includes(value)) {
-        throw new Error(`未知套件：${value}`);
+        throw new Error('未知套件参数（已脱敏）');
       }
       suite = value as PromptfooSuite | 'all';
       suiteExplicit = true;
@@ -84,6 +87,10 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
       const value = arg.slice('--mode='.length);
       if (value !== 'fixture' && value !== 'real') throw new Error('--mode 只支持 fixture 或 real');
       mode = value;
+    } else if (arg.startsWith('--run-id=')) {
+      const value = arg.slice('--run-id='.length);
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) throw new Error('运行 ID 只接受字母、数字、下划线和短横线');
+      runId = value;
     } else if (arg.startsWith('--variant=')) {
       const value = arg.slice('--variant='.length);
       if (value !== 'base' && value !== 'candidate') throw new Error('--variant 只支持 base 或 candidate');
@@ -103,7 +110,7 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
       parseRealModeArgs([arg], realArgs);
     } else {
       // 未知参数一律拒绝：不允许隐式裁判、分享、缓存或外部配置。
-      throw new Error(`未知参数：${arg}`);
+      throw new Error('未知参数（已脱敏）');
     }
   }
 
@@ -117,7 +124,16 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
     if (suite !== 'intent') throw new Error('当前受控对照只开放 intent 套件');
     if (!compare.basePath || !compare.candidatePath) throw new Error('--compare 需要 --base 与 --candidate 报告路径');
   }
-  return { suite, suiteExplicit, outDir, mode, realArgs, ...(variant ? { variant } : {}), ...(compare ? { compare } : {}) };
+  return {
+    suite,
+    suiteExplicit,
+    outDir,
+    mode,
+    realArgs,
+    ...(runId ? { runId } : {}),
+    ...(variant ? { variant } : {}),
+    ...(compare ? { compare } : {})
+  };
 }
 
 function configureOffline(outputDir: string): void {
@@ -218,7 +234,7 @@ function buildReport(
   const results = summary.results.map((result: EvaluateResult) => {
     const sampleId = String(result.vars?.sampleId ?? '');
     const expected = expectedById.get(sampleId);
-    if (!expected) throw new Error(`结果出现未冻结的意图样本 ID：${sampleId}`);
+    if (!expected) throw new Error(`结果出现未冻结的意图样本 ID（已脱敏）`);
     const actual = String(result.response?.output ?? '');
     const metadata = (result.response?.metadata ?? {}) as IntentProviderMetadata;
     // 与原生断言共用 intentScoreFromProvider：未调用时不会因输出碰巧正确而通过。
@@ -270,7 +286,7 @@ function buildPolicyReport(
   const results = summary.results.map((result: EvaluateResult) => {
     const sampleId = String(result.vars?.sampleId ?? '');
     const sample = byId.get(sampleId);
-    if (!sample) throw new Error(`结果出现未冻结的政策样本 ID：${sampleId}`);
+    if (!sample) throw new Error(`结果出现未冻结的政策样本 ID（已脱敏）`);
     const output = String(result.response?.output ?? '');
     const observation = parsePolicyObservation(output);
     // 判分只走 scoring.ts：原生断言和项目报告读到的是同一份三层结论。
@@ -424,14 +440,20 @@ export async function runPromptfooEval(
   deps: PromptfooRunDeps = {}
 ): Promise<PromptfooRunResult> {
   const options = parsePromptfooArgs(argv);
-  const outputDir = resolve(options.outDir);
+  const runId = options.runId ?? `run-${Date.now()}-${randomUUID().slice(0, 8)}`;
+  const outputDir = resolve(options.outDir, runId);
   mkdirSync(outputDir, { recursive: true });
+  // 必须在动态导入 Promptfoo 之前：0.120 的禁用遥测路径仍会发一条统计事件。
+  installOfflineFetchGuard(options.mode);
   configureOffline(outputDir);
 
   if (options.compare) {
     const readReport = (path: string): ComparableReport => {
-      const resolved = resolve(path);
-      return JSON.parse(readFileSync(resolved, 'utf8')) as ComparableReport;
+      try {
+        return JSON.parse(readFileSync(resolve(path), 'utf8')) as ComparableReport;
+      } catch {
+        throw new Error('对照报告无法解析（已脱敏）');
+      }
     };
     const result = compareReports(readReport(options.compare.basePath), readReport(options.compare.candidatePath));
     const comparisonPath = resolve(outputDir, 'comparison.json');
@@ -464,7 +486,6 @@ export async function runPromptfooEval(
 
   const { default: promptfoo } = await import('promptfoo');
   const variantFixtures = options.variant ? await readComparisonFixtures() : undefined;
-  const runId = randomUUID();
   const suites: PromptfooSuite[] = options.suite === 'all' ? [...PROMPTFOO_SUITES] : [options.suite];
   const reports: AnyPromptfooReport[] = [];
 
@@ -497,6 +518,8 @@ export async function runPromptfooEval(
             }
           : {})
       });
+      // 原生视图也要能区分真机与替身，以及不同运行 ID。
+      testSuite.description = `${testSuite.description ?? ''}｜模式=${options.mode}｜运行=${runId}`;
       if (request) bindSampleScope(testSuite);
       const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 4 });
       const identity = reportIdentityOf('intent', request, runId);
@@ -528,6 +551,7 @@ export async function runPromptfooEval(
           }
         : {})
     });
+    testSuite.description = `${testSuite.description ?? ''}｜模式=${options.mode}｜运行=${runId}`;
     if (request) bindSampleScope(testSuite);
     const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 1 });
     const report = buildPolicyReport(await record.toEvaluateSummary(), samples, reportIdentityOf('policy', request, runId));
@@ -553,7 +577,11 @@ export async function runPromptfooEval(
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   runPromptfooEval().catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
+    // 只放行本工具生成的稳定错误；第三方异常细节可能含正文或凭证，一律脱敏。
+    const allowed = /^(未知|真实模式|预算不足|请先确认|缺少|离线模式|受控|当前受控|对照|评测数据|政策固定响应|结果出现|运行 ID)/;
+    const message = error instanceof Error && allowed.test(error.message)
+      ? error.message
+      : '评测执行异常（详细原因已脱敏）';
     process.stderr.write(`Promptfoo 评测失败：${message}\n`);
     process.exitCode = 1;
   });

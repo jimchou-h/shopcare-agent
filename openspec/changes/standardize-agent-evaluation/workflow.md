@@ -1,5 +1,10 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-17 · 任务 4.5 交付
+
+- **实现入口**　`offline-guard.ts` 在框架导入前阻断非回环 fetch，真机模式只额外放行官方端点；`run.ts` 在动态导入前安装闸门并设置隔离目录与脱敏错误。`view.ts` 在导入 Promptfoo CLI 前改写 `listen` 固定回环。政策 provider 读取公开冻结样本仅在内存中计算事实命中，输出不再含回答正文与引文正文；报告保留证据 ID、布尔命中、判定与原因码。
+- **验证**　`tests/promptfoo-offline.test.ts` 4/4：独立冷启动探针在框架导入前监控，框架尝试的遥测事件被闸门拦截、真正网络外发为零；注入合成标记后 provider 输出、Promptfoo 原生结果与项目报告均无泄漏；两次运行按 run ID 保留两份报告。原生查看器实测 `127.0.0.1:15534` 返回 200，PowerShell 确认仅监听回环。全部 promptfoo 测试 46/46，typecheck 通过；`COMPARISON.md` 的复跑命令与视图入口已更新。
+
 ## 2026-12-17 · 任务 4.4 交付
 
 - **实现入口**　`frozen-manifest.ts` 同步读取公开开发集与政策分组，给出固定题量、分组和内容摘要；`run.ts` 把摘要、版本、模型配置、语料版本、模式与运行 ID 写进报告 `identity`。`comparison.ts` 以 zod 校验报告、禁止角色对调、按冻结 ID 集合检查缺题与未冻结 ID，再按 ID 对齐；执行错误/未执行转通过单列为非业务变化。

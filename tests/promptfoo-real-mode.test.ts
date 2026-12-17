@@ -114,6 +114,7 @@ describe('3.1 预算守卫', () => {
           '--model=deepseek-chat',
           '--max-calls=15',
           '--confirm-budget',
+          '--run-id=real',
           `--out=${dir}`
         ],
         { env: { DEEPSEEK_API_KEY: SECRET_MARKER }, fetchImpl: spy as unknown as typeof fetch }
@@ -126,7 +127,7 @@ describe('3.1 预算守卫', () => {
       expect(url).toBe(DEEPSEEK_ENDPOINT);
       expect((init.headers as Record<string, string>).authorization).toBe(`Bearer ${SECRET_MARKER}`);
 
-      const files = ['intent/report.json', 'intent/promptfoo-results.json'];
+      const files = ['real/intent/report.json', 'real/intent/promptfoo-results.json'];
       for (const file of files) {
         const text = readFileSync(join(dir, file), 'utf8');
         expect(text).not.toContain(SECRET_MARKER);

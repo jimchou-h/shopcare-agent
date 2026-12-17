@@ -154,7 +154,9 @@ export function gradePolicyObservation(
     observation.quoteLocatable && expectedIds.includes(observation.sourceId ?? '') ? 'validated' : 'rejected';
   if (citationVerdict === 'rejected') commonFailures.push('wrong_citation');
 
-  const factsMatched = keyFactsMatched(sample.expectation.keyFacts, observation.answer ?? '');
+  // provider 已在内存中判分并移除正文；单测构造的 observation 才走文本兜底。
+  const factsMatched = observation.keyFactsMatched ??
+    keyFactsMatched(sample.expectation.keyFacts, observation.answer ?? '');
   const diagnosis = diagnosePolicyOutcome({
     expectAnswered: true,
     expectedIds,

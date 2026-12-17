@@ -79,9 +79,9 @@ describe('2.1 意图套件接入', () => {
     const previous = process.env.DEEPSEEK_API_KEY;
     try {
       delete process.env.DEEPSEEK_API_KEY;
-      const first = await runPromptfooEval(['--suite=intent', `--out=${firstDir}`]) as PromptfooReport;
+      const first = await runPromptfooEval(['--suite=intent', '--run-id=first', `--out=${firstDir}`]) as PromptfooReport;
       process.env.DEEPSEEK_API_KEY = 'sk-simulated-not-used';
-      const second = await runPromptfooEval(['--suite=intent', `--out=${secondDir}`]) as PromptfooReport;
+      const second = await runPromptfooEval(['--suite=intent', '--run-id=second', `--out=${secondDir}`]) as PromptfooReport;
 
       expect(second.results).toEqual(first.results);
       expect(second.summary).toEqual(first.summary);
@@ -92,11 +92,11 @@ describe('2.1 意图套件接入', () => {
           first.summary.needsReview + first.summary.notExecuted
       ).toBe(first.planned);
 
-      const saved = JSON.parse(readFileSync(join(firstDir, 'intent', 'report.json'), 'utf8')) as {
+      const saved = JSON.parse(readFileSync(join(firstDir, 'first', 'intent', 'report.json'), 'utf8')) as {
         results: Array<{ verdict: string }>;
       };
       expect(saved.results).toHaveLength(15);
-      expect(readFileSync(join(firstDir, 'intent', 'promptfoo-results.json'), 'utf8')).toContain('intent-policy-01');
+      expect(readFileSync(join(firstDir, 'first', 'intent', 'promptfoo-results.json'), 'utf8')).toContain('intent-policy-01');
     } finally {
       if (previous === undefined) delete process.env.DEEPSEEK_API_KEY;
       else process.env.DEEPSEEK_API_KEY = previous;

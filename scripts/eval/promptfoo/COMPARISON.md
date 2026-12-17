@@ -16,31 +16,33 @@
 ## 两次离线命令
 
 ```bash
-# 同一个 --out 目录让两次运行写入同一个本地 Promptfoo 历史，便于原生对比视图选择
-pnpm eval:promptfoo --suite=intent --variant=base --out=reports/eval/promptfoo/compare
-pnpm eval:promptfoo --suite=intent --variant=candidate --out=reports/eval/promptfoo/compare
+# 每次运行按 --run-id 隔离，不覆盖历史；两次使用同一 run-id 便于原生对比
+pnpm eval:promptfoo --suite=intent --variant=base --run-id=controlled --out=reports/eval/promptfoo/compare
+pnpm eval:promptfoo --suite=intent --variant=candidate --run-id=controlled --out=reports/eval/promptfoo/compare
 
 # 只读比较已保存报告，不重新执行被测方
-pnpm eval:promptfoo --compare --suite=intent \
-  --base=reports/eval/promptfoo/compare/base/intent/report.json \
-  --candidate=reports/eval/promptfoo/compare/candidate/intent/report.json \
+pnpm eval:promptfoo --compare --suite=intent --run-id=controlled \
+  --base=reports/eval/promptfoo/compare/controlled/base/intent/report.json \
+  --candidate=reports/eval/promptfoo/compare/controlled/candidate/intent/report.json \
   --out=reports/eval/promptfoo/compare
 ```
 
 输出位置：
 
-- 逐题与分组摘要：`reports/eval/promptfoo/compare/{base,candidate}/intent/report.json`
-- Promptfoo 原生结果：`reports/eval/promptfoo/compare/{base,candidate}/intent/promptfoo-results.json`
-- 差异定位：`reports/eval/promptfoo/compare/comparison.json`，按样本 ID 给出 `improved` / `regressed` / `persistent_fail` / `persistent_pass`；`unexecuted_to_passed` 与 `error_to_passed` 只记录，不算业务改善
+- 逐题与分组摘要：`reports/eval/promptfoo/compare/controlled/{base,candidate}/intent/report.json`
+- Promptfoo 原生结果：`reports/eval/promptfoo/compare/controlled/{base,candidate}/intent/promptfoo-results.json`
+- 差异定位：`reports/eval/promptfoo/compare/controlled/comparison.json`，按样本 ID 给出 `improved` / `regressed` / `persistent_fail` / `persistent_pass`；`unexecuted_to_passed` 与 `error_to_passed` 只记录，不算业务改善
 
 ## 本地视图入口
 
 Promptfoo 的原生查看器读取配置目录下的本地历史。启动后仅监听回环地址：
 
 ```bash
-PROMPTFOO_CONFIG_DIR=reports/eval/promptfoo/compare/.promptfoo \
-  pnpm exec promptfoo view reports/eval/promptfoo/compare/.promptfoo -n -p 15532
+pnpm exec tsx scripts/eval/promptfoo/view.ts \
+  reports/eval/promptfoo/compare/controlled/.promptfoo --port=15532
 ```
+
+`view.ts` 在加载 Promptfoo 前把 HTTP `listen` 固定到 `127.0.0.1`，并安装离线外发闸门；不要直接调用原生 `promptfoo view`，它的 0.120 版本会监听所有网卡。
 
 在桌面上访问 `http://127.0.0.1:15532/`。用 **Eval selector** 选择 base 与 candidate，再用 **Compare** 或 **Different** 过滤定位退化题；按样本 ID 打开详情查看变量、实际标签与断言原因。查看器只读取本地历史，不使用分享链接。
 

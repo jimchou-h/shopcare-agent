@@ -814,7 +814,7 @@ pnpm eval --real                    # 在默认模式外追加真实模型，需
 | [manifest.ts](scripts/eval/promptfoo/manifest.ts) | promptfoo 套件版本、分组与题量清单 |
 | [rubric.ts](scripts/eval/promptfoo/rubric.ts) | promptfoo 判分口径与失败分类 |
 | [metrics.ts](scripts/eval/promptfoo/metrics.ts) | 从同次原生结果派生 Accuracy 与九类 Macro F1 |
-| [policy-metrics.ts](scripts/eval/promptfoo/policy-metrics.ts) | 从正式 C 实际阶段派生检索与业务六项指标 |
+| [policy-metrics.ts](scripts/eval/promptfoo/policy-metrics.ts) | 从一次判定的布尔结论与冻结分母计数检索与业务六项指标 |
 | [semantic-judge.ts](scripts/eval/promptfoo/semantic-judge.ts) | 原生语义评分门控：默认关闭、独立授权、输入白名单与硬预算 |
 | [native-gate.ts](scripts/eval/promptfoo/native-gate.ts) | 原生结果 CI 门禁：必测异常非零退出，诊断与语义缺测放行 |
 | [native-verdict.ts](scripts/eval/promptfoo/native-verdict.ts) | 逐题通过只取原生断言，零调用等完整性检查单独把关 |
@@ -822,7 +822,8 @@ pnpm eval --real                    # 在默认模式外追加真实模型，需
 | [intent-provider.ts](scripts/eval/promptfoo/intent-provider.ts) | promptfoo 意图分类 provider 与断言 |
 | [intent-suite.ts](scripts/eval/promptfoo/intent-suite.ts) | 意图评测测试套件构造 |
 | [policy-fixtures.ts](scripts/eval/promptfoo/policy-fixtures.ts) | 政策套件固定上游流式响应夹具加载 |
-| [policy-provider.ts](scripts/eval/promptfoo/policy-provider.ts) | promptfoo 政策判分 provider 与断言 |
+| [policy-provider.ts](scripts/eval/promptfoo/policy-provider.ts) | promptfoo 政策判分 provider 与唯一业务断言 |
+| [policy-verdict.ts](scripts/eval/promptfoo/policy-verdict.ts) | 政策业务结论的原生 metadata 契约与唯一回读入口 |
 | [policy-retrieval.ts](scripts/eval/promptfoo/policy-retrieval.ts) | 政策评测的固定检索替身，无网络无 Key |
 | [policy-suite.ts](scripts/eval/promptfoo/policy-suite.ts) | 政策评测测试套件构造 |
 | [real-mode.ts](scripts/eval/promptfoo/real-mode.ts) | 真机模式边界：单套件单步骤、显式模型与调用上限，外呼前校验凭证与预算 |

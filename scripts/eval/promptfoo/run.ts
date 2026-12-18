@@ -16,7 +16,7 @@ import type { IntentFailureKind, IntentLabel, PolicyGroup, Verdict } from './con
 import { readFrozenPolicySamples, readIntentDataset, type FrozenPolicySample } from './dataset.js';
 import { frozenManifestOf } from './frozen-manifest.js';
 import { readIntentFixtures } from './intent-fixtures.js';
-import { intentScoreFromProvider, type IntentProviderMetadata } from './intent-provider.js';
+import type { IntentProviderMetadata } from './intent-provider.js';
 import { buildIntentTestSuite } from './intent-suite.js';
 import { installOfflineFetchGuard } from './offline-guard.js';
 import {
@@ -30,7 +30,12 @@ import {
   type PromptfooSuite
 } from './manifest.js';
 import { readPolicyFixtures } from './policy-fixtures.js';
-import type { PolicyFailureKind, PolicyObservation } from './policy-provider.js';
+import {
+  readObservation,
+  type PolicyFailureKind,
+  type PolicyObservation
+} from './policy-provider.js';
+import { readShopcareMetadata } from './policy-verdict.js';
 import { buildPolicyTestSuite } from './policy-suite.js';
 import {
   createGuardedFetch,
@@ -45,16 +50,22 @@ import {
 } from './real-mode.js';
 import { summarizeVerdicts } from './rubric.js';
 import { intentClassificationMetrics, type IntentMetrics } from './metrics.js';
-import { policyQualityMetrics, type PolicyQualityMetrics } from './policy-metrics.js';
+import {
+  policyQualityMetrics,
+  executionErrorMetricSample,
+  metricSampleOf,
+  notExecutedMetricSample,
+  type PolicyMetricSample,
+  type PolicyQualityMetrics
+} from './policy-metrics.js';
 import { attachSemanticSection, type UnavailableSemanticItem } from './semantic-judge.js';
 import { evaluateNativeGate, type NativeGateOutcome } from './native-gate.js';
-import { intentVerdictFromNative, policyVerdictFromNative, reconcilePolicyFields } from './native-verdict.js';
-import {
-  gradePolicyObservation,
-  type PolicyCitationVerdict,
-  type PolicyEndToEnd,
-  type PolicyFactVerdict,
-  type PolicyModelVerdict
+import { intentVerdictFromNative } from './native-verdict.js';
+import type {
+  PolicyCitationVerdict,
+  PolicyEndToEnd,
+  PolicyFactVerdict,
+  PolicyModelVerdict
 } from './scoring.js';
 
 export interface PromptfooCliOptions {
@@ -309,14 +320,22 @@ function buildReport(
   });
 }
 
-function parsePolicyObservation(output: string): PolicyObservation | undefined {
-  try {
-    const raw: unknown = JSON.parse(output);
-    if (!raw || typeof raw !== 'object') return undefined;
-    return raw as PolicyObservation;
-  } catch {
-    return undefined;
-  }
+/** 缺业务断言元数据时用于报告的占位观测：只含展示字段，不参与任何判定。 */
+function emptyObservation(failure?: PolicyFailureKind): PolicyObservation {
+  return {
+    status: failure ?? 'invalid_structure',
+    httpStatus: 0,
+    quoteLocatable: false,
+    generationCalls: 0,
+    candidates: [],
+    modelInputCandidates: [],
+    outputEvents: [],
+    generationObserved: false,
+    modelInputObserved: false,
+    validationDiagnostics: [],
+    degraded: true,
+    ...(failure ? { failure } : {})
+  };
 }
 
 function buildPolicyReport(
@@ -338,11 +357,15 @@ function buildPolicyReport(
     no_evidence: [],
     diagnosis: []
   };
+  // 10.2：判定与指标布尔全部来自一次断言写入的 metadata.shopcare。这里只回读，
+  // 不再解析输出判分、不再从原始事件重算引用或展示不一致的分项。
+  const metricSamples: PolicyMetricSample[] = [];
   const results = samples.map((sample) => {
-    // 冻结清单是唯一分母：框架漏题补为未执行并保留组别，不按返回题数缩分母。
     const result = returned.get(sample.sampleId);
+    // 冻结清单是唯一分母：框架漏题补为未执行并保留组别，不按返回题数缩分母。
     if (!result) {
       groupVerdicts[sample.group].push('not_executed');
+      metricSamples.push(notExecutedMetricSample(sample));
       return {
         sampleId: sample.sampleId,
         group: sample.group,
@@ -353,66 +376,50 @@ function buildPolicyReport(
         citationVerdict: 'not_applicable' as PolicyCitationVerdict,
         factVerdict: 'not_applicable' as PolicyFactVerdict,
         endToEnd: 'not_executed' as PolicyEndToEnd,
-        observation: {
-          status: 'not_executed',
-          httpStatus: 0,
-          quoteLocatable: false,
-          generationCalls: 0,
-          candidates: [],
-          modelInputCandidates: [],
-          outputEvents: [],
-          generationObserved: false,
-          modelInputObserved: false,
-          validationDiagnostics: [],
-          degraded: true
-        } satisfies PolicyObservation
+        observation: emptyObservation()
       };
     }
     const output = String(result.response?.output ?? '');
-    const observation = parsePolicyObservation(output);
-    const score = gradePolicyObservation(sample, observation, mode);
-    // 9.1：通过与否只取原生断言；三层判定仍是业务指标，不再决定 verdict。
-    const native = policyVerdictFromNative({
-      nativeSuccess: result.success === true,
-      projectPass: score.pass,
-      projectVerdict: score.verdict,
-      ...(score.failureKind ? { failureKind: score.failureKind } : {})
-    });
-    groupVerdicts[sample.group].push(native.verdict);
-    // 10.2：原生未通过且缺输出事件时，三层字段不能全显示通过，修展示一致性。
-    const fields = reconcilePolicyFields(
-      { modelVerdict: score.modelVerdict, factVerdict: score.factVerdict, endToEnd: score.endToEnd },
-      native.verdict,
-      (observation?.outputEvents ?? []).length > 0
-    );
+    const observation = readObservation(output);
+    const metadata = readShopcareMetadata(result, sample.sampleId);
+    if (!metadata) {
+      // 元数据缺失、重复、非法或与原生断言矛盾：记执行错误，禁止重算通过。
+      groupVerdicts[sample.group].push('execution_error');
+      metricSamples.push(executionErrorMetricSample(sample));
+      return {
+        sampleId: sample.sampleId,
+        group: sample.group,
+        expected: sample.expectation,
+        actual: observation
+          ? `${observation.status}|出处=${observation.sourceId ?? 'none'}|生成=${observation.generationCalls}`
+          : 'INVALID_ASSERTION_METADATA',
+        verdict: 'execution_error' as Verdict,
+        verdictSource: 'native' as const,
+        modelVerdict: 'execution_error' as PolicyModelVerdict,
+        citationVerdict: 'not_observed' as PolicyCitationVerdict,
+        factVerdict: 'not_applicable' as PolicyFactVerdict,
+        endToEnd: 'execution_error' as PolicyEndToEnd,
+        failureKind: 'invalid_structure' as PolicyFailureKind,
+        observation: observation ?? emptyObservation('invalid_structure')
+      };
+    }
+    groupVerdicts[sample.group].push(metadata.verdict);
+    metricSamples.push(metricSampleOf(sample, metadata, observation));
     return {
       sampleId: sample.sampleId,
       group: sample.group,
       expected: sample.expectation,
       actual: observation
         ? `${observation.status}|出处=${observation.sourceId ?? 'none'}|生成=${observation.generationCalls}`
-        : output,
-      verdict: native.verdict,
-      verdictSource: native.source,
-      modelVerdict: fields.modelVerdict as PolicyModelVerdict,
-      citationVerdict: score.citationVerdict,
-      factVerdict: fields.factVerdict as PolicyFactVerdict,
-      endToEnd: fields.endToEnd as PolicyEndToEnd,
-      ...(native.failureKind ? { failureKind: native.failureKind } : {}),
-      observation: observation ?? {
-        status: 'invalid_structure',
-        httpStatus: 0,
-        quoteLocatable: false,
-        generationCalls: 0,
-        candidates: [],
-        modelInputCandidates: [],
-        outputEvents: [],
-        generationObserved: false,
-        modelInputObserved: false,
-        validationDiagnostics: [],
-        degraded: true,
-        failure: 'invalid_structure'
-      } satisfies PolicyObservation
+        : metadata.verdict,
+      verdict: metadata.verdict,
+      verdictSource: 'native' as const,
+      modelVerdict: metadata.modelVerdict as PolicyModelVerdict,
+      citationVerdict: metadata.citationVerdict as PolicyCitationVerdict,
+      factVerdict: metadata.factVerdict as PolicyFactVerdict,
+      endToEnd: metadata.endToEnd as PolicyEndToEnd,
+      ...(metadata.failureKind ? { failureKind: metadata.failureKind } : {}),
+      observation: observation ?? emptyObservation()
     };
   });
   return attachSemanticSection({
@@ -430,36 +437,8 @@ function buildPolicyReport(
       no_evidence: summarizeVerdicts(groupVerdicts.no_evidence),
       diagnosis: summarizeVerdicts(groupVerdicts.diagnosis)
     },
-    // 7.2：质量指标从同一批结果与冻结清单派生，不额外跑检索或请求。
-    quality: policyQualityMetrics(results.map((result) => {
-      const observation = result.observation as PolicyObservation;
-      // 9.2：多条款覆盖与编造判定只取传输边界实际发出的输出事件，
-      // 不从合并终态或主出处反推。
-      const outputEvidenceIds = (observation.outputEvents ?? [])
-        .filter((event) => event.status === 'answered' && !!event.faqId)
-        .map((event) => event.faqId!);
-      return {
-        group: result.group,
-        expected: result.expected,
-        candidates: observation.candidates,
-        modelInputCandidates: observation.modelInputCandidates,
-        status: observation.status,
-        ...(observation.sourceId ? { sourceId: observation.sourceId } : {}),
-        outputEvidenceIds,
-        ...(observation.finalSources ? { finalSources: observation.finalSources } : {}),
-        emittedFabricated:
-          result.group === 'no_evidence' &&
-          (observation.outputEvents ?? []).some((event) => event.status === 'answered'),
-        degraded: observation.degraded,
-        quoteLocatable: observation.quoteLocatable,
-        verdict: result.verdict,
-        modelVerdict: result.modelVerdict,
-        citationVerdict: result.citationVerdict,
-        endToEnd: result.endToEnd,
-        generationObserved: observation.generationObserved,
-        modelInputObserved: observation.modelInputObserved
-      };
-    })),
+    // 质量指标从同一批判定布尔与冻结清单派生，不重新判题、不重跑检索。
+    quality: policyQualityMetrics(metricSamples),
     results
   });
 }

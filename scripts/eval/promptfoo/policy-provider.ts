@@ -7,12 +7,17 @@ import type { ChatResponse } from '../../../src/shared/chat.js';
 import { chatResponseSchema } from '../../../src/shared/chat.js';
 import type { RetrievalObservation } from '../../../src/server/chat/retrieval-route.js';
 import type { PolicyTraceObservation } from './policy-trace.js';
-import type { PolicySample } from '../contracts.js';
 import { keyFactsMatched } from '../key-facts.js';
 import type { FrozenPolicySample } from './dataset.js';
 import { createPolicyTransport, type PolicyFixtures, type PolicyOutputEvent } from './policy-fixtures.js';
 import { createPolicyEmbedding, createPolicyRerank } from './policy-retrieval.js';
 import { createPolicyTracer } from './policy-trace.js';
+import {
+  POLICY_FAILURE_KINDS,
+  shopcareMetadataOf,
+  type PolicyFailureKind
+} from './policy-verdict.js';
+export { POLICY_FAILURE_KINDS, type PolicyFailureKind };
 import { gradePolicyObservation } from './scoring.js';
 
 const JSON_HEADERS = { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test' };
@@ -23,33 +28,6 @@ const PRE_SEND_FAILURES = new Set<PolicyFailureKind>([
   'blocked_destination',
   'model_mismatch'
 ]);
-
-export const POLICY_FAILURE_KINDS = [
-  'unmatched_fixture',
-  'invalid_structure',
-  'generation_timeout',
-  'upstream_error',
-  'no_generation',
-  'guardrail_false_block',
-  'citation_validation_failed',
-  'false_answer',
-  'answer_unexpected',
-  'wrong_citation',
-  'key_fact_missing',
-  'recall_miss',
-  'ranking_miss',
-  'evidence_rejected',
-  'not_in_model_input',
-  'degraded_route',
-  'budget_exhausted',
-  'model_mismatch',
-  'blocked_destination',
-  'aborted',
-  'http_auth',
-  'http_rate_limited',
-  'http_5xx'
-] as const;
-export type PolicyFailureKind = (typeof POLICY_FAILURE_KINDS)[number];
 
 export interface PolicyObservation {
   /** 本次运行模式；判分据此区分确定性替身与真实答复的事实匹配口径。 */
@@ -304,7 +282,8 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
   return provider;
 }
 
-function readObservation(output: string): PolicyObservation | undefined {
+/** 从 Provider 输出严格校验回读安全观测值；判定仍一律来自 metadata.shopcare。 */
+export function readObservation(output: string): PolicyObservation | undefined {
   try {
     const raw: unknown = JSON.parse(output);
     const parsed = z
@@ -358,25 +337,25 @@ function readObservation(output: string): PolicyObservation | undefined {
   }
 }
 
-/** 原生断言只做一次判分：与项目报告共用 scoring.ts 的三层口径。 */
+/**
+ * 每题唯一的政策业务断言：调用一次 gradePolicyObservation，把结构化结论写入
+ * 原生 GradingResult 的 metadata.shopcare。报告、指标与门禁都从这里回读，
+ * 不再解析输出或二次判分。reason 只供人读。
+ */
 export function policyAssertion(
   sample: FrozenPolicySample,
   mode?: 'fixture' | 'real'
 ): AssertionValueFunction {
-  return (output: string) => {
-    const score = gradePolicyObservation(sample, readObservation(output), mode);
-    return { pass: score.pass, score: score.score, reason: score.reason };
+  return (output: string): GradingResult => {
+    const observation = readObservation(output);
+    const score = gradePolicyObservation(sample, observation, mode);
+    // 运行模式取本样本实际观测值；观测缺失时回退到套件声明值，二者都进入可核对元数据。
+    const runMode = observation?.runMode ?? mode ?? 'fixture';
+    return {
+      pass: score.pass,
+      score: score.score,
+      reason: score.reason,
+      metadata: { shopcare: shopcareMetadataOf(sample.sampleId, runMode, score) }
+    };
   };
 }
-
-/** 供定向测试直接构造判分输入，不复制判分逻辑。 */
-export function scorePolicyObservation(
-  sample: FrozenPolicySample,
-  observation: PolicyObservation,
-  mode?: 'fixture' | 'real'
-): GradingResult {
-  const score = gradePolicyObservation(sample, observation, mode);
-  return { pass: score.pass, score: score.score, reason: score.reason };
-}
-
-export type PolicySampleExpectation = PolicySample['expectation'];

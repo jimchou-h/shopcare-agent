@@ -1,6 +1,27 @@
 # standardize-agent-evaluation 执行记录
 
-## 2026-12-18 · 10.x 统一数据来源整改闭环（三次复验）
+## 2026-12-18 · 任务 10.2 一次判定的原生元数据回读（重开）
+
+三次复验基线 `21c7f8d` 仍可复现：缺 B 引用只有 9/10，原生断言与报告结论不一致。根因是 `scoring.ts`、`policy-metrics.ts`、`run.ts` 对同一输出各判一次，解码方式不同即产生相反结论。按 design「本轮重构与删除清单」前五行，把政策业务判定收敛为 `policyAssertion` 内一次 `gradePolicyObservation`，结论写入原生 `metadata.shopcare`；新增 `policy-verdict.ts` 从 `componentResults` 按 sampleId 回读（严格 zod 校验，缺失/重复/非法/矛盾不回读）。`run.ts` 只投影回读结论，删除非空强转、二次判分、事件重算与原始输出兜底；`native-verdict.ts` 删除政策展示补丁；`policy-metrics.ts` 只按布尔计数；`SCORING_VERSION` 升 v3。判定表逐行反例 7/7、原生回读损坏反例、指标计数 6/6、专项 121/121、默认政策 11/12+1 诊断通过。未改业务，未用特判修补验收样例，等待独立复验。
+
+## 2026-12-18 · 当前交接 · 统一政策业务判定
+
+- **用户确认**　用户同意按一次业务判定的方案更新现有 Change，指定其他模型开发。本轮只调整文档，不修改代码、创建执行票、切换 CI 或归档。沿用 L2，由一名独立验收者复验。只用公开合成题和本地响应，真实模型与裁判继续关闭。
+- **本轮状态**　[10.2、10.4、10.5](tasks.md#10-统一评测数据来源) 重新打开。10.1、10.3、10.6 的修复及测试继续保留。按 10.2 → 10.4 → 10.5 依次执行。两项实现都涉及 `run.ts` 及结果契约，避免并行改写。8.1–8.3 仍暂缓，完成 10.5 后停在独立复验。
+- **复验基线**　`21c7f8d` 使用 `c7384a3` 的评测代码。旧 dev 40/40，意图 15/15，政策 11 道必测通过、1 道历史诊断待复核，专项 122/122。但把 `policy-window-01` 改为 A、B 均必需后，漏 B 或 B 被拦时引用只有 9/10，原生断言仍通过且整组退出 0。另有空或非法事件、缺 1–7 类仍给满分、只核对行模式、非法摘要放行等差异。下方早期“已交付”仅说明当时的提交与测试，不能代替当前签收。
+- **设计决定**　上次只改指标层和展示，未消除两处判分。采用[重构与删除清单](design.md#本轮重构与删除清单)。本地 Promptfoo 0.120.0 两条受控样例分别模拟通过与失败，运行摘要和原生 JSON 都能从组件 `metadata.shopcare` 取得同一标记，顶层字段为空。此实验只验证传递能力，新实现仍需验证真实业务判定。
+- **可复跑依据**　上轮报告位于本机 `reports/local-verification/review-21c7f8d/acceptance.md`。该目录由 Git 忽略。以任务中写明的输入、期待和版本化测试为准，不依赖本机旧脚本。实现后按任务记录新候选、验证命令、对照数字、尚存限制和独立复验结论。
+
+<details>
+<summary>重开前的三项历史交付证据（候选 c7384a3）</summary>
+
+- **10.2 历史记录**　`policy-metrics.ts` 的引用正确率改以 `finalSources`（最终 HTTP 响应经核验出处）判定覆盖，缺字段才回退 `outputEvidenceIds`，不再用模型原始输出补全被服务端丢弃的引文；`run.ts` 汇总传入 `finalSources`。验收探针五组引用 real 得分变为 single 1、complete 1、missing 0、blocked 0（原为 1）、extra 1，与 fixture 一致。`native-verdict.ts` 新增 `reconcilePolicyFields`：原生未通过且缺输出事件时，报告的模型/事实/端到端字段不再显示全通过而降为 `not_observed`，只修展示一致性不改判分。policy-metrics 11/11、native-verdict 9/9、相关 23/23、typecheck 通过。
+- **10.4 历史记录**　`metrics.ts`/`policy-metrics.ts` 的 `value` 分母为 0 记 null，Macro F1 少于两类记 null；CLI 打印 N/A。`gateRunResult` 的期望 ID、诊断 ID 改从 `frozenManifestOf` 取，行模式透传，未知样本/必测改诊断/外来模式均非零退出。`comparison.ts` 按 base/candidate 角色复算 `appliedDigest`（对真实 12 位 hex 摘要生效，匹配 run.ts 同口径），并把顶层 `judge` 配置纳入可比性。验收 check-report 12/12（修复前 4 项失败）、exit 0；新 N/A 单测 18/18；comparison 13/13、native-gate 保持；typecheck 通过。
+- **10.5 历史记录**　验收探针：8 组拒答两种路径一致（混合顺序 model=failed、final=safe_refusal、正确拒答 0）、5 组引用 real 得分 single 1/complete 1/missing 0/blocked 0/extra 1、3 组 HTTP 码互不相同、invalid_request 入模 5→0；check-report 12/12 exit 0。typecheck、build、openspec strict 退出 0；受版本候选 check:structure 通过（排除他人未跟踪 miora）；专项 17 文件 122/122；默认评测意图 15/15、政策 11/12+1 诊断；旧 preset 退出 0；受控失败变体 exit 1 输出 mandatory_failed；单 worker 全量 163 文件 1677 通过、2 Redis 跳过，exit 0。未切 CI、未删旧框架、未改业务、未付费、未读留出集；8.x 暂缓。
+
+</details>
+
+## 2026-12-18 · 历史记录 · 10.x 统一数据来源整改提交
 
 按 `reports/local-verification/review-ea24bcd/acceptance.md` 与用户"先统一数据来源、再算指标、暂缓 8.x"的要求，6 项按任务独立提交：`f15d77a`（10.1 事件采集同源）、`79efbe7`（10.2 引用口径与展示一致）、`50ae156`（10.3 HTTP 失败码分层）、`9c149c6`（10.4 分母 N/A 与门禁对照）、`c7384a3`（10.6 入模名单硬判据）。核心根因是 provider 只从替身内部 state 读输出事件，真实适配器路径替身未调用导致事件恒 0；改用正式 `streamPolicy` 的 onItem 采集并新增 `finalSources`。验收探针 real 路径两轮混合输出由判通过变为模型失败、五组引用（含 blocked 由 1 降 0）、三组 HTTP 码互不相同、invalid_request 入模由 5 清零；check-report 12/12。
 

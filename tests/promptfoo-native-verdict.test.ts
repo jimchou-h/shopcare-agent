@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   intentVerdictFromNative,
-  policyVerdictFromNative,
-  reconcilePolicyFields,
-  type NativeIntentEvidence,
-  type NativePolicyEvidence
+  type NativeIntentEvidence
 } from '../scripts/eval/promptfoo/native-verdict';
+import {
+  readShopcareMetadata,
+  shopcareMetadataOf,
+  type ShopcareMetadata
+} from '../scripts/eval/promptfoo/policy-verdict';
+import type { PolicyScore } from '../scripts/eval/promptfoo/scoring';
 
 /**
- * 9.1：通过与否只取 Promptfoo 原生断言结果。项目只做完整性检查
- * （比如零调用不得通过）与业务指标，不再用另一套判分把原生失败翻成通过。
+ * 9.1/10.2：逐题通过只取原生断言。意图保留零调用完整性检查；
+ * 政策不再有二次判定或展示补丁，改为校验从原生 componentResults 回读唯一元数据。
  */
 describe('9.1 原生判定优先于项目判分', () => {
   describe('意图', () => {
@@ -38,54 +41,70 @@ describe('9.1 原生判定优先于项目判分', () => {
       });
     });
   });
+});
 
-  describe('政策', () => {
-    const base: NativePolicyEvidence = {
-      nativeSuccess: true,
-      projectPass: true,
-      projectVerdict: 'passed',
-      failureKind: undefined
-    };
+function score(overrides: Partial<PolicyScore> = {}): PolicyScore {
+  return {
+    verdict: 'passed',
+    pass: true,
+    score: 1,
+    modelVerdict: 'passed',
+    citationVerdict: 'validated',
+    factVerdict: 'matched',
+    endToEnd: 'passed',
+    reason: 'ok',
+    citationCorrect: true,
+    modelCorrectRefusal: false,
+    falseRefusal: false,
+    noEvidenceFalseAnswer: false,
+    ...overrides
+  };
+}
 
-    it('7.4 原生断言失败时，项目判通过也不得翻盘', () => {
-      const result = policyVerdictFromNative({ ...base, nativeSuccess: false });
-      expect(result.verdict).not.toBe('passed');
-      expect(result.verdict).toBe('failed');
-      expect(result.source).toBe('native');
-    });
+/** 模拟原生 GradingResult：业务组件带 shopcare，可选语义分组件不带。 */
+function resultOf(components: unknown[], pass = true): { gradingResult: Record<string, unknown> } {
+  return { gradingResult: { pass, componentResults: components } };
+}
 
-    it('原生失败且项目记录执行异常时按执行错误归类', () => {
-      const result = policyVerdictFromNative({
-        ...base, nativeSuccess: false, projectVerdict: 'execution_error', failureKind: 'generation_timeout'
-      });
-      expect(result).toMatchObject({ verdict: 'execution_error', failureKind: 'generation_timeout' });
-    });
+describe('10.2 从原生结果回读唯一业务结论', () => {
+  const id = 'policy-window-01';
+  const meta: ShopcareMetadata = shopcareMetadataOf(id, 'fixture', score());
 
-    it('待复核原生失败时保留待复核，不进通过分母', () => {
-      const result = policyVerdictFromNative({
-        ...base, nativeSuccess: false, projectVerdict: 'needs_review'
-      });
-      expect(result.verdict).toBe('needs_review');
-    });
-
-    it('原生通过才允许通过，且原因来源标记为原生', () => {
-      expect(policyVerdictFromNative(base)).toMatchObject({ verdict: 'passed', source: 'native' });
-    });
-
-    it('原生通过但项目判失败时以原生为准，避免双重判分冲突', () => {
-      const result = policyVerdictFromNative({ ...base, projectPass: false, projectVerdict: 'failed' });
-      expect(result.verdict).toBe('passed');
-      expect(result.source).toBe('native');
+  it('按 sampleId 精确定位业务组件，语义分组件不干扰', () => {
+    const result = resultOf([
+      { metadata: { shopcare: { ...meta, sampleId: 'other-id' } } },
+      { metadata: { other: true } },
+      { metadata: { shopcare: meta } }
+    ]);
+    expect(readShopcareMetadata(result as never, id)).toMatchObject({
+      sampleId: id,
+      verdict: 'passed',
+      citationCorrect: true
     });
   });
 
-  it('10.2 原生未通过且缺输出事件时，三层字段不显示全通过', () => {
-    const fields = { modelVerdict: 'passed', factVerdict: 'matched', endToEnd: 'passed' };
-    const fixed = reconcilePolicyFields(fields, 'failed', false);
-    expect(fixed.modelVerdict).toBe('not_observed');
-    expect(fixed.endToEnd).toBe('not_observed');
-    // 有输出事件时保留原三层判定；原生通过时也不动。
-    expect(reconcilePolicyFields(fields, 'failed', true)).toEqual(fields);
-    expect(reconcilePolicyFields(fields, 'passed', false)).toEqual(fields);
+  it('元数据缺失、重复或非法都不回读，避免损坏结论被当通过', () => {
+    expect(readShopcareMetadata(resultOf([]) as never, id)).toBeUndefined();
+    expect(readShopcareMetadata(resultOf([{ metadata: { shopcare: meta } }, { metadata: { shopcare: meta } }]) as never, id)).toBeUndefined();
+    expect(readShopcareMetadata(resultOf([{ metadata: { shopcare: { ...meta, verdict: 'bogus' } } }]) as never, id)).toBeUndefined();
+  });
+
+  it('原生断言失败与业务 verdict 矛盾时不回读，原生失败不翻盘', () => {
+    // 原生整体 pass=false 但元数据写 passed：矛盾，判损坏。
+    expect(readShopcareMetadata(resultOf([{ metadata: { shopcare: meta } }], false) as never, id)).toBeUndefined();
+    // 原生失败且元数据一致写失败：正常回读失败结论。
+    const failed = shopcareMetadataOf(id, 'fixture', score({ verdict: 'failed', pass: false, citationCorrect: false }));
+    expect(readShopcareMetadata(resultOf([{ metadata: { shopcare: failed } }], false) as never, id)).toMatchObject({
+      verdict: 'failed', citationCorrect: false
+    });
+  });
+
+  it('分项独立：引用正确但事实错误时仍回读引用分子为 1', () => {
+    const metaPartial = shopcareMetadataOf(id, 'fixture', score({
+      verdict: 'failed', pass: false, factVerdict: 'missing', citationCorrect: true
+    }));
+    expect(readShopcareMetadata(resultOf([{ metadata: { shopcare: metaPartial } }], false) as never, id)).toMatchObject({
+      citationVerdict: 'validated', factVerdict: 'missing', citationCorrect: true
+    });
   });
 });

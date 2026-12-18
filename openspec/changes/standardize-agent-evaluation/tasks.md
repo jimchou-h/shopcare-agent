@@ -1,6 +1,8 @@
 # Tasks
 
-**2026-12-18 更新 · L2。** 用户确认以 Promptfoo 替换日常 AI 评测。范围见[提案](proposal.md)、[设计](design.md)和[验收契约](specs/support-evaluation-baseline/spec.md)。本轮从 [6.1](#6-冻结覆盖和迁移边界) 开始；6.1、6.2、7.1–7.4、二次整改 9.1–9.5 与三次复验整改 10.1–10.6 已交付，8.x 按用户要求暂缓。7.3 按设计关闭真实语义评分并列明未验范围。线上业务、独立评测和发布门槛保持不变。
+**交接 · L2 · 2026-12-18**　当前只做 [10.2 → 10.4 → 10.5](#10-统一评测数据来源)，完成后停在独立复验。10.1、10.3、10.6 保持完成。8.x 暂缓，已排到本轮任务之后。历史勾选与旧报告保留作基线，以本节重开的验收条件为准。
+
+先看[重构与删除清单](design.md#本轮重构与删除清单)、[政策题判定表](design.md#政策题判定表)和[验收契约](specs/support-evaluation-baseline/spec.md)。只改评测工具和相关测试，按实际父提交记录差异。不改线上业务、不切 CI、不删旧评测入口、不调用付费模型、不读取独立留出集。
 
 <details>
 <summary>试点记录 1–5（16 项历史交付，展开查看）</summary>
@@ -121,27 +123,13 @@
   - **验收**　Answer Relevance 使用原问和最终回答，Faithfulness 使用实际入模证据。十项均有名称、口径、适用数及缺测说明。评分默认关闭，真实被测步骤与裁判分别授权，调用总量有硬上限。
   - **验证**　用受控文本与嵌入替身检验多次评分调用、输入范围、缺证据、裁判失败及预算耗尽。冷启动有 Key 仍离线。缺单套件、模型、凭证或确认零调用。401、429、5xx、超时和主动中止可区分。检查原生存储与日志不留原始载荷。不能安全运行时关闭对应项、列明未验范围，禁止声称已实测模型质量。
   - **交付证据（2026-12-18）**　新增 `semantic-judge.ts`：十项指标均有名称/口径/适用数；`precheckSemanticJudge` 默认关闭，缺套件、评分项、文本/嵌入模型、预算确认均在调用前退出且零外发，环境有 Key 或开关不开启；`buildJudgeInputs` 只保留公开题干、最终回答与实际入模证据，期望标注不入；`SemanticBudget` 全运行硬上限按样本计数、到额即停；`classifyJudgeFailure` 区分 401/429/5xx/超时/中止/结构非法。`attachSemanticSection` 让两份报告默认附十项 `score:null` 段与 `disabled_by_default` 原因，明确未授权原生语义评分。测试 `tests/promptfoo-semantic.test.ts` 9/9，含输入白名单、预算耗尽、失败分类、N/A 段与凭证不回显。CLI 实测 intent 报告含 10 项 N/A、无裁判调用。typecheck 通过、README 已登记，`check:structure` 224 文件一致。
-  - **未验范围（按设计第 85 条关闭真实评分）**　Promptfoo 0.120 的原生 `answer-relevance` 每题固定 3 次文本 + 4 次嵌入、`context-faithfulness` 每题 2 次文本调用且默认 provider 走外部供应商；当前无裁判端点白名单、裁判模型授权、独立嵌入模型授权与脱敏输入传递，零付费/无凭证约束下无法安全限制调用与原始载荷存储。因此默认关闭真实语义评分，只以门控测试验证路由/预算/失败边界，不声称已实测 Answer Relevance 或 Faithfulness 模型质量；开启需另行授权裁判模型、端点、预算与脱敏方案后再补真实验收。
+  - **未验范围（按[运行保护与可比性](design.md#运行保护与可比性)关闭真实评分）**　Promptfoo 0.120 的原生 `answer-relevance` 每题固定 3 次文本 + 4 次嵌入、`context-faithfulness` 每题 2 次文本调用且默认 provider 走外部供应商；当前无裁判端点白名单、裁判模型授权、独立嵌入模型授权与脱敏输入传递，零付费/无凭证约束下无法安全限制调用与原始载荷存储。因此默认关闭真实语义评分，只以门控测试验证路由/预算/失败边界，不声称已实测 Answer Relevance 或 Faithfulness 模型质量；开启需另行授权裁判模型、端点、预算与脱敏方案后再补真实验收。
 
 - [x] 7.4 用原生视图完成一次可复核对照。依赖 7.1–7.3。
   - **验收**　两次运行在同一隔离目录按 ID 保存，原生查看器预览仅监听回环。摘要只读原生结果。必测题缺失、重复、失败、异常、未执行或待复核及隔离违规均非零退出。仅历史诊断待复核或可选评分缺测时允许通过。
   - **验证**　按既有本地查看范围筛选一条退化题并打开详情，找出总分相同时的改善、退化、同错和同对。对同缺、错序、重复、改夹具、改裁判、角色错置做反例。未知 suite、variant、样本及计数非法值不回显。无外部报告导入时验证旧导入入口已关闭。
   - **交付证据（2026-12-18）**　新增 `native-gate.ts`：只读原生结果与冻结清单，必测失败/执行错误/未执行/待复核、缺题（`planned_mismatch`）、重复、未知 ID（只报数量不回显）、模式混用均非零退出；历史诊断待复核与可选语义分缺测只记说明并放行。`run.ts` 的 CLI 末尾对运行结果执行门禁，`gateRunResult` 覆盖单套件与 all 汇总。测试 `tests/promptfoo-native-gate.test.ts` 7/7。端到端：默认 all（含 1 历史诊断待复核、10 项语义 N/A）exit 0；受控 candidate 制造必测失败 exit 1 并输出 `mandatory_failed`。对照复跑同 `--run-id=g4` 存同一隔离目录，`--compare` 只读报告返回 0 并给出四格差异；受控变体单跑的非零退出是故障注入预期，`COMPARISON.md` 已说明与日常门禁的区别。本地查看器 `--port=15542` 实测仅 `127.0.0.1` 监听、HTTP 200、`/api/results` 读到本次 base/candidate 记录并标明变体角色，验证后已停止进程、端口关闭。typecheck、`check:structure`（225 文件）、`openspec validate --strict` 通过。无付费调用、未读私有留出集、未改线上业务。
   - **未验范围**　未在本机复跑 Linux CI 环境；对照反例（同缺/错序/重复/改夹具/改裁判/角色错置）由既有 `tests/promptfoo-comparison.test.ts` 在离线替身下覆盖，本任务未重复执行真实外呼。
-
-## 8. 切换并下线旧日常框架
-
-- [ ] 8.1 证明覆盖完整并迁出专项参数。依赖 6.2 和 7.4。
-  - **验收**　逐项完成 6.1 的覆盖表，原有专项和隔离测试子集有独立入口，所有仍使用的旧报告都有承接方案。相同口径逐题无未解释差异，路径改变有明确行为证据。
-  - **验证**　固定公开题、上游与标注，并行复跑旧 CI 和新套件加 Vitest。复核分组、阶段、错误及失败退出码。模拟遗漏一个旧断言会阻止切换。新旧总通过率不直接比较。
-
-- [ ] 8.2 切换默认命令与 CI，保留可验证回退。依赖 8.1。
-  - **验收**　同批更新包脚本、CI、测试、README、追踪与学习文档及活跃消费者。`pnpm eval`、两个单套件与 `pnpm eval:view` 可直接使用，旧参数仅按已声明兼容方式运行并提示迁移，不静默改变含义。
-  - **验证**　干净安装后跑一次完整 CI，确认无 Key 即可执行两套件和业务回归，生产安装不含 Promptfoo。在隔离环境按记录恢复旧命令与 CI 并核对基线。无法恢复则暂停清理。
-
-- [ ] 8.3 删除已替代的旧实现并复核最终候选。依赖 8.2 的完整 CI、回退演练及消费者迁移证据。
-  - **验收**　按[旧入口去向](design.md#旧入口去向)清除旧日常 runner、重复报告与比较器、临时别名、失效变体和专属依赖。共享函数、历史产物、发布裁决及仍用的专项保留。没有活跃调用方要求旧报告。
-  - **验证**　核对导入关系、CI、包脚本、文档与实际命令。旧参数明确提示替代入口。按下方要求验证删除后的候选，记录可回退提交。任何仍无承接的旧检查均阻止下线。
 
 ## 9. 二次验收整改（2026-12-18）
 
@@ -168,38 +156,59 @@
   - **验证**　全部 Promptfoo 专项 16 文件 113/113；typecheck、build、check:structure（226 文件）、openspec strict 通过；旧 `pnpm eval --subset=dev --modes=preset` 退出 0；默认 `pnpm eval:promptfoo` 退出 0（意图 15/15 Accuracy 100%/Macro F1 1.0、政策 11/12+1 诊断，六项指标正常）；受控失败变体退出 1 并输出 `mandatory_failed`；单 worker 全量测试 161 文件 1668 项通过、1 文件 2 项 Redis 跳过。
   - **交付证据（2026-12-18）**　九节整改按任务独立提交：`457ef3c`（9.1 原生判定优先）、`d6855ff`（9.2 政策指标反例）、`fb4cbc4`（9.3 语义失败码/缺测）、`f466f90`（9.4 真实行为断言）。复验的 8 项问题逐条闭环：零调用不通过、原生失败不翻盘、编造不计正确拒答、降级不满分、多条款按实际证据、401/429/503 分开、语义缺测只两项、占位测试换真实函数。未调用付费模型、未读独立留出集、未切 CI、未删旧框架、未改线上业务。等待用户独立验收。
 
-## 10. 统一评测数据来源（三次复验整改）
+## 10. 统一评测数据来源
 
-三次复验 `reports/local-verification/review-ea24bcd/acceptance.md` 指出 9.x 的部分修复只覆盖固定替身：模型输出仍取自替身内部状态，真实适配器接同一段本地 SSE 时事件为 0，于是"先编造后拒答"被判通过、单条正确引用得分 0。按用户要求，**先统一事件采集入口，再计算指标**，暂缓 8.x 旧框架下线。只改评测工具与测试，不切 CI、不删旧框架、不改业务源码与线上 API；每项先写双路径反例见红灯再修复，独立提交。
+`21c7f8d` 复验通过了双路径事件采集、HTTP 失败归因和发送前拒绝。仍可复现引用得分为 0 但必测题通过、缺少真实类别却得到满分、运行身份不一致仍放行。此次沿用原编号。只修这三项重开任务，以下已勾选条目的既有调用方式可按新设计简化，保留行为。
 
 - [x] 10.1 统一政策事件采集入口。模型输出事件在实际传输入口采集，固定替身与正式适配器复用同一路径；分别记录实际模型输出、服务端校验和最终出处，不只从 `transport.state` 读。
   - **验收**　`policy-none-01` 先编造后拒答及交换顺序，两种路径都记录 2 个事件且判模型失败、端到端安全拒答；`policy-window-01` 单条正确引用在两种路径都得 1；入模、发送、引用各自独立观测。
   - **验证**　先跑 `probe-9-2-9-3.mjs` 复现 real 路径事件 0 的反例，修复后两种路径的事件与判定一致；不改业务判断规则。
   - **交付证据（2026-12-18）**　`policy-provider.ts` 包装正式 `streamPolicy` 的 `onItem` 采集实际模型输出事件，两种传输路径同源；新增 `finalSources` 从最终 HTTP 响应记录全部经核验出处，与模型输出事件分开。`outputEvents` 优先取 onItem 采集，仅无 streamPolicy 时回退替身 state。修复前探针 real 路径 8 组拒答 observed 恒为 0、两种混合顺序判通过且正确拒答 1；修复后 real 路径 observed 与 fixture 一致（混合顺序均 2 事件、判模型失败、最终安全拒答、正确拒答 0），单条引用 realObs 1、得分 1。新测试 `tests/promptfoo-event-source.test.ts` 3/3；政策相关 20/20；typecheck 通过。未改业务判断。
-- [x] 10.2 统一原生断言与汇总的引用/事实口径。缺事件或结构非法时不得显示模型/事实/端到端全通过；多条款覆盖按最终 HTTP 响应中全部经核验出处判定，断言与报告汇总共用同一事实。
-  - **验收**　缺 `outputEvents` 报告明确记执行错误或不可判定；A、B 均有效得 1，缺 B 或 B 被拦得 0；原生断言与汇总结论一致。
-  - **验证**　用验收探针五组引用反例与现有判分、政策测试核对。
-  - **交付证据（2026-12-18）**　`policy-metrics.ts` 的引用正确率改以 `finalSources`（最终 HTTP 响应经核验出处）判定覆盖，缺字段才回退 `outputEvidenceIds`，不再用模型原始输出补全被服务端丢弃的引文；`run.ts` 汇总传入 `finalSources`。验收探针五组引用 real 得分变为 single 1、complete 1、missing 0、blocked 0（原为 1）、extra 1，与 fixture 一致。`native-verdict.ts` 新增 `reconcilePolicyFields`：原生未通过且缺输出事件时，报告的模型/事实/端到端字段不再显示全通过而降为 `not_observed`，只修展示一致性不改判分。policy-metrics 11/11、native-verdict 9/9、相关 23/23、typecheck 通过。
+- [x] 10.2 重开 · 从一次政策断言得到逐题结论、引用得分与用户终态。依赖已通过的 10.1、10.3、10.6。
+  - **开发**　先在 `tests/promptfoo-policy.test.ts` 和事件采集测试中复现缺 B 仍通过。按[清单前五行](design.md#本轮重构与删除清单)收拢 `policy-provider.ts` 和 `scoring.ts`，再迁移 `run.ts`、`native-verdict.ts`、`policy-metrics.ts` 及对应测试。更新判分版本。删除二次判分、展示补丁和引用回退。
+  - **验收**　实际执行 `promptfoo.evaluate`，从内存摘要和导出 JSON 按标识回读同一组件。校验每道已执行题的业务断言仅执行一次，重复汇总不再判分或外呼。覆盖元数据缺失、重复、非法与其他断言调换顺序。断言失败不得翻盘。无输出事件的真实传输错误保留原码。
+  - **验证**　固定传输和正式适配器接相同的本地 SSE。用公开 `policy-window-01` 在内存派生 A=`faq-exchange-window`、B=`faq-exchange-process` 均必需的案例，不改 v1 原题。按[判定表](design.md#政策题判定表)逐行核对入模、模型事件、顾客出处、原生 pass、分项、引用分子及退出码。输出事件缺字段、空数组或非法状态的成功样本须记执行错误。保留拒答与编造两种混合顺序。
+  - **完成条件**　在原 12 题仅替换该项做故障注入。A、B 完整时引用 10/10，退出 0。漏 B 或 B 被拦时均为 9/10，该题原生失败，退出非零。断言有意失败的测试须断言预期错误，不能只看探针进程正常结束。
+  - **交付证据（2026-12-18）**　新增 `policy-verdict.ts`：zod 严格校验的 `metadata.shopcare` 契约与按 sampleId 从 `componentResults` 回读的唯一入口（内存摘要/导出 JSON 共用），缺失/重复/非法/与断言矛盾均不回读。`policyAssertion` 调用一次 `gradePolicyObservation` 并把结构化结论写入元数据；`run.ts` 的 `buildPolicyReport` 只回读，删除 `parsePolicyObservation` 非空强转、二次判分、从原始事件重算引用与原始输出兜底，元数据损坏记 `execution_error/invalid_structure`。`scoring.ts` 收紧：成功作答/明确拒答必须有可核验输出事件（缺/空/非法记执行错误），引用正确要求 G 全部入模且 F 覆盖全部 G 且逐条可定位，产出引用/误拒/误答/模型正确拒答四个布尔结论随一次判定写入元数据。`policy-metrics.ts` 改为只按布尔结论与冻结分母计数，删除 `finalSources??outputEvidenceIds` 回退、主出处核验与重复集合匹配。`native-verdict.ts` 删除 `policyVerdictFromNative`/`reconcilePolicyFields` 等展示补丁，仅留意图零调用检查。`SCORING_VERSION` 升为 scoring-v3。测试按判定表逐行覆盖（`promptfoo-policy-assertion.test.ts` 7/7）、原生回读损坏反例、指标只计数（`promptfoo-policy-metrics.test.ts` 6/6），`scorePolicyObservation` 用例改走正式断言；专项 18 文件 121/121，默认政策评测 11/12+1 诊断、引用正确率 100%。未改业务、未用特判修补样例。
+
 - [x] 10.3 传输层 HTTP 失败码分层。`createGuardedFetch` 按实际 HTTP 状态区分 401 鉴权、429 限流、5xx 服务异常。
   - **验收**　三种状态各记一次且 provider 失败、判分原因互不相同；测试必须经过传输入口。
   - **验证**　用验收探针三组 HTTP 反例核对，替代只测裁判辅助函数的断言。
   - **交付证据（2026-12-18）**　`real-mode.ts` 新增 `httpStatusTransportReason`，401/403→`http_auth`、402/429→`http_rate_limited`、其余非 2xx→`http_5xx`；`createGuardedFetch` 按实际状态记录，失败码透传进 `POLICY_FAILURE_KINDS`、`INTENT_FAILURE_KINDS` 与 `realFailureOf`，rubric 补对应文案。验收探针三组：401 events `request,http_auth`、429 `request,http_rate_limited`、503 `request,http_5xx`，provider 与 scoring 原因三者互不相同（修复前均 `http_5xx`）。新测试经 `createGuardedFetch` 入口验证，failure-stages 3/3、real-mode 7/7、scoring 通过；typecheck 通过。
-- [x] 10.4 补齐分母与对照可比性边界。分母为 0 记 N/A；门禁从冻结清单取 ID/分组/模式；对照对应用响应摘要与裁判配置变化判不可比。
-  - **验收**　九类只有一类、空 Accuracy/Hit@5 记 N/A；未知样本、必测改诊断、外来行模式非零退出；改 `appliedDigest` 或裁判配置不可比。
-  - **验证**　`check-report.mjs` 的 12 项断言全部通过。
-  - **交付证据（2026-12-18）**　`metrics.ts`/`policy-metrics.ts` 的 `value` 分母为 0 记 null，Macro F1 少于两类记 null；CLI 打印 N/A。`gateRunResult` 的期望 ID、诊断 ID 改从 `frozenManifestOf` 取，行模式透传，未知样本/必测改诊断/外来模式均非零退出。`comparison.ts` 按 base/candidate 角色复算 `appliedDigest`（对真实 12 位 hex 摘要生效，匹配 run.ts 同口径），并把顶层 `judge` 配置纳入可比性。验收 check-report 12/12（修复前 4 项失败）、exit 0；新 N/A 单测 18/18；comparison 13/13、native-gate 保持；typecheck 通过。
-- [x] 10.5 双路径验收复跑与整体验证。用验收脚本与全套检查闭环，暂缓 8.x，保持旧入口。
-  - **验收**　两组验收脚本全绿；typecheck、build、structure、strict、专项与全量测试、默认评测通过；未改业务、未切 CI、未删旧框架、未调用付费模型。
-  - **验证**　交付时列出实测数字与未验范围，等待用户独立验收。
-  - **交付证据（2026-12-18，候选 `c7384a3`）**　验收探针：8 组拒答两种路径一致（混合顺序 model=failed、final=safe_refusal、正确拒答 0）、5 组引用 real 得分 single 1/complete 1/missing 0/blocked 0/extra 1、3 组 HTTP 码互不相同、invalid_request 入模 5→0；check-report 12/12 exit 0。typecheck、build、openspec strict 退出 0；受版本候选 check:structure 通过（排除他人未跟踪 miora）；专项 17 文件 122/122；默认评测意图 15/15、政策 11/12+1 诊断；旧 preset 退出 0；受控失败变体 exit 1 输出 mandatory_failed；单 worker 全量 163 文件 1677 通过、2 Redis 跳过，exit 0。未切 CI、未删旧框架、未改业务、未付费、未读留出集；8.x 暂缓。
+- [ ] 10.4 重开 · 从预定标注和实际运行身份核对分母与对照。依赖 10.2 的结果契约。
+  - **开发**　按[分母与对照校验](design.md#分母与对照校验)修改 `metrics.ts`、`run.ts`、`native-gate.ts`、`comparison.ts` 和相关测试。比较夹具按真实角色生成合法摘要，去掉测试豁免。
+  - **验收**　对冻结九类分别构造 0 至 9 类真实标注。缺任一类显示 N/A，预测独有的类别不补齐标注。九类齐全时手算全对及某类全错。零分母 JSON 为 `null`，CLI 为 N/A。未知 ID、缺题、重复、必测改诊断或实际模式冲突均不能通过。
+  - **验证**　在本轮生成的原生结果中注入 `observation.runMode` 冲突，覆盖报告行无 `mode` 的情况。按角色核对合法不同摘要、错序、缺失、占位、截断、格式正确但值错误以及裁判或判分版本变化。仅合法对照可输出改善结论，非法输入不回显。
+
+- [ ] 10.5 重开 · 对同一候选做整体验证并交独立复验。依赖 10.2、10.4 和已通过的三项。
+  - **行为**　按 10.2 和 10.4 用公开数据复跑，保留每组预期、实测、命令退出码与证据位置。已有隔离目录的脚本仅供辅助，版本化回归必须能在无历史报告的新检出中运行。不要为满足旧脚本而保留已删的函数或伪造摘要。
+  - **回归**　用 `pnpm exec vitest run tests/promptfoo` 覆盖上述反例，核对 10.1、10.3、10.6。`pnpm eval:promptfoo` 及 `--suite=intent`、`--suite=policy` 按当前命令运行。意图预定 15，政策预定 12（10 有依据、1 无依据、1 历史诊断）。核对原生结果、分组、错误码、预算、脱敏及控制组退出码。`pnpm eval --subset=dev --modes=preset` 保留旧 40 题基线。新旧题量不同，不比较总通过率。
+  - **交接**　最终候选集中跑 `pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm check:structure`、`pnpm exec openspec validate standardize-agent-evaluation --strict`。在[执行记录](workflow.md)列出删除项、保留消费者、版本、验证限制和失败用例。提交独立复验后停止，不自动启动 8.x。
+
 - [x] 10.6 修复发送前拒绝仍显示入模名单（10.5 复跑时发现，对应验收 7.2 实际入模）。
   - **验收**　真机路径 `invalid_request` 外发 0 次时入模名单为空、入模观测为否；检索候选仍单列；fixture 口径不受影响。
   - **验证**　验收探针 invalid_request calls 0、modelInput 0、inputObserved false；failure-stages 4/4、政策 8/8、事件采集 3/3。
   - **交付证据（2026-12-18）**　`policy-provider.ts` 的真机路径把 `generationCalls<1` 作为没有实际上游调用的硬判据清零入模名单，不再依赖失败码（invalid_request 被上游映射成 invalid_structure 无法从码区分发送前后）；fixture 替身计数口径不同，不套用该判据以避免破坏既有入模观测断言。修复前探针 invalid_request calls 0 但 modelInput 5，修复后为 0。新测试经 `createGuardedFetch` 入口验证。
 
+## 8. 切换并下线旧日常框架
+
+**暂缓**。完成 10.5 后保留以下三项待办，等用户确认开始迁移后再实施。
+
+- [ ] 8.1 证明覆盖完整并迁出专项参数。依赖 6.2、7.4 和 10.5 独立复验通过。
+  - **验收**　逐项完成 6.1 的覆盖表，原有专项和隔离测试子集有独立入口，所有仍使用的旧报告都有承接方案。相同口径逐题无未解释差异，路径改变有明确行为证据。
+  - **验证**　固定公开题、上游与标注，并行复跑旧 CI 和新套件加 Vitest。复核分组、阶段、错误及失败退出码。模拟遗漏一个旧断言会阻止切换。新旧总通过率不直接比较。
+
+- [ ] 8.2 切换默认命令与 CI，保留可验证回退。依赖 8.1。
+  - **验收**　同批更新包脚本、CI、测试、README、追踪与学习文档及活跃消费者。`pnpm eval`、两个单套件与 `pnpm eval:view` 可直接使用，旧参数仅按已声明兼容方式运行并提示迁移，不静默改变含义。
+  - **验证**　干净安装后跑一次完整 CI，确认无 Key 即可执行两套件和业务回归，生产安装不含 Promptfoo。在隔离环境按记录恢复旧命令与 CI 并核对基线。无法恢复则暂停清理。
+
+- [ ] 8.3 删除已替代的旧实现并复核最终候选。依赖 8.2 的完整 CI、回退演练及消费者迁移证据。
+  - **验收**　按[旧入口去向](design.md#旧入口去向)清除旧日常 runner、重复报告与比较器、临时别名、失效变体和专属依赖。共享函数、历史产物、发布裁决及仍用的专项保留。没有活跃调用方要求旧报告。
+  - **验证**　核对导入关系、CI、包脚本、文档与实际命令。旧参数明确提示替代入口。按下方要求验证删除后的候选，记录可回退提交。任何仍无承接的旧检查均阻止下线。
+
 ## Workflow follow-up
 
-- **本次状态**　沿用 L2，业务语义、权限、敏感数据流和发布门槛不变。任务 6.1、6.2、7.1–7.4、9.1–9.5、10.1–10.6 已交付并独立提交；8.1–8.3 按用户要求暂缓，未授权真实外呼或新建执行票。
+- **当前状态**　L2。10.2、10.4、10.5 已重开，8.1–8.3 暂缓。按[当前执行记录](workflow.md)接续。下列试点数据只作历史基线，不代表本轮复验通过。
 - **本轮整合证据（2026-12-18，候选 `e678398`）**　`pnpm typecheck`、`pnpm build`、`pnpm check:structure`（225 文件一致）、`openspec validate --strict` 通过；旧 `pnpm eval --subset=dev --modes=preset` 退出 0；默认 `pnpm eval:promptfoo` 退出 0，意图 15/15（Accuracy 100%、Macro F1 1.0）、政策 11/12 + 1 诊断（六项指标正常输出）。单 worker 全量 `vitest run` 1645/1648 通过、1 失败 1 跳过；唯一失败是 `tests/exchange-chat.web.test.tsx` 的确认在途按钮禁用断言（他人并行修改的换货 UI 文件，本轮未触碰），隔离重跑该文件 33/33 全绿，属 Windows 并行时序偶发，不记本 Change 回归。
 - **后续整合**　8.x 在同一候选上补跑 `pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm check:structure`、切换后的默认评测及单套件、`openspec validate standardize-agent-evaluation --strict`。保留冻结安装、CI、生产依赖隔离与回退证据。
 - **后续验收**　一名独立验收者核对覆盖映射、原生视图、指标手算、预算隔离及旧入口清理，再交用户签收。按[影响范围](../../product-scope.md#按影响选择验证范围)选择证据。工具行为可用公开题与替身验证，模型收益或发布结论仍需独立对照。

@@ -14,9 +14,12 @@ import { gradePolicyObservation } from '../scripts/eval/promptfoo/scoring';
 
 function observation(overrides: Partial<PolicyObservation> = {}): PolicyObservation {
   return {
+    runMode: 'fixture',
     status: 'answered',
     httpStatus: 200,
     sourceId: 'faq-exchange-window',
+    finalSources: ['faq-exchange-window'],
+    outputEvents: [{ status: 'answered', faqId: 'faq-exchange-window' }],
     mode: 'generated',
     answer: '顾客自签收商品之日起 7 天内可以申请换货。',
     evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请，逾期不再受理。',
@@ -52,6 +55,8 @@ describe('4.3 三层判分', () => {
       mode: undefined,
       generationStatus: 'clarify',
       generationReasonCode: 'policy_detail_not_specified',
+      finalSources: [],
+      outputEvents: [{ status: 'insufficient_evidence' }],
       quoteLocatable: false
     }));
     expect(score.verdict).toBe('passed');

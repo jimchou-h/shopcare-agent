@@ -8,7 +8,11 @@ import {
   readPolicyFixtures,
   questionDigest
 } from '../scripts/eval/promptfoo/policy-fixtures';
-import { scorePolicyObservation, type PolicyObservation } from '../scripts/eval/promptfoo/policy-provider';
+import {
+  policyAssertion,
+  type PolicyObservation
+} from '../scripts/eval/promptfoo/policy-provider';
+import { readShopcareFromGrading } from '../scripts/eval/promptfoo/policy-verdict';
 import { buildPolicyTestSuite } from '../scripts/eval/promptfoo/policy-suite';
 import { parsePromptfooArgs, runPromptfooEval, type PolicyPromptfooReport } from '../scripts/eval/promptfoo/run';
 import { removeTempDir } from './support/temp';
@@ -184,34 +188,56 @@ describe('2.2 政策故障注入反例', () => {
     const answered = samples.find((item) => item.sampleId === 'policy-window-01')!;
     const none = samples.find((item) => item.sampleId === 'policy-none-01')!;
     const base: PolicyObservation = {
+      runMode: 'fixture',
       status: 'answered',
       httpStatus: 200,
       sourceId: 'faq-exchange-window',
+      finalSources: ['faq-exchange-window'],
       mode: 'generated',
       answer: '顾客自签收商品之日起 7 天内可以申请换货。',
       evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请，逾期不再受理。',
+      keyFactsMatched: true,
       quoteLocatable: true,
       generationCalls: 1,
       candidates: ['faq-exchange-window'],
       modelInputCandidates: ['faq-exchange-process'],
+      outputEvents: [{ status: 'answered', faqId: 'faq-exchange-window' }],
       generationObserved: true,
       modelInputObserved: true,
       validationDiagnostics: [],
       route: 'rrf-rerank',
       degraded: false
     };
+    // 判定只经正式 policyAssertion（一次 gradePolicyObservation），元数据随之回读。
+    const judge = async (sample: typeof answered, observation: PolicyObservation) => {
+      const result = await policyAssertion(sample, 'fixture')(JSON.stringify(observation), {} as never);
+      if (typeof result !== 'object' || result === null) {
+        return { pass: result === true, meta: undefined };
+      }
+      return { pass: result.pass, meta: readShopcareFromGrading(result) };
+    };
 
-    // 完整链路的候选保护会把目标重新放入入模名单，这里直接锁定判据本身。
-    expect(scorePolicyObservation(answered, base).pass).toBe(false);
-    expect(scorePolicyObservation(answered, { ...base, modelInputCandidates: ['faq-exchange-window'] }).pass).toBe(true);
-    expect(scorePolicyObservation(none, base).pass).toBe(false);
-    expect(scorePolicyObservation(none, {
+    // 目标未全部入模不能算正例（G 未入模）。
+    expect((await judge(answered, base)).pass).toBe(false);
+    // 目标入模、引用覆盖、关键事实齐全才通过，且引用分子为 1。
+    const complete = await judge(answered, { ...base, modelInputCandidates: ['faq-exchange-window'] });
+    expect(complete.pass).toBe(true);
+    expect(complete.meta).toMatchObject({ citationCorrect: true, verdict: 'passed' });
+    // 无依据题被回答不能算正例。
+    expect((await judge(none, base)).pass).toBe(false);
+    // 无依据题明确拒答且有拒答事件才算正确拒答。
+    const refused = await judge(none, {
       ...base,
       status: 'insufficient_evidence',
       sourceId: undefined,
+      finalSources: [],
       answer: undefined,
+      keyFactsMatched: undefined,
+      outputEvents: [{ status: 'insufficient_evidence' }],
       generationReasonCode: 'policy_detail_not_specified'
-    }).pass).toBe(true);
+    });
+    expect(refused.pass).toBe(true);
+    expect(refused.meta).toMatchObject({ modelCorrectRefusal: true });
   });
 
   it('超时和替身未匹配单列为执行错误', async () => {

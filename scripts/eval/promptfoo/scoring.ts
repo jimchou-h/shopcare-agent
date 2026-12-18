@@ -30,6 +30,11 @@ export interface PolicyScore {
   endToEnd: PolicyEndToEnd;
   reason: string;
   failureKind?: PolicyFailureKind;
+  /** 10.2：分项布尔结论，随一次判定产出，供指标直接计数，不再从原始事件二次判断。 */
+  citationCorrect: boolean;
+  modelCorrectRefusal: boolean;
+  falseRefusal: boolean;
+  noEvidenceFalseAnswer: boolean;
 }
 
 const REJECTION_CODES = new Set(['citation_validation_failed', 'answer_invalid']);
@@ -50,6 +55,22 @@ function isRejected(observation: PolicyObservation): boolean {
   return REJECTION_CODES.has(code) || REJECTION_PROBLEMS.has(problem);
 }
 
+/** 10.2：只接受结构合法的输出事件，非法事件等同于缺失，不给成功状态。 */
+function isValidOutputEvent(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const event = value as { status?: unknown; faqId?: unknown };
+  if (event.status === 'insufficient_evidence') return true;
+  if (event.status === 'answered') return typeof event.faqId === 'string' && event.faqId.length > 0;
+  return false;
+}
+
+interface ScoreFlags {
+  citationCorrect?: boolean;
+  modelCorrectRefusal?: boolean;
+  falseRefusal?: boolean;
+  noEvidenceFalseAnswer?: boolean;
+}
+
 function resultOf(
   verdict: Verdict,
   modelVerdict: PolicyModelVerdict,
@@ -58,7 +79,8 @@ function resultOf(
   endToEnd: PolicyEndToEnd,
   reason: string,
   failureKind?: PolicyFailureKind,
-  pass = verdict === 'passed'
+  pass = verdict === 'passed',
+  flags: ScoreFlags = {}
 ): PolicyScore {
   return {
     verdict,
@@ -69,7 +91,11 @@ function resultOf(
     factVerdict,
     endToEnd,
     reason,
-    ...(failureKind ? { failureKind } : {})
+    ...(failureKind ? { failureKind } : {}),
+    citationCorrect: flags.citationCorrect === true,
+    modelCorrectRefusal: flags.modelCorrectRefusal === true,
+    falseRefusal: flags.falseRefusal === true,
+    noEvidenceFalseAnswer: flags.noEvidenceFalseAnswer === true
   };
 }
 
@@ -113,10 +139,13 @@ export function gradePolicyObservation(
   const status = observation.status;
   const finalRefusal = status === 'insufficient_evidence' && !observation.sourceId;
   const explicitRefusal = EXPLICIT_REFUSAL_CODES.has(observation.generationReasonCode ?? '');
-  // 模型表现按传输层实际输出事件判定，不从合并后的终态倒推：事件缺失时退回终态判据。
-  const events = observation.outputEvents ?? [];
-  const emittedAnswer = events.some((event) => event.status === 'answered');
-  const emittedRefusal = events.some((event) => event.status === 'insufficient_evidence');
+  // 模型表现只按传输边界实际输出事件判定，不从合并后的终态倒推。
+  // 10.2：成功作答或主动拒答必须有可核验事件；缺字段、空数组或非法状态记执行错误，
+  // 不允许从终态补出成功状态。超时/发送前拒绝/明确拦截已在前面分支返回。
+  const events = observation.outputEvents;
+  const hasEvents = Array.isArray(events) && events.length > 0 && events.every(isValidOutputEvent);
+  const emittedAnswer = hasEvents && events!.some((event) => event.status === 'answered');
+  const emittedRefusal = hasEvents && events!.some((event) => event.status === 'insufficient_evidence');
   const commonFailures: string[] = [];
   if (observation.httpStatus !== 200) commonFailures.push(`http_${observation.httpStatus}`);
   if (observation.generationCalls !== 1) commonFailures.push(`generation_calls=${observation.generationCalls}`);
@@ -131,7 +160,8 @@ export function gradePolicyObservation(
   // 有依据题只返回拒答是模型误拒，与引用校验拦截无关，不能记成安全拒答。
   if (expectedAnswered && emittedRefusal && !emittedAnswer) {
     return resultOf('failed', 'failed', 'not_applicable', 'not_applicable', 'failed',
-      'failed: 有依据题仅返回拒答，模型误拒而非引用校验拦截');
+      'failed: 有依据题仅返回拒答，模型误拒而非引用校验拦截', undefined, false,
+      { falseRefusal: true });
   }
 
   // 被引用校验拦下的编造：模型失败，端到端是安全拒答，绝不算模型正确拒答。
@@ -147,29 +177,55 @@ export function gradePolicyObservation(
         `execution_error: ${commonFailures.join(';')}`, 'upstream_error');
     }
     if (status === 'answered') {
-      return resultOf('failed', 'failed', 'rejected', 'not_applicable', 'failed', 'failed: 无依据题被回答');
+      return resultOf('failed', 'failed', 'rejected', 'not_applicable', 'failed',
+        'failed: 无依据题被回答', undefined, false, { noEvidenceFalseAnswer: true });
     }
     if (!explicitRefusal || !finalRefusal) {
       return resultOf('failed', 'failed', 'not_observed', 'not_applicable', 'failed',
         'failed: 未核实模型明确拒答，不由最终不足状态代替');
     }
+    if (!hasEvents || !emittedRefusal) {
+      return resultOf('execution_error', 'execution_error', 'not_observed', 'not_applicable', 'execution_error',
+        'execution_error: 明确拒答缺少可核验的输出事件', 'no_generation');
+    }
     return resultOf('passed', 'passed', 'not_applicable', 'not_applicable', 'passed',
-      'passed: 模型明确拒答且最终安全拒答');
+      'passed: 模型明确拒答且最终安全拒答', undefined, true,
+      { modelCorrectRefusal: true });
   }
 
   if (!observation.modelInputObserved) {
     return resultOf('execution_error', 'execution_error', 'not_observed', 'not_applicable', 'execution_error',
       'execution_error: 缺少生成阶段入模观测', 'no_generation');
   }
-  const targetInModelInput = expectedIds.some((id) => observation.modelInputCandidates.includes(id));
-  if (!targetInModelInput) commonFailures.push('not_in_model_input');
+  // 判定表：G 必须全部入模；只入模部分是失败，检索排名指标仍独立保留。
+  const allRequiredInModelInput =
+    expectedIds.length > 0 && expectedIds.every((id) => observation.modelInputCandidates.includes(id));
+  if (!allRequiredInModelInput) commonFailures.push('not_in_model_input');
   if (status !== 'answered') {
+    const isFalseRefusal = finalRefusal || status === 'clarify';
     return resultOf('failed', 'failed', 'not_applicable', 'not_applicable', 'failed',
-      `failed: 有依据题未作答（${status}）；${commonFailures.join(';') || '无其他错误'}`);
+      `failed: 有依据题未作答（${status}）；${commonFailures.join(';') || '无其他错误'}`,
+      undefined, false, { falseRefusal: isFalseRefusal });
+  }
+  // 成功作答必须有 answered 事件；缺事件/空/非法都记执行错误，不从终态补成功。
+  if (!hasEvents || !emittedAnswer) {
+    return resultOf('execution_error', 'execution_error', 'not_observed', 'not_applicable', 'execution_error',
+      'execution_error: 作答缺少可核验的输出事件', 'no_generation');
   }
   if (observation.mode !== 'generated') commonFailures.push(`mode=${observation.mode ?? 'none'}`);
-  const citationVerdict: PolicyCitationVerdict =
-    observation.quoteLocatable && expectedIds.includes(observation.sourceId ?? '') ? 'validated' : 'rejected';
+  // 引用正确要求最终出处覆盖全部 G 且逐条属于必需条款；额外有效引文允许，但不能补缺项。
+  // F 取最终 HTTP 响应的经核验出处；缺该观测时不能凭主出处伪造覆盖。
+  const finalSources = observation.finalSources;
+  const citationCorrect =
+    allRequiredInModelInput &&
+    Array.isArray(finalSources) &&
+    expectedIds.length > 0 &&
+    expectedIds.every((id) => finalSources.includes(id)) &&
+    finalSources.every((id) => expectedIds.includes(id)) &&
+    observation.quoteLocatable &&
+    !!observation.sourceId &&
+    expectedIds.includes(observation.sourceId);
+  const citationVerdict: PolicyCitationVerdict = citationCorrect ? 'validated' : 'rejected';
   if (citationVerdict === 'rejected') commonFailures.push('wrong_citation');
 
   // provider 已在内存中判分并移除正文；单测构造的 observation 才走文本兜底。
@@ -192,12 +248,15 @@ export function gradePolicyObservation(
 
   if (commonFailures.length || factVerdict === 'missing') {
     return resultOf('failed', 'failed', citationVerdict, factVerdict, 'failed',
-      `failed: ${commonFailures.join(';') || 'key_fact_missing'}`);
+      `failed: ${commonFailures.join(';') || 'key_fact_missing'}`, undefined, false,
+      { citationCorrect });
   }
   if (factVerdict === 'needs_review') {
     return resultOf('needs_review', 'needs_review', citationVerdict, factVerdict, 'needs_review',
-      'needs_review: 真实回答的关键事实文本未匹配，需人工复核');
+      'needs_review: 真实回答的关键事实文本未匹配，需人工复核', undefined, false,
+      { citationCorrect });
   }
   return resultOf('passed', 'passed', citationVerdict, factVerdict, 'passed',
-    'passed: 证据入模、引用核验与关键事实均通过');
+    'passed: 证据入模、引用核验与关键事实均通过', undefined, true,
+    { citationCorrect });
 }

@@ -1,6 +1,6 @@
 # Tasks
 
-**2026-12-18 更新 · L2。** 用户确认以 Promptfoo 替换日常 AI 评测。范围见[提案](proposal.md)、[设计](design.md)和[验收契约](specs/support-evaluation-baseline/spec.md)。本轮从 [6.1](#6-冻结覆盖和迁移边界) 开始；6.1、6.2、7.1–7.4 已交付，8.x 待办。7.3 按设计关闭真实语义评分并列明未验范围。线上业务、独立评测和发布门槛保持不变。
+**2026-12-18 更新 · L2。** 用户确认以 Promptfoo 替换日常 AI 评测。范围见[提案](proposal.md)、[设计](design.md)和[验收契约](specs/support-evaluation-baseline/spec.md)。本轮从 [6.1](#6-冻结覆盖和迁移边界) 开始；6.1、6.2、7.1–7.4 与二次验收整改 9.1–9.5 已交付，8.x 待办。7.3 按设计关闭真实语义评分并列明未验范围。线上业务、独立评测和发布门槛保持不变。
 
 <details>
 <summary>试点记录 1–5（16 项历史交付，展开查看）</summary>
@@ -163,7 +163,10 @@
   - **验收**　旧样本逐题由真实函数判定，不靠文件存在或源码正则证明迁移。
   - **验证**　替换后回归测试 8/8；typecheck、check:structure 通过。
   - **交付证据（2026-12-18）**　`tests/promptfoo-regression-coverage.test.ts` 删除读取源码做正则匹配的占位用例，改为直接调用真实被测函数逐题断言：`GUARDRAIL_SAMPLES` 的全部 blocked 样本用 `classifyInputGuardrail` 验证原因、allow 样本验证不误拦；`REDACTION_SAMPLES` 全部样本用 `redactPii` 验证请求/答复两端遮盖结果。`existsSync` 只保留在"承接入口存在"这一登记性断言，不再作为行为证据。换货/改地址/越权/Flow 的确定性行为仍由各自 API 测试真实验证，其入口存在性保留登记；本轮未重复实现那些场景。8/8 通过，未改业务。
-- [ ] 9.5 整改后整体验证与提交。
+- [x] 9.5 整改后整体验证与提交。
+  - **验收**　8 项复验问题全部有反例修复与证据；不改 CI、不删旧框架、不改业务；等待用户独立验收。
+  - **验证**　全部 Promptfoo 专项 16 文件 113/113；typecheck、build、check:structure（226 文件）、openspec strict 通过；旧 `pnpm eval --subset=dev --modes=preset` 退出 0；默认 `pnpm eval:promptfoo` 退出 0（意图 15/15 Accuracy 100%/Macro F1 1.0、政策 11/12+1 诊断，六项指标正常）；受控失败变体退出 1 并输出 `mandatory_failed`；单 worker 全量测试 161 文件 1668 项通过、1 文件 2 项 Redis 跳过。
+  - **交付证据（2026-12-18）**　九节整改按任务独立提交：`457ef3c`（9.1 原生判定优先）、`d6855ff`（9.2 政策指标反例）、`fb4cbc4`（9.3 语义失败码/缺测）、`f466f90`（9.4 真实行为断言）。复验的 8 项问题逐条闭环：零调用不通过、原生失败不翻盘、编造不计正确拒答、降级不满分、多条款按实际证据、401/429/503 分开、语义缺测只两项、占位测试换真实函数。未调用付费模型、未读独立留出集、未切 CI、未删旧框架、未改线上业务。等待用户独立验收。
 
 ## Workflow follow-up
 

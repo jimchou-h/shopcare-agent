@@ -1,5 +1,11 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 任务 10.1 统一事件采集入口（三次复验整改）
+
+三次复验 `reports/local-verification/review-ea24bcd/acceptance.md`：9.x 部分修复只覆盖固定替身。模型输出取自替身内部 state，真实适配器接同一段本地 SSE 时该 state 不更新，导致先编造后拒答判通过、单条正确引用得 0。按用户要求先统一数据来源、再算指标，暂缓 8.x。
+
+根因在 `policy-provider.ts:244`：真机/注入 fetch 时替身没被调用，`transport.state.outputEvents` 恒空。改法：包装正式 `streamPolicy` 的 `onItem` 采集实际模型输出事件（两种传输路径都经过它），新增 `finalSources` 从最终 HTTP 响应记录全部经核验出处。观测不再依赖替身内部 state。验收探针 real 路径 observed 由 0 变为与 fixture 一致，两种混合顺序判模型失败、正确拒答 0。仅评测工具改动。
+
 ## 2026-12-18 · 9.x 二次验收整改收尾（候选 f466f90）
 
 - **提交**　9.1–9.4 依次独立提交：`457ef3c`、`d6855ff`、`fb4cbc4`、`f466f90`，main，未推送/未归档/未建票。不切 CI、不删旧框架、不改业务；他人并行改动全部保留。

@@ -68,8 +68,10 @@ export interface PolicyObservation {
   candidates: string[];
   /** 由 generation.answer 阶段观测到的实际入模 ID 与顺序。 */
   modelInputCandidates: string[];
-  /** 传输边界实际发出的模型输出事件类型与证据 ID，不从合并终态反推。 */
+  /** 实际模型输出事件：由正式 streamPolicy 的 onItem 采集，两种传输路径同源。 */
   outputEvents?: PolicyOutputEvent[];
+  /** 最终 HTTP 响应中全部经服务端核验的出处 ID，与模型输出事件分开记录。 */
+  finalSources?: string[];
   generationObserved: boolean;
   /** 只有上游请求真正发出时才为真；检索候选不等于实际入模。 */
   modelInputObserved: boolean;
@@ -153,12 +155,35 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
       const rerank = options.rerankClient ?? createPolicyRerank();
       const { tracer, capture } = createPolicyTracer();
       const routes: RetrievalObservation[] = [];
-      const generate = createDeepSeekClient({
+      const rawGenerate = createDeepSeekClient({
         apiKey,
         fetchImpl,
         timeoutMs,
         ...(options.model ? { model: options.model } : {})
       });
+      // 10.1：模型输出事件在正式 streamPolicy 的 onItem 边界采集。无论底层 fetch
+      // 是固定替身还是真机适配器，都会经过这里；不再读替身内部 state。
+      const emittedEvents: PolicyOutputEvent[] = [];
+      const generate = rawGenerate.streamPolicy
+        ? {
+            ...rawGenerate,
+            streamPolicy: (
+              input: Parameters<NonNullable<typeof rawGenerate.streamPolicy>>[0],
+              onItem: Parameters<NonNullable<typeof rawGenerate.streamPolicy>>[1],
+              signal: AbortSignal
+            ) =>
+              rawGenerate.streamPolicy!(
+                input,
+                (item) => {
+                  const event: PolicyOutputEvent = { status: item.status };
+                  if (item.status === 'answered' && item.faqId) event.faqId = item.faqId;
+                  emittedEvents.push(event);
+                  onItem(item);
+                },
+                signal
+              )
+          }
+        : rawGenerate;
       const app = buildApp({
         config: {
           chatMode: 'deepseek',
@@ -188,6 +213,7 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         candidates: [],
         modelInputCandidates: [],
         outputEvents: [],
+        finalSources: [],
         generationObserved: false,
         modelInputObserved: false,
         validationDiagnostics: [],
@@ -215,6 +241,11 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
             observation.sourceId = response.source.id;
             observation.mode = response.mode;
             rawQuote = response.source.excerpt;
+            // 10.1：顾客实际收到的全部出处取自最终 HTTP 响应（含多条款 sources），
+            // 与模型输出事件分开；服务端已丢弃的引用不会回到这里。
+            observation.finalSources = response.sources?.length
+              ? response.sources.map((source) => source.id)
+              : [response.source.id];
             // 正文只在内存中判分，不写入输出；预期事实来自公开冻结集，不发给被测方。
             const frozen = sampleById.get(sampleId);
             if (frozen) {
@@ -241,7 +272,11 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         observation.modelInputCandidates = rejectedBeforeSend
           ? []
           : [...(traced.generation?.modelInputCandidateIds ?? [])];
-        observation.outputEvents = transport.state.outputEvents.map((event) => ({ ...event }));
+        // 10.1：以正式 onItem 采集为准；真机路径替身 state 为空时不再丢事件。
+        // 仅当该路径没有 streamPolicy（old 客户端）才回退替身 state，保持兼容。
+        observation.outputEvents = emittedEvents.length
+          ? emittedEvents.map((event) => ({ ...event }))
+          : transport.state.outputEvents.map((event) => ({ ...event }));
         observation.generationObserved = !!traced.generation;
         observation.modelInputObserved = !rejectedBeforeSend && !!traced.generation?.modelInputCandidateIds;
         observation.generationStatus = traced.generation?.status;
@@ -271,6 +306,7 @@ function readObservation(output: string): PolicyObservation | undefined {
         status: z.string(),
         httpStatus: z.number(),
         sourceId: z.string().optional(),
+        finalSources: z.array(z.string()).optional(),
         mode: z.string().optional(),
         answer: z.string().optional(),
         evidenceQuote: z.string().optional(),

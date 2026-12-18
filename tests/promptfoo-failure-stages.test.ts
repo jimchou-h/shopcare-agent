@@ -89,6 +89,22 @@ describe('5.1 失败阶段与入模观测', () => {
     expect((exhausted.observation.candidates as string[]).length).toBeGreaterThan(0);
   });
 
+  it('10.3 传输入口按实际 HTTP 状态区分鉴权、限流与服务异常', async () => {
+    const auth = await observe(async () => new Response('', { status: 401 }));
+    expect(auth.observation.failure).toBe('http_auth');
+    expect(auth.budget.events.map((event) => event.kind)).toContain('http_auth');
+
+    const limited = await observe(async () => new Response('', { status: 429 }));
+    expect(limited.observation.failure).toBe('http_rate_limited');
+    expect(limited.budget.events.map((event) => event.kind)).toContain('http_rate_limited');
+
+    const server = await observe(async () => new Response('', { status: 503 }));
+    expect(server.observation.failure).toBe('http_5xx');
+    expect(server.budget.events.map((event) => event.kind)).toContain('http_5xx');
+
+    expect(new Set([auth.observation.failure, limited.observation.failure, server.observation.failure]).size).toBe(3);
+  });
+
   it('意图侧零调用的预算失败保留具体原因，不改写为未调用', () => {
     const score = intentScoreFromProvider('ERROR:budget_exhausted', 'policy', {
       calls: 0,

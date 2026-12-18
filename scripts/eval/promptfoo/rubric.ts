@@ -33,6 +33,8 @@ const FAILURE_REASON: Record<IntentFailureKind, string> = {
   model_mismatch: '真实模式模型与声明不一致',
   blocked_destination: '真实模式拒绝非官方端点',
   aborted: '上游请求被主动中止',
+  http_auth: '上游返回鉴权失败（401/403）',
+  http_rate_limited: '上游返回限流（402/429）',
   http_5xx: '上游返回 HTTP 5xx'
 } as const;
 

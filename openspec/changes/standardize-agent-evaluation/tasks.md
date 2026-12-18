@@ -180,9 +180,10 @@
   - **验收**　缺 `outputEvents` 报告明确记执行错误或不可判定；A、B 均有效得 1，缺 B 或 B 被拦得 0；原生断言与汇总结论一致。
   - **验证**　用验收探针五组引用反例与现有判分、政策测试核对。
   - **交付证据（2026-12-18）**　`policy-metrics.ts` 的引用正确率改以 `finalSources`（最终 HTTP 响应经核验出处）判定覆盖，缺字段才回退 `outputEvidenceIds`，不再用模型原始输出补全被服务端丢弃的引文；`run.ts` 汇总传入 `finalSources`。验收探针五组引用 real 得分变为 single 1、complete 1、missing 0、blocked 0（原为 1）、extra 1，与 fixture 一致。`native-verdict.ts` 新增 `reconcilePolicyFields`：原生未通过且缺输出事件时，报告的模型/事实/端到端字段不再显示全通过而降为 `not_observed`，只修展示一致性不改判分。policy-metrics 11/11、native-verdict 9/9、相关 23/23、typecheck 通过。
-- [ ] 10.3 传输层 HTTP 失败码分层。`createGuardedFetch` 按实际 HTTP 状态区分 401 鉴权、429 限流、5xx 服务异常。
+- [x] 10.3 传输层 HTTP 失败码分层。`createGuardedFetch` 按实际 HTTP 状态区分 401 鉴权、429 限流、5xx 服务异常。
   - **验收**　三种状态各记一次且 provider 失败、判分原因互不相同；测试必须经过传输入口。
   - **验证**　用验收探针三组 HTTP 反例核对，替代只测裁判辅助函数的断言。
+  - **交付证据（2026-12-18）**　`real-mode.ts` 新增 `httpStatusTransportReason`，401/403→`http_auth`、402/429→`http_rate_limited`、其余非 2xx→`http_5xx`；`createGuardedFetch` 按实际状态记录，失败码透传进 `POLICY_FAILURE_KINDS`、`INTENT_FAILURE_KINDS` 与 `realFailureOf`，rubric 补对应文案。验收探针三组：401 events `request,http_auth`、429 `request,http_rate_limited`、503 `request,http_5xx`，provider 与 scoring 原因三者互不相同（修复前均 `http_5xx`）。新测试经 `createGuardedFetch` 入口验证，failure-stages 3/3、real-mode 7/7、scoring 通过；typecheck 通过。
 - [ ] 10.4 补齐分母与对照可比性边界。分母为 0 记 N/A；门禁从冻结清单取 ID/分组/模式；对照对应用响应摘要与裁判配置变化判不可比。
   - **验收**　九类只有一类、空 Accuracy/Hit@5 记 N/A；未知样本、必测改诊断、外来行模式非零退出；改 `appliedDigest` 或裁判配置不可比。
   - **验证**　`check-report.mjs` 的 12 项断言全部通过。

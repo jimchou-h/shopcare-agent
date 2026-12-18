@@ -525,7 +525,8 @@ function realFailureOf(
   if (kind === 'generation_timeout') return target === 'intent' ? 'timeout' : 'generation_timeout';
   if (kind === 'invalid_request') return 'invalid_structure';
   if (kind === 'upstream_error') return 'upstream_error';
-  if (kind === 'aborted' || kind === 'http_5xx' || kind === 'budget_exhausted' ||
+  if (kind === 'aborted' || kind === 'http_auth' || kind === 'http_rate_limited' ||
+      kind === 'http_5xx' || kind === 'budget_exhausted' ||
       kind === 'model_mismatch' || kind === 'blocked_destination') return kind;
   return undefined;
 }

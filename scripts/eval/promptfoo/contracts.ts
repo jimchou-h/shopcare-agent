@@ -135,6 +135,8 @@ export const INTENT_FAILURE_KINDS = [
   'model_mismatch',
   'blocked_destination',
   'aborted',
+  'http_auth',
+  'http_rate_limited',
   'http_5xx'
 ] as const;
 export type IntentFailureKind = (typeof INTENT_FAILURE_KINDS)[number];

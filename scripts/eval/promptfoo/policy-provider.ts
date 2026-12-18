@@ -45,6 +45,8 @@ export const POLICY_FAILURE_KINDS = [
   'model_mismatch',
   'blocked_destination',
   'aborted',
+  'http_auth',
+  'http_rate_limited',
   'http_5xx'
 ] as const;
 export type PolicyFailureKind = (typeof POLICY_FAILURE_KINDS)[number];

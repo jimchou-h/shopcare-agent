@@ -40,8 +40,17 @@ export type RealTransportReason =
   | 'invalid_request'
   | 'generation_timeout'
   | 'aborted'
+  | 'http_auth'
+  | 'http_rate_limited'
   | 'http_5xx'
   | 'upstream_error';
+
+/** 10.3：把 HTTP 状态折叠成稳定的失败阶段码，鉴权与限流不再混为服务异常。 */
+export function httpStatusTransportReason(status: number): RealTransportReason {
+  if (status === 401 || status === 403) return 'http_auth';
+  if (status === 402 || status === 429) return 'http_rate_limited';
+  return 'http_5xx';
+}
 
 export interface RealModeBudgetEvent {
   kind: 'request' | RealTransportReason;
@@ -171,7 +180,7 @@ export function createGuardedFetch(
     record('request');
     try {
       const response = await fetchImpl(input, init);
-      if (!response.ok) record('http_5xx');
+      if (!response.ok) record(httpStatusTransportReason(response.status));
       return response;
     } catch (error) {
       // 超时与主动中止在传输层都表现为 AbortError，用 signal 状态区分失败阶段。

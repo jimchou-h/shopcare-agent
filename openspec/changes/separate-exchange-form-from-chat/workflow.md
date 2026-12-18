@@ -93,3 +93,10 @@
 - **修复**　`src/web/chat/customer-chat.tsx` 用整页生命周期 `exchangeCardStates` 判定失败消息动作目标是否仍有效；换卡/取消/完成/过期后判失效。`failure-message.tsx` 对失效项显示提示并禁用重试，`use-chat.ts` 的 `retry()` 加可选守卫在点击时再次核对；结果未知且卡仍在时保留幂等重试，确认回包丢失仍走摘要卡原标识重试。
 - **复验**　新增 4 项页面测试（两个失效分支 + 两项正对照）。受影响 web/API 定向 220/220；`pnpm typecheck`、`pnpm build`、`pnpm exec openspec validate --strict`、`pnpm check:structure`（226 文件）通过；全量 1666 通过、2 失败、2 跳过（2 项失败为并行评测 Change 的 promptfoo `better-sqlite3` ABI 137↔127）。Chrome 真实浏览器针对性复验 12/12，证据 `reports/local-verification/review-9a0cd2d-fix/`。
 - **边界**　修复期间并行评测 Change 在 main 上新增 4 个提交（`457ef3c`..`f466f90`），仅触及评测文件，与本 Change 源码无交集；提交本修复时只暂存换货相关文件，不混入其改动。最终候选 SHA 为 `314cf19`；签收前不自动归档。
+
+## 2026-12-18 · 人工签收与归档
+
+- **人工签收**　用户在展示本 Change 交付效果与最新验收结论后明确选择「签收并归档」。签收对象为代码候选 `314cf19`（`ee5162a` 只回填文档 SHA，代码一致），规格快照为 `specs/support-intent-routing/spec.md`（sha256 `e4ba37d2bb3c606896ef511d3c81f196b4e25c5143c3e3c900b6f68b49b7da2a`）与 `specs/visitor-exchange-request/spec.md`（sha256 `8a57eb8226e890109e053d34b43eef48c46ab9e43d95108c35429534f6a73a9b`）。
+- **验收依据**　两轮独立验收与人工复验的最终结论见 `reports/local-verification/review-ea24bcd/acceptance.md`（换货 Change 判「本轮无阻塞，可签收」，7/7 完整、OpenSpec 严格校验通过、整页复验通过）；此前四轮缺陷与复验记录见 verification.md 与 `reports/local-verification/exchange-fix-9764290/`、`review-9a0cd2d-fix/`。
+- **接受的已知例外**　真实模型语义准确率、线上 P95/成本、独立留出集全量回归因无预算授权记为未验证；2 项全量测试失败为并行评测 Change 的 `better-sqlite3` Node ABI 137↔127，与本 Change 无关。用户签收时知悉这些例外。
+- **归档前核对**　7/7 task 完成、#137–#143 全部关闭、无同名归档、change 状态 Complete、`openspec validate --strict` 通过；按归档步骤同步获批 delta 到主规格并严格校验，再移动 change 目录。归档后回读主规格与目录。

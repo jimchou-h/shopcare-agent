@@ -31,12 +31,16 @@ const FAILURE_REASON: Record<IntentFailureKind, string> = {
   unmatched_fixture: '固定响应与请求不匹配',
   budget_exhausted: '真实模式调用预算耗尽',
   model_mismatch: '真实模式模型与声明不一致',
-  blocked_destination: '真实模式拒绝非官方端点'
+  blocked_destination: '真实模式拒绝非官方端点',
+  aborted: '上游请求被主动中止',
+  http_5xx: '上游返回 HTTP 5xx'
 } as const;
 
 export function scoreIntent(observation: IntentObservation, expected: IntentLabel): IntentScore {
   if (!observation.called) {
-    return { verdict: 'execution_error', failureKind: 'not_called', reason: FAILURE_REASON.not_called };
+    // 零调用但已有明确预算/守卫失败时保留该原因，不能被通用的 not_called 覆盖。
+    const kind = observation.failureKind ?? 'not_called';
+    return { verdict: 'execution_error', failureKind: kind, reason: FAILURE_REASON[kind] };
   }
   if (observation.failureKind && observation.failureKind !== 'wrong_label') {
     const kind = observation.failureKind;

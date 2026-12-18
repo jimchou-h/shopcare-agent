@@ -7,6 +7,12 @@
 - **工具**　验收复现脚本 `recheck.mjs` 与 `audit-context.mjs` 使用本地替身与合成故障；Node 24 用 nvm 的 `v24.9.0`，shell 默认 Node 22 不用。
 - **顺序**　先记设计与任务，再按 5.1→5.4 逐项实现、定向验证、独立提交；5.5 做整体验证后暂停等待独立验收。
 
+## 2026-12-18 · 任务 5.1 交付
+
+- **根因**　真机守卫只记预检拒绝，不分类底层 fetch 的结果；生产 `generation.answer` 在发请求前就记录准备名单，预算耗尽时仍被当成实际入模。
+- **实现**　`real-mode.ts` 定义稳定失败码，预检拒绝为 `budget_exhausted`/`blocked_destination`/`model_mismatch`/`invalid_request`，底层失败按 `AbortSignal` 与响应状态分为超时、中止、HTTP 5xx、上游错误；`realFailureOf` 分套件映射；`policy-provider.ts` 对预检失败清空入模名单；`rubric.ts` 保留零调用的明确失败原因。
+- **验证**　四类失败互不相同，预算耗尽 0 调用且 `modelInputObserved=false`；新增 `tests/promptfoo-failure-stages.test.ts` 2/2，相关 29/29，typecheck 通过。
+
 ## 2026-12-17 · 任务 4.6 交付与整改收尾
 
 - **导航**　用户指定的 `COMPARISON.md`、`comparison.ts`、`comparison-variants-v1.json` 已由并行重构方登记；本轮再补登 `frozen-manifest.ts`、`scoring.ts`、`policy-trace.ts`、`offline-guard.ts`、`view.ts`，`pnpm check:structure` 220 文件一致。只暂存 README 的本 Change 索引 hunk，用户原有的知识手册链接改动留在工作区未提交。

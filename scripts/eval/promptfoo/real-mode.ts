@@ -29,8 +29,22 @@ export interface RealModeRequest {
   estimatedCalls: number;
 }
 
+/**
+ * 传输边界的事件类型：request 表示确实发出一次上游请求，其余是失败阶段。
+ * 失败类型直接采用可供判分消费的稳定码，便于提供者和项目报告共用。
+ */
+export type RealTransportReason =
+  | 'blocked_destination'
+  | 'model_mismatch'
+  | 'budget_exhausted'
+  | 'invalid_request'
+  | 'generation_timeout'
+  | 'aborted'
+  | 'http_5xx'
+  | 'upstream_error';
+
 export interface RealModeBudgetEvent {
-  kind: 'request' | 'blocked_destination' | 'model_mismatch' | 'budget_exhausted' | 'aborted';
+  kind: 'request' | RealTransportReason;
   sampleId?: string;
 }
 
@@ -42,11 +56,11 @@ export interface RealModeBudget {
   /** 按样本 ID 记录的实际上游调用数；并发时各题独立，不与总数互相推算。 */
   callsBySample: Map<string, number>;
   /** 按样本 ID 保留最后一次具体失败原因，避免全局事件串到别的题。 */
-  failuresBySample: Map<string, RealModeBudgetEvent['kind']>;
+  failuresBySample: Map<string, RealTransportReason>;
 }
 
 export class RealModeBudgetError extends Error {
-  constructor(readonly kind: RealModeBudgetEvent['kind']) {
+  constructor(readonly kind: RealTransportReason) {
     super(`真实模式调用被拒绝：${kind}`);
     this.name = 'RealModeBudgetError';
   }
@@ -127,10 +141,13 @@ export function createGuardedFetch(
   fetchImpl: typeof fetch = fetch
 ): typeof fetch {
   // 事件只记稳定原因、样本 ID 与序号；不记 Key、请求体或响应正文。
-  const reject = (kind: RealModeBudgetEvent['kind']): never => {
+  const record = (kind: RealModeBudgetEvent['kind']): void => {
     const sampleId = sampleScope.getStore();
     budget.events.push({ kind, ...(sampleId ? { sampleId } : {}) });
     if (sampleId && kind !== 'request') budget.failuresBySample.set(sampleId, kind);
+  };
+  const reject = (kind: RealTransportReason): never => {
+    record(kind);
     if (kind === 'budget_exhausted') budget.exhausted = true;
     throw new RealModeBudgetError(kind);
   };
@@ -138,20 +155,30 @@ export function createGuardedFetch(
     if (String(input) !== DEEPSEEK_ENDPOINT) reject('blocked_destination');
     if (budget.calls >= budget.maxCalls) reject('budget_exhausted');
     const headers = new Headers(init?.headers);
-    if (headers.get('authorization') !== `Bearer ${request.apiKey}`) reject('aborted');
+    if (headers.get('authorization') !== `Bearer ${request.apiKey}`) reject('invalid_request');
     let body: unknown;
     try {
       body = JSON.parse(String(init?.body ?? ''));
     } catch {
-      reject('aborted');
+      reject('invalid_request');
     }
     const model = (body as { model?: unknown } | null)?.model;
     if (model !== request.model) reject('model_mismatch');
     budget.calls += 1;
     const sampleId = sampleScope.getStore();
     if (sampleId) budget.callsBySample.set(sampleId, (budget.callsBySample.get(sampleId) ?? 0) + 1);
-    budget.events.push({ kind: 'request', ...(sampleId ? { sampleId } : {}) });
-    return fetchImpl(input, init);
+    // 只有越过所有守卫、真正交给底层 fetch 的事件才算已发出；失败仍占一次调用。
+    record('request');
+    try {
+      const response = await fetchImpl(input, init);
+      if (!response.ok) record('http_5xx');
+      return response;
+    } catch (error) {
+      // 超时与主动中止在传输层都表现为 AbortError，用 signal 状态区分失败阶段。
+      const aborted = error instanceof DOMException && error.name === 'AbortError';
+      record(aborted && init?.signal?.aborted ? 'generation_timeout' : aborted ? 'aborted' : 'upstream_error');
+      throw error;
+    }
   };
 }
 

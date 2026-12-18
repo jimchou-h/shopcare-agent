@@ -17,6 +17,13 @@ import { gradePolicyObservation } from './scoring.js';
 
 const JSON_HEADERS = { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test' };
 
+/** 这些失败发生在请求交给底层 fetch 之前，不能据此声称模型已经入模。 */
+const PRE_SEND_FAILURES = new Set<PolicyFailureKind>([
+  'budget_exhausted',
+  'blocked_destination',
+  'model_mismatch'
+]);
+
 export const POLICY_FAILURE_KINDS = [
   'unmatched_fixture',
   'invalid_structure',
@@ -36,7 +43,9 @@ export const POLICY_FAILURE_KINDS = [
   'degraded_route',
   'budget_exhausted',
   'model_mismatch',
-  'blocked_destination'
+  'blocked_destination',
+  'aborted',
+  'http_5xx'
 ] as const;
 export type PolicyFailureKind = (typeof POLICY_FAILURE_KINDS)[number];
 
@@ -60,6 +69,7 @@ export interface PolicyObservation {
   /** 由 generation.answer 阶段观测到的实际入模 ID 与顺序。 */
   modelInputCandidates: string[];
   generationObserved: boolean;
+  /** 只有上游请求真正发出时才为真；检索候选不等于实际入模。 */
   modelInputObserved: boolean;
   /** 生成阶段原因码与引用校验诊断，来自业务已有回调。 */
   generationStatus?: string;
@@ -100,6 +110,7 @@ const providerVarsSchema = z
   .strict();
 
 function failureFromError(error: unknown, transportFailure: PolicyFailureKind | undefined): PolicyFailureKind {
+  // 传输边界的原因优先：这里是唯一能区分超时、主动中止、HTTP 5xx 与预算耗尽的地方。
   if (transportFailure) return transportFailure;
   if (error instanceof DeepSeekError) {
     if (error.reason === 'timeout') return 'generation_timeout';
@@ -221,9 +232,14 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         // 检索候选取 trace 的 retrieval.candidates；实际入模只取 generation.answer，
         // 不用路由阶段的预选名单冒充生成器收到的证据。
         observation.candidates = [...(traced.retrievalCandidateIds ?? route?.candidates ?? [])];
-        observation.modelInputCandidates = [...(traced.generation?.modelInputCandidateIds ?? [])];
+        // 生产在发起网络调用前就通过 onCall 记录了准备名单；预算、目的地、模型和
+        // 请求结构等守卫在发出前拒绝时，不能把这份名单当作实际入模。检索候选仍单列。
+        const rejectedBeforeSend = observation.failure !== undefined && PRE_SEND_FAILURES.has(observation.failure);
+        observation.modelInputCandidates = rejectedBeforeSend
+          ? []
+          : [...(traced.generation?.modelInputCandidateIds ?? [])];
         observation.generationObserved = !!traced.generation;
-        observation.modelInputObserved = !!traced.generation?.modelInputCandidateIds;
+        observation.modelInputObserved = !rejectedBeforeSend && !!traced.generation?.modelInputCandidateIds;
         observation.generationStatus = traced.generation?.status;
         observation.generationReasonCode = traced.generation?.reasonCode;
         observation.validationProblem = traced.generation?.validationProblem;

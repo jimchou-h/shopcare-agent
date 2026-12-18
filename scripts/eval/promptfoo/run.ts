@@ -371,16 +371,20 @@ export interface PromptfooRunDeps {
 
 function realFailureOf(
   budget: RealModeBudget,
-  sampleId?: string
+  sampleId: string | undefined,
+  target: 'intent' | 'policy'
 ): IntentFailureKind | PolicyFailureKind | undefined {
   // 优先使用本题绑定的原因；并发时不能用最后一条全局事件覆盖其他题。
   const kind = (sampleId ? budget.failuresBySample.get(sampleId) : undefined) ??
     budget.events.filter((item) => item.kind !== 'request' && (!sampleId || item.sampleId === sampleId)).at(-1)?.kind;
   if (!kind) return undefined;
-  if (kind === 'budget_exhausted') return 'budget_exhausted';
-  if (kind === 'model_mismatch') return 'model_mismatch';
-  if (kind === 'blocked_destination') return 'blocked_destination';
-  return 'upstream_error';
+  // 传输边界的稳定原因直接透传，不再折叠成上游错误；超时按套件各自的失败码命名。
+  if (kind === 'generation_timeout') return target === 'intent' ? 'timeout' : 'generation_timeout';
+  if (kind === 'invalid_request') return 'invalid_structure';
+  if (kind === 'upstream_error') return 'upstream_error';
+  if (kind === 'aborted' || kind === 'http_5xx' || kind === 'budget_exhausted' ||
+      kind === 'model_mismatch' || kind === 'blocked_destination') return kind;
+  return undefined;
 }
 
 function realInfoOf(request: RealModeRequest, budget: RealModeBudget, report: AnyPromptfooReport): RealRunInfo {
@@ -512,7 +516,7 @@ export async function runPromptfooEval(
               apiKey: request.apiKey,
               fetchImpl: realFetch,
               upstreamCallCount: (sampleId?: string) => budget.callsBySample.get(sampleId ?? '') ?? 0,
-              upstreamFailure: (sampleId?: string) => realFailureOf(budget, sampleId) as IntentFailureKind | undefined,
+              upstreamFailure: (sampleId?: string) => realFailureOf(budget, sampleId, 'intent') as IntentFailureKind | undefined,
               classifierFactory: ({ fetchImpl, apiKey, timeoutMs, model, endpoint }) =>
                 createHandoffClassifier({ fetchImpl, apiKey, timeoutMs, model, endpoint })
             }
@@ -547,7 +551,7 @@ export async function runPromptfooEval(
             apiKey: request.apiKey,
             fetchImpl: realFetch,
             upstreamCallCount: (sampleId?: string) => budget.callsBySample.get(sampleId ?? '') ?? 0,
-            upstreamFailure: (sampleId?: string) => realFailureOf(budget, sampleId) as PolicyFailureKind | undefined
+            upstreamFailure: (sampleId?: string) => realFailureOf(budget, sampleId, 'policy') as PolicyFailureKind | undefined
           }
         : {})
     });

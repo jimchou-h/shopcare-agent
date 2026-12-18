@@ -1,5 +1,11 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 10.x 统一数据来源整改闭环（三次复验）
+
+按 `reports/local-verification/review-ea24bcd/acceptance.md` 与用户"先统一数据来源、再算指标、暂缓 8.x"的要求，6 项按任务独立提交：`f15d77a`（10.1 事件采集同源）、`79efbe7`（10.2 引用口径与展示一致）、`50ae156`（10.3 HTTP 失败码分层）、`9c149c6`（10.4 分母 N/A 与门禁对照）、`c7384a3`（10.6 入模名单硬判据）。核心根因是 provider 只从替身内部 state 读输出事件，真实适配器路径替身未调用导致事件恒 0；改用正式 `streamPolicy` 的 onItem 采集并新增 `finalSources`。验收探针 real 路径两轮混合输出由判通过变为模型失败、五组引用（含 blocked 由 1 降 0）、三组 HTTP 码互不相同、invalid_request 入模由 5 清零；check-report 12/12。
+
+**整体验证（候选 `c7384a3`）**：`pnpm typecheck`、`pnpm build`、`openspec validate --strict` 退出 0；受版本管理候选（git archive，排除他人未跟踪的 `完成独立表单重构任务验收.miora`）`check:structure` 通过；Promptfoo 专项 17 文件 122/122；默认 `eval:promptfoo` 退出 0（意图 15/15、Accuracy 100%、Macro F1 1.0；政策 11/12 + 1 诊断，六项指标正常）；旧 `eval --subset=dev --modes=preset` 退出 0；受控失败变体退出 1 并输出 `mandatory_failed`；单 worker 全量测试 163 文件、1677 项通过、2 项 Redis 集成跳过，退出 0。工作区他人的 AGENTS/CONTEXT/README 链接、换货流程与测试、design/proposal/spec 等并行改动全部保留。未切 CI、未删旧框架、未改业务、未调用付费模型、未读独立留出集；8.1–8.3 暂缓，等待用户独立验收。
+
 ## 2026-12-18 · 任务 10.4 分母与对照可比性边界（三次复验整改）
 
 验收 check-report 12 项中 8 项失败，收敛为三处：分母为 0 编造数值、门禁从报告自身反推期望 ID、对照不校验应用响应摘要与裁判配置。修复：`value` 分母为 0 记 N/A、Macro F1 单类记 N/A；`gateRunResult` 从冻结清单取 ID/分组/模式并透传行模式；`comparison.ts` 按变体角色复算 appliedDigest（对真实 hex 摘要生效）并纳入 judge 配置。复算值与 ea24bcd 真实报告逐项吻合。check-report 12/12、exit 0。仅评测工具改动。

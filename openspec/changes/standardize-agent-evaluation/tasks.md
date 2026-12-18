@@ -1,6 +1,6 @@
 # Tasks
 
-**2026-12-18 更新 · L2。** 用户确认以 Promptfoo 替换日常 AI 评测。范围见[提案](proposal.md)、[设计](design.md)和[验收契约](specs/support-evaluation-baseline/spec.md)。本轮从 [6.1](#6-冻结覆盖和迁移边界) 开始；6.1、6.2、7.1–7.4 与二次验收整改 9.1–9.5 已交付，8.x 待办。7.3 按设计关闭真实语义评分并列明未验范围。线上业务、独立评测和发布门槛保持不变。
+**2026-12-18 更新 · L2。** 用户确认以 Promptfoo 替换日常 AI 评测。范围见[提案](proposal.md)、[设计](design.md)和[验收契约](specs/support-evaluation-baseline/spec.md)。本轮从 [6.1](#6-冻结覆盖和迁移边界) 开始；6.1、6.2、7.1–7.4、二次整改 9.1–9.5 与三次复验整改 10.1–10.6 已交付，8.x 按用户要求暂缓。7.3 按设计关闭真实语义评分并列明未验范围。线上业务、独立评测和发布门槛保持不变。
 
 <details>
 <summary>试点记录 1–5（16 项历史交付，展开查看）</summary>
@@ -188,9 +188,10 @@
   - **验收**　九类只有一类、空 Accuracy/Hit@5 记 N/A；未知样本、必测改诊断、外来行模式非零退出；改 `appliedDigest` 或裁判配置不可比。
   - **验证**　`check-report.mjs` 的 12 项断言全部通过。
   - **交付证据（2026-12-18）**　`metrics.ts`/`policy-metrics.ts` 的 `value` 分母为 0 记 null，Macro F1 少于两类记 null；CLI 打印 N/A。`gateRunResult` 的期望 ID、诊断 ID 改从 `frozenManifestOf` 取，行模式透传，未知样本/必测改诊断/外来模式均非零退出。`comparison.ts` 按 base/candidate 角色复算 `appliedDigest`（对真实 12 位 hex 摘要生效，匹配 run.ts 同口径），并把顶层 `judge` 配置纳入可比性。验收 check-report 12/12（修复前 4 项失败）、exit 0；新 N/A 单测 18/18；comparison 13/13、native-gate 保持；typecheck 通过。
-- [ ] 10.5 双路径验收复跑与整体验证。用验收脚本与全套检查闭环，暂缓 8.x，保持旧入口。
+- [x] 10.5 双路径验收复跑与整体验证。用验收脚本与全套检查闭环，暂缓 8.x，保持旧入口。
   - **验收**　两组验收脚本全绿；typecheck、build、structure、strict、专项与全量测试、默认评测通过；未改业务、未切 CI、未删旧框架、未调用付费模型。
   - **验证**　交付时列出实测数字与未验范围，等待用户独立验收。
+  - **交付证据（2026-12-18，候选 `c7384a3`）**　验收探针：8 组拒答两种路径一致（混合顺序 model=failed、final=safe_refusal、正确拒答 0）、5 组引用 real 得分 single 1/complete 1/missing 0/blocked 0/extra 1、3 组 HTTP 码互不相同、invalid_request 入模 5→0；check-report 12/12 exit 0。typecheck、build、openspec strict 退出 0；受版本候选 check:structure 通过（排除他人未跟踪 miora）；专项 17 文件 122/122；默认评测意图 15/15、政策 11/12+1 诊断；旧 preset 退出 0；受控失败变体 exit 1 输出 mandatory_failed；单 worker 全量 163 文件 1677 通过、2 Redis 跳过，exit 0。未切 CI、未删旧框架、未改业务、未付费、未读留出集；8.x 暂缓。
 - [x] 10.6 修复发送前拒绝仍显示入模名单（10.5 复跑时发现，对应验收 7.2 实际入模）。
   - **验收**　真机路径 `invalid_request` 外发 0 次时入模名单为空、入模观测为否；检索候选仍单列；fixture 口径不受影响。
   - **验证**　验收探针 invalid_request calls 0、modelInput 0、inputObserved false；failure-stages 4/4、政策 8/8、事件采集 3/3。
@@ -198,7 +199,7 @@
 
 ## Workflow follow-up
 
-- **本次状态**　沿用 L2，业务语义、权限、敏感数据流和发布门槛不变。任务 6.1、6.2、7.1–7.4、9.1–9.5 已交付并独立提交；第 10 节统一数据来源整改进行中；8.1–8.3 按用户要求暂缓，未授权真实外呼或新建执行票。
+- **本次状态**　沿用 L2，业务语义、权限、敏感数据流和发布门槛不变。任务 6.1、6.2、7.1–7.4、9.1–9.5、10.1–10.6 已交付并独立提交；8.1–8.3 按用户要求暂缓，未授权真实外呼或新建执行票。
 - **本轮整合证据（2026-12-18，候选 `e678398`）**　`pnpm typecheck`、`pnpm build`、`pnpm check:structure`（225 文件一致）、`openspec validate --strict` 通过；旧 `pnpm eval --subset=dev --modes=preset` 退出 0；默认 `pnpm eval:promptfoo` 退出 0，意图 15/15（Accuracy 100%、Macro F1 1.0）、政策 11/12 + 1 诊断（六项指标正常输出）。单 worker 全量 `vitest run` 1645/1648 通过、1 失败 1 跳过；唯一失败是 `tests/exchange-chat.web.test.tsx` 的确认在途按钮禁用断言（他人并行修改的换货 UI 文件，本轮未触碰），隔离重跑该文件 33/33 全绿，属 Windows 并行时序偶发，不记本 Change 回归。
 - **后续整合**　8.x 在同一候选上补跑 `pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm check:structure`、切换后的默认评测及单套件、`openspec validate standardize-agent-evaluation --strict`。保留冻结安装、CI、生产依赖隔离与回退证据。
 - **后续验收**　一名独立验收者核对覆盖映射、原生视图、指标手算、预算隔离及旧入口清理，再交用户签收。按[影响范围](../../product-scope.md#按影响选择验证范围)选择证据。工具行为可用公开题与替身验证，模型收益或发布结论仍需独立对照。

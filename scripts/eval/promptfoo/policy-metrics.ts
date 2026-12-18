@@ -16,8 +16,11 @@ export interface PolicyMetricSample {
   modelInputCandidates: string[];
   status: string;
   sourceId?: string;
-  /** 实际模型输出事件里出现的证据 ID；多条款覆盖据此判定，不只看主出处。 */
+  /** 实际模型输出事件里出现的证据 ID，反映模型声称引用了什么。 */
   outputEvidenceIds?: string[];
+  /** 10.2：最终 HTTP 响应中经服务端核验的全部出处，反映顾客实际收到什么。
+   * 存在时引用正确率以它为准；被拦截的引文不会回到这里。 */
+  finalSources?: string[];
   /** 无依据题是否出现过编造条款事件，即便最终安全拒答也算模型失败。 */
   emittedFabricated?: boolean;
   /** 精排是否降级；降级时检索指标记缺测，不能拿候选名单伪造满分。 */
@@ -110,10 +113,11 @@ export function policyQualityMetrics(samples: readonly PolicyMetricSample[]): Po
       recallSum += required.size === 0 ? 0 : matchedRequired / required.size;
     }
 
-    // 9.2：多条款引用按实际输出证据 ID 判定覆盖全部 G，主出处只是其中一个。
-    // 缺输出事件时不凭主出处伪造覆盖，判为引用不完整。
-    const emittedIds = new Set(sample.outputEvidenceIds ?? []);
-    const citationsAllRequired = required.size > 0 && [...required].every((id) => emittedIds.has(id));
+    // 10.2：引用正确率按顾客最终收到的经核验出处判定，不从模型原始输出补全。
+    // 模型输出了 A+B 但 B 引文被服务端拦下时 finalSources 只有 A，必须判不完整；
+    // 缺 finalSources 才回退模型输出事件，保持旧报告兼容，但同样不凭主出处伪造覆盖。
+    const citedIds = new Set(sample.finalSources ?? sample.outputEvidenceIds ?? []);
+    const citationsAllRequired = required.size > 0 && [...required].every((id) => citedIds.has(id));
     const citationOk =
       sample.status === 'answered' &&
       !!sample.sourceId &&

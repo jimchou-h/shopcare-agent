@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   intentVerdictFromNative,
   policyVerdictFromNative,
+  reconcilePolicyFields,
   type NativeIntentEvidence,
   type NativePolicyEvidence
 } from '../scripts/eval/promptfoo/native-verdict';
@@ -76,5 +77,15 @@ describe('9.1 原生判定优先于项目判分', () => {
       expect(result.verdict).toBe('passed');
       expect(result.source).toBe('native');
     });
+  });
+
+  it('10.2 原生未通过且缺输出事件时，三层字段不显示全通过', () => {
+    const fields = { modelVerdict: 'passed', factVerdict: 'matched', endToEnd: 'passed' };
+    const fixed = reconcilePolicyFields(fields, 'failed', false);
+    expect(fixed.modelVerdict).toBe('not_observed');
+    expect(fixed.endToEnd).toBe('not_observed');
+    // 有输出事件时保留原三层判定；原生通过时也不动。
+    expect(reconcilePolicyFields(fields, 'failed', true)).toEqual(fields);
+    expect(reconcilePolicyFields(fields, 'passed', false)).toEqual(fields);
   });
 });

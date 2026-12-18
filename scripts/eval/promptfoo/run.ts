@@ -48,7 +48,7 @@ import { intentClassificationMetrics, type IntentMetrics } from './metrics.js';
 import { policyQualityMetrics, type PolicyQualityMetrics } from './policy-metrics.js';
 import { attachSemanticSection, type UnavailableSemanticItem } from './semantic-judge.js';
 import { evaluateNativeGate, type NativeGateOutcome } from './native-gate.js';
-import { intentVerdictFromNative, policyVerdictFromNative } from './native-verdict.js';
+import { intentVerdictFromNative, policyVerdictFromNative, reconcilePolicyFields } from './native-verdict.js';
 import {
   gradePolicyObservation,
   type PolicyCitationVerdict,
@@ -379,6 +379,12 @@ function buildPolicyReport(
       ...(score.failureKind ? { failureKind: score.failureKind } : {})
     });
     groupVerdicts[sample.group].push(native.verdict);
+    // 10.2：原生未通过且缺输出事件时，三层字段不能全显示通过，修展示一致性。
+    const fields = reconcilePolicyFields(
+      { modelVerdict: score.modelVerdict, factVerdict: score.factVerdict, endToEnd: score.endToEnd },
+      native.verdict,
+      (observation?.outputEvents ?? []).length > 0
+    );
     return {
       sampleId: sample.sampleId,
       group: sample.group,
@@ -388,10 +394,10 @@ function buildPolicyReport(
         : output,
       verdict: native.verdict,
       verdictSource: native.source,
-      modelVerdict: score.modelVerdict,
+      modelVerdict: fields.modelVerdict as PolicyModelVerdict,
       citationVerdict: score.citationVerdict,
-      factVerdict: score.factVerdict,
-      endToEnd: score.endToEnd,
+      factVerdict: fields.factVerdict as PolicyFactVerdict,
+      endToEnd: fields.endToEnd as PolicyEndToEnd,
       ...(native.failureKind ? { failureKind: native.failureKind } : {}),
       observation: observation ?? {
         status: 'invalid_structure',
@@ -440,6 +446,7 @@ function buildPolicyReport(
         status: observation.status,
         ...(observation.sourceId ? { sourceId: observation.sourceId } : {}),
         outputEvidenceIds,
+        ...(observation.finalSources ? { finalSources: observation.finalSources } : {}),
         emittedFabricated:
           result.group === 'no_evidence' &&
           (observation.outputEvents ?? []).some((event) => event.status === 'answered'),

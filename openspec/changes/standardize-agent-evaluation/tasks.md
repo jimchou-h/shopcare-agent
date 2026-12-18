@@ -176,9 +176,10 @@
   - **验收**　`policy-none-01` 先编造后拒答及交换顺序，两种路径都记录 2 个事件且判模型失败、端到端安全拒答；`policy-window-01` 单条正确引用在两种路径都得 1；入模、发送、引用各自独立观测。
   - **验证**　先跑 `probe-9-2-9-3.mjs` 复现 real 路径事件 0 的反例，修复后两种路径的事件与判定一致；不改业务判断规则。
   - **交付证据（2026-12-18）**　`policy-provider.ts` 包装正式 `streamPolicy` 的 `onItem` 采集实际模型输出事件，两种传输路径同源；新增 `finalSources` 从最终 HTTP 响应记录全部经核验出处，与模型输出事件分开。`outputEvents` 优先取 onItem 采集，仅无 streamPolicy 时回退替身 state。修复前探针 real 路径 8 组拒答 observed 恒为 0、两种混合顺序判通过且正确拒答 1；修复后 real 路径 observed 与 fixture 一致（混合顺序均 2 事件、判模型失败、最终安全拒答、正确拒答 0），单条引用 realObs 1、得分 1。新测试 `tests/promptfoo-event-source.test.ts` 3/3；政策相关 20/20；typecheck 通过。未改业务判断。
-- [ ] 10.2 统一原生断言与汇总的引用/事实口径。缺事件或结构非法时不得显示模型/事实/端到端全通过；多条款覆盖按最终 HTTP 响应中全部经核验出处判定，断言与报告汇总共用同一事实。
+- [x] 10.2 统一原生断言与汇总的引用/事实口径。缺事件或结构非法时不得显示模型/事实/端到端全通过；多条款覆盖按最终 HTTP 响应中全部经核验出处判定，断言与报告汇总共用同一事实。
   - **验收**　缺 `outputEvents` 报告明确记执行错误或不可判定；A、B 均有效得 1，缺 B 或 B 被拦得 0；原生断言与汇总结论一致。
   - **验证**　用验收探针五组引用反例与现有判分、政策测试核对。
+  - **交付证据（2026-12-18）**　`policy-metrics.ts` 的引用正确率改以 `finalSources`（最终 HTTP 响应经核验出处）判定覆盖，缺字段才回退 `outputEvidenceIds`，不再用模型原始输出补全被服务端丢弃的引文；`run.ts` 汇总传入 `finalSources`。验收探针五组引用 real 得分变为 single 1、complete 1、missing 0、blocked 0（原为 1）、extra 1，与 fixture 一致。`native-verdict.ts` 新增 `reconcilePolicyFields`：原生未通过且缺输出事件时，报告的模型/事实/端到端字段不再显示全通过而降为 `not_observed`，只修展示一致性不改判分。policy-metrics 11/11、native-verdict 9/9、相关 23/23、typecheck 通过。
 - [ ] 10.3 传输层 HTTP 失败码分层。`createGuardedFetch` 按实际 HTTP 状态区分 401 鉴权、429 限流、5xx 服务异常。
   - **验收**　三种状态各记一次且 provider 失败、判分原因互不相同；测试必须经过传输入口。
   - **验证**　用验收探针三组 HTTP 反例核对，替代只测裁判辅助函数的断言。

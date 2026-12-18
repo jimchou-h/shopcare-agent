@@ -65,3 +65,29 @@ export function policyVerdictFromNative<F = string>(evidence: NativePolicyEviden
     source: 'native'
   };
 }
+
+/**
+ * 10.2：原生断言未通过时，项目三层业务字段不能同时显示全通过，否则报告自相矛盾
+ * ——例如输出结构缺字段，原生已判失败，模型/事实/端到端却仍写 passed。
+ * 这里只修展示一致性：不代替判分，也不改变 verdict。
+ */
+export interface PolicyFieldConsistency {
+  modelVerdict: string;
+  factVerdict: string;
+  endToEnd: string;
+}
+
+export function reconcilePolicyFields(
+  fields: PolicyFieldConsistency,
+  nativeVerdict: Verdict,
+  hasOutputEvents: boolean
+): PolicyFieldConsistency {
+  if (nativeVerdict === 'passed' || hasOutputEvents) return fields;
+  const downgrade = <T extends string>(value: T): T | 'not_observed' =>
+    value === 'passed' ? 'not_observed' : value;
+  return {
+    modelVerdict: downgrade(fields.modelVerdict),
+    factVerdict: downgrade(fields.factVerdict),
+    endToEnd: downgrade(fields.endToEnd)
+  };
+}

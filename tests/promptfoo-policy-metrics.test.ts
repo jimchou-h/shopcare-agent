@@ -161,6 +161,18 @@ describe('9.2 政策指标判定反例', () => {
     expect(both.citationCorrectness).toMatchObject({ numerator: 1, denominator: 1 });
   });
 
+  it('10.2 引用正确率取最终经核验出处：模型输出了 A+B 但 B 被拦下时只收到 A，判不完整', () => {
+    // finalSources 是顾客最终收到的经核验出处；模型虽输出两条，B 引文失效被服务端丢掉。
+    const blocked = policyQualityMetrics([
+      { ...grounded, outputEvidenceIds: ['A', 'B'], finalSources: ['A'] }
+    ]);
+    expect(blocked.citationCorrectness.numerator).toBe(0);
+    const complete = policyQualityMetrics([
+      { ...grounded, outputEvidenceIds: ['A', 'B'], finalSources: ['A', 'B'] }
+    ]);
+    expect(complete.citationCorrectness).toMatchObject({ numerator: 1, denominator: 1 });
+  });
+
   it('编造被拦截：端到端安全拒答但模型不算正确拒答', () => {
     const metrics = policyQualityMetrics([
       {

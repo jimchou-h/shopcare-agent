@@ -145,6 +145,7 @@
 
 ## Workflow follow-up
 
-- **本次状态**　仅完成规划。沿用 L2，业务语义、权限、敏感数据流和发布门槛不变。任务 6–8 未实施，未授权真实外呼或新建执行票。
-- **后续整合**　同一候选执行 `pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm check:structure`、切换后的默认评测及单套件、`openspec validate standardize-agent-evaluation --strict`。保留冻结安装、CI、生产依赖隔离与回退证据。
+- **本次状态**　沿用 L2，业务语义、权限、敏感数据流和发布门槛不变。任务 6.1、6.2、7.1–7.4 已交付并独立提交（main：`2d8bdd3`、`4d84afb`、`2f5c9d1`、`80a46de`、`d4f04e7`、`e678398`）；8.1–8.3 未实施，未授权真实外呼或新建执行票。
+- **本轮整合证据（2026-12-18，候选 `e678398`）**　`pnpm typecheck`、`pnpm build`、`pnpm check:structure`（225 文件一致）、`openspec validate --strict` 通过；旧 `pnpm eval --subset=dev --modes=preset` 退出 0；默认 `pnpm eval:promptfoo` 退出 0，意图 15/15（Accuracy 100%、Macro F1 1.0）、政策 11/12 + 1 诊断（六项指标正常输出）。单 worker 全量 `vitest run` 1645/1648 通过、1 失败 1 跳过；唯一失败是 `tests/exchange-chat.web.test.tsx` 的确认在途按钮禁用断言（他人并行修改的换货 UI 文件，本轮未触碰），隔离重跑该文件 33/33 全绿，属 Windows 并行时序偶发，不记本 Change 回归。
+- **后续整合**　8.x 在同一候选上补跑 `pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm check:structure`、切换后的默认评测及单套件、`openspec validate standardize-agent-evaluation --strict`。保留冻结安装、CI、生产依赖隔离与回退证据。
 - **后续验收**　一名独立验收者核对覆盖映射、原生视图、指标手算、预算隔离及旧入口清理，再交用户签收。按[影响范围](../../product-scope.md#按影响选择验证范围)选择证据。工具行为可用公开题与替身验证，模型收益或发布结论仍需独立对照。

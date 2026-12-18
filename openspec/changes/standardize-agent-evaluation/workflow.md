@@ -1,5 +1,15 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 8.x 验收收尾（11.1/11.2/11.3，基线 `b8abc55`，main）
+
+按 `review-b8abc55` 的暂缓结论修复两个 P1 与清理项，不新增架构、不改线上业务、不切 CI、不读独立留出集，保留工作区他人未提交改动。三次代码提交依次落地，规格记录随末次提交。
+
+- **11.1 原生查看器**：新增 `storage.ts` 统一解析 Promptfoo 项目库；`run.ts` 把 `PROMPTFOO_CONFIG_DIR` 指向共用 outDir 根并对两个套件开启 `writeLatestResults`，逐题 JSON 仍按 `<runId>/<suite>` 隔离；`view.ts` 复用同一函数，默认读 `reports/eval/promptfoo`。用正式入口连续两轮写入同一 `promptfoo.db`，启动查看器实测 `/api/results`、`/api/history` 各 2 条，两轮详情与表格均 200、各 15 行、样本 ID 对齐；正对照此前已证明受控退化可定位，无需自建配对器。`tests/promptfoo-storage.test.ts` 固化共用路径、持久化开关与隔离导出。
+- **11.2 旧业务断言与专项入口**：新增 `generation-replay.ts`，从公开 v1.json 按旧 ID 经真实 `/api/chat` + stub generator 回放，`GENERATION_COVERAGE` 逐项登记状态/引用/脱敏，`assertGenerationCoverage` 与 v1 标注对齐，`checkCoverage` 区分必测与诊断。gen-fallback-auth 实测 200 + fallback + 引用 `faq-exchange-shipping`，gen-upstream-error 实测 502/upstream_error。迁移门禁不再靠扫描源码关键词，改为核对承接清单与可执行 CLI；新增 `eval:strategies`、`eval:generation`（`specialized.ts`），可按 dev/test 子集独立复跑并输出版本、分组、差异。`tests/promptfoo-generation-coverage.test.ts`、`tests/promptfoo-specialized.test.ts` 证明错引/漏测实际失败。
+- **11.3 重复报告与残留清理**：落盘 `report.json` 剥离逐题 `results`，改为 `resultRef` + 分组/分母/指标投影；`summary.json` 只留运行引用与各套件摘要，原生 `promptfoo-results.json` 是唯一逐题明细（内存 report 仍完整供门禁使用）。`identity` 增加 `codeCommit`，只读本地 git、失败写 `unknown`。两项可选语义分缺测段补 `planned/valid/unevaluated`，终端显示 N/A 数量。移除 `eval:promptfoo` 过渡直达脚本、`--compare/--variant` 给出指向原生历史的明确提示，删除 `report.ts` 中旧日常 `formatMarkdown`/`writeReports`，保留专项格式器。
+- **验证**：Promptfoo 专项 21 文件 139/139；端到端默认 all（意图 15/15、政策 11/12+1 诊断）退出 0，落盘投影与 codeCommit、语义分 N/A 数量实测符合；两个专项 CLI 按 test 子集退出 0；typecheck 通过。全仓测试、build、openspec strict 与结构检查在提交分组后按同版本补验并记录。
+- **限制**：GitHub Actions 原样 Docker、真实模型评分与独立留出集未在本机复验；本轮不把它们作为结论。
+
 ## 2026-12-18 · 8.1/8.2 正式切换（候选 `a7e4d3c`，main）
 
 - 用户确认启动 8.x。8.1 `f2cb935` 收口覆盖映射与专项入口，8.2 `a7e4d3c` 切换默认命令与 CI；保留 main、未推送、未归档、未建票，未改线上业务。

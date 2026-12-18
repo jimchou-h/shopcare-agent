@@ -333,10 +333,11 @@ pnpm eval --suite=rag           # 只测政策回答与引用
 pnpm eval:view reports/eval/promptfoo  # 仅在 127.0.0.1 打开原生结果视图
 ```
 
-每次运行按 `--run-id` 隔离，默认落在 `reports/eval/promptfoo/<run-id>/<suite>/`；`report.json` 是冻结清单分母下的摘要，`promptfoo-results.json` 是同一批原生逐题结果。必测缺题、失败、执行错误、模式或身份冲突会让命令非零退出；历史歧义诊断与未授权的语义分只记说明，不阻断。确定性回归（护栏、换货、脱敏、改地址）由 `pnpm test` 承接，策略与回答链路对照保留独立 Vitest 入口：
+原生运行历史写入共用的 `reports/eval/promptfoo` 项目库，`eval:view` 用同一路径可读回多次运行并按样本 ID 对照；逐题 JSON 导出仍按 `--run-id` 隔离在 `reports/eval/promptfoo/<run-id>/<suite>/`。其中 `promptfoo-results.json` 是唯一逐题明细，`report.json` 只投影冻结分母下的分组、指标、代码提交版本与结果引用，`summary.json` 只留运行引用，三处不再重复保存逐题数据。必测缺题、失败、执行错误、模式或身份冲突会让命令非零退出；历史歧义诊断与未授权的两项语义分只记说明（含预定/有效/未评数量），不阻断。确定性回归（护栏、换货、脱敏、改地址）由 `pnpm test` 承接；策略对照与生成样本回放有独立可复跑入口，可选择原 dev/test 子集并输出版本、分组与差异：
 
 ```bash
-pnpm exec vitest run tests/strategy-evaluation.test.ts tests/policy-answer-chain.test.ts
+pnpm eval:strategies --subset=test   # 逐题对照五种检索策略，缺适配器记为未执行
+pnpm eval:generation --subset=test   # 按旧 ID 回放生成样本，核对状态、引用与脱敏
 ```
 
 真实模式只对单个套件生效，须显式指定步骤、模型、调用上限与预算确认；凭证只进入服务端鉴权头：
@@ -774,6 +775,8 @@ pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --ma
 | [contracts.ts](scripts/eval/contracts.ts) | 评测输入契约校验 |
 | [dataset.ts](scripts/eval/dataset.ts) | 标注数据集加载 |
 | [key-facts.ts](scripts/eval/key-facts.ts) | 关键事实判分 |
+| [generation-replay.ts](scripts/eval/generation-replay.ts) | 旧生成样本按 ID 经真实业务链路回放，逐项核对状态、引用与脱敏 |
+| [specialized.ts](scripts/eval/specialized.ts) | 策略对照与生成样本的专项可复跑 CLI，按子集输出版本、分组与差异 |
 | [report.ts](scripts/eval/report.ts) | 策略与回答链路专项对照的 Markdown 格式器 |
 | [release.ts](scripts/eval/release.ts) | 发布评测入口 |
 | [release-decision.ts](scripts/eval/release-decision.ts) | 发布决策判定 |
@@ -831,8 +834,10 @@ pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --ma
 | [policy-suite.ts](scripts/eval/promptfoo/policy-suite.ts) | 政策评测测试套件构造 |
 | [real-mode.ts](scripts/eval/promptfoo/real-mode.ts) | 真机模式边界：单套件单步骤、显式模型与调用上限，外呼前校验凭证与预算 |
 | [run.ts](scripts/eval/promptfoo/run.ts) | 意图与政策评测运行入口、预算与数据边界、报告落盘与统一门禁退出码 |
-| [entry.ts](scripts/eval/promptfoo/entry.ts) | 默认评测入口：新参数走 Promptfoo，旧参数提示迁移并按旧语义回退 |
+| [entry.ts](scripts/eval/promptfoo/entry.ts) | 默认评测入口：先过覆盖门禁再走 Promptfoo，旧参数与对照参数给出明确迁移提示 |
 | [migration.ts](scripts/eval/promptfoo/migration.ts) | 旧题到新入口的覆盖映射与切换前置门禁 |
+| [storage.ts](scripts/eval/promptfoo/storage.ts) | 评测与查看器共用的原生项目库路径解析 |
+| [code-version.ts](scripts/eval/promptfoo/code-version.ts) | 只读本地 git 提交版本，失败脱敏，写入评测身份 |
 | [frozen-manifest.ts](scripts/eval/promptfoo/frozen-manifest.ts) | 冻结题集、分组与内容摘要，提供对照分母 |
 | [scoring.ts](scripts/eval/promptfoo/scoring.ts) | 模型表现、引用校验与端到端结果共用的三层判分 |
 | [policy-trace.ts](scripts/eval/promptfoo/policy-trace.ts) | 采集生成阶段的入模证据与引用校验观测 |

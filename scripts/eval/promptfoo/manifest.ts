@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 export const PROMPTFOO_SUITES = ['intent', 'policy'] as const;
 export type PromptfooSuite = (typeof PROMPTFOO_SUITES)[number];
@@ -26,4 +27,28 @@ export const POLICY_PLANNED_COUNTS = {
 
 export function contentDigest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 12);
+}
+
+/** 未使用受控变体时的固定摘要：无变体两侧也必须有一致的输入指纹。 */
+export const NO_VARIANT_DIGEST = 'no-variant';
+
+const INTENT_FIXTURES_PATH = new URL('./dataset/intent-fixtures-v1.json', import.meta.url);
+const POLICY_FIXTURES_PATH = new URL('./dataset/policy-fixtures-v1.json', import.meta.url);
+const VARIANTS_PATH = new URL('./dataset/comparison-variants-v1.json', import.meta.url);
+
+/**
+ * 固定套用变体之前的公用响应摘要与变体清单摘要；与报告写入的 identity 使用
+ * 相同的 contentDigest 口径。任何一项内容变化都让两侧失去可比性，不能靠版本字符串掩盖。
+ */
+export function frozenInputDigests(suite: PromptfooSuite): {
+  fixturesDigest: string;
+  variantsDigest: string;
+} {
+  const fixturePath = suite === 'intent' ? INTENT_FIXTURES_PATH : POLICY_FIXTURES_PATH;
+  return {
+    fixturesDigest: contentDigest(JSON.parse(readFileSync(fixturePath, 'utf8')) as unknown),
+    variantsDigest: suite === 'intent'
+      ? contentDigest(JSON.parse(readFileSync(VARIANTS_PATH, 'utf8')) as unknown)
+      : NO_VARIANT_DIGEST
+  };
 }

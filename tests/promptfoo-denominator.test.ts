@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest';
+import { installOfflineFetchGuard } from '../scripts/eval/promptfoo/offline-guard';
+import { runPromptfooEval, type PolicyPromptfooReport, type PromptfooReport } from '../scripts/eval/promptfoo/run';
+
+process.env.PROMPTFOO_DISABLE_TELEMETRY = '1';
+process.env.PROMPTFOO_DISABLE_UPDATE = '1';
+installOfflineFetchGuard('fixture');
+
+/**
+ * 5.3：框架返回的题数不是分母。模拟框架漏掉首题，报告仍需以运行前冻结清单为主表，
+ * 缺失样本按 ID 补为未执行，组别与应执行数保持不变。
+ */
+describe('5.3 冻结分母', () => {
+  async function withMissingFirst<T>(run: () => Promise<T>): Promise<T> {
+    const { default: promptfoo } = await import('promptfoo');
+    const original = promptfoo.evaluate;
+    promptfoo.evaluate = (async (suite: { tests: unknown[] } & Record<string, unknown>) => {
+      const results: Array<{ vars: unknown; response: unknown }> = [];
+      const providers = suite.providers as unknown;
+      const provider = (Array.isArray(providers) ? providers[0] : providers) as (
+        prompt: string,
+        context: { vars?: unknown }
+      ) => Promise<unknown>;
+      for (const test of suite.tests.slice(1) as Array<{ vars?: unknown }>) {
+        results.push({ vars: test.vars, response: await provider('', { vars: test.vars }) });
+      }
+      return { toEvaluateSummary: async () => ({ results }) };
+    }) as unknown as typeof promptfoo.evaluate;
+    try {
+      return await run();
+    } finally {
+      promptfoo.evaluate = original;
+    }
+  }
+
+  it('意图漏首题仍是 15 题，首题补为未执行', async () => {
+    const report = await withMissingFirst(() =>
+      runPromptfooEval(['--suite=intent', '--run-id=missing-intent', '--out=/dev/null'])
+    ) as PromptfooReport;
+    expect(report.planned).toBe(15);
+    expect(report.summary.planned).toBe(15);
+    expect(report.summary.notExecuted).toBe(1);
+    expect(report.results).toHaveLength(15);
+    expect(report.results.find((item) => item.sampleId === 'intent-policy-01')?.verdict).toBe('not_executed');
+    expect(report.identity.groups).toEqual({ core: 9, near_neighbor: 6 });
+  }, 180_000);
+
+  it('政策漏首题仍是 12 题，组别与未执行保留', async () => {
+    const report = await withMissingFirst(() =>
+      runPromptfooEval(['--suite=policy', '--run-id=missing-policy', '--out=/dev/null'])
+    ) as PolicyPromptfooReport;
+    expect(report.planned).toBe(12);
+    expect(report.summary.planned).toBe(12);
+    expect(report.summary.notExecuted).toBe(1);
+    expect(report.results).toHaveLength(12);
+    expect(report.results.find((item) => item.sampleId === 'policy-window-01')?.verdict).toBe('not_executed');
+    expect(report.groups.answered.planned).toBe(10);
+    expect(report.groups.no_evidence.planned).toBe(1);
+    expect(report.groups.diagnosis.planned).toBe(1);
+  }, 180_000);
+});

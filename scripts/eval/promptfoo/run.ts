@@ -20,9 +20,11 @@ import { intentScoreFromProvider, type IntentProviderMetadata } from './intent-p
 import { buildIntentTestSuite } from './intent-suite.js';
 import { installOfflineFetchGuard } from './offline-guard.js';
 import {
+  contentDigest,
   INTENT_SUITE_VERSION,
   POLICY_SUITE_VERSION,
   PROMPTFOO_VERSION,
+  NO_VARIANT_DIGEST,
   PROMPTFOO_SUITES,
   SCORING_VERSION,
   type PromptfooSuite
@@ -164,6 +166,10 @@ export interface ReportIdentity {
   scoringVersion: string;
   corpusVersion: string;
   datasetDigest: string;
+  /** 套用变体之前的公用固定响应摘要、变体清单摘要与实际入模响应摘要。 */
+  fixturesDigest: string;
+  variantsDigest: string;
+  appliedDigest: string;
   groups: Record<string, number>;
   mode: 'fixture' | 'real';
   model: string;
@@ -228,20 +234,34 @@ export type AnyPromptfooReport = PromptfooReport | PolicyPromptfooReport;
 
 function buildReport(
   summary: EvaluateSummaryV3 | EvaluateSummaryV2,
-  expectedById: Map<string, IntentLabel>,
+  samples: readonly { id: string; expectation: { label: IntentLabel } }[],
   identity: ReportIdentity
 ): PromptfooReport {
-  const results = summary.results.map((result: EvaluateResult) => {
+  const expectedById = new Map(samples.map((sample) => [sample.id, sample.expectation.label]));
+  const returned = new Map<string, EvaluateResult>();
+  for (const result of summary.results as EvaluateResult[]) {
     const sampleId = String(result.vars?.sampleId ?? '');
-    const expected = expectedById.get(sampleId);
-    if (!expected) throw new Error(`结果出现未冻结的意图样本 ID（已脱敏）`);
+    if (!expectedById.has(sampleId)) throw new Error('结果出现未冻结的意图样本 ID（已脱敏）');
+    if (returned.has(sampleId)) throw new Error('同一冻结样本出现重复结果（已脱敏）');
+    returned.set(sampleId, result);
+  }
+  // 冻结清单是唯一分母：框架漏题补为未执行，绝不按返回题数缩分母。
+  const results = samples.map((sample) => {
+    const result = returned.get(sample.id);
+    if (!result) {
+      return {
+        sampleId: sample.id,
+        expected: sample.expectation.label,
+        actual: 'NOT_EXECUTED',
+        verdict: 'not_executed' as Verdict
+      };
+    }
     const actual = String(result.response?.output ?? '');
     const metadata = (result.response?.metadata ?? {}) as IntentProviderMetadata;
-    // 与原生断言共用 intentScoreFromProvider：未调用时不会因输出碰巧正确而通过。
-    const score = intentScoreFromProvider(actual, expected, metadata);
+    const score = intentScoreFromProvider(actual, sample.expectation.label, metadata);
     return {
-      sampleId,
-      expected,
+      sampleId: sample.id,
+      expected: sample.expectation.label,
       actual,
       verdict: score.verdict,
       ...(score.failureKind ? { failureKind: score.failureKind } : {})
@@ -255,7 +275,7 @@ function buildReport(
     toolVersion: PROMPTFOO_VERSION,
     mode: identity.mode,
     node: process.version,
-    planned: results.length,
+    planned: samples.length,
     summary: summarizeVerdicts(results.map((result) => result.verdict)),
     results
   };
@@ -278,22 +298,54 @@ function buildPolicyReport(
 ): PolicyPromptfooReport {
   const mode = identity.mode;
   const byId = new Map(samples.map((sample) => [sample.sampleId, sample]));
+  const returned = new Map<string, EvaluateResult>();
+  for (const result of summary.results as EvaluateResult[]) {
+    const sampleId = String(result.vars?.sampleId ?? '');
+    if (!byId.has(sampleId)) throw new Error('结果出现未冻结的政策样本 ID（已脱敏）');
+    if (returned.has(sampleId)) throw new Error('同一冻结样本出现重复结果（已脱敏）');
+    returned.set(sampleId, result);
+  }
   const groupVerdicts: Record<PolicyGroup, Verdict[]> = {
     answered: [],
     no_evidence: [],
     diagnosis: []
   };
-  const results = summary.results.map((result: EvaluateResult) => {
-    const sampleId = String(result.vars?.sampleId ?? '');
-    const sample = byId.get(sampleId);
-    if (!sample) throw new Error(`结果出现未冻结的政策样本 ID（已脱敏）`);
+  const results = samples.map((sample) => {
+    // 冻结清单是唯一分母：框架漏题补为未执行并保留组别，不按返回题数缩分母。
+    const result = returned.get(sample.sampleId);
+    if (!result) {
+      groupVerdicts[sample.group].push('not_executed');
+      return {
+        sampleId: sample.sampleId,
+        group: sample.group,
+        expected: sample.expectation,
+        actual: 'NOT_EXECUTED',
+        verdict: 'not_executed' as Verdict,
+        modelVerdict: 'not_executed' as PolicyModelVerdict,
+        citationVerdict: 'not_applicable' as PolicyCitationVerdict,
+        factVerdict: 'not_applicable' as PolicyFactVerdict,
+        endToEnd: 'not_executed' as PolicyEndToEnd,
+        observation: {
+          status: 'not_executed',
+          httpStatus: 0,
+          quoteLocatable: false,
+          generationCalls: 0,
+          candidates: [],
+          modelInputCandidates: [],
+          outputEvents: [],
+          generationObserved: false,
+          modelInputObserved: false,
+          validationDiagnostics: [],
+          degraded: true
+        } satisfies PolicyObservation
+      };
+    }
     const output = String(result.response?.output ?? '');
     const observation = parsePolicyObservation(output);
-    // 判分只走 scoring.ts：原生断言和项目报告读到的是同一份三层结论。
     const score = gradePolicyObservation(sample, observation, mode);
     groupVerdicts[sample.group].push(score.verdict);
     return {
-      sampleId,
+      sampleId: sample.sampleId,
       group: sample.group,
       expected: sample.expectation,
       actual: observation
@@ -329,7 +381,7 @@ function buildPolicyReport(
     toolVersion: PROMPTFOO_VERSION,
     mode,
     node: process.version,
-    planned: results.length,
+    planned: samples.length,
     summary: summarizeVerdicts(results.map((result) => result.verdict)),
     groups: {
       answered: summarizeVerdicts(groupVerdicts.answered),
@@ -406,7 +458,8 @@ function realInfoOf(request: RealModeRequest, budget: RealModeBudget, report: An
 function reportIdentityOf(
   suite: PromptfooSuite,
   request: RealModeRequest | undefined,
-  runId: string
+  runId: string,
+  fixtures: { base: unknown; variants?: unknown; applied: unknown }
 ): ReportIdentity {
   const manifest = frozenManifestOf(suite);
   const isIntent = suite === 'intent';
@@ -418,6 +471,9 @@ function reportIdentityOf(
     scoringVersion: SCORING_VERSION,
     corpusVersion: FAQ_CORPUS_VERSION,
     datasetDigest: manifest.datasetDigest,
+    fixturesDigest: contentDigest(fixtures.base),
+    variantsDigest: fixtures.variants === undefined ? NO_VARIANT_DIGEST : contentDigest(fixtures.variants),
+    appliedDigest: contentDigest(fixtures.applied),
     groups: { ...manifest.groups },
     mode: request ? 'real' : 'fixture',
     model: request?.model ?? 'fixture-transport',
@@ -504,7 +560,6 @@ export async function runPromptfooEval(
       const fixtures = options.variant && variantFixtures
         ? applyIntentVariant(baseFixtures, dataset, variantFixtures, options.variant)
         : baseFixtures;
-      const expectedById = new Map(dataset.samples.map((sample) => [sample.id, sample.expectation.label]));
       const request = realRequest;
       const budget = realBudget;
       const { testSuite, provider } = buildIntentTestSuite(dataset, fixtures, {
@@ -527,8 +582,12 @@ export async function runPromptfooEval(
       testSuite.description = `${testSuite.description ?? ''}｜模式=${options.mode}｜运行=${runId}`;
       if (request) bindSampleScope(testSuite);
       const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 4 });
-      const identity = reportIdentityOf('intent', request, runId);
-      const report = buildReport(await record.toEvaluateSummary(), expectedById, identity);
+      const identity = reportIdentityOf('intent', request, runId, {
+        base: baseFixtures,
+        ...(variantFixtures ? { variants: variantFixtures } : {}),
+        applied: fixtures
+      });
+      const report = buildReport(await record.toEvaluateSummary(), dataset.samples, identity);
       report.mode = identity.mode;
       if (request && budget) report.real = realInfoOf(request, budget, report);
       if (options.variant) report.variant = options.variant;
@@ -559,7 +618,11 @@ export async function runPromptfooEval(
     testSuite.description = `${testSuite.description ?? ''}｜模式=${options.mode}｜运行=${runId}`;
     if (request) bindSampleScope(testSuite);
     const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 1 });
-    const report = buildPolicyReport(await record.toEvaluateSummary(), samples, reportIdentityOf('policy', request, runId));
+    const identity = reportIdentityOf('policy', request, runId, {
+      base: fixtures,
+      applied: fixtures
+    });
+    const report = buildPolicyReport(await record.toEvaluateSummary(), samples, identity);
     report.mode = report.identity.mode;
     if (request && budget) report.real = realInfoOf(request, budget, report);
     const reportPath = resolve(suiteDir, 'report.json');

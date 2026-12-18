@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import type { IntentDataset } from './contracts.js';
 import { frozenManifestOf } from './frozen-manifest.js';
+import { frozenInputDigests } from './manifest.js';
 import type { IntentFixtures } from './intent-fixtures.js';
 
 /** 比较只读本地保存的报告，不重新执行被测方，也不生成发布决定。 */
@@ -74,6 +75,9 @@ const identitySchema = z
     scoringVersion: z.string().min(1),
     corpusVersion: z.string().min(1),
     datasetDigest: z.string().regex(/^[0-9a-f]{12}$/),
+    fixturesDigest: z.string().min(1),
+    variantsDigest: z.string().min(1),
+    appliedDigest: z.string().min(1),
     groups: z.record(z.string(), z.number().int().nonnegative()),
     mode: z.enum(['fixture', 'real']),
     model: z.string().min(1),
@@ -86,6 +90,7 @@ const comparableReportSchema = z
   .object({
     suite: z.enum(['intent', 'policy']),
     identity: identitySchema,
+    mode: z.enum(['fixture', 'real']).optional(),
     variant: z.enum(['base', 'candidate']),
     planned: z.number().int().positive(),
     results: z.array(
@@ -146,9 +151,12 @@ function transitionOf(base: string, candidate: string): Transition {
   return isPassed(base) ? 'persistent_pass' : 'persistent_fail';
 }
 
-/** 判分、题集、分组、模型与语料版本参与指纹；运行 ID 与 variant 角色不参与。 */
+/**
+ * 公用输入与判分配置参与指纹；运行 ID、variant 角色和实际入模响应摘要不参与
+ * ——后两者本来就会随声明的 base/candidate 变体合法变化。
+ */
 export function configFingerprint(report: ComparableReport): string {
-  const { runId: _runId, ...identity } = report.identity;
+  const { runId: _runId, appliedDigest: _appliedDigest, ...identity } = report.identity;
   const stable = {
     identity,
     suite: report.suite,
@@ -180,30 +188,35 @@ export function compareReports(base: ComparableReport, candidate: ComparableRepo
   const result: ComparisonResult = {
     comparable: false,
     reasons,
-    suite: base.suite,
-    baseVariant: base.variant,
-    candidateVariant: candidate.variant,
-    planned: base.planned,
-    conservation: { base: conservationOf(base), candidate: conservationOf(candidate) },
+    suite: base?.suite,
+    baseVariant: base?.variant,
+    candidateVariant: candidate?.variant,
+    planned: base?.planned,
+    conservation: { base: false, candidate: false },
     transitions: [],
     nonBusinessChanges: [],
     disclosure: '受控故障注入对照，仅验证差异定位与本地视图；不代表模型质量或发布建议。'
   };
+  // 先完整校验输入；schema 不合法时稳定返回不可比，绝不读后半段字段或输出未知值。
   const parsedBase = parseReport(base);
   const parsedCandidate = parseReport(candidate);
-  if (!parsedBase || !parsedCandidate) {
+  if (!parsedBase || !parsedCandidate || !base || !candidate || !base.identity || !candidate.identity) {
     reasons.push('报告 schema 或版本字段缺失/非法');
+    return result;
   }
+  result.conservation = { base: conservationOf(base), candidate: conservationOf(candidate) };
   if (base.suite !== candidate.suite) reasons.push('两侧套件不同');
   const manifest = frozenManifestOf(base.suite === 'policy' ? 'policy' : 'intent');
   const frozenIds = new Set(manifest.samples.map((item) => item.sampleId));
+  const inputs = frozenInputDigests(base.suite === 'policy' ? 'policy' : 'intent');
 
   if (base.variant !== 'base' || candidate.variant !== 'candidate') {
     reasons.push('基线与候选角色不正确或对调');
   }
   if (!result.conservation.base) reasons.push('基线计分组不守恒或题量不一致');
   if (!result.conservation.candidate) reasons.push('候选计分组不守恒或题量不一致');
-  if (base.identity.mode !== 'fixture' || candidate.identity.mode !== 'fixture') {
+  if (base.identity.mode !== 'fixture' || candidate.identity.mode !== 'fixture' ||
+      base.mode !== 'fixture' || candidate.mode !== 'fixture') {
     reasons.push('替身与真实模式不可混用，本地对照只接受两次离线运行');
   }
   if (base.planned !== manifest.planned || candidate.planned !== manifest.planned) {
@@ -215,7 +228,7 @@ export function compareReports(base: ComparableReport, candidate: ComparableRepo
   }
   for (const key of [
     'suiteVersion', 'fixtureVersion', 'toolVersion', 'scoringVersion',
-    'corpusVersion', 'datasetDigest', 'mode', 'model', 'step'
+    'corpusVersion', 'datasetDigest', 'fixturesDigest', 'variantsDigest', 'mode', 'model', 'step'
   ] as const) {
     if (base.identity[key] !== candidate.identity[key]) reasons.push(`未声明的${key}变化`);
   }
@@ -225,6 +238,14 @@ export function compareReports(base: ComparableReport, candidate: ComparableRepo
   if (base.identity.datasetDigest !== manifest.datasetDigest ||
       candidate.identity.datasetDigest !== manifest.datasetDigest) {
     reasons.push('题集内容摘要与冻结清单不一致');
+  }
+  for (const [side, report] of [['基线', base], ['候选', candidate]] as const) {
+    if (report.identity.fixturesDigest !== inputs.fixturesDigest) {
+      reasons.push(`${side}公用固定响应摘要与冻结输入不一致`);
+    }
+    if (report.identity.variantsDigest !== inputs.variantsDigest) {
+      reasons.push(`${side}变体清单摘要与冻结输入不一致`);
+    }
   }
 
   const baseIds = base.results.map((item) => item.sampleId);
@@ -236,9 +257,9 @@ export function compareReports(base: ComparableReport, candidate: ComparableRepo
   const missingCandidate = manifest.samples.filter((item) => !candidateIds.includes(item.sampleId)).map((item) => item.sampleId);
   const unknown = [...baseIds, ...candidateIds].filter((id) => !frozenIds.has(id));
   if (missingBase.length || missingCandidate.length) {
-    reasons.push(`缺题：基线[${missingBase.join(',')}]、候选[${missingCandidate.join(',')}]`);
+    reasons.push(`缺题数量：基线 ${missingBase.length}、候选 ${missingCandidate.length}`);
   }
-  if (unknown.length) reasons.push(`未冻结的样本 ID：${[...new Set(unknown)].join(',')}`);
+  if (unknown.length) reasons.push(`未冻结的样本 ID 数量：${new Set(unknown).size}（已脱敏）`);
 
   const baseFingerprint = configFingerprint(base);
   const candidateFingerprint = configFingerprint(candidate);

@@ -11,6 +11,7 @@ import {
 } from '../scripts/eval/promptfoo/comparison';
 import { readIntentDataset } from '../scripts/eval/promptfoo/dataset';
 import { frozenManifestOf } from '../scripts/eval/promptfoo/frozen-manifest';
+import { frozenInputDigests } from '../scripts/eval/promptfoo/manifest';
 import { readIntentFixtures } from '../scripts/eval/promptfoo/intent-fixtures';
 import { runPromptfooEval, type PromptfooReport } from '../scripts/eval/promptfoo/run';
 import { removeTempDir } from './support/temp';
@@ -24,8 +25,10 @@ function tempDir(): string {
 
 function reportFixture(variant: 'base' | 'candidate' = 'base'): ComparableReport {
   const manifest = frozenManifestOf('intent');
+  const inputs = frozenInputDigests('intent');
   return {
     suite: 'intent',
+    mode: 'fixture',
     identity: {
       suite: 'intent',
       suiteVersion: manifest.version,
@@ -34,6 +37,9 @@ function reportFixture(variant: 'base' | 'candidate' = 'base'): ComparableReport
       scoringVersion: 'scoring-v2',
       corpusVersion: 'v1',
       datasetDigest: manifest.datasetDigest,
+      fixturesDigest: inputs.fixturesDigest,
+      variantsDigest: inputs.variantsDigest,
+      appliedDigest: `${variant}-applied`,
       groups: { ...manifest.groups },
       mode: 'fixture',
       model: 'fixture-transport',
@@ -145,6 +151,30 @@ describe('4.4 冻结清单与五个反例', () => {
     expect(changed.transitions.find((item) => item.sampleId === target)?.transition).toBe('unexecuted_to_passed');
     expect(changed.transitions.some((item) => item.transition === 'improved')).toBe(false);
     expect(changed.nonBusinessChanges).toContain(target);
+  });
+
+  it('5.3 公用固定响应变化后指纹改变，两侧不再可比', () => {
+    const base = reportFixture();
+    const candidate = reportFixture('candidate');
+    candidate.identity.fixturesDigest = 'changed-fixtures';
+    const result = compareReports(base, candidate);
+    expect(result.comparable).toBe(false);
+    expect(result.reasons.join()).toMatch(/固定响应摘要|变化/);
+  });
+
+  it('5.3 缺整段身份与顶层模式矛盾稳定返回不可比且不抛异常', () => {
+    const base = reportFixture();
+    const candidate = reportFixture('candidate');
+    const withoutIdentity = { ...candidate, identity: undefined } as unknown as ComparableReport;
+    const missing = compareReports(base, withoutIdentity);
+    expect(missing.comparable).toBe(false);
+    expect(missing.reasons.join()).toMatch(/schema 或版本字段缺失/);
+    expect(missing.transitions).toEqual([]);
+
+    const conflict = { ...candidate, mode: 'real' as const };
+    const mixed = compareReports(base, conflict);
+    expect(mixed.comparable).toBe(false);
+    expect(mixed.reasons.join()).toMatch(/模式/);
   });
 
   it('按 ID 对齐，报告顺序变化不影响结论', () => {

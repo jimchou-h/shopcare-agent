@@ -7,6 +7,12 @@
 - **工具**　验收复现脚本 `recheck.mjs` 与 `audit-context.mjs` 使用本地替身与合成故障；Node 24 用 nvm 的 `v24.9.0`，shell 默认 Node 22 不用。
 - **顺序**　先记设计与任务，再按 5.1→5.4 逐项实现、定向验证、独立提交；5.5 做整体验证后暂停等待独立验收。
 
+## 2026-12-18 · 任务 5.3 交付
+
+- **根因**　报告以框架实际返回题数反推分母，漏题即缩分母；identity 只有固定版本字符串，固定响应内容改变而版本不变时指纹仍相同；比较器在 schema 校验前已读取 identity 字段，缺字段抛 TypeError；顶层 mode 与 identity.mode 未交叉校验。
+- **实现**　`run.ts` 以冻结清单为主表按 ID 补齐缺题为 `not_executed`，组别概要按主表统计；`identity` 写入 `fixturesDigest`/`variantsDigest`/`appliedDigest`，`manifest.ts` 提供冻结输入摘要；`comparison.ts` 先 schema 校验再判定，指纹排除会因声明变体合法变化的 `appliedDigest`，并校验两侧公用响应与变体清单摘要。
+- **验证**　漏首题时意图 15 题、政策 12 题且各补 1 条未执行；缺 identity、模式矛盾、固定响应变更均稳定不可比；`tests/promptfoo-denominator.test.ts` 2/2、`tests/promptfoo-comparison.test.ts` 12/12，真实两次离线对照仍得四格，typecheck 通过。
+
 ## 2026-12-18 · 任务 5.2 交付
 
 - **根因**　流式客户端把同一轮的多条输出记录合并成单一终态；fake+refuse 无论顺序都被最后一条拒答覆盖，模型表现被误判为正确拒答。有依据题仅拒答则被记成引用拦截。

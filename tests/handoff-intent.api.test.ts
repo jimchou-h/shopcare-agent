@@ -762,3 +762,130 @@ describe('转人工意图收紧', () => {
     );
   });
 });
+
+describe('其他原因说明的人工接管边界（2.3）', () => {
+  const marker = 'SYNTH-MARK-141-尺码偏大';
+
+  /** 走到含说明的待确认摘要，返回本轮交互与确认标识。 */
+  async function reachNotedSummary(
+    harness: Harness,
+    headers: Record<string, string>
+  ) {
+    const started = await harness.app.inject({
+      method: 'POST', url: '/api/chat', headers, payload: { question: '我要换货' }
+    });
+    const reasonId = started.json<{ interactionId: string }>().interactionId;
+    const reason = await harness.app.inject({
+      method: 'POST', url: '/api/chat', headers,
+      payload: {
+        action: { type: 'exchange_reason', interactionId: reasonId, value: 'other', reasonNote: marker }
+      }
+    });
+    const declarationId = reason.json<{ interactionId: string }>().interactionId;
+    const summary = await harness.app.inject({
+      method: 'POST', url: '/api/chat', headers,
+      payload: { action: { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' } }
+    });
+    return { reasonId, declarationId, confirmationId: summary.json<{ confirmationId: string }>().confirmationId };
+  }
+
+  it('接单、撤回与结单期间说明不进入工单或人工消息，撤回后只有本人能恢复核对', async () => {
+    await withHarness({ config: { chatMode: 'preset' } }, async (harness) => {
+      const { cookie } = await harness.claim();
+      const headers = { host: HOST, origin: ORIGIN, cookie };
+      const { reasonId, declarationId, confirmationId } = await reachNotedSummary(harness, headers);
+      const ticket = json(await harness.ask('转人工', { cookie })).ticket as { ticketId: string };
+      const act = (action: string) => harness.app.inject({
+        method: 'POST', url: `/api/handoff/${ticket.ticketId}/actions`, headers, payload: { action }
+      });
+
+      // 暂停期间旧步骤、替换说明和确认都不得推进。
+      const paused = await Promise.all([
+        harness.app.inject({
+          method: 'POST', url: '/api/chat', headers,
+          payload: { action: { type: 'exchange_reason', interactionId: declarationId, value: 'other', reasonNote: 'SYNTH-REPLACE-141' } }
+        }),
+        harness.app.inject({
+          method: 'POST', url: '/api/chat', headers,
+          payload: { action: { type: 'exchange_reason', interactionId: reasonId, value: 'quality' } }
+        }),
+        harness.app.inject({
+          method: 'POST', url: '/api/exchange/confirm', headers, payload: { confirmationId }
+        })
+      ]);
+      for (const response of paused) {
+        expect(response.json()).toMatchObject({ status: 'handoff', ticket: { ticketId: ticket.ticketId } });
+      }
+
+      // 工单、坐席消息与订阅字段只展示工单自身信息，不含顾客说明。
+      const ticketRead = await harness.app.inject({
+        method: 'GET', url: `/api/handoff/${ticket.ticketId}`, headers
+      });
+      const agentMessages = await harness.app.inject({
+        method: 'GET', url: `/api/agent/handoff/${ticket.ticketId}/messages`, headers
+      });
+      expect(JSON.stringify([ticketRead.json(), agentMessages.json()])).not.toContain(marker);
+
+      expect((await act('claim')).statusCode).toBe(200);
+      expect((await act('close')).statusCode).toBe(200);
+      const resumed = (await act('resume')).json();
+      expect(resumed).toMatchObject({
+        outcome: 'resumed',
+        response: {
+          status: 'exchange_flow', outcome: 'summary',
+          confirmationId, summary: { reasonNote: marker }
+        }
+      });
+      const submitted = await harness.app.inject({
+        method: 'POST', url: '/api/exchange/confirm', headers, payload: { confirmationId }
+      });
+      expect(submitted.json()).toMatchObject({
+        status: 'exchange_application', outcome: 'submitted',
+        application: { reasonNote: marker }
+      });
+
+      // 其他访客即使拿到工单与确认标识，也读不到说明或回执。
+      const other = await harness.claim();
+      const foreign = await harness.app.inject({
+        method: 'POST', url: `/api/handoff/${ticket.ticketId}/actions`,
+        headers: { host: HOST, origin: ORIGIN, cookie: other.cookie }, payload: { action: 'resume' }
+      });
+      expect(foreign.statusCode).toBe(404);
+      const foreignConfirm = await harness.app.inject({
+        method: 'POST', url: '/api/exchange/confirm',
+        headers: { host: HOST, origin: ORIGIN, cookie: other.cookie }, payload: { confirmationId }
+      });
+      expect(foreignConfirm.json()).toMatchObject({ outcome: 'invalid_confirmation' });
+      const applications = json(await harness.ask(`查订单 ${other.orderId}`, { cookie: other.cookie }));
+      expect(applications).not.toHaveProperty('exchange');
+    });
+  });
+
+  it.each(['withdraw', 'close'])('结单后失效的含说明摘要不能提交（%s）', async (action) => {
+    let now = 1_000_000;
+    await withHarness({ config: { chatMode: 'preset' }, now: () => now }, async (harness) => {
+      const { cookie, orderId } = await harness.claim();
+      const headers = { host: HOST, origin: ORIGIN, cookie };
+      const { confirmationId } = await reachNotedSummary(harness, headers);
+      const ticket = json(await harness.ask('转人工', { cookie })).ticket as { ticketId: string };
+      const act = (name: string) => harness.app.inject({
+        method: 'POST', url: `/api/handoff/${ticket.ticketId}/actions`, headers, payload: { action: name }
+      });
+      expect((await act('claim')).statusCode).toBe(200);
+      expect((await act(action)).statusCode).toBe(200);
+      now += 11 * 60 * 1000;
+
+      const resumed = (await act('resume')).json();
+      expect(resumed).toMatchObject({ outcome: 'needs_review' });
+      expect(resumed.response).toBeUndefined();
+      const confirm = await harness.app.inject({
+        method: 'POST', url: '/api/exchange/confirm', headers, payload: { confirmationId }
+      });
+      expect(confirm.json()).toMatchObject({ outcome: 'expired' });
+      expect(confirm.json()).not.toHaveProperty('application');
+      expect(JSON.stringify(confirm.json())).not.toContain(marker);
+      const receipt = json(await harness.ask(`查订单 ${orderId}`, { cookie }));
+      expect(receipt).not.toHaveProperty('exchange');
+    });
+  });
+});

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/web/App';
@@ -7,6 +7,7 @@ import type { ChatResponse } from '../src/shared/chat';
 import type { FaqSource } from '../src/shared/faq';
 import type { DemoSessionResponse } from '../src/shared/orders';
 import { sseResponse } from './support/sse-mock';
+import { mockHandoffEventSources } from './support/handoff-events-mock';
 
 const demoOrder = {
   orderId: 'SC-AB12CD34EF56',
@@ -899,6 +900,188 @@ describe('返回修改原因入口（2.4）', () => {
         confirmationId: 'confirm-abcdefghijklmnop'
       }
     });
+    expect(fetchMock.mock.calls.some(([url]) => url === '/api/exchange/confirm')).toBe(false);
+  }, 10_000);
+});
+
+describe('请求中断与人工暂停边界（2.3）', () => {
+  function chatBodies(fetchMock: ReturnType<typeof vi.fn>): Record<string, unknown>[] {
+    return fetchMock.mock.calls
+      .filter(([url]) => url === '/api/chat/stream')
+      .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
+  }
+
+  async function reachReasonStep(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: '领取示例订单' }));
+    await user.type(screen.getByLabelText('你的问题'), '我想换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await screen.findByRole('button', { name: '其他原因' });
+  }
+
+  it('多次失败只重试所点那一轮的原动作、原说明与原标识', async () => {
+    const originalNote = '尺码偏大SYNTH-141';
+    const changedNote = '临时改成小一号';
+    let attempts = 0;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/demo/session') return jsonResponse(claimed);
+      if (url === '/api/chat/stream') {
+        const body = JSON.parse(String(init?.body)) as { action?: { value?: string } };
+        if (body.action?.value !== 'other') return sseResponse(reasonStep);
+        attempts += 1;
+        // 前两次说明动作响应丢失：结果未知，但载荷在发送时已经固定。
+        if (attempts <= 2) throw new TypeError('network down');
+        return sseResponse(declarationStep);
+      }
+      throw new Error(`未预期的请求：${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = userEvent.setup();
+    await reachReasonStep(user);
+
+    await user.click(screen.getByRole('button', { name: '其他原因' }));
+    await user.type(screen.getByTestId('reason-note-input'), originalNote);
+    await user.click(screen.getByTestId('reason-note-next'));
+    expect(await screen.findByTestId('request-failed')).toHaveTextContent('未完成的问题');
+
+    // 等待期间顾客改了草稿：重试必须忽略它，只重发第一次点击时的动作。
+    await user.clear(screen.getByTestId('reason-note-input'));
+    await user.type(screen.getByTestId('reason-note-input'), changedNote);
+    await user.click(screen.getByTestId('reason-note-next'));
+    await waitFor(() => expect(screen.getAllByTestId('request-failed')).toHaveLength(2));
+
+    const bodies = chatBodies(fetchMock).filter((body) => 'action' in body);
+    expect(bodies[0]).toEqual({
+      action: {
+        type: 'exchange_reason',
+        interactionId: 'interaction-reason-1',
+        value: 'other',
+        reasonNote: originalNote
+      }
+    });
+    expect((bodies[1]?.action as { reasonNote?: string }).reasonNote).toBe(changedNote);
+
+    const firstFailure = screen.getAllByTestId('request-failed')[0]!;
+    await user.click(within(firstFailure).getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(chatBodies(fetchMock).filter((body) => 'action' in body)).toHaveLength(3));
+    expect(chatBodies(fetchMock).filter((body) => 'action' in body)[2]).toEqual(bodies[0]);
+    // 重试不追加新的用户气泡，原草稿也保持在页面上。
+    expect(userMessageTexts()).not.toContain(originalNote);
+    expect(screen.getByTestId('reason-note-input')).toHaveValue(changedNote);
+  }, 10_000);
+
+  it('已知失效的动作失败不提供重试入口', async () => {
+    let stage = 0;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/demo/session') return jsonResponse(claimed);
+      if (url === '/api/chat/stream') {
+        const body = JSON.parse(String(init?.body)) as { action?: { type?: string } };
+        if (body.action?.type === 'exchange_reason') return sseResponse(declarationStep);
+        if (body.action?.type !== 'exchange_declaration') return sseResponse(reasonStep);
+        stage += 1;
+        expect(stage).toBe(1);
+        return {
+          ok: false,
+          status: 400,
+          json: async () => ({
+            status: 'invalid_request',
+            message: '该申报卡片已失效，请查看最新办理。'
+          })
+        };
+      }
+      throw new Error(`未预期的请求：${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = userEvent.setup();
+    await reachReasonStep(user);
+    await user.click(screen.getByRole('button', { name: '质量问题' }));
+    await screen.findByRole('button', { name: '齐全' });
+    await user.click(screen.getByRole('button', { name: '齐全' }));
+
+    expect(await screen.findByTestId('request-failed')).toHaveTextContent('该申报卡片已失效');
+    expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
+    // 非字段校验失败不误报「请在原卡片修改」。
+    expect(screen.queryByTestId('failure-field-hint')).not.toBeInTheDocument();
+    expect(chatBodies(fetchMock)).toHaveLength(3);
+  }, 10_000);
+
+  it('人工暂停时摘要不可操作，撤回或结单后只有本人恢复核对，失效摘要不能提交', async () => {
+    const events = mockHandoffEventSources();
+    const note = '<b>尺码偏大SYNTH-141</b>';
+    const summaryWithNote: ChatResponse = {
+      ...summaryResponse,
+      summary: {
+        ...summaryResponse.summary,
+        reason: 'other',
+        reasonLabel: '其他原因',
+        reasonNote: note,
+        shipping: { borneBy: 'customer', note: '因非质量问题换货，寄回运费由顾客承担。' }
+      }
+    };
+    const closedTicket = {
+      ticketId: 'HT-note-141', state: 'closed', closeReason: 'demo_completed',
+      createdAt: 1, claimedAt: 2, closedAt: 3, flowKind: 'exchange', flowStep: 'confirmation'
+    } as const;
+    // 已进入处理中的工单是另一张票，不能把已结束的旧票倒退成处理中。
+    const activeTicket = {
+      ...closedTicket, ticketId: 'HT-note-141-active',
+      state: 'in_progress', closedAt: null, closeReason: null
+    } as const;
+    let valid = true;
+    let ticket: Record<string, unknown> = { ...closedTicket };
+    const actions: string[] = [];
+    const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === '/api/handoff/conversation') {
+        return Response.json({ ticket, messages: [], cursor: 1 });
+      }
+      if (url === '/api/demo/session') return jsonResponse(claimed);
+      if (url.endsWith('/actions')) {
+        const action = JSON.parse(String(options?.body)).action as string;
+        actions.push(action);
+        if (action === 'withdraw' || action === 'close') {
+          ticket = { ...activeTicket, state: 'closed', closedAt: 4, closeReason: 'visitor_withdrew' };
+          return Response.json({ ticket, message: '已撤回模拟交接，可以继续使用助手。' });
+        }
+        if (valid) {
+          return Response.json({ outcome: 'resumed', message: '已恢复原办理', response: summaryWithNote });
+        }
+        return Response.json({ outcome: 'needs_review', message: '原摘要已失效，请重新核对。' });
+      }
+      if (url === '/api/chat/stream') return sseResponse(summaryWithNote);
+      if (url === '/api/exchange/confirm') return jsonResponse(submittedResponse);
+      throw new Error(`未预期的请求：${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByRole('textbox', { name: '发给 AI' }), '核对摘要');
+    await user.click(screen.getByRole('button', { name: '发送' }));
+    const summary = await screen.findByTestId('exchange-summary');
+    expect(within(summary).getByTestId('exchange-reason-note')).toHaveTextContent(note);
+    expect(within(summary).getByRole('button', { name: '确认提交' })).toBeEnabled();
+
+    // 模拟坐席接单：本页立即进入暂停，原卡与确认都不能操作。
+    act(() => events.emit({ type: 'ticket', sequence: 2, ticket: activeTicket }));
+    await waitFor(() => expect(within(screen.getByTestId('exchange-summary'))
+      .getByRole('button', { name: '确认提交' })).toBeDisabled());
+    expect(within(screen.getByTestId('exchange-summary'))
+      .getByRole('button', { name: '返回修改原因' })).toBeDisabled();
+    expect(actions).toEqual([]);
+
+    await user.click(screen.getByRole('button', { name: '撤回交接' }));
+    await waitFor(() => expect(screen.getByTestId('handoff-current')).toHaveTextContent('已结束'));
+    await user.click(screen.getByRole('button', { name: '继续原办理' }));
+    await waitFor(() => expect(actions).toContain('resume'));
+    // 恢复后的摘要仍显示同一说明（原摘要保留为历史只读卡）。
+    expect(await screen.findAllByText(/尺码偏大SYNTH-141/u)).toHaveLength(2);
+    expect(fetchMock.mock.calls.some(([url]) => url === '/api/exchange/confirm')).toBe(false);
+
+    valid = false;
+    await user.click(screen.getByRole('button', { name: '继续原办理' }));
+    expect(await screen.findByText('原摘要已失效，请重新核对。')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => url === '/api/exchange/confirm')).toBe(false);
   }, 10_000);
 });

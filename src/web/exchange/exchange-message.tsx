@@ -100,12 +100,15 @@ export function ExchangeSummaryCard({
   confirmationId,
   summary,
   traceId,
+  actionsLocked,
   onProcess,
   onEditReason
 }: {
   confirmationId: string;
   summary: ExchangeSummary;
   traceId?: string;
+  /** 人工接管期间禁止确认、重试与返回修改。 */
+  actionsLocked?: boolean;
   onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
   /** 有效摘要可返回原因步骤；不传时不展示修改入口（如旧预览摘要）。 */
   onEditReason?: () => void;
@@ -113,6 +116,8 @@ export function ExchangeSummaryCard({
   const [state, setState] = useState<SummaryState>({ kind: 'idle' });
 
   async function requestConfirm() {
+    // 人工接管期间即使迟到点击也不发确认。
+    if (actionsLocked) return;
     // 状态：提交前进入 pending，让确认按钮显示加载并禁用重复点击。
     setState({ kind: 'pending' });
     const requestTraceId = traceId ?? 'a'.repeat(32);
@@ -224,7 +229,7 @@ export function ExchangeSummaryCard({
         action={
           // 失败分支：重试复用同一 confirmationId，由服务端幂等保证不会重复受理。
           state.kind === 'failed' ? (
-            <Button size="small" onClick={() => void requestConfirm()}>
+            <Button size="small" disabled={actionsLocked} onClick={() => void requestConfirm()}>
               重试
             </Button>
           ) : undefined
@@ -273,7 +278,7 @@ export function ExchangeSummaryCard({
         type="primary"
         block
         loading={state.kind === 'pending'}
-        disabled={state.kind === 'pending'}
+        disabled={state.kind === 'pending' || actionsLocked}
         onClick={() => void requestConfirm()}
         style={{ marginTop: 12 }}
       >
@@ -286,7 +291,7 @@ export function ExchangeSummaryCard({
           </Typography.Paragraph>
           <Button
             size="small"
-            disabled={state.kind === 'pending'}
+            disabled={state.kind === 'pending' || actionsLocked}
             onClick={onEditReason}
           >
             返回修改原因

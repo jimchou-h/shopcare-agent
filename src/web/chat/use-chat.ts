@@ -51,6 +51,8 @@ export type ChatMessage =
       process?: TurnProcess;
       /** 已知字段校验失败：只能在原卡片修正，不允许重放被拒原文。 */
       fieldError?: boolean;
+      /** 已知失效的动作（无效请求、被替代、过期）：结果明确，不提供重试。 */
+      knownInvalid?: boolean;
     }
   | { id: number; role: 'cancelled'; question: string; process: TurnProcess };
 
@@ -230,6 +232,7 @@ export function useChat() {
       let buffer = '';
       let finalResponse: ChatResponse | undefined;
       let streamError: string | undefined;
+      let streamErrorStatus: string | undefined;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -263,6 +266,8 @@ export function useChat() {
             streamedAnswer += event.text;
           } else if (event.type === 'error') {
             streamError = event.error.message;
+            // SSE 也带稳定错误码：invalid_request 属于已知失效，不进可重放入口。
+            streamErrorStatus = event.error.status;
           }
         }
         process.firstTokenMs = firstTokenMs;
@@ -286,7 +291,7 @@ export function useChat() {
       }
       if (streamError) {
         process.endedStatus = 'failed';
-        throw new ChatRequestError(streamError);
+        throw new ChatRequestError(streamError, streamErrorStatus);
       }
       if (!finalResponse) {
         if (controller.signal.aborted) {
@@ -325,7 +330,10 @@ export function useChat() {
                   // 字段校验被拒：不进可重放的失败气泡，改在原卡片提示修正。
                   ...(error instanceof ChatRequestError && error.status === 'invalid_request' &&
                     'action' in payload && payload.action.type === 'exchange_reason'
-                    ? { fieldError: true } : {})
+                    ? { fieldError: true } : {}),
+                  // 其它已知失效请求同样关闭重试，避免旧按钮反复重放。
+                  ...(error instanceof ChatRequestError && error.status === 'invalid_request'
+                    ? { knownInvalid: true } : {})
                 }
               : item
           )
@@ -393,15 +401,20 @@ export function useChat() {
     sendAction(action: ChatFlowAction, label: string) {
       void ask({ action }, label, { appendUser: true });
     },
-    // 重试：找到最后一条失败消息，移除它后按原 payload 重新发起，不重复追加用户气泡。
-    retry() {
-      const failure = [...messages]
-        .reverse()
-        .find((message): message is Extract<ChatMessage, { role: 'failure' }> =>
+    /**
+     * 只重试顾客点击的那一条失败消息：按消息 id 取回发送时保存的原载荷，
+     * 不读最新草稿、不替换交互标识，也不重复追加用户气泡。
+     */
+    retry(id?: number) {
+      const failure = id === undefined
+        ? [...messages].reverse().find((message): message is Extract<ChatMessage, { role: 'failure' }> =>
           message.role === 'failure'
+        )
+        : messages.find((message): message is Extract<ChatMessage, { role: 'failure' }> =>
+          message.id === id && message.role === 'failure'
         );
-      // 无可重试项：会话里没有失败消息时直接返回，不产生空请求。
-      if (!failure) {
+      // 无可重试项：找不到对应失败消息，或结果已知失效时都不产生空请求。
+      if (!failure || failure.fieldError || failure.knownInvalid) {
         return;
       }
       setMessages((current) => current.filter((message) => message.id !== failure.id));

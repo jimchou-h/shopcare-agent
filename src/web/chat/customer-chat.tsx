@@ -258,7 +258,8 @@ export function CustomerChat() {
       onChange: (text) => setNoteDrafts((current) => ({ ...current, [id]: text })),
       onToggle: () => setExpandedReasons((current) => ({ ...current, [id]: !current[id] })),
       submitting: submittingStepId === id,
-      actionsLocked: status === 'pending',
+      // 人工接管期间原卡、说明框与确认入口全部暂停。
+      actionsLocked: status === 'pending' || handoffActive,
       fieldError: stepFieldErrors.get(id),
       current: currentStep?.id === message.id,
       onLocateLatest: locateLatestStep
@@ -526,6 +527,7 @@ export function CustomerChat() {
                               previous && previous.messageId > message.id ? previous : { messageId: message.id, status }
                             )}
                             exchangeStepSuperseded={supersededStepIds.has(message.id)}
+                            exchangeActionsLocked={handoffActive}
                             exchangeNote={stepInteraction(message)}
                             traceId={message.process?.traceId}
                             onProcess={(updater) => updateMessageProcess(message.id, updater)}
@@ -536,7 +538,11 @@ export function CustomerChat() {
                       {/* 失败：FailureMessage 展示未完成问题与只重试这一轮的入口。 */}
                       {message.role === 'failure' && (
                         <>
-                          <FailureMessage message={message} onRetry={retry} retryable={!message.fieldError} />
+                          <FailureMessage
+                            message={message}
+                            onRetry={retry}
+                            retryable={!message.fieldError && !message.knownInvalid}
+                          />
                           {message.process && <ProcessPanel process={message.process} />}
                         </>
                       )}

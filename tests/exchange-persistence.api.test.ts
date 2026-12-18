@@ -295,3 +295,143 @@ describe('换货申请在数据卷重建后恢复', () => {
     }
   });
 });
+
+describe('中断重试与过期清理后的说明边界（2.3）', () => {
+  const marker = 'SYNTH-MARK-141-尺码偏大';
+
+  /** 通过对话完成原因与申报，得到含合成标记的待确认摘要。 */
+  async function reachNotedSummary(
+    app: ReturnType<typeof buildApp>,
+    cookie: string
+  ): Promise<string> {
+    const start = await ask(app, '我想换货', cookie);
+    const reasonId = start.json<{ interactionId: string }>().interactionId;
+    const reason = await post(app, '/api/chat', {
+      action: { type: 'exchange_reason', interactionId: reasonId, value: 'other', reasonNote: marker }
+    }, cookie);
+    const declarationId = reason.json<{ interactionId: string }>().interactionId;
+    const summary = await post(app, '/api/chat', {
+      action: { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' }
+    }, cookie);
+    expect(summary.json()).toMatchObject({ summary: { reasonNote: marker } });
+    return summary.json<{ confirmationId: string }>().confirmationId;
+  }
+
+  it('确认中断重试与并发只产生一笔申请，重建后本人仍可回读同一说明', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-exchange-retry-'));
+    const databasePath = join(directory, 'shopcare.sqlite');
+    const now = START;
+
+    try {
+      let cookie: string;
+      let orderId: string;
+      let confirmationId: string;
+      let applicationId: string;
+
+      const first = buildApp({ config: { chatMode: 'preset', databasePath }, now: () => now });
+      try {
+        const claimed = await post(first, '/api/demo/session', {});
+        cookie = readCookie(claimed.headers);
+        orderId = claimed.json<DemoSessionResponse>().order.orderId;
+        confirmationId = await reachNotedSummary(first, cookie);
+
+        // 响应丢失后的重试、同一确认的并发提交都只认同一份摘要。
+        const results = await Promise.all([
+          post(first, '/api/exchange/confirm', { confirmationId }, cookie),
+          post(first, '/api/exchange/confirm', { confirmationId }, cookie),
+          post(first, '/api/exchange/confirm', { confirmationId }, cookie)
+        ]);
+        for (const result of results) {
+          expect(result.json()).toMatchObject({
+            status: 'exchange_application', outcome: 'submitted',
+            application: { reasonNote: marker }
+          });
+        }
+        applicationId = results[0]!.json<{ application: { applicationId: string } }>()
+          .application.applicationId;
+        expect(new Set(results.map((result) =>
+          result.json<{ application: { applicationId: string } }>().application.applicationId
+        )).size).toBe(1);
+      } finally {
+        await first.close();
+      }
+
+      const rebuilt = buildApp({ config: { chatMode: 'preset', databasePath }, now: () => now });
+      try {
+        const retried = await post(rebuilt, '/api/exchange/confirm', { confirmationId }, cookie);
+        expect(retried.json()).toMatchObject({
+          outcome: 'submitted',
+          application: { applicationId, reasonNote: marker }
+        });
+        const receipt = await ask(rebuilt, `查订单 ${orderId}`, cookie);
+        expect(receipt.json()).toMatchObject({
+          outcome: 'found',
+          exchange: { applicationId, reasonNote: marker }
+        });
+
+        const db = new DatabaseSync(databasePath, { readOnly: true });
+        try {
+          expect(db.prepare('SELECT COUNT(*) AS n FROM exchange_applications').get()?.n).toBe(1);
+          expect(db.prepare('SELECT reason_note FROM exchange_applications').get())
+            .toEqual({ reason_note: marker });
+        } finally {
+          db.close();
+        }
+      } finally {
+        await rebuilt.close();
+      }
+    } finally {
+      removeTempDir(directory);
+    }
+  });
+
+  it('过期订单清理会级联删除进度、摘要与申请中的说明', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-exchange-expiry-'));
+    const databasePath = join(directory, 'shopcare.sqlite');
+    let now = START;
+
+    try {
+      const app = buildApp({ config: { chatMode: 'preset', databasePath }, now: () => now });
+      try {
+        const claimed = await post(app, '/api/demo/session', {});
+        const cookie = readCookie(claimed.headers);
+        const confirmationId = await reachNotedSummary(app, cookie);
+        expect((await post(app, '/api/exchange/confirm', { confirmationId }, cookie)).json())
+          .toMatchObject({ outcome: 'submitted', application: { reasonNote: marker } });
+
+        const dbBefore = new DatabaseSync(databasePath, { readOnly: true });
+        try {
+          const stored = dbBefore.prepare('SELECT reason_note FROM exchange_applications').get();
+          expect(stored).toEqual({ reason_note: marker });
+        } finally {
+          dbBefore.close();
+        }
+
+        // 会话过期后由下一次领取触发既有清理，不需要新增清理入口。
+        now += 24 * 60 * 60 * 1000 + 1;
+        const next = await post(app, '/api/demo/session', {});
+        expect(next.statusCode).toBe(200);
+
+        const dbAfter = new DatabaseSync(databasePath, { readOnly: true });
+        try {
+          for (const table of ['exchange_flows', 'exchange_summaries', 'exchange_applications']) {
+            expect(dbAfter.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n).toBe(0);
+          }
+          for (const table of ['exchange_flows', 'exchange_summaries', 'exchange_applications']) {
+            expect(dbAfter.prepare(`SELECT reason_note FROM ${table}`).all()).toEqual([]);
+          }
+        } finally {
+          dbAfter.close();
+        }
+        const stale = await post(app, '/api/exchange/confirm', { confirmationId }, cookie);
+        // 原会话已过期，旧确认既没有申请也没有可回读的说明。
+        expect(stale.json()).toMatchObject({ outcome: 'session_required' });
+        expect(JSON.stringify(stale.json())).not.toContain(marker);
+      } finally {
+        await app.close();
+      }
+    } finally {
+      removeTempDir(directory);
+    }
+  });
+});

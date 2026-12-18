@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/server/app';
 import { createSqliteDemoRepository } from '../src/server/demo-session/repository';
 import { createRecordingTracer, type TraceRecord } from '../src/server/tracing';
+import { FAQ_CORPUS } from '../src/server/faq/corpus';
+import { createChatContextStore } from '../src/server/chat/context-store';
+import { CHAT_CONTEXT_HEADER } from '../src/shared/context';
 import type { DemoSessionResponse } from '../src/shared/orders';
 import type { ExchangeConfirmResponse } from '../src/shared/exchange';
 
@@ -280,5 +283,126 @@ describe('查单与换货办理追踪', () => {
     expect(harness.records).toHaveLength(0);
 
     await harness.close();
+  });
+});
+
+describe('其他原因说明的隐私边界（2.3）', () => {
+  it('合成标记不进入模型、工具参数、公共缓存、咨询焦点、日志或追踪', async () => {
+    const marker = 'SYNTH-MARK-141-尺码偏大';
+    const records: TraceRecord[] = [];
+    const repository = createSqliteDemoRepository({ databasePath: ':memory:' });
+    const faq = FAQ_CORPUS.find((entry) => entry.id === 'faq-exchange-window')!;
+    const cacheStore = {
+      get: vi.fn(async (_key: string) => undefined),
+      set: vi.fn(async (_key: string, _value: string, _ttl: number) => undefined)
+    };
+    const classify = vi.fn(async () => 'policy' as const);
+    const generate = vi.fn(async () => ({
+      status: 'answered' as const,
+      faqId: faq.id,
+      evidenceQuote: faq.excerpt,
+      answer: faq.answer
+    }));
+    const orderTool = {
+      getStatus: vi.fn(async () => ({ status: 'not_found' as const })),
+      close: vi.fn(async () => undefined)
+    };
+    const contextStore = createChatContextStore();
+    const contextRead = vi.spyOn(contextStore, 'read');
+    const contextCommit = vi.spyOn(contextStore, 'commit');
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek',
+        deepseekApiKey: 'sk-test',
+        databasePath: ':memory:',
+        answerCache: {
+          enabled: true,
+          url: 'redis://test',
+          ttlMs: 600_000,
+          timeoutMs: 50,
+          namespace: 'test-141'
+        }
+      },
+      repository,
+      tracer: createRecordingTracer({ sink: { record: (record) => records.push(record) } }),
+      generate: { generate },
+      handoffClassifier: { classify },
+      answerCacheStore: cacheStore,
+      orderToolClient: orderTool,
+      chatContextStore: contextStore
+    });
+    const logs = [
+      vi.spyOn(console, 'log').mockImplementation(() => undefined),
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined),
+      vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    ];
+
+    try {
+      const { cookie, orderId } = await claim(app);
+      const context = await app.inject({
+        method: 'POST',
+        url: '/api/chat/context',
+        headers: headers(cookie)
+      });
+      const contextId = context.json<{ contextId: string }>().contextId;
+      const withContext = { ...headers(cookie), [CHAT_CONTEXT_HEADER]: contextId };
+      // 先建立一条真实咨询焦点，再确认说明动作没有借它外泄。
+      const policy = await app.inject({
+        method: 'POST', url: '/api/chat', headers: withContext,
+        payload: { question: '退货期限是多久？' }
+      });
+      expect(policy.json()).toMatchObject({ status: 'answered' });
+      const classifyBefore = classify.mock.calls.length;
+      const generateBefore = generate.mock.calls.length;
+      const cacheGetBefore = cacheStore.get.mock.calls.length;
+      const cacheSetBefore = cacheStore.set.mock.calls.length;
+      const toolBefore = orderTool.getStatus.mock.calls.length;
+
+      const start = await app.inject({
+        method: 'POST', url: '/api/chat', headers: headers(cookie),
+        payload: { question: '我想换货' }
+      });
+      const interactionId = start.json<{ interactionId: string }>().interactionId;
+      const note = await app.inject({
+        method: 'POST', url: '/api/chat', headers: headers(cookie),
+        payload: {
+          action: { type: 'exchange_reason', interactionId, value: 'other', reasonNote: marker }
+        }
+      });
+      expect(note.json()).toMatchObject({ status: 'exchange_flow', step: 'declaration' });
+      // 说明动作零分类、零生成、零工具与零公共缓存读写。
+      expect(classify).toHaveBeenCalledTimes(classifyBefore);
+      expect(generate).toHaveBeenCalledTimes(generateBefore);
+      expect(orderTool.getStatus).toHaveBeenCalledTimes(toolBefore);
+      expect(cacheStore.get).toHaveBeenCalledTimes(cacheGetBefore);
+      expect(cacheStore.set).toHaveBeenCalledTimes(cacheSetBefore);
+
+      // 后续正常问答仍可沿用咨询焦点与本人订单，但不回带说明原文。
+      await app.inject({
+        method: 'POST', url: '/api/chat', headers: withContext,
+        payload: { question: '它的配件呢？' }
+      });
+      await app.inject({
+        method: 'POST', url: '/api/chat', headers: headers(cookie),
+        payload: { question: `查订单 ${orderId}` }
+      });
+
+      const outbound = JSON.stringify([
+        classify.mock.calls,
+        generate.mock.calls,
+        orderTool.getStatus.mock.calls,
+        cacheStore.get.mock.calls,
+        cacheStore.set.mock.calls,
+        contextRead.mock.calls,
+        contextCommit.mock.calls
+      ]);
+      expect(outbound).not.toContain(marker);
+      expect(JSON.stringify(records)).not.toContain(marker);
+      expect(logs.map((spy) => JSON.stringify(spy.mock.calls)).join('')).not.toContain(marker);
+      await app.close();
+    } finally {
+      logs.forEach((spy) => spy.mockRestore());
+      repository.close();
+    }
   });
 });

@@ -36,6 +36,7 @@ export function ExchangeFlowMessage({
   traceId,
   onProcess,
   stepSuperseded,
+  actionsLocked,
   note
 }: {
   response: ExchangeFlow;
@@ -47,6 +48,8 @@ export function ExchangeFlowMessage({
   onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
   /** 本卡已被同一步的新卡替代：只读、不可推进、不可重试。 */
   stepSuperseded?: boolean;
+  /** 人工接管或在途请求：步骤和摘要的操作入口全部暂停。 */
+  actionsLocked?: boolean;
   /** 当前卡的选填说明交互；非当前步骤或旧客户端响应可缺省。 */
   note?: ExchangeNoteInteraction;
 }) {
@@ -56,8 +59,8 @@ export function ExchangeFlowMessage({
     case 'step': {
       const step = response;
       const readOnly = Boolean(stepSuperseded);
-      const locked = readOnly || Boolean(note?.submitting) || Boolean(note?.actionsLocked);
-      const noteDisabled = readOnly || Boolean(note?.submitting);
+      const locked = readOnly || Boolean(actionsLocked) || Boolean(note?.submitting) || Boolean(note?.actionsLocked);
+      const noteDisabled = readOnly || Boolean(actionsLocked) || Boolean(note?.submitting);
       const reasonStep = step.step === 'reason' && Boolean(step.interactionId);
 
       // 按钮提交绑定本轮步骤的交互标识；标识缺失时才退回文本，兼容旧响应。
@@ -239,6 +242,7 @@ export function ExchangeFlowMessage({
           confirmationId={response.confirmationId}
           summary={response.summary}
           traceId={traceId}
+          actionsLocked={actionsLocked}
           onProcess={onProcess}
           // 确认标识只用于核对要撤销的摘要，不能被借去提交申请。
           onEditReason={() => onAction(

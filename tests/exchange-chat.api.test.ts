@@ -141,6 +141,7 @@ async function withHarness(
     rateLimit?: { limit?: number; windowMs?: number };
     generate?: DeepSeekGenerator;
     handoffClassifier?: IntentClassifier;
+    now?: () => number;
   } = {}
 ): Promise<void> {
   const directory = mkdtempSync(join(tmpdir(), 'shopcare-exchange-chat-'));
@@ -150,7 +151,7 @@ async function withHarness(
     rateLimit: options.rateLimit,
     generate: options.generate,
     handoffClassifier: options.handoffClassifier,
-    now: () => NOW
+    now: options.now ?? (() => NOW)
   });
 
   try {
@@ -2069,5 +2070,98 @@ describe('返回修改原因后重新核对再提交（2.4）', () => {
         'SELECT confirmation_id, superseded_at FROM exchange_summaries'
       )).toEqual([{ confirmation_id: summary.confirmationId, superseded_at: null }]);
     });
+  });
+});
+
+describe('说明在旧按钮、跨访客与过期入口后不被改写（2.3）', () => {
+  const marker = 'SYNTH-MARK-141-尺码偏大';
+
+  /** 提交带标记的原因，返回原因动作与申报步骤的交互标识。 */
+  async function reasonWithNote(harness: Harness, cookie: string) {
+    const started = await harness.ask('我想换货', { cookie });
+    const reasonId = started.json<{ interactionId: string }>().interactionId;
+    const response = await harness.action(
+      { type: 'exchange_reason', interactionId: reasonId, value: 'other', reasonNote: marker },
+      { cookie }
+    );
+    expect(response.json()).toMatchObject({ step: 'declaration', reason: 'other' });
+    return { reasonId, declarationId: response.json<{ interactionId: string }>().interactionId };
+  }
+
+  it('旧标识重放、跨页续办与跨访客按钮都不覆盖已记录的说明', async () => {
+    await withHarness(async (harness) => {
+      const { cookie, orderId } = await harness.claim();
+      const { reasonId, declarationId } = await reasonWithNote(harness, cookie);
+      expect(harness.readAll<{ reason_note: string | null }>(
+        'SELECT reason_note FROM exchange_flows'
+      )).toEqual([{ reason_note: marker }]);
+
+      // 同一原因按钮迟到：步骤已推进，旧标识不能改写说明。
+      const replay = await harness.action(
+        { type: 'exchange_reason', interactionId: reasonId, value: 'other', reasonNote: 'SYNTH-REPLAY-141' },
+        { cookie }
+      );
+      expect(replay.json()).toMatchObject({ outcome: 'step', step: 'declaration' });
+      // 另一页重复诉求轮换标识，旧页按钮随之失效。
+      const resumed = await harness.ask('我要换货', { cookie });
+      expect(resumed.json()).toMatchObject({ step: 'declaration', reasonNote: marker });
+      const late = await harness.action(
+        { type: 'exchange_declaration', interactionId: declarationId, value: 'incomplete' },
+        { cookie }
+      );
+      expect(late.json()).toMatchObject({ outcome: 'step', step: 'declaration' });
+      expect(harness.readAll<{ reason_note: string | null }>(
+        'SELECT reason_note FROM exchange_flows'
+      )).toEqual([{ reason_note: marker }]);
+
+      // 其他访客拿不到原进度，也不能写入自己的办理。
+      const other = await harness.claim();
+      const stranger = await harness.action(
+        { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' },
+        { cookie: other.cookie }
+      );
+      expect(stranger.json()).not.toMatchObject({ outcome: 'summary' });
+      expect(harness.readAll('SELECT * FROM exchange_flows')).toHaveLength(1);
+      expect(JSON.stringify(stranger.json())).not.toContain(marker);
+
+      // 当前卡仍能正常完成，说明随摘要与申请保留。
+      const current = resumed.json<{ interactionId: string }>().interactionId;
+      const summary = await harness.action(
+        { type: 'exchange_declaration', interactionId: current, value: 'complete' },
+        { cookie }
+      );
+      expect(summary.json()).toMatchObject({ outcome: 'summary', summary: { reasonNote: marker } });
+      const confirmed = await harness.confirm(
+        { confirmationId: summary.json<{ confirmationId: string }>().confirmationId },
+        { cookie }
+      );
+      expect(confirmed.json()).toMatchObject({ outcome: 'submitted', application: { reasonNote: marker } });
+      const receipt = await harness.ask(`查订单 ${orderId}`, { cookie });
+      expect(receipt.json()).toMatchObject({ exchange: { reasonNote: marker } });
+    });
+  });
+
+  it('含说明的摘要过期后不能提交，过期确认不泄露说明', async () => {
+    let now = NOW;
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      const { declarationId } = await reasonWithNote(harness, cookie);
+      const summary = await harness.action(
+        { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' },
+        { cookie }
+      );
+      const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+      expect(summary.json()).toMatchObject({ outcome: 'summary', summary: { reasonNote: marker } });
+
+      now += 11 * 60 * 1000;
+      const stale = await harness.confirm({ confirmationId }, { cookie });
+      expect(stale.json()).toMatchObject({ outcome: 'expired' });
+      expect(stale.json()).not.toHaveProperty('application');
+      expect(JSON.stringify(stale.json())).not.toContain(marker);
+      expect(harness.readAll('SELECT * FROM exchange_applications')).toEqual([]);
+      expect(harness.readAll<{ reason_note: string | null }>(
+        'SELECT reason_note FROM exchange_summaries'
+      )).toEqual([{ reason_note: marker }]);
+    }, { now: () => now });
   });
 });

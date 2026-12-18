@@ -44,6 +44,7 @@ export function AssistantMessage({
   traceId,
   onProcess,
   exchangeStepSuperseded,
+  exchangeActionsLocked,
   exchangeNote
 }: {
   response?: ChatResponse;
@@ -63,6 +64,8 @@ export function AssistantMessage({
   onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
   /** 当前换货步骤卡已被新卡替代，只读不可操作。 */
   exchangeStepSuperseded?: boolean;
+  /** 人工接管或本页已有在途请求：换货卡片与确认入口全部暂停。 */
+  exchangeActionsLocked?: boolean;
   /** 当前换货原因卡的选填说明交互，由页面按 interactionId 提供。 */
   exchangeNote?: ExchangeNoteInteraction;
 }) {
@@ -143,6 +146,7 @@ export function AssistantMessage({
       traceId={traceId}
       onProcess={onProcess}
       stepSuperseded={exchangeStepSuperseded}
+      actionsLocked={exchangeActionsLocked}
       note={exchangeNote}
     />
   );

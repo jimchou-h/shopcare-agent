@@ -1,5 +1,12 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 二次复验整改开工
+
+- **来源**　`reports/local-verification/eval-582b994-43ed/acceptance.md` 暂缓签收：5 个 P1（判分、分母、指纹、失败阶段、脱敏）与 1 个 P2（查看器读到旧记录）。
+- **范围**　仍在当前 Change 内，只改 `scripts/eval/promptfoo/` 与对应测试、本 Change 的 tasks/workflow。公共目录里他人未提交改动全部保留；不改生产业务、Prompt、检索和引用校验。
+- **工具**　验收复现脚本 `recheck.mjs` 与 `audit-context.mjs` 使用本地替身与合成故障；Node 24 用 nvm 的 `v24.9.0`，shell 默认 Node 22 不用。
+- **顺序**　先记设计与任务，再按 5.1→5.4 逐项实现、定向验证、独立提交；5.5 做整体验证后暂停等待独立验收。
+
 ## 2026-12-17 · 任务 4.6 交付与整改收尾
 
 - **导航**　用户指定的 `COMPARISON.md`、`comparison.ts`、`comparison-variants-v1.json` 已由并行重构方登记；本轮再补登 `frozen-manifest.ts`、`scoring.ts`、`policy-trace.ts`、`offline-guard.ts`、`view.ts`，`pnpm check:structure` 220 文件一致。只暂存 README 的本 Change 索引 hunk，用户原有的知识手册链接改动留在工作区未提交。

@@ -184,9 +184,10 @@
   - **验收**　三种状态各记一次且 provider 失败、判分原因互不相同；测试必须经过传输入口。
   - **验证**　用验收探针三组 HTTP 反例核对，替代只测裁判辅助函数的断言。
   - **交付证据（2026-12-18）**　`real-mode.ts` 新增 `httpStatusTransportReason`，401/403→`http_auth`、402/429→`http_rate_limited`、其余非 2xx→`http_5xx`；`createGuardedFetch` 按实际状态记录，失败码透传进 `POLICY_FAILURE_KINDS`、`INTENT_FAILURE_KINDS` 与 `realFailureOf`，rubric 补对应文案。验收探针三组：401 events `request,http_auth`、429 `request,http_rate_limited`、503 `request,http_5xx`，provider 与 scoring 原因三者互不相同（修复前均 `http_5xx`）。新测试经 `createGuardedFetch` 入口验证，failure-stages 3/3、real-mode 7/7、scoring 通过；typecheck 通过。
-- [ ] 10.4 补齐分母与对照可比性边界。分母为 0 记 N/A；门禁从冻结清单取 ID/分组/模式；对照对应用响应摘要与裁判配置变化判不可比。
+- [x] 10.4 补齐分母与对照可比性边界。分母为 0 记 N/A；门禁从冻结清单取 ID/分组/模式；对照对应用响应摘要与裁判配置变化判不可比。
   - **验收**　九类只有一类、空 Accuracy/Hit@5 记 N/A；未知样本、必测改诊断、外来行模式非零退出；改 `appliedDigest` 或裁判配置不可比。
   - **验证**　`check-report.mjs` 的 12 项断言全部通过。
+  - **交付证据（2026-12-18）**　`metrics.ts`/`policy-metrics.ts` 的 `value` 分母为 0 记 null，Macro F1 少于两类记 null；CLI 打印 N/A。`gateRunResult` 的期望 ID、诊断 ID 改从 `frozenManifestOf` 取，行模式透传，未知样本/必测改诊断/外来模式均非零退出。`comparison.ts` 按 base/candidate 角色复算 `appliedDigest`（对真实 12 位 hex 摘要生效，匹配 run.ts 同口径），并把顶层 `judge` 配置纳入可比性。验收 check-report 12/12（修复前 4 项失败）、exit 0；新 N/A 单测 18/18；comparison 13/13、native-gate 保持；typecheck 通过。
 - [ ] 10.5 双路径验收复跑与整体验证。用验收脚本与全套检查闭环，暂缓 8.x，保持旧入口。
   - **验收**　两组验收脚本全绿；typecheck、build、structure、strict、专项与全量测试、默认评测通过；未改业务、未切 CI、未删旧框架、未调用付费模型。
   - **验证**　交付时列出实测数字与未验范围，等待用户独立验收。

@@ -61,7 +61,18 @@ describe('7.1 原生结果派生分类指标', () => {
     ]);
     expect(metrics.accuracy.numerator).toBe(0);
     expect(metrics.confusion.some((cell) => String(cell.predicted) === 'ERROR:not_called')).toBe(false);
-    expect(metrics.macroF1.value).toBeCloseTo(0);
+    // 单类样本不足以代表九类宏平均，记 N/A 而不是 0。
+    expect(metrics.macroF1.value).toBeNull();
+  });
+
+  it('10.4 分母为 0 或类别不足时记 N/A，不编造数值', () => {
+    const empty = intentClassificationMetrics([]);
+    expect(empty.accuracy.value).toBeNull();
+    expect(empty.macroF1.value).toBeNull();
+    const oneClass = intentClassificationMetrics([{ expected: 'policy', actual: 'policy', success: true }]);
+    expect(oneClass.macroF1.value).toBeNull();
+    expect(oneClass.macroF1.classesWithSamples).toEqual(['policy']);
+    expect(oneClass.macroF1.missingClasses).toHaveLength(8);
   });
 });
 

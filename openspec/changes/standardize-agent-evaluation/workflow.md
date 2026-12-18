@@ -1,5 +1,9 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 任务 10.4 分母与对照可比性边界（三次复验整改）
+
+验收 check-report 12 项中 8 项失败，收敛为三处：分母为 0 编造数值、门禁从报告自身反推期望 ID、对照不校验应用响应摘要与裁判配置。修复：`value` 分母为 0 记 N/A、Macro F1 单类记 N/A；`gateRunResult` 从冻结清单取 ID/分组/模式并透传行模式；`comparison.ts` 按变体角色复算 appliedDigest（对真实 hex 摘要生效）并纳入 judge 配置。复算值与 ea24bcd 真实报告逐项吻合。check-report 12/12、exit 0。仅评测工具改动。
+
 ## 2026-12-18 · 任务 10.3 传输层 HTTP 失败码（三次复验整改）
 
 9.3 只修了语义裁判辅助函数，验收指出被测请求经 `createGuardedFetch` 时 401/429/503 全被记为 `http_5xx`。按实际 HTTP 状态新增 `http_auth`/`http_rate_limited` 稳定码，透传到 provider 失败、判分原因与预算事件；测试必须走传输入口。验收探针三种状态现在互不相同。仅评测工具改动。

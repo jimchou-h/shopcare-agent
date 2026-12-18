@@ -20,7 +20,8 @@ export interface ConfusionCell {
 export interface AccuracyMetric {
   numerator: number;
   denominator: number;
-  value: number;
+  /** 10.4：分母为 0 时记 N/A（null），不编造 0 或 100%。 */
+  value: number | null;
 }
 
 export interface MacroF1Metric {
@@ -42,7 +43,7 @@ export function intentClassificationMetrics(outcomes: readonly ClassificationOut
   const accuracy: AccuracyMetric = {
     numerator: successCount,
     denominator: outcomes.length,
-    value: outcomes.length === 0 ? 0 : successCount / outcomes.length
+    value: outcomes.length === 0 ? null : successCount / outcomes.length
   };
 
   const validLabels = new Set<string>(INTENT_LABELS);
@@ -100,7 +101,9 @@ export function intentClassificationMetrics(outcomes: readonly ClassificationOut
   return {
     accuracy,
     macroF1: {
-      value: classesWithSamples.length === 0 ? null : sum / classesWithSamples.length,
+      // 10.4：只有零个或一个类别有样本时不足以代表九类宏平均，记 N/A；
+      // 否则缺 8 类却被算成 1.0 会掩盖分母不足。
+      value: classesWithSamples.length < 2 ? null : sum / classesWithSamples.length,
       classesWithSamples,
       missingClasses,
       perClass

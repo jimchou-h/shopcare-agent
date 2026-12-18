@@ -216,4 +216,12 @@ describe('9.2 政策指标判定反例', () => {
     ]);
     expect(metrics.modelCorrectRefusal).toMatchObject({ numerator: 1, denominator: 1 });
   });
+
+  it('10.4 空集检索分母记 N/A 而不是 0', () => {
+    const metrics = policyQualityMetrics([]);
+    expect(metrics.hitAt5.value).toBeNull();
+    expect(metrics.mrrAt5.value).toBeNull();
+    expect(metrics.recallAt5.value).toBeNull();
+    expect(metrics.hitAt5.denominator).toBe(0);
+  });
 });

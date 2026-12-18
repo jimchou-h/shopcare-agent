@@ -479,16 +479,19 @@ function printReport(report: AnyPromptfooReport, reportPath: string, callEntries
   if (report.suite === 'intent' && report.metrics) {
     const { accuracy, macroF1 } = report.metrics;
     process.stdout.write(
-      `Accuracy ${accuracy.numerator}/${accuracy.denominator}（${(accuracy.value * 100).toFixed(1)}%）；` +
+      `Accuracy ${accuracy.numerator}/${accuracy.denominator}（${accuracy.value === null ? 'N/A' : `${(accuracy.value * 100).toFixed(1)}%`}）；` +
         `Macro F1 ${macroF1.value === null ? 'N/A' : macroF1.value.toFixed(4)}` +
         `（有标注 ${macroF1.classesWithSamples.length} 类，缺 ${macroF1.missingClasses.length} 类）\n`
     );
   }
   if (report.suite === 'policy' && report.quality) {
     const q = report.quality;
-    const pct = (metric: { value: number }): string => `${(metric.value * 100).toFixed(1)}%`;
+    const pct = (metric: { value: number | null }): string =>
+      metric.value === null ? 'N/A' : `${(metric.value * 100).toFixed(1)}%`;
+    const fixed = (metric: { value: number | null }): string =>
+      metric.value === null ? 'N/A' : metric.value.toFixed(4);
     process.stdout.write(
-      `Hit@5 ${pct(q.hitAt5)}；MRR@5 ${q.mrrAt5.value.toFixed(4)}；Recall@5 ${pct(q.recallAt5)}；` +
+      `Hit@5 ${pct(q.hitAt5)}；MRR@5 ${fixed(q.mrrAt5)}；Recall@5 ${pct(q.recallAt5)}；` +
         `引用正确率 ${pct(q.citationCorrectness)}；误拒率 ${pct(q.falseRefusal)}；` +
         `无依据误答率 ${pct(q.noEvidenceFalseAnswer)}（诊断排除 ${q.diagnosisExcluded}，` +
         `缺排名 ${q.missingRanking}）\n`
@@ -753,6 +756,13 @@ export function gateRunResult(result: PromptfooRunResult): NativeGateOutcome {
   }
   if (!('results' in result)) return { ok: true, exitCode: 0, reasons: [], notes: [] };
   const report = result;
+  // 10.4：门禁的期望 ID、分组与模式来自运行前冻结清单，不从被校验的报告结果反推，
+  // 否则未知样本、把必测题改标诊断、混入外来模式都无法被发现。
+  const manifest = frozenManifestOf(report.identity.suite);
+  const expectedIds = manifest.samples.map((item) => item.sampleId);
+  const diagnosisIds = manifest.samples
+    .filter((item) => item.group === 'diagnosis')
+    .map((item) => item.sampleId);
   return evaluateNativeGate({
     suite: report.suite,
     mode: report.mode,
@@ -760,12 +770,11 @@ export function gateRunResult(result: PromptfooRunResult): NativeGateOutcome {
     results: report.results.map((row) => ({
       sampleId: row.sampleId,
       verdict: row.verdict,
-      ...('group' in row && row.group ? { group: String(row.group) } : {})
+      ...('group' in row && row.group ? { group: String(row.group) } : {}),
+      ...('mode' in row && row.mode ? { mode: row.mode as 'fixture' | 'real' } : {})
     })),
-    expectedIds: report.results.map((row) => row.sampleId),
-    diagnosisIds: 'group' in report.results[0]!
-      ? report.results.filter((row) => 'group' in row && row.group === 'diagnosis').map((row) => row.sampleId)
-      : [],
+    expectedIds,
+    diagnosisIds,
     ...(report.semantic && report.semantic.length ? { semanticMissing: report.semantic.length } : {})
   });
 }

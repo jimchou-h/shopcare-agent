@@ -37,7 +37,8 @@ export interface PolicyMetricSample {
 export interface RatioMetric {
   numerator: number;
   denominator: number;
-  value: number;
+  /** 10.4：分母为 0 时记 N/A（null），不编造 0。 */
+  value: number | null;
 }
 
 export interface PolicyQualityMetrics {
@@ -54,7 +55,7 @@ export interface PolicyQualityMetrics {
 }
 
 function ratio(numerator: number, denominator: number): RatioMetric {
-  return { numerator, denominator, value: denominator === 0 ? 0 : numerator / denominator };
+  return { numerator, denominator, value: denominator === 0 ? null : numerator / denominator };
 }
 
 /** 精排前五里首个命中必需集合的位置（1 起），未命中返回 undefined。重复 ID 只算一次。 */

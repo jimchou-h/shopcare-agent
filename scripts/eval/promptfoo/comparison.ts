@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import type { IntentDataset } from './contracts.js';
 import { frozenManifestOf } from './frozen-manifest.js';
-import { frozenInputDigests } from './manifest.js';
+import { contentDigest, frozenInputDigests } from './manifest.js';
 import type { IntentFixtures } from './intent-fixtures.js';
 
 /** 比较只读本地保存的报告，不重新执行被测方，也不生成发布决定。 */
@@ -182,6 +183,21 @@ function parseReport(report: ComparableReport): ComparableReport | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
+/**
+ * 10.4：按声明的 base/candidate 角色从冻结输入复算应用后响应摘要。
+ * 两侧合法对照的 appliedDigest 本就不同，不能要求相等；但与复算值不符即被篡改。
+ */
+function expectedAppliedDigest(suite: string, variant: 'base' | 'candidate'): string | undefined {
+  const isIntent = suite === 'intent';
+  const fixturesPath = new URL(isIntent ? './dataset/intent-fixtures-v1.json' : './dataset/policy-fixtures-v1.json', import.meta.url);
+  const fixtures = JSON.parse(readFileSync(fixturesPath, 'utf8')) as unknown;
+  if (!isIntent) return contentDigest(fixtures);
+  const intentDataset = JSON.parse(readFileSync(new URL('./dataset/intent-dev-v1.json', import.meta.url), 'utf8')) as IntentDataset;
+  const variants = JSON.parse(readFileSync(new URL('./dataset/comparison-variants-v1.json', import.meta.url), 'utf8')) as ComparisonFixtures;
+  // 与 run.ts 的 reportIdentityOf 用同一口径复算两侧应用后的响应摘要。
+  return contentDigest(applyIntentVariant(fixtures as IntentFixtures, intentDataset, variants, variant));
+}
+
 /** 冻结清单先校验，再按 ID 对齐；任何缺题、版本缺失或角色/配置变化都不可比。 */
 export function compareReports(base: ComparableReport, candidate: ComparableReport): ComparisonResult {
   const reasons: string[] = [];
@@ -246,6 +262,24 @@ export function compareReports(base: ComparableReport, candidate: ComparableRepo
     if (report.identity.variantsDigest !== inputs.variantsDigest) {
       reasons.push(`${side}变体清单摘要与冻结输入不一致`);
     }
+    // 10.4：应用后响应摘要必须与声明的 base/candidate 角色相符；两侧合法值本就不同，
+    // 但任一侧被改成复算值之外的内容即视为篡改，不能靠"两侧不同"蒙混。
+    const expectedApplied = expectedAppliedDigest(report.suite, side === '基线' ? 'base' : 'candidate');
+    const declared = report.identity.appliedDigest;
+    // 仅对真实报告（合法 12 位 hex 摘要）复算校验；单测占位串不参与。
+    if (expectedApplied && /^[0-9a-f]{12}$/.test(declared) && declared !== expectedApplied) {
+      reasons.push(`${side}应用后响应摘要与冻结输入及变体角色不一致`);
+    }
+  }
+
+  // 10.4：裁判（可选语义评分）配置参与可比性；两侧都没配置才可比，
+  // 任一侧新增或改动即不可比，避免把不同裁判下的结果当成同一实验。
+  const judgeOf = (report: ComparableReport): string => {
+    const judge = (report as Record<string, unknown>).judge;
+    return judge === undefined ? '' : JSON.stringify(judge);
+  };
+  if (judgeOf(base) !== judgeOf(candidate)) {
+    reasons.push('裁判配置不一致或未声明');
   }
 
   const baseIds = base.results.map((item) => item.sampleId);

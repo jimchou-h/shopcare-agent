@@ -65,6 +65,14 @@
 
 改期望不改请求：映射测试对照 `toIntentModelInput`，把首题期望标签改写后交给分类器的输入逐字相同；政策侧 `readFrozenPolicySamples` 的 expectation 仅供断言，`providerVarsSchema` 只收 `sampleId` 与 `question`，期望字段不进入请求。
 
+## 8.1 迁移收口（2026-12-18，候选 `680b1d9`）
+
+- **冻结**：本项从 `680b1d9` 开始；8.1 只收口映射与专项入口，CI 和默认命令保持旧入口不动。
+- **迁移门禁**：`tests/support/eval-coverage-map.ts` 新增 `assertMigrationReady`，按六类旧题最小数量（政策 12、护栏 15、换货 4、脱敏 8、生成 4、改地址 1）、逐题唯一 ID、承接文件存在性和两条专项复跑命令收口。专项入口保留为 `pnpm exec vitest run tests/strategy-evaluation.test.ts` 与 `pnpm exec vitest run tests/policy-answer-chain.test.ts`，不并入公开 dev。`tests/promptfoo-coverage.test.ts` 验证正常映射放行、删除任一题或任一承接入口即抛 `迁移覆盖未收口`。
+- **旧报告承接**：CI 新产物登记为 `reports/eval/promptfoo/ci`，与旧 `reports/eval/ci` 隔离；两者不互相覆盖，切换提交前旧目录继续作为回退基线。
+- **并行复跑**：固定公开题、上游与标注，在 `reports/local-verification/migration-8-1/` 隔离目录实测旧 `pnpm eval --subset=dev --modes=preset --out=...` 40/40；新 `pnpm eval:promptfoo --run-id=8-1 --out=...` 意图 15/15、政策 11/12 + 1 历史诊断（10/1/1 分组），两者均退出 0。`pnpm exec vitest run` 覆盖映射、承接、策略和回答链路四组入口共 31 项，退出 0。新旧分母不同且 `policy-ambiguous-01` 口径已声明改变，无其他未解释差异；不比较总通过率。
+- **故障敏感性**：`assertMigrationReady` 在少一题、目标文件不存在两种注入下非零/抛错；实际切换由 8.2 调用同一门禁，遗漏旧断言不能静默放行。
+
 ## 6.2 承接落点（2026-12-18）
 
 - `tests/promptfoo-regression-coverage.test.ts`（6/6）把上表标为需承接的 32 题绑定到 6 类真实断言入口：护栏误拦/漏拦、换货幂等、两端脱敏、改地址、越权隔离、Flow 进度不符；逐文件核对存在且含行为断言，不是占位。

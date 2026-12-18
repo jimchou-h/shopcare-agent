@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+
 /**
  * 6.1 旧日常评测到新入口的对应关系。
  *
@@ -30,9 +32,16 @@ export const COVERAGE_CLI = {
   strategies: ['rule', 'bm25', 'vector', 'rrf', 'rrf-rerank'],
   chains: ['legacy', 'rewrite', 'candidate'],
   ciArtifact: 'reports/eval/ci',
+  /** 8.2 切换后的 CI 产物；与旧目录隔离，便于按提交回退。 */
+  replacementCiArtifact: 'reports/eval/promptfoo/ci',
   specialized: {
     strategies: 'tests/strategy-evaluation.test.ts',
     chains: 'tests/policy-answer-chain.test.ts'
+  },
+  /** 8.1：专项对照保留的独立可复跑入口，不并入公开 dev。 */
+  specializedCommands: {
+    strategies: 'pnpm exec vitest run tests/strategy-evaluation.test.ts',
+    chains: 'pnpm exec vitest run tests/policy-answer-chain.test.ts'
   },
   consumers: [
     '.github/workflows/ci.yml',
@@ -140,4 +149,38 @@ export function legacyDevPresetIds(): string[] {
 
 export function coverageEntryById(id: string): CoverageEntry | undefined {
   return COVERAGE_ENTRIES.find((entry) => entry.legacyId === id);
+}
+
+/** 旧 preset 与 generation 题按类别的最小承接数量；少一题就不允许切换。 */
+export const REQUIRED_COVERAGE_COUNTS = {
+  policy: 12,
+  guardrail: 15,
+  exchange: 4,
+  redaction: 8,
+  generation: 4,
+  address: 1
+} as const;
+
+/**
+ * 8.1 迁移门禁：覆盖数量、承接入口与专项命令必须同时存在。
+ * 8.2 切换前调用，任一项缺失即停止迁移，不依赖历史报告是否存在。
+ */
+export function assertMigrationReady(entries: readonly CoverageEntry[] = COVERAGE_ENTRIES): void {
+  const failures: string[] = [];
+  const ids = new Set<string>();
+  for (const entry of entries) {
+    if (ids.has(entry.legacyId)) failures.push(`重复旧题：${entry.legacyId}`);
+    ids.add(entry.legacyId);
+    if (!existsSync(entry.target)) failures.push(`承接入口缺失：${entry.legacyId}`);
+  }
+  for (const [kind, required] of Object.entries(REQUIRED_COVERAGE_COUNTS)) {
+    const actual = entries.filter((entry) => entry.legacyKind === kind).length;
+    if (actual !== required) failures.push(`${kind} 覆盖 ${actual}/${required}`);
+  }
+  for (const [name, file] of Object.entries(COVERAGE_CLI.specialized)) {
+    if (!existsSync(file)) failures.push(`专项入口缺失：${name}`);
+    const command = COVERAGE_CLI.specializedCommands[name as keyof typeof COVERAGE_CLI.specializedCommands];
+    if (!command.includes(file)) failures.push(`专项复跑命令未指向入口：${name}`);
+  }
+  if (failures.length > 0) throw new Error(`迁移覆盖未收口：${failures.join('；')}`);
 }

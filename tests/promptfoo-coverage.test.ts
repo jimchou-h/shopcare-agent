@@ -6,6 +6,8 @@ import {
   COVERAGE_ENTRIES,
   coverageEntryById,
   legacyDevPresetIds,
+  assertMigrationReady,
+  REQUIRED_COVERAGE_COUNTS,
   type CoverageBasis
 } from './support/eval-coverage-map';
 import type { IntentLabel } from '../scripts/eval/promptfoo/contracts';
@@ -79,6 +81,31 @@ describe('6.1 旧检查到新入口的覆盖映射', () => {
     expect(COVERAGE_CLI.ciArtifact).toContain('reports/eval');
     expect(COVERAGE_CLI.consumers.length).toBeGreaterThan(0);
     expect(COVERAGE_CLI.consumers.some((item) => item.includes('.github/workflows/ci.yml'))).toBe(true);
+  });
+
+  it('8.1 专项入口与旧报告承接已登记，CI 产物与旧目录隔离', () => {
+    assertMigrationReady();
+    expect(COVERAGE_CLI.replacementCiArtifact).not.toBe(COVERAGE_CLI.ciArtifact);
+    expect(COVERAGE_CLI.replacementCiArtifact).toBe('reports/eval/promptfoo/ci');
+    for (const [name, command] of Object.entries(COVERAGE_CLI.specializedCommands)) {
+      const file = COVERAGE_CLI.specialized[name as keyof typeof COVERAGE_CLI.specialized];
+      expect(command).toContain(file);
+      expect(command).toContain('vitest run');
+    }
+  });
+
+  it('8.1 遗漏任一旧断言类别或承接入口都阻止切换', () => {
+    expect(() => assertMigrationReady(COVERAGE_ENTRIES.filter(
+      (entry) => entry.legacyId !== COVERAGE_ENTRIES[0]!.legacyId
+    ))).toThrow(/迁移覆盖未收口/);
+
+    const broken = COVERAGE_ENTRIES.map((entry, index) =>
+      index === 0 ? { ...entry, target: 'tests/does-not-exist.ts' } : entry
+    );
+    expect(() => assertMigrationReady(broken)).toThrow(/承接入口缺失/);
+
+    const expected = Object.values(REQUIRED_COVERAGE_COUNTS).reduce((sum, count) => sum + count, 0);
+    expect(COVERAGE_ENTRIES).toHaveLength(expected);
   });
 
   it('改期望断言不改变交给分类器的输入与替身匹配上下文', async () => {

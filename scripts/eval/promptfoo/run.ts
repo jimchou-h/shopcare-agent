@@ -312,6 +312,7 @@ function buildPolicyReport(
         generationCalls: 0,
         candidates: [],
         modelInputCandidates: [],
+        outputEvents: [],
         generationObserved: false,
         modelInputObserved: false,
         validationDiagnostics: [],

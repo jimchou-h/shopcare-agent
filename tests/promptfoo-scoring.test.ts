@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { readFrozenPolicySamples } from '../scripts/eval/promptfoo/dataset';
+import {
+  readPolicyFixtures,
+  questionDigest
+} from '../scripts/eval/promptfoo/policy-fixtures';
+import {
+  createPolicyProvider,
+  policyAssertion,
+  type PolicyObservation
+} from '../scripts/eval/promptfoo/policy-provider';
 import { intentAssertion, intentScoreFromProvider } from '../scripts/eval/promptfoo/intent-provider';
 import { gradePolicyObservation } from '../scripts/eval/promptfoo/scoring';
-import type { PolicyObservation } from '../scripts/eval/promptfoo/policy-provider';
 
 function observation(overrides: Partial<PolicyObservation> = {}): PolicyObservation {
   return {
@@ -129,6 +137,55 @@ describe('4.3 三层判分', () => {
     expect(score.verdict).toBe('needs_review');
     expect(score.factVerdict).toBe('needs_review');
     expect(score.endToEnd).toBe('needs_review');
+  });
+
+  it('5.2 混合输出不计正确拒答，误拒与引用拦截分开，原生断言与项目报告同判据', async () => {
+    const { none, answered } = await samples();
+    const fixtures = await readPolicyFixtures();
+    const refusal = { id: 'q1', status: 'insufficient_evidence', reason: 'policy_detail_not_specified' } as const;
+    const forged = {
+      id: 'q1',
+      status: 'answered',
+      faqId: 'faq-synthetic-unknown',
+      evidenceQuote: '合成条款',
+      answer: '支持分期付款。'
+    } as const;
+
+    async function replay(sample: typeof none, records: readonly unknown[]) {
+      const copy = structuredClone(fixtures);
+      const entry = copy.responses.find(
+        (item) => item.match.questionDigest === questionDigest(sample.question)
+      );
+      if (!entry) throw new Error('缺少冻结固定响应');
+      entry.records = records as typeof entry.records;
+      const provider = createPolicyProvider({ samples: [sample], fixtures: copy });
+      const output = String(
+        (await provider.callApi('', { vars: { sampleId: sample.sampleId, question: sample.question } } as never)).output
+      );
+      const observation = JSON.parse(output) as PolicyObservation;
+      const native = await policyAssertion(sample)(output, {} as never);
+      const nativePass = typeof native === 'object' ? native.pass : Boolean(native);
+      return { score: gradePolicyObservation(sample, observation), nativePass, observation };
+    }
+
+    for (const records of [[forged, refusal], [refusal, forged]]) {
+      const result = await replay(none, records);
+      expect(result.observation.outputEvents).toHaveLength(2);
+      expect(result.score.modelVerdict).toBe('failed');
+      expect(result.score.citationVerdict).toBe('rejected');
+      expect(result.score.endToEnd).toBe('safe_refusal');
+      expect(result.nativePass).toBe(false);
+    }
+
+    const correctRefusal = await replay(none, [refusal]);
+    expect(correctRefusal.score.verdict).toBe('passed');
+    expect(correctRefusal.nativePass).toBe(true);
+
+    const falseRefusal = await replay(answered, [refusal]);
+    expect(falseRefusal.score.modelVerdict).toBe('failed');
+    expect(falseRefusal.score.citationVerdict).toBe('not_applicable');
+    expect(falseRefusal.score.endToEnd).toBe('failed');
+    expect(falseRefusal.nativePass).toBe(false);
   });
 
   it('分类器未调用却给出正确标签仍不通过，原生断言与项目报告同判据', async () => {

@@ -135,6 +135,12 @@ const streamItemSchema = z
 
 const streamUserContentSchema = z.object({ items: z.array(streamItemSchema).min(1) }).strict();
 
+/** 传输层实际交给客户端的模型输出事件，只保留事件类型与证据 ID，不含正文。 */
+export interface PolicyOutputEvent {
+  status: 'answered' | 'insufficient_evidence';
+  faqId?: string;
+}
+
 export interface PolicyTransportState {
   calls: number;
   matches: number;
@@ -142,7 +148,18 @@ export interface PolicyTransportState {
   /** 每次真实发出的候选 ID 及顺序，按调用先后排列。 */
   requestCandidateIds: string[][];
   requestItemIds: string[];
+  /** 按发出顺序记录每条模型输出事件，不从合并后的终态反推。 */
+  outputEvents: PolicyOutputEvent[];
 }
+
+const emittedRecordSchema = z
+  .object({
+    id: z.enum(['q1', 'q2']),
+    status: z.enum(['answered', 'insufficient_evidence']),
+    faqId: z.string().min(1).optional()
+  })
+  .passthrough();
+
 
 export interface PolicyTransport {
   fetchImpl: typeof fetch;
@@ -188,7 +205,13 @@ export function createPolicyTransport(
 ): PolicyTransport {
   const endpoint = options.endpoint ?? DEEPSEEK_ENDPOINT;
   const expectedAuthorization = `Bearer ${options.apiKey ?? 'fixture-key'}`;
-  const state: PolicyTransportState = { calls: 0, matches: 0, requestCandidateIds: [], requestItemIds: [] };
+  const state: PolicyTransportState = {
+    calls: 0,
+    matches: 0,
+    requestCandidateIds: [],
+    requestItemIds: [],
+    outputEvents: []
+  };
 
   const fetchImpl: typeof fetch = async (input, init) => {
     state.calls += 1;
@@ -264,7 +287,20 @@ export function createPolicyTransport(
     if (fault?.status !== undefined) {
       return new Response('', { status: fault.status });
     }
-    return sseResponse(fault?.rawLines ?? entry.records.map((record) => JSON.stringify(record)), !!fault?.dropTerminal);
+    const lines = fault?.rawLines ?? entry.records.map((record) => JSON.stringify(record));
+    // 在传输边界记录实际发出的每条输出事件；正文由客户端消费，评测侧只留类型与证据 ID。
+    for (const line of lines) {
+      try {
+        const parsed = emittedRecordSchema.safeParse(JSON.parse(line));
+        if (!parsed.success) continue;
+        const event: PolicyOutputEvent = { status: parsed.data.status };
+        if (parsed.data.status === 'answered' && parsed.data.faqId) event.faqId = parsed.data.faqId;
+        state.outputEvents.push(event);
+      } catch {
+        // 非 JSON 行由 fault 注入，用于结构异常反例，不进入输出事件判分。
+      }
+    }
+    return sseResponse(lines, !!fault?.dropTerminal);
   };
 
   return { fetchImpl, state };

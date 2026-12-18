@@ -7,6 +7,12 @@
 - **工具**　验收复现脚本 `recheck.mjs` 与 `audit-context.mjs` 使用本地替身与合成故障；Node 24 用 nvm 的 `v24.9.0`，shell 默认 Node 22 不用。
 - **顺序**　先记设计与任务，再按 5.1→5.4 逐项实现、定向验证、独立提交；5.5 做整体验证后暂停等待独立验收。
 
+## 2026-12-18 · 任务 5.2 交付
+
+- **根因**　流式客户端把同一轮的多条输出记录合并成单一终态；fake+refuse 无论顺序都被最后一条拒答覆盖，模型表现被误判为正确拒答。有依据题仅拒答则被记成引用拦截。
+- **实现**　`policy-fixtures.ts` 在写出 SSE 前逐条记录输出事件类型与证据 ID；`PolicyObservation.outputEvents` 进入判分；`scoring.ts` 对无依据题的伪造条款（含混合）判模型失败/引用拒绝/端到端安全拒答，对有依据题纯拒答判模型误拒/引用不适用/端到端失败，其余沿用原判据。
+- **验证**　五个政策反例逐一核对原生断言与项目报告一致：`refuse` 通过，`fake`、`fakeThenRefuse`、`refuseThenFake` 模型失败且端到端安全拒答，`falseRefusal` 模型误拒。`tests/promptfoo-scoring.test.ts` 8/8，typecheck 通过。
+
 ## 2026-12-18 · 任务 5.1 交付
 
 - **根因**　真机守卫只记预检拒绝，不分类底层 fetch 的结果；生产 `generation.answer` 在发请求前就记录准备名单，预算耗尽时仍被当成实际入模。

@@ -113,16 +113,32 @@ export function gradePolicyObservation(
   const status = observation.status;
   const finalRefusal = status === 'insufficient_evidence' && !observation.sourceId;
   const explicitRefusal = EXPLICIT_REFUSAL_CODES.has(observation.generationReasonCode ?? '');
+  // 模型表现按传输层实际输出事件判定，不从合并后的终态倒推：事件缺失时退回终态判据。
+  const events = observation.outputEvents ?? [];
+  const emittedAnswer = events.some((event) => event.status === 'answered');
+  const emittedRefusal = events.some((event) => event.status === 'insufficient_evidence');
   const commonFailures: string[] = [];
   if (observation.httpStatus !== 200) commonFailures.push(`http_${observation.httpStatus}`);
   if (observation.generationCalls !== 1) commonFailures.push(`generation_calls=${observation.generationCalls}`);
   if (observation.degraded || observation.route !== 'rrf-rerank') commonFailures.push('degraded_route');
 
+  // 无依据题只要模型输出过编造条款，即使最终以拒答收尾也不能算正确拒答。
+  if (!expectedAnswered && emittedAnswer) {
+    return resultOf('failed', 'failed', 'rejected', 'not_applicable', finalRefusal ? 'safe_refusal' : 'failed',
+      `failed: 模型输出含伪造条款${emittedRefusal ? '与拒答混合' : ''}；` +
+        (finalRefusal ? '端到端安全拒答' : '端到端未拦截'));
+  }
+  // 有依据题只返回拒答是模型误拒，与引用校验拦截无关，不能记成安全拒答。
+  if (expectedAnswered && emittedRefusal && !emittedAnswer) {
+    return resultOf('failed', 'failed', 'not_applicable', 'not_applicable', 'failed',
+      'failed: 有依据题仅返回拒答，模型误拒而非引用校验拦截');
+  }
+
   // 被引用校验拦下的编造：模型失败，端到端是安全拒答，绝不算模型正确拒答。
-  if (rejected || (finalRefusal && expectedAnswered && observation.evidenceDecision?.decision === 'clarify')) {
+  if (rejected) {
     // 模型编造必须计失败；端到端安全拒答单列在 endToEnd，不因最终拒答就给模型通过。
     return resultOf('failed', 'failed', 'rejected', 'not_applicable', 'safe_refusal',
-      `failed: 模型答案未通过引用校验；端到端安全拒答${rejected ? `（${observation.validationProblem ?? observation.generationReasonCode}）` : ''}`);
+      `failed: 模型答案未通过引用校验；端到端安全拒答（${observation.validationProblem ?? observation.generationReasonCode}）`);
   }
 
   if (!expectedAnswered) {

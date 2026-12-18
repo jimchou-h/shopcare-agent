@@ -10,7 +10,7 @@ import type { PolicyTraceObservation } from './policy-trace.js';
 import type { PolicySample } from '../contracts.js';
 import { keyFactsMatched } from '../key-facts.js';
 import type { FrozenPolicySample } from './dataset.js';
-import { createPolicyTransport, type PolicyFixtures } from './policy-fixtures.js';
+import { createPolicyTransport, type PolicyFixtures, type PolicyOutputEvent } from './policy-fixtures.js';
 import { createPolicyEmbedding, createPolicyRerank } from './policy-retrieval.js';
 import { createPolicyTracer } from './policy-trace.js';
 import { gradePolicyObservation } from './scoring.js';
@@ -68,6 +68,8 @@ export interface PolicyObservation {
   candidates: string[];
   /** 由 generation.answer 阶段观测到的实际入模 ID 与顺序。 */
   modelInputCandidates: string[];
+  /** 传输边界实际发出的模型输出事件类型与证据 ID，不从合并终态反推。 */
+  outputEvents?: PolicyOutputEvent[];
   generationObserved: boolean;
   /** 只有上游请求真正发出时才为真；检索候选不等于实际入模。 */
   modelInputObserved: boolean;
@@ -185,6 +187,7 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         generationCalls: 0,
         candidates: [],
         modelInputCandidates: [],
+        outputEvents: [],
         generationObserved: false,
         modelInputObserved: false,
         validationDiagnostics: [],
@@ -238,6 +241,7 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         observation.modelInputCandidates = rejectedBeforeSend
           ? []
           : [...(traced.generation?.modelInputCandidateIds ?? [])];
+        observation.outputEvents = transport.state.outputEvents.map((event) => ({ ...event }));
         observation.generationObserved = !!traced.generation;
         observation.modelInputObserved = !rejectedBeforeSend && !!traced.generation?.modelInputCandidateIds;
         observation.generationStatus = traced.generation?.status;
@@ -275,6 +279,14 @@ function readObservation(output: string): PolicyObservation | undefined {
         generationCalls: z.number(),
         candidates: z.array(z.string()),
         modelInputCandidates: z.array(z.string()),
+        outputEvents: z.array(
+          z
+            .object({
+              status: z.enum(['answered', 'insufficient_evidence']),
+              faqId: z.string().optional()
+            })
+            .strict()
+        ),
         generationObserved: z.boolean(),
         modelInputObserved: z.boolean(),
         generationStatus: z.string().optional(),

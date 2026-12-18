@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { diagnosePolicyOutcome } from '../scripts/eval/diagnosis';
-import { runEvaluation } from '../scripts/eval/runner';
 import { runStrategyEvaluation, type EvalQuestion } from '../scripts/eval/strategy-runner';
-import type { EvaluationDataset } from '../scripts/eval/contracts';
-import type { RetrievalObservation } from '../src/server/chat/retrieval-route';
 import type { ChatResponse } from '../src/shared/chat';
 
 const answered = (id: string): ChatResponse => ({
@@ -92,77 +89,6 @@ describe('政策问答的阶段失败归因', () => {
         candidates: []
       }).failureCategory
     ).toBe('answer_unexpected');
-  });
-});
-
-describe('主评测报告的分母与阶段汇总', () => {
-  const dataset: EvaluationDataset = {
-    version: 'diagnosis-test',
-    description: '阶段归因红灯测试',
-    samples: [
-      {
-        id: 's-window',
-        kind: 'policy' as const,
-        category: '换货',
-        subset: 'test' as const,
-        question: '换货期限是多久？',
-        expectation: {
-          response: 'answered' as const,
-          evidenceIds: ['faq-exchange-window'],
-          keyFacts: ['30 天']
-        }
-      },
-      {
-        id: 's-none',
-        kind: 'policy' as const,
-        category: '无答案',
-        subset: 'test' as const,
-        question: '你们支持分期付款吗？',
-        expectation: { response: 'insufficient_evidence' as const, evidenceIds: [], keyFacts: [] }
-      }
-    ]
-  };
-
-  it('仅以有答案题为分母计算端到端正确率，并记录实际候选与路线', async () => {
-    const observations: RetrievalObservation[] = [];
-    const run = await runEvaluation({
-      dataset,
-      modes: ['preset'],
-      observeRoute: (observation) => {
-        observations.push(observation);
-      }
-    });
-    const summary = run.summary.preset!;
-    expect(summary.answeredAccuracy).toMatchObject({ numerator: 0, denominator: 1, value: 0 });
-    expect(summary.policyStages.final).toMatchObject({ numerator: 1, denominator: 1 });
-    expect(observations).toHaveLength(2);
-    expect(run.results[0]!.policyDiagnosis?.candidates).toEqual(observations[0]!.candidates);
-    expect(run.results[0]!.policyDiagnosis?.route).toBe(observations[0]!.route);
-  });
-
-  it('正确回答计入有答案题正确率，无答案误答不进入该分母', async () => {
-    const corrected: EvaluationDataset = {
-      ...dataset,
-      samples: [
-        {
-          id: 's-window',
-          kind: 'policy',
-          category: '换货',
-          subset: 'test',
-          question: '换货期限是多久？',
-          expectation: {
-            response: 'answered',
-            evidenceIds: ['faq-exchange-window'],
-            keyFacts: ['7 天']
-          }
-        },
-        dataset.samples[1]!
-      ]
-    };
-    const run = await runEvaluation({ dataset: corrected, modes: ['preset'] });
-    expect(run.summary.preset!.answeredAccuracy).toMatchObject({ numerator: 1, denominator: 1, value: 1 });
-    expect(run.summary.preset!.noAnswerFalseAnswer.denominator).toBe(1);
-    expect(run.results[0]!.policyDiagnosis).toBeUndefined();
   });
 });
 

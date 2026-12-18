@@ -1,17 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { isLegacyInvocation, runEvalEntry } from '../scripts/eval/promptfoo/entry';
+import { isRemovedInvocation, runEvalEntry } from '../scripts/eval/promptfoo/entry';
 
 /**
- * 8.2：默认入口只在新参数下走 Promptfoo；旧参数保留原语义并提示迁移。
+ * 8.3：默认入口只接受新参数；旧参数明确报错，不再保留双轨命令。
  */
-describe('8.2 默认评测入口与兼容回退', () => {
-  it('包脚本登记新默认入口、回退入口与本地查看器', () => {
+describe('8.2/8.3 默认评测入口', () => {
+  it('包脚本登记新默认入口与本地查看器，不再保留旧别名', () => {
     const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as {
       scripts: Record<string, string>;
     };
     expect(pkg.scripts.eval).toBe('tsx scripts/eval/promptfoo/entry.ts');
-    expect(pkg.scripts['eval:legacy']).toBe('tsx scripts/eval/index.ts');
+    expect(pkg.scripts['eval:legacy']).toBeUndefined();
     expect(pkg.scripts['eval:view']).toBe('tsx scripts/eval/promptfoo/view.ts');
     const ci = readFileSync('.github/workflows/ci.yml', 'utf8');
     expect(ci).toContain('pnpm eval --run-id=ci --out=reports/eval/promptfoo');
@@ -25,31 +25,23 @@ describe('8.2 默认评测入口与兼容回退', () => {
     expect(parsePromptfooArgs(['--suite=intent']).suite).toBe('intent');
   });
 
-  it('只把旧专属参数识别为回退，新参数与共用参数不误判', () => {
-    expect(isLegacyInvocation(['--subset=dev', '--modes=preset'])).toBe(true);
-    expect(isLegacyInvocation(['--strategies=all'])).toBe(true);
-    expect(isLegacyInvocation(['--real'])).toBe(true);
-    expect(isLegacyInvocation(['--suite=intent'])).toBe(false);
-    expect(isLegacyInvocation(['--out=reports/eval/promptfoo', '--run-id=ci'])).toBe(false);
+  it('旧专属参数被识别为已移除，共用参数不误判', () => {
+    expect(isRemovedInvocation(['--subset=dev', '--modes=preset'])).toBe(true);
+    expect(isRemovedInvocation(['--strategies=all'])).toBe(true);
+    expect(isRemovedInvocation(['--real'])).toBe(true);
+    expect(isRemovedInvocation(['--suite=intent'])).toBe(false);
+    expect(isRemovedInvocation(['--out=reports/eval/promptfoo', '--run-id=ci'])).toBe(false);
   });
 
-  it('旧参数按原语义调用并发出弃用提示，不启动新套件', async () => {
-    const legacy = vi.fn(async () => undefined);
+  it('旧参数以稳定原因拒绝，不执行任何评测入口', async () => {
     const modern = vi.fn(async () => undefined);
-    const warn = vi.fn();
-    await runEvalEntry(['--subset=dev', '--modes=preset'], { legacy, modern, warn });
-    expect(legacy).toHaveBeenCalledTimes(1);
+    await expect(runEvalEntry(['--subset=dev', '--modes=preset'], { modern })).rejects.toThrow(/旧评测参数已移除/);
     expect(modern).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/弃用|eval:legacy/));
   });
 
-  it('新参数经覆盖门禁后走 Promptfoo，不发弃用提示', async () => {
-    const legacy = vi.fn(async () => undefined);
+  it('新参数经覆盖门禁后走 Promptfoo', async () => {
     const modern = vi.fn(async () => undefined);
-    const warn = vi.fn();
-    await runEvalEntry(['--suite=intent', '--run-id=probe'], { legacy, modern, warn });
+    await runEvalEntry(['--suite=intent', '--run-id=probe'], { modern });
     expect(modern).toHaveBeenCalledWith(['--suite=intent', '--run-id=probe']);
-    expect(legacy).not.toHaveBeenCalled();
-    expect(warn).not.toHaveBeenCalled();
   });
 });

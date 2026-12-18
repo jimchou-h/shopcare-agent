@@ -23,7 +23,6 @@
     "test": "vitest run",
     "check:structure": "node scripts/check-structure.mjs",
     "eval": "tsx scripts/eval/promptfoo/entry.ts",
-    "eval:legacy": "tsx scripts/eval/index.ts",
     "eval:promptfoo": "tsx scripts/eval/promptfoo/run.ts",
     "eval:view": "tsx scripts/eval/promptfoo/view.ts",
     "eval:release": "tsx scripts/eval/release.ts",

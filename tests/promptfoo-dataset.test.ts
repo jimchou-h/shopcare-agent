@@ -1,8 +1,8 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { runEvaluation, writeReports } from '../scripts/eval/index';
+import { runPromptfooEval } from '../scripts/eval/promptfoo/run';
 import {
   intentDatasetSchema,
   policyGroupManifestSchema,
@@ -16,25 +16,12 @@ import {
 } from '../scripts/eval/promptfoo/dataset';
 import { INTENT_PLANNED_COUNTS, POLICY_PLANNED_COUNTS } from '../scripts/eval/promptfoo/manifest';
 import { scoreIntent, summarizeVerdicts } from '../scripts/eval/promptfoo/rubric';
-import type { SampleResult } from '../scripts/eval/contracts';
 import { removeTempDir } from './support/temp';
 
 function tempDir(): string {
   const directory = join(tmpdir(), `shopcare-promptfoo-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   mkdirSync(directory, { recursive: true });
   return directory;
-}
-
-function stable(result: SampleResult) {
-  const { traceId: _traceId, traceIds: _traceIds, ...actual } = result.actual;
-  return {
-    sampleId: result.sampleId,
-    kind: result.kind,
-    mode: result.mode,
-    passed: result.passed,
-    failureCategory: result.failureCategory,
-    actual
-  };
 }
 
 describe('1.1 公开意图开发集', () => {
@@ -161,28 +148,21 @@ describe('1.1 政策分组冻结与反例', () => {
   });
 });
 
-describe('1.1 既有开发集基线不受影响', () => {
-  it('两次隔离输出的开发集 preset 判定与分母一致', async () => {
+describe('1.1 冻结公开开发集复跑稳定', () => {
+  it('两次隔离运行的意图与政策判定、分母一致', async () => {
     const firstDir = tempDir();
     const secondDir = tempDir();
     try {
-      const first = await runEvaluation({ subset: 'dev', modes: ['preset'] });
-      const second = await runEvaluation({ subset: 'dev', modes: ['preset'] });
-      const firstPaths = writeReports(first, firstDir);
-      const secondPaths = writeReports(second, secondDir);
-
-      const firstReport = JSON.parse(readFileSync(firstPaths.json, 'utf8')) as { results: SampleResult[] };
-      const secondReport = JSON.parse(readFileSync(secondPaths.json, 'utf8')) as { results: SampleResult[] };
-      expect(secondReport.results.map(stable)).toEqual(firstReport.results.map(stable));
-      expect(first.results.length).toBeGreaterThan(0);
-      expect(first.summary.preset?.total).toBe(second.summary.preset?.total);
-      expect(first.summary.preset?.hitAt1.denominator).toBe(second.summary.preset?.hitAt1.denominator);
-      expect(first.summary.preset?.noAnswerFalseAnswer.denominator).toBe(
-        second.summary.preset?.noAnswerFalseAnswer.denominator
+      const first = await runPromptfooEval(['--run-id=stable', `--out=${firstDir}`]);
+      const second = await runPromptfooEval(['--run-id=stable', `--out=${secondDir}`]);
+      expect(second).toEqual(first);
+      if (!('reports' in first) || !('reports' in second)) throw new Error('缺少组合报告');
+      expect(first.reports.map((report) => [report.suite, report.planned, report.summary])).toEqual(
+        second.reports.map((report) => [report.suite, report.planned, report.summary])
       );
     } finally {
       removeTempDir(firstDir);
       removeTempDir(secondDir);
     }
-  }, 30_000);
+  }, 120_000);
 });

@@ -123,9 +123,13 @@ export const COVERAGE_ENTRIES: readonly CoverageEntry[] = [
     legacyId: id,
     legacyKind: 'generation',
     destination: 'vitest',
-    target: 'tests/eval.test.ts',
+    target: id === 'gen-pii-request-response'
+      ? 'tests/chat-redaction.api.test.ts'
+      : id === 'gen-window-answered' || id === 'gen-insufficient-fallback'
+        ? 'tests/promptfoo-policy.test.ts'
+        : 'tests/promptfoo-failure-stages.test.ts',
     basis: 'carry',
-    note: '仅 mock 模式的生成替身与降级断言，保留确定性回归'
+    note: '生成替身与降级断言已迁到真实业务/评测入口：脱敏、政策答复或传输失败阶段'
   })),
   ...ADDRESS_IDS.map((id): CoverageEntry => ({
     legacyId: id,

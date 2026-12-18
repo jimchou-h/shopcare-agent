@@ -5,13 +5,6 @@ import { pathToFileURL } from 'node:url';
 import type { EvaluateResult, EvaluateSummaryV2, EvaluateSummaryV3, EvaluateTestSuite } from 'promptfoo';
 import { createHandoffClassifier } from '../../../src/server/chat/handoff-classifier.js';
 import { FAQ_CORPUS_VERSION } from '../../../src/server/faq/corpus.js';
-import {
-  applyIntentVariant,
-  compareReports,
-  readComparisonFixtures,
-  type ComparableReport,
-  type ComparisonResult
-} from './comparison.js';
 import type { IntentFailureKind, IntentLabel, PolicyGroup, Verdict } from './contracts.js';
 import { readFrozenPolicySamples, readIntentDataset, type FrozenPolicySample } from './dataset.js';
 import { frozenManifestOf } from './frozen-manifest.js';
@@ -76,8 +69,6 @@ export interface PromptfooCliOptions {
   mode: 'fixture' | 'real';
   realArgs: RealModeArgs;
   runId?: string;
-  variant?: 'base' | 'candidate';
-  compare?: { basePath: string; candidatePath: string };
 }
 
 export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions {
@@ -86,8 +77,6 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
   let outDir = 'reports/eval/promptfoo';
   let mode: 'fixture' | 'real' = 'fixture';
   let runId: string | undefined;
-  let variant: 'base' | 'candidate' | undefined;
-  let compare: PromptfooCliOptions['compare'];
   const realArgs: RealModeArgs = {};
 
   for (const arg of argv) {
@@ -111,18 +100,6 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
       const value = arg.slice('--run-id='.length);
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) throw new Error('运行 ID 只接受字母、数字、下划线和短横线');
       runId = value;
-    } else if (arg.startsWith('--variant=')) {
-      const value = arg.slice('--variant='.length);
-      if (value !== 'base' && value !== 'candidate') throw new Error('--variant 只支持 base 或 candidate');
-      variant = value;
-    } else if (arg === '--compare') {
-      compare = compare ?? { basePath: '', candidatePath: '' };
-    } else if (arg.startsWith('--base=')) {
-      compare = compare ?? { basePath: '', candidatePath: '' };
-      compare.basePath = arg.slice('--base='.length);
-    } else if (arg.startsWith('--candidate=')) {
-      compare = compare ?? { basePath: '', candidatePath: '' };
-      compare.candidatePath = arg.slice('--candidate='.length);
     } else if (
       arg.startsWith('--step=') || arg.startsWith('--model=') ||
       arg.startsWith('--max-calls=') || arg === '--confirm-budget'
@@ -137,22 +114,13 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
   if (mode === 'fixture' && Object.keys(realArgs).length > 0) {
     throw new Error('离线模式不接受真机参数；请显式使用 --mode=real');
   }
-  if (variant && mode !== 'fixture') throw new Error('受控 variant 只允许离线模式');
-  if (variant && suite !== 'intent' && suite !== 'all') throw new Error('受控 variant 当前只支持 intent 套件');
-  if (compare) {
-    if (mode !== 'fixture') throw new Error('对照只读本地离线结果，不接受真机模式');
-    if (suite !== 'intent') throw new Error('当前受控对照只开放 intent 套件');
-    if (!compare.basePath || !compare.candidatePath) throw new Error('--compare 需要 --base 与 --candidate 报告路径');
-  }
   return {
     suite,
     suiteExplicit,
     outDir,
     mode,
     realArgs,
-    ...(runId ? { runId } : {}),
-    ...(variant ? { variant } : {}),
-    ...(compare ? { compare } : {})
+    ...(runId ? { runId } : {})
   };
 }
 
@@ -203,7 +171,6 @@ export interface PromptfooReport {
   toolVersion: string;
   mode: 'fixture' | 'real';
   real?: RealRunInfo;
-  variant?: 'base' | 'candidate';
   node: string;
   planned: number;
   summary: ReturnType<typeof summarizeVerdicts>;
@@ -492,7 +459,7 @@ export interface CombinedPromptfooReport {
   reports: AnyPromptfooReport[];
 }
 
-export type PromptfooRunResult = AnyPromptfooReport | CombinedPromptfooReport | ComparisonResult;
+export type PromptfooRunResult = AnyPromptfooReport | CombinedPromptfooReport;
 
 export interface PromptfooRunDeps {
   env?: NodeJS.ProcessEnv;
@@ -538,7 +505,7 @@ function reportIdentityOf(
   suite: PromptfooSuite,
   request: RealModeRequest | undefined,
   runId: string,
-  fixtures: { base: unknown; variants?: unknown; applied: unknown }
+  fixtures: { base: unknown; applied: unknown }
 ): ReportIdentity {
   const manifest = frozenManifestOf(suite);
   const isIntent = suite === 'intent';
@@ -551,7 +518,7 @@ function reportIdentityOf(
     corpusVersion: FAQ_CORPUS_VERSION,
     datasetDigest: manifest.datasetDigest,
     fixturesDigest: contentDigest(fixtures.base),
-    variantsDigest: fixtures.variants === undefined ? NO_VARIANT_DIGEST : contentDigest(fixtures.variants),
+    variantsDigest: NO_VARIANT_DIGEST,
     appliedDigest: contentDigest(fixtures.applied),
     groups: { ...manifest.groups },
     mode: request ? 'real' : 'fixture',
@@ -587,27 +554,6 @@ export async function runPromptfooEval(
   installOfflineFetchGuard(options.mode);
   configureOffline(outputDir);
 
-  if (options.compare) {
-    const readReport = (path: string): ComparableReport => {
-      try {
-        return JSON.parse(readFileSync(resolve(path), 'utf8')) as ComparableReport;
-      } catch {
-        // 不回显第三方解析细节，避免非法输入值进入终端或结果文件。
-        throw new Error('对照报告无法解析（已脱敏）');
-      }
-    };
-    const result = compareReports(readReport(options.compare.basePath), readReport(options.compare.candidatePath));
-    const comparisonPath = resolve(outputDir, 'comparison.json');
-    writeFileSync(comparisonPath, `${JSON.stringify(result, null, 2)}\n`, 'utf8');
-    process.stdout.write(
-      `对照${result.comparable ? '可比' : '不可比'}：${result.transitions
-        .map((item) => `${item.sampleId}=${item.transition}`)
-        .join('，')}\n本地对照：${comparisonPath}\n${result.disclosure}\n`
-    );
-    if (!result.comparable) throw new Error(`对照不可比：${result.reasons.join('；')}`);
-    return result;
-  }
-
   // 4.1：真实模式的套件选择必须在展开套件和导入框架之前确认；缺省或 all 一律零调用退出。
   let realRequest: RealModeRequest | undefined;
   let realBudget: RealModeBudget | undefined;
@@ -626,25 +572,20 @@ export async function runPromptfooEval(
   }
 
   const { default: promptfoo } = await import('promptfoo');
-  const variantFixtures = options.variant ? await readComparisonFixtures() : undefined;
   const suites: PromptfooSuite[] = options.suite === 'all' ? [...PROMPTFOO_SUITES] : [options.suite];
   const reports: AnyPromptfooReport[] = [];
 
   for (const suite of suites) {
-    const suiteDir = resolve(outputDir, options.variant ? `${options.variant}/${suite}` : suite);
+    const suiteDir = resolve(outputDir, suite);
     mkdirSync(suiteDir, { recursive: true });
 
     if (suite === 'intent') {
       const dataset = await readIntentDataset();
-      const baseFixtures = await readIntentFixtures();
-      const fixtures = options.variant && variantFixtures
-        ? applyIntentVariant(baseFixtures, dataset, variantFixtures, options.variant)
-        : baseFixtures;
+      const fixtures = await readIntentFixtures();
       const request = realRequest;
       const budget = realBudget;
       const { testSuite, provider } = buildIntentTestSuite(dataset, fixtures, {
         outputPath: resolve(suiteDir, 'promptfoo-results.json'),
-        writeLatestResults: !!options.variant,
         ...(request && budget && realFetch
           ? {
               mode: 'real' as const,
@@ -659,18 +600,16 @@ export async function runPromptfooEval(
           : {})
       });
       // 原生视图也要能区分真机与替身，以及不同运行 ID。
-      testSuite.description = `${testSuite.description ?? ''}｜模式=${options.mode}｜运行=${runId}${options.variant ? `｜变体=${options.variant}` : ''}`;
+      testSuite.description = `${testSuite.description ?? ''}｜模式=${options.mode}｜运行=${runId}`;
       if (request) bindSampleScope(testSuite);
       const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 4 });
       const identity = reportIdentityOf('intent', request, runId, {
-        base: baseFixtures,
-        ...(variantFixtures ? { variants: variantFixtures } : {}),
+        base: fixtures,
         applied: fixtures
       });
       const report = buildReport(await record.toEvaluateSummary(), dataset.samples, identity);
       report.mode = identity.mode;
       if (request && budget) report.real = realInfoOf(request, budget, report);
-      if (options.variant) report.variant = options.variant;
       const reportPath = resolve(suiteDir, 'report.json');
       writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
       printReport(report, reportPath, [...provider.callCounts().values()].reduce((sum, value) => sum + value, 0));
@@ -696,7 +635,7 @@ export async function runPromptfooEval(
           }
         : {})
     });
-    testSuite.description = `${testSuite.description ?? ''}｜模式=${options.mode}｜运行=${runId}${options.variant ? `｜变体=${options.variant}` : ''}`;
+    testSuite.description = `${testSuite.description ?? ''}｜模式=${options.mode}｜运行=${runId}`;
     if (request) bindSampleScope(testSuite);
     const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 1 });
     const identity = reportIdentityOf('policy', request, runId, {

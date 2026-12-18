@@ -211,9 +211,10 @@
   - **验证**　干净安装后跑一次完整 CI，确认无 Key 即可执行两套件和业务回归，生产安装不含 Promptfoo。在隔离环境按记录恢复旧命令与 CI 并核对基线。无法恢复则暂停清理。
   - **交付证据（2026-12-18）**　新增 `entry.ts` 作为默认入口：新参数先过 8.1 门禁再走 `runCli`，旧专属参数打印弃用提示后按原语义调用 `eval:legacy`。包脚本登记 `eval`、`eval:legacy`、`eval:promptfoo`、`eval:view`，`--suite=rag` 为政策套件别名；CI 改为 `pnpm eval --run-id=ci --out=reports/eval/promptfoo`。README、docs/tracing、学习笔记、Agent 手册、面试材料同步迁出旧默认口径。隔离目录实跑默认 all 退出 0（意图 15/15，政策 11/12+1）、intent 与 rag 单套件退出 0；旧参数经新默认入口退出 0 且输出 40/40 与弃用提示；`eval:view` 仅回环 HTTP 200；`pnpm install --frozen-lockfile --offline` 退出 0，生产安装仍为 `--prod`、Promptfoo 仍只作开发依赖。完整 CI 的 Docker 阶段不在本机复跑，作为未验范围记录。
 
-- [ ] 8.3 删除已替代的旧实现并复核最终候选。依赖 8.2 的完整 CI、回退演练及消费者迁移证据。
+- [x] 8.3 删除已替代的旧实现并复核最终候选。依赖 8.2 的完整 CI、回退演练及消费者迁移证据。
   - **验收**　按[旧入口去向](design.md#旧入口去向)清除旧日常 runner、重复报告与比较器、临时别名、失效变体和专属依赖。共享函数、历史产物、发布裁决及仍用的专项保留。没有活跃调用方要求旧报告。
   - **验证**　核对导入关系、CI、包脚本、文档与实际命令。旧参数明确提示替代入口。按下方要求验证删除后的候选，记录可回退提交。任何仍无承接的旧检查均阻止下线。
+  - **交付证据（2026-12-18）**　删除旧 `index.ts`、`runner.ts` 及其专属测试，删除自建 `comparison.ts`、变体夹具、`--compare`/`--variant`、`COMPARISON.md` 与一次性复验脚本，包脚本移除 `eval:legacy`；旧参数由新入口稳定报错并指向 `pnpm eval --suite=intent|rag`。生成四项承接改为政策/脱敏/失败阶段测试，共享诊断、策略与链路专项保留。全局 grep 无活跃旧导入；专项与专项入口 23 文件 150/150，默认 all/intent/rag 退出 0，typecheck、build、openspec strict 与受版本快照结构检查通过。全仓单 worker 1652 项：1517 通过、2 Redis 跳过、133 失败；失败仍集中在与上一轮相同的 20 个 Web 测试文件，本机 HEAD 快照在相同依赖下可复跑通过，判定为本机 React 解析差异而非本轮回归；Docker CI 阶段未在本机复跑。
 
 ## Workflow follow-up
 

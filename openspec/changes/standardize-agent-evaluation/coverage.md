@@ -73,6 +73,12 @@
 - **并行复跑**：固定公开题、上游与标注，在 `reports/local-verification/migration-8-1/` 隔离目录实测旧 `pnpm eval --subset=dev --modes=preset --out=...` 40/40；新 `pnpm eval:promptfoo --run-id=8-1 --out=...` 意图 15/15、政策 11/12 + 1 历史诊断（10/1/1 分组），两者均退出 0。`pnpm exec vitest run` 覆盖映射、承接、策略和回答链路四组入口共 31 项，退出 0。新旧分母不同且 `policy-ambiguous-01` 口径已声明改变，无其他未解释差异；不比较总通过率。
 - **故障敏感性**：`assertMigrationReady` 在少一题、目标文件不存在两种注入下非零/抛错；实际切换由 8.2 调用同一门禁，遗漏旧断言不能静默放行。
 
+## 8.3 旧入口清理（2026-12-18）
+
+- 删除旧日常 `scripts/eval/index.ts` 与 `runner.ts`，其专属 `tests/eval.test.ts`、`tests/support-tracing-eval.test.ts` 一并移除；政策诊断保留共享 `diagnosis.ts` 的行为断言，策略与回答链路对照继续走独立 Vitest 入口。生成四项承接目标分别改为政策答复、脱敏与失败阶段测试，不再指向已删文件。
+- 删除项目自建比较器 `comparison.ts`、受控变体夹具、`--compare` / `--variant` CLI、`COMPARISON.md` 与一次性 `verify-582b994.mjs`；版本间差异改由 Promptfoo 原生运行历史与本地视图查看。旧参数在新默认入口给出稳定移除提示，不保留双轨或静默改写语义。
+- README 索引同步移除已删文件并更新评测入口；`report.ts` 只保留专项对照格式器。活跃代码中无旧 runner、比较器、变体夹具或 `eval:legacy` 引用，历史 OpenSpec 记录保留原样。
+
 ## 6.2 承接落点（2026-12-18）
 
 - `tests/promptfoo-regression-coverage.test.ts`（6/6）把上表标为需承接的 32 题绑定到 6 类真实断言入口：护栏误拦/漏拦、换货幂等、两端脱敏、改地址、越权隔离、Flow 进度不符；逐文件核对存在且含行为断言，不是占位。

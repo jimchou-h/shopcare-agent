@@ -18,7 +18,7 @@
 3. 商品追问：[src/server/products/target.ts](src/server/products/target.ts) 与 [src/server/products/answer.ts](src/server/products/answer.ts)，联合问答见 [joint-answer.ts](src/server/products/joint-answer.ts)，回归见 `tests/product-policy-joint.api.test.ts`。
 4. 查单：[src/server/orders/query.ts](src/server/orders/query.ts) → [src/server/orders-mcp/client.ts](src/server/orders-mcp/client.ts)；换货见 [src/server/exchange/flow.ts](src/server/exchange/flow.ts)，退货见 [src/server/returns/flow.ts](src/server/returns/flow.ts)，改地址见 [src/server/address/flow.ts](src/server/address/flow.ts)。注意换货与退货各有同名 `flow.ts`、`store.ts`、`eligibility.ts`，按目录区分。
 5. 转人工与接续：[src/server/handoff/handoff-store.ts](src/server/handoff/handoff-store.ts)、[handoff-route.ts](src/server/handoff/handoff-route.ts) 与 [handoff-conversation-route.ts](src/server/handoff/handoff-conversation-route.ts)，通用意图规则仍留在 [src/server/chat/handoff.ts](src/server/chat/handoff.ts)，坐席页面见 [src/web/handoff/agent-page.tsx](src/web/handoff/agent-page.tsx)。
-6. 链路追踪：[src/server/tracing/index.ts](src/server/tracing/index.ts)；评测入口：[scripts/eval/index.ts](scripts/eval/index.ts)，复跑命令见下文「客服评测基线」。
+6. 链路追踪：[src/server/tracing/index.ts](src/server/tracing/index.ts)；评测入口：[scripts/eval/promptfoo/entry.ts](scripts/eval/promptfoo/entry.ts)，复跑命令见下文「客服评测基线」。
 
 **目录用途**：[tests/](tests/) 为接口与界面回归，[content/](content/) 为政策/FAQ/商品语料，[docs/](docs/) 为设计与排障文档，[.github/workflows/](.github/workflows/) 为 CI。规格分三类：[openspec/specs/](openspec/specs/) 是归档后的现行行为规格，[openspec/changes/](openspec/changes/) 是进行中的提案，[openspec/changes/archive/](openspec/changes/archive/) 是已完成 Change 的历史记录。完整逐文件职责见文末「文件职责索引」。
 
@@ -345,7 +345,7 @@ pnpm exec vitest run tests/strategy-evaluation.test.ts tests/policy-answer-chain
 pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --max-calls=<上限> --confirm-budget
 ```
 
-没有 Key 或缺少上述任一参数时在外呼前退出。旧参数仍可复现旧基线，但会提示迁移；清理前的回退入口为 `pnpm eval:legacy --subset=dev --modes=preset --out=reports/eval/ci`。新旧题集分母不同，不比较总通过率。
+没有 Key 或缺少上述任一参数时在外呼前退出。旧 `--subset` / `--modes` / `--strategies` / `--chains` / `--real` 参数已移除，会给出稳定提示；需要复现旧基线时按 Git 历史回退到切换前提交。新旧题集分母不同，不比较总通过率。
 
 ## 文件职责索引
 
@@ -769,14 +769,12 @@ pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --ma
 
 | 文件 | 职责 |
 | --- | --- |
-| [index.ts](scripts/eval/index.ts) | 客服评测命令入口 |
-| [runner.ts](scripts/eval/runner.ts) | 基线评测运行器 |
 | [chain-runner.ts](scripts/eval/chain-runner.ts) | 回答链路对照运行器 |
 | [diagnosis.ts](scripts/eval/diagnosis.ts) | 失败用例诊断 |
 | [contracts.ts](scripts/eval/contracts.ts) | 评测输入契约校验 |
 | [dataset.ts](scripts/eval/dataset.ts) | 标注数据集加载 |
 | [key-facts.ts](scripts/eval/key-facts.ts) | 关键事实判分 |
-| [report.ts](scripts/eval/report.ts) | 评测报告生成 |
+| [report.ts](scripts/eval/report.ts) | 策略与回答链路专项对照的 Markdown 格式器 |
 | [release.ts](scripts/eval/release.ts) | 发布评测入口 |
 | [release-decision.ts](scripts/eval/release-decision.ts) | 发布决策判定 |
 | [release-holdout.ts](scripts/eval/release-holdout.ts) | 留出集发布评测 |
@@ -840,10 +838,6 @@ pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --ma
 | [policy-trace.ts](scripts/eval/promptfoo/policy-trace.ts) | 采集生成阶段的入模证据与引用校验观测 |
 | [offline-guard.ts](scripts/eval/promptfoo/offline-guard.ts) | 框架导入前阻断非必要外发的离线闸门 |
 | [view.ts](scripts/eval/promptfoo/view.ts) | 仅在回环地址启动 Promptfoo 本地查看器 |
-| [verify-582b994.mjs](scripts/eval/promptfoo/verify-582b994.mjs) | 用本地替身与合成故障复核五项复验阻塞的离线验收脚本 |
-| [COMPARISON.md](scripts/eval/promptfoo/COMPARISON.md) | 复跑两组离线意图评测并在本地查看逐题差异 |
-| [comparison.ts](scripts/eval/promptfoo/comparison.ts) | 加载受控变体，核对两份意图报告并按样本 ID 比较判分变化 |
-| [comparison-variants-v1.json](scripts/eval/promptfoo/dataset/comparison-variants-v1.json) | 定义基线和候选的固定分类响应，用于复现改善、退化、持续失败和持续通过 |
 | [intent-dev-v1.json](scripts/eval/promptfoo/dataset/intent-dev-v1.json) | 意图判分开发题集 |
 | [intent-fixtures-v1.json](scripts/eval/promptfoo/dataset/intent-fixtures-v1.json) | 意图套件固定上游响应题集 |
 | [policy-fixtures-v1.json](scripts/eval/promptfoo/dataset/policy-fixtures-v1.json) | 政策套件固定上游流式响应题集 |

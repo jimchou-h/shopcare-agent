@@ -130,7 +130,7 @@ pnpm eval --run-id=trace-check --out=reports/eval/promptfoo
 pnpm eval:view reports/eval/promptfoo/trace-check
 ```
 
-旧 `results.json` / `traces.json` / `summary.md` 只由 `pnpm eval:legacy` 产出，作为迁移前的回退基线，不再作为默认评测的回查入口。
+旧 `results.json` / `traces.json` / `summary.md` 只存在于切换前 Git 历史与已保存产物，默认评测不再产出或读取这类报告。
 
 ## 在 Langfuse 查看
 

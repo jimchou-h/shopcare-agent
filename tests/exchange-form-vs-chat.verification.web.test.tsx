@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 3.1 跨步骤验收的页面侧证据：同一页同次办理在每个状态下可操作卡片数 <= 1，
 // 暂停与已提交时为 0。用固定响应渲染 ExchangeFlowMessage，受控、可复跑。
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatResponse } from '../src/shared/chat';
 import { ExchangeFlowMessage, type ExchangeNoteInteraction } from '../src/web/exchange/exchange-flow-message';
@@ -26,14 +26,16 @@ const declarationStep: ExchangeFlow = {
   message: '请选择商品现状', options: ['齐全', '不齐全']
 } as unknown as ExchangeFlow;
 
+// 有效摘要：截止时间取遥远未来，保证「确认可操作 = 1」的断言检验的是有效卡而非过期卡。
+const summaryPayload = {
+  orderId: ORDER, productName: '轻量通勤双肩包', reason: 'other' as const, reasonLabel: '其他原因',
+  reasonNote: '帮我申请退货',
+  shipping: { borneBy: 'customer' as const, note: '寄回运费由顾客承担' }, sources
+};
 const summary: ExchangeFlow = {
   status: 'exchange_flow', outcome: 'summary',
-  confirmationId: 'confirm-abcdefghijklmnop', expiresAt: 1_700_000_000_000,
-  summary: {
-    orderId: ORDER, productName: '轻量通勤双肩包', reason: 'other', reasonLabel: '其他原因',
-    reasonNote: '帮我申请退货',
-    shipping: { borneBy: 'customer', note: '寄回运费由顾客承担' }, sources
-  }
+  confirmationId: 'confirm-abcdefghijklmnop', expiresAt: Date.now() + 10 * 60 * 1000,
+  summary: summaryPayload
 } as unknown as ExchangeFlow;
 
 const submitted: ExchangeFlow = {
@@ -111,6 +113,22 @@ describe('3.1 可操作卡片数跨步骤验收', () => {
     const count = actionableCardCount();
     WEB_RECORD.paused = count;
     expect(count).toBe(0);
+  });
+
+  it('expired（摘要过期）状态可操作卡片数 = 0，确认与修改入口只读', () => {
+    // 验收 P2：过期摘要不显示可点确认，也不提供返回修改，避免点了才报 expired。
+    const expiredSummary: ExchangeFlow = {
+      status: 'exchange_flow', outcome: 'summary',
+      confirmationId: 'confirm-abcdefghijklmnop',
+      expiresAt: Date.now() - 1000,
+      summary: summaryPayload
+    };
+    renderState(expiredSummary);
+    expect(actionableCardCount()).toBe(0);
+    expect(screen.getByTestId('exchange-summary-expired')).toBeTruthy();
+    expect(screen.queryByTestId('exchange-edit-reason')).toBeNull();
+    const confirm = screen.getByRole('button', { name: '确认提交' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
   });
 
   it('被替代卡只读：两张展示卡中只有一张可操作', () => {

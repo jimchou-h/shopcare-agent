@@ -568,6 +568,11 @@ function summaryFromFlow(
   ) {
     return null;
   }
+  // 摘要过期时不再拼出带确认标识的可提交卡片：页面否则会显示可点确认，
+  // 只有点击后才报 expired。这里直接返回失效提示，引导顾客重新核对。
+  if (flow.expiresAt <= deps.now) {
+    return notice(EXCHANGE_FLOW_MESSAGES.confirmExpired);
+  }
   // 订单查不到时同样不展示摘要，避免引用失效订单的信息。
   const order = deps.repository.findOrder(visitorId, flow.orderId);
   if (!order) {

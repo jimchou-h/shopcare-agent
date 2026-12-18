@@ -67,4 +67,12 @@
 - 交付：`verification.md` 在对照前冻结候选 `46032f2`、六条样本、通过条件与受控 P95 预算 2000ms；同一句「帮我申请退货」两路径对照（卡片零分类零生成仅作字段；聊天三阶段各分类一次、互斥提示、进度保留、申请 0）。受控 P95（40 样本）卡片≈3.9ms、聊天≈1.7ms，非真实模型。跨步骤可操作卡片 reason/declaration/confirmation=1、submitted/paused=0；三项零容忍（替代卡误写、重复提交、撤销确认成功）均 0。真实模型与独立留出集因未授权预算记未验证/暂缓。
 - 新增证据：`tests/exchange-form-vs-chat.verification.test.ts`（9 项）、`tests/exchange-form-vs-chat.verification.web.test.tsx`（6 项），15/15 通过。
 - 整合检查：`pnpm typecheck` 通过；`pnpm build` 通过；`pnpm exec openspec validate separate-exchange-form-from-chat --strict` 通过；全量 `pnpm test` 1592 通过/2 失败/2 跳过——2 项失败为既有 `better-sqlite3` Node ABI 137↔127（promptfoo），与本 Change 无关。`pnpm check:structure` 仅因并行评测 Change 的未跟踪产物 `scripts/eval/promptfoo/verify-582b994.mjs` 漏登失败，按约定不登记、记已知例外。
-- 七个执行票全部交付。进入两轮独立验收与浏览器实测。
+- 七个执行票全部交付。进入两轮独立验收与浏览器实测。3.1 实际提交为 `81a3a2e`。
+
+## 2026-12-18 · 两轮独立验收与 P2 修复（待记提交）
+
+- **第一轮（按规格验收，独立非开发 Agent）**　重跑 15/15、9 文件 360/360、typecheck、openspec validate 全过；逐条 AC 有 HTTP/DB 证据，verification.md 数字可复现。判 PASS_WITH_NOTES。提出 P2：摘要过期后重复说「我要换货」仍返回带确认标识的摘要，页面确认可点、点击后才报 expired，与 design.md 第 6 节「禁用旧确认」不符。
+- **第二轮（独立对抗验收，另一 Agent）**　独立选 trim/长度边界、草稿 A→B→C、跨访客回执三例，并补 SSE 混传、并发双确认与 edit/confirm 竞态，全部 PASS；确认第一轮 P2 未恶化，并指出 verification.web 测试用过期 expiresAt 断言「确认可操作=1」属平凡成立、掩盖 P2。判 PASS_WITH_NOTES。
+- **P2 修复与复验**　服务端 `summaryFromFlow` 在过期时返回失效提示而非可提交摘要；页面 `ExchangeSummaryCard` 传入 `expiresAt` 并对过期卡禁用确认/返回修改、显示提示。把两处测试夹具的过期 expiresAt 改为未来以代表有效卡，新增 API 与页面两条回归断言过期卡不可操作。复验：typecheck 通过；4 文件 199 项、9 文件 208 项全过。verification.md 补记 expired 状态计数 0 与修复说明。
+- **未验项（保留）**　真实浏览器桌面双草稿、窄屏键盘、双标签页迟到动作；真实模型语义/P95 与独立留出集（无预算授权）。本轮以接口与 jsdom 组件测试覆盖，记为「未验证，待人工验收」。
+- 等待用户签收当前候选（P2 修复提交后的 HEAD）；签收前不自动归档。

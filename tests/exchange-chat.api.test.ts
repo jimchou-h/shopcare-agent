@@ -2164,4 +2164,35 @@ describe('说明在旧按钮、跨访客与过期入口后不被改写（2.3）'
       )).toEqual([{ reason_note: marker }]);
     }, { now: () => now });
   });
+
+  it('摘要过期后再说「我要换货」不返回可点的旧确认，提示重新核对', async () => {
+    // 验收 P2：design.md 第 6 节要求「摘要过期或已被替换 → 禁用旧确认，
+    // 不从旧进度拼出可提交的过期摘要」。恢复路径曾原样返回带确认标识的摘要，
+    // 页面因此仍显示可点确认，只有点击后才报 expired。
+    let now = NOW;
+    await withHarness(async (harness) => {
+      const { cookie } = await harness.claim();
+      const { declarationId } = await reasonWithNote(harness, cookie);
+      const summary = await harness.action(
+        { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' },
+        { cookie }
+      );
+      const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+      expect(summary.json()).toMatchObject({ outcome: 'summary' });
+
+      now += 11 * 60 * 1000;
+      const repeated = await harness.ask('我要换货', { cookie });
+      const body = repeated.json();
+      // 不再拼出带确认标识的过期摘要，也不回显说明原文。
+      expect(body.outcome).toBe('notice');
+      expect(body).not.toHaveProperty('confirmationId');
+      expect(body).not.toHaveProperty('summary');
+      expect(JSON.stringify(body)).not.toContain(marker);
+      expect(String(body.message)).toContain('重新核对');
+      // 旧确认仍未产生申请，说明仍只留在摘要行里供本人回查。
+      expect(harness.readAll('SELECT * FROM exchange_applications')).toEqual([]);
+      const stale = await harness.confirm({ confirmationId }, { cookie });
+      expect(stale.json()).toMatchObject({ outcome: 'expired' });
+    }, { now: () => now });
+  });
 });

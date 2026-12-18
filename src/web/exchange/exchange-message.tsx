@@ -99,6 +99,7 @@ export function ApplicationReceipt({ application }: { application: ExchangeAppli
 export function ExchangeSummaryCard({
   confirmationId,
   summary,
+  expiresAt,
   traceId,
   actionsLocked,
   onProcess,
@@ -106,6 +107,8 @@ export function ExchangeSummaryCard({
 }: {
   confirmationId: string;
   summary: ExchangeSummary;
+  /** 摘要截止时间；传入且已过期时确认与修改入口只读，避免旧卡显示可点按钮。 */
+  expiresAt?: number;
   traceId?: string;
   /** 人工接管期间禁止确认、重试与返回修改。 */
   actionsLocked?: boolean;
@@ -114,10 +117,12 @@ export function ExchangeSummaryCard({
   onEditReason?: () => void;
 }) {
   const [state, setState] = useState<SummaryState>({ kind: 'idle' });
+  // 摘要过期后只读：服务端也会拒绝过期确认，页面提前禁用避免顾客点了才报错。
+  const expired = expiresAt !== undefined && expiresAt <= Date.now();
 
   async function requestConfirm() {
-    // 人工接管期间即使迟到点击也不发确认。
-    if (actionsLocked) return;
+    // 人工接管或摘要过期时即使迟到点击也不发确认。
+    if (actionsLocked || expired) return;
     // 状态：提交前进入 pending，让确认按钮显示加载并禁用重复点击。
     setState({ kind: 'pending' });
     const requestTraceId = traceId ?? 'a'.repeat(32);
@@ -274,17 +279,27 @@ export function ExchangeSummaryCard({
         style={{ margin: '12px 0' }}
       />
       <SourceList sources={summary.sources} />
+      {expired && (
+        <Alert
+          className="notice-card"
+          type="warning"
+          showIcon
+          data-testid="exchange-summary-expired"
+          title="该换货摘要已超过有效期，请回复「我要换货」重新核对。"
+          style={{ marginTop: 12 }}
+        />
+      )}
       <Button
         type="primary"
         block
         loading={state.kind === 'pending'}
-        disabled={state.kind === 'pending' || actionsLocked}
+        disabled={state.kind === 'pending' || actionsLocked || expired}
         onClick={() => void requestConfirm()}
         style={{ marginTop: 12 }}
       >
         确认提交
       </Button>
-      {onEditReason && (
+      {onEditReason && !expired && (
         <div data-testid="exchange-edit-reason" style={{ marginTop: 8 }}>
           <Typography.Paragraph type="secondary" style={{ marginBottom: 4, fontSize: 12 }}>
             修改后需重新申报，原摘要将失效

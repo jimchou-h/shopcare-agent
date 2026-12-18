@@ -65,7 +65,8 @@ const summaryResponse: ChatResponse = {
   status: 'exchange_flow',
   outcome: 'summary',
   confirmationId: 'confirm-abcdefghijklmnop',
-  expiresAt: 1_700_000_000_000,
+  // 有效期取未来，表示该夹具是一张仍可确认的有效摘要卡。
+  expiresAt: Date.now() + 10 * 60 * 1000,
   summary: {
     orderId: demoOrder.orderId,
     productName: demoOrder.productName,

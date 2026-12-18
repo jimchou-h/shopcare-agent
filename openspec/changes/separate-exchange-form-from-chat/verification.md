@@ -66,12 +66,14 @@
 | --- | --- | --- | --- |
 | reason（原因） | 1 | ≤1 | 通过 |
 | declaration（申报） | 1 | ≤1 | 通过 |
-| confirmation（待确认摘要） | 1 | ≤1 | 通过 |
+| confirmation（待确认摘要，有效期内） | 1 | ≤1 | 通过 |
+| expired（摘要已过期） | 0 | 0 | 通过（验收 P2 修复后） |
 | submitted（已提交回执） | 0 | 0 | 通过 |
 | paused（人工接管/操作锁定） | 0 | 0 | 通过 |
 | superseded（旧卡被替代） | 1（仅当前卡；旧卡只读） | ≤1 | 通过 |
 
 - **草稿移交**：同页同访客同订单同一步按 `replacesInteractionId` 只移交一次，旧卡只读、当前卡可定位；取消/重开/换访客/换单/返回修改不迁移（由 `tests/exchange-chat.web.test.tsx`、`tests/flow-switch-regression.test.ts` 覆盖）。
+- **过期摘要只读（两轮验收 P2 修复）**：服务端 `summaryFromFlow` 在 `expiresAt <= now` 时返回失效提示而非带确认标识的摘要，重复说「我要换货」不再拼出可点确认；页面 `ExchangeSummaryCard` 收到 `expiresAt` 后对过期卡禁用确认与返回修改并显示提示。回归：`tests/exchange-chat.api.test.ts`「摘要过期后再说我要换货不返回可点的旧确认」与 `tests/exchange-form-vs-chat.verification.web.test.tsx`「expired 状态可操作卡片数 = 0」。
 - **实际说明、摘要、回执与申请行一致**：说明 `帮我申请退货`（受控标记）以纯文本贯通 `exchange_flows.reason_note → exchange_summaries.reason_note → exchange_applications.reason_note → 回执 → 再次查单`，空值不生成说明行；确认前申请行数 0、确认后恰好 1 笔；未填或超限时均不带说明字段（见路径 A 用例与 `tests/exchange-chat.api.test.ts`）。
 - **三项零容忍计数（均须为 0）**：
 

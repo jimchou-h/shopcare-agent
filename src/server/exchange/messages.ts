@@ -23,6 +23,8 @@ export const EXCHANGE_FLOW_MESSAGES = {
   declarationStep: '请选择商品现状：齐全或不齐全。',
   declarationUnknown: '无法判断商品现状，请选择「齐全」或「不齐全」。',
   confirmHint: '请点击摘要中的「确认提交」按钮完成申请。若需结束本次办理，请回复「取消换货」。',
+  /** 摘要过期：不拼出可点确认，引导顾客重新核对后再提交。 */
+  confirmExpired: '该换货摘要已超过有效期，请重新核对换货信息后再提交。',
   cancelled: '已取消本次换货办理，未提交的确认摘要已作废。',
   noActiveFlow: '当前没有待继续或可取消的换货办理。',
   orderQueryConflict: '正在办理换货，请先完成换货或回复「取消换货」，再查询订单或办理其他事项。',

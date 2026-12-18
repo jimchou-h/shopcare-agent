@@ -241,6 +241,7 @@ export function ExchangeFlowMessage({
         <ExchangeSummaryCard
           confirmationId={response.confirmationId}
           summary={response.summary}
+          expiresAt={response.expiresAt}
           traceId={traceId}
           actionsLocked={actionsLocked}
           onProcess={onProcess}

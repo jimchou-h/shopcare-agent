@@ -46,6 +46,7 @@ import {
 import { summarizeVerdicts } from './rubric.js';
 import { intentClassificationMetrics, type IntentMetrics } from './metrics.js';
 import { policyQualityMetrics, type PolicyQualityMetrics } from './policy-metrics.js';
+import { attachSemanticSection, type UnavailableSemanticItem } from './semantic-judge.js';
 import {
   gradePolicyObservation,
   type PolicyCitationVerdict,
@@ -192,6 +193,8 @@ export interface PromptfooReport {
   planned: number;
   summary: ReturnType<typeof summarizeVerdicts>;
   metrics?: IntentMetrics;
+  semantic?: UnavailableSemanticItem[];
+  semanticUnavailableReason?: string;
   results: Array<{
     sampleId: string;
     expected: IntentLabel;
@@ -214,6 +217,8 @@ export interface PolicyPromptfooReport {
   summary: ReturnType<typeof summarizeVerdicts>;
   groups: Record<PolicyGroup, ReturnType<typeof summarizeVerdicts>>;
   quality?: PolicyQualityMetrics;
+  semantic?: UnavailableSemanticItem[];
+  semanticUnavailableReason?: string;
   results: Array<{
     sampleId: string;
     group: PolicyGroup;
@@ -287,8 +292,8 @@ function buildReport(
       success: result.verdict === 'passed'
     }))
   );
-  return {
-    suite: 'intent',
+  return attachSemanticSection({
+    suite: 'intent' as const,
     identity,
     suiteVersion: INTENT_SUITE_VERSION,
     fixtureVersion: 'intent-fixtures-v1',
@@ -299,7 +304,7 @@ function buildReport(
     summary: summarizeVerdicts(results.map((result) => result.verdict)),
     metrics,
     results
-  };
+  });
 }
 
 function parsePolicyObservation(output: string): PolicyObservation | undefined {
@@ -394,8 +399,8 @@ function buildPolicyReport(
       } satisfies PolicyObservation
     };
   });
-  return {
-    suite: 'policy',
+  return attachSemanticSection({
+    suite: 'policy' as const,
     identity,
     suiteVersion: POLICY_SUITE_VERSION,
     fixtureVersion: 'policy-fixtures-v1',
@@ -426,7 +431,7 @@ function buildPolicyReport(
       modelInputObserved: result.observation.modelInputObserved
     }))),
     results
-  };
+  });
 }
 
 function printReport(report: AnyPromptfooReport, reportPath: string, callEntries: number): void {

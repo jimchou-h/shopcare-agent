@@ -827,6 +827,7 @@ pnpm eval --real                    # 在默认模式外追加真实模型，需
 | [policy-trace.ts](scripts/eval/promptfoo/policy-trace.ts) | 采集生成阶段的入模证据与引用校验观测 |
 | [offline-guard.ts](scripts/eval/promptfoo/offline-guard.ts) | 框架导入前阻断非必要外发的离线闸门 |
 | [view.ts](scripts/eval/promptfoo/view.ts) | 仅在回环地址启动 Promptfoo 本地查看器 |
+| [verify-582b994.mjs](scripts/eval/promptfoo/verify-582b994.mjs) | 用本地替身与合成故障复核五项复验阻塞的离线验收脚本 |
 | [COMPARISON.md](scripts/eval/promptfoo/COMPARISON.md) | 复跑两组离线意图评测并在本地查看逐题差异 |
 | [comparison.ts](scripts/eval/promptfoo/comparison.ts) | 加载受控变体，核对两份意图报告并按样本 ID 比较判分变化 |
 | [comparison-variants-v1.json](scripts/eval/promptfoo/dataset/comparison-variants-v1.json) | 定义基线和候选的固定分类响应，用于复现改善、退化、持续失败和持续通过 |

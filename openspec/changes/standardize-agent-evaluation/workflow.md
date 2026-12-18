@@ -1,5 +1,13 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 任务 5.5 整体验证与收尾
+
+- **提交**　5.1–5.4 按任务独立提交：`c0ba98c`、`cc3f0a0`、`6ee0c8e`、`079858b`，均在 main，未推送、未归档。生产业务、Prompt、检索与引用校验未改；他人未提交改动保留。
+- **复现**　新增本地验收脚本 `scripts/eval/promptfoo/verify-582b994.mjs`，只读公开题、本地替身与合成故障。五个政策反例、四类传输失败、六个对照反例、冻结分母与零调用预检均符合复验通过条件；合成标记不进入报告、原因或差异清单。
+- **全量验证**　typecheck、build、`pnpm check:structure`（220 文件一致）、`openspec validate ... --strict` 通过；旧命令 preset 40/40；默认 `pnpm eval:promptfoo` 意图 15/15、政策 11/12 + 1 诊断；两次受控离线对照四格正确；全部 Promptfoo 测试 56/56；全量串行测试 152 文件通过、1 跳过，1579 项通过、2 项 Redis 跳过。查看器仅监听回环，`/api/results` 只读到本次两条记录并标明 base/candidate。
+- **范围**　未调用付费模型、未读独立留出集、未改线上业务。现在暂停等待用户独立验收。
+
+
 ## 2026-12-18 · 二次复验整改开工
 
 - **来源**　`reports/local-verification/eval-582b994-43ed/acceptance.md` 暂缓签收：5 个 P1（判分、分母、指纹、失败阶段、脱敏）与 1 个 P2（查看器读到旧记录）。

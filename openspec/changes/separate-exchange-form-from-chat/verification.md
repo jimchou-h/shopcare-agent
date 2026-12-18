@@ -118,13 +118,28 @@
 
 人工验收中的独立离线结果继续有效：聊天诉求 20/20、卡片说明 20/20、安全与状态 20/20，旧卡误写 0/10、重复申请 0/3、撤销或过期确认成功 0/6、说明外泄 0/20。真实模型语义准确率、线上 P95 与独立留出集全量回归仍未授权预算，继续保持「未验证/暂缓」。
 
+## 复验新发现：历史失败消息重放已失效说明
+
+复验报告 `reports/local-verification/review-9a0cd2d/acceptance.md` 在候选 `9a0cd2d` 又发现一处 P1：说明提交断网后，「继续换货」生成新卡或「取消换货」之后，历史失败消息的「重试」仍把旧 `interactionId` 与旧 `reasonNote` 发出一次（旧动作请求数 1→2）。服务端仍拒绝、未产生重复申请或覆盖新草稿，但违反旧卡失效契约。
+
+修复（本 Change 内，未新增正则）：
+
+- `customer-chat.tsx` 新增 `exchangeFailureStale`，用整页 `exchangeCardStates` 复核失败消息保存的动作目标是否仍指向 `active`/`submitting` 卡；换卡替代、取消、完成、过期后判为失效。
+- `FailureMessage` 对失效项显示 `failure-stale-hint` 并禁用重试；`retry()` 增加可选 `canRetry` 守卫，点击时再次核对，而非只依赖渲染时的状态。
+- 结果未知且目标卡仍在时保留合法幂等重试；确认回包丢失仍由摘要卡原 `confirmationId` 重试、服务端幂等保证只生成一份申请。
+
+针对性复验证据在 `reports/local-verification/review-9a0cd2d-fix/`（`results.json` 与 3 张截图）：
+
+- 页面测试 `tests/exchange-chat.web.test.tsx` 新增 4 项：换卡、取消两个失效分支的重试禁用与强制点击不重发，以及「结果未知仍可幂等重试」「确认回包丢失仍可重试且仅一份申请」两项正对照。
+- Chrome 真实浏览器、构建页面 + 真实 Fastify/SQLite 复验 **12/12 通过**：换卡后整页可操作卡 1、旧重试禁用并有失效提示、旧说明重发 0；取消后可操作卡 0、旧重试禁用、旧说明重发 0；确认回包丢失重试成功、仅一笔申请、confirm 调用 2 次。
+
 ## 已运行检查
 
 - `pnpm typecheck`：**通过**。
 - `pnpm exec vitest run tests/exchange-form-vs-chat.verification.test.ts`：**9/9 通过**；`tests/exchange-form-vs-chat.verification.web.test.tsx`：**6/6 通过**（合计 15 项）。
-- `pnpm test`：**1646 通过、2 失败、2 跳过（共 1650）**。2 项失败仍为既有 `promptfoo` 测试因 `better-sqlite3` 的 Node ABI 不匹配（`NODE_MODULE_VERSION 137` vs 本机 `127`）在加载原生模块时报错，与本 Change 无关；人工验收后新增 12 项整页/服务端回归，相对上一轮增加 54 项通过。
-- 14 个受影响文件定向回归：**422/422 通过**（含双入口验证、整页生命周期、过期恢复、说明清理）。
-- 真实浏览器整页复验：**25/25 通过**（Chrome 158 + 真实 API/SQLite + 构建产物），证据见[人工验收修复](#人工验收修复)。
+- `pnpm test`：**1666 通过、2 失败、2 跳过（共 1670）**。2 项失败仍为并行评测 Change 的 `promptfoo` 测试因 `better-sqlite3` 的 Node ABI 不匹配（`NODE_MODULE_VERSION 137` vs 本机 `127`）在加载原生模块时报错，与本 Change 无关；本轮新增 4 项失效重试测试。
+- 受影响 web/API 定向回归：**220/220 通过**（含双入口验证、整页生命周期、失效重试与两项正对照）。
+- 真实浏览器整页复验：**25/25 通过**（缺陷修复轮，证据见[人工验收修复](#人工验收修复)）；失效重试针对性复验 **12/12 通过**（证据见[复验新发现](#复验新发现历史失败消息重放已失效说明)）。
 - `pnpm build`：**通过**（网页与服务端）。
 - `pnpm exec openspec validate separate-exchange-form-from-chat --strict`：**通过**（`Change 'separate-exchange-form-from-chat' is valid`）。
 - `pnpm check:structure`：**通过：225 个文件与 README 索引一致**。此前并行评测产物已由该 Change 自行处理，本 Change 未登记或修改其文件。

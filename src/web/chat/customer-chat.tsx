@@ -242,6 +242,32 @@ export function CustomerChat() {
     return states;
   }, [messages, exchangeSubmissions, status, handoffActive, exchangeSubmitting]);
 
+  // 失败消息里保存的结构化动作只有在其目标卡仍可操作时才可重放：
+  // 目标被新卡替代、取消、完成或过期后，旧说明不能再发出（服务端也会拒绝）。
+  // 用 exchangeCardStates 复核，而非只看失败消息自身的错误标志。
+  function exchangeFailureStale(failure: Extract<ChatMessage, { role: 'failure' }>): boolean {
+    if (!('action' in failure.payload)) return false;
+    const action = failure.payload.action;
+    if (!action.type.startsWith('exchange_')) return false;
+    // 申报卡与摘要卡分别以交互标识、确认标识标识；两者都可能是修改动作的撤销目标。
+    const target = 'interactionId' in action ? action.interactionId : undefined;
+    const confirmation = 'confirmationId' in action ? action.confirmationId : undefined;
+    const stale = (id: string | undefined): boolean => {
+      if (!id) return true;
+      for (const [messageId, state] of exchangeCardStates) {
+        if (state !== 'active' && state !== 'submitting') continue;
+        const message = messages.find((item) => item.id === messageId);
+        const response = message?.role === 'assistant' ? message.response : undefined;
+        if (response?.status !== 'exchange_flow') continue;
+        if (response.outcome === 'step' && response.interactionId === id) return false;
+        if (response.outcome === 'summary' && confirmation !== undefined && response.confirmationId === id) return false;
+      }
+      return true;
+    };
+    if (confirmation !== undefined) return stale(confirmation);
+    return stale(target);
+  }
+
   // 草稿迁移：只在同页、同订单、同一步且服务端明确给出替换关系时，从 A 移交 B 一次。
   // 取消重开、换单、换访客和刷新都不带 replacesInteractionId，自然不会迁移。
   useEffect(() => {
@@ -608,9 +634,11 @@ export function CustomerChat() {
                         <>
                           <FailureMessage
                             message={message}
-                            onRetry={retry}
+                            // 点击时再次核对目标卡是否仍有效，防止渲染后在途期间旧动作被重放。
+                            onRetry={(id) => retry(id, (failure) => !exchangeFailureStale(failure))}
                             retryable={!message.fieldError && !message.knownInvalid}
-                            retryDisabled={status === 'pending' || exchangeSubmitting}
+                            retryDisabled={status === 'pending' || exchangeSubmitting || exchangeFailureStale(message)}
+                            stale={exchangeFailureStale(message)}
                           />
                           {message.process && <ProcessPanel process={message.process} />}
                         </>

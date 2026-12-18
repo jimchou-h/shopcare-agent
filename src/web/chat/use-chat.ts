@@ -404,8 +404,14 @@ export function useChat() {
     /**
      * 只重试顾客点击的那一条失败消息：按消息 id 取回发送时保存的原载荷，
      * 不读最新草稿、不替换交互标识，也不重复追加用户气泡。
+     *
+     * canRetry 由页面传入，点击时再次核对动作指向的换货卡是否仍有效：
+     * 结果未知且目标卡仍在时保留合法幂等重试；卡已被替代/取消/完成时拒绝重放。
      */
-    retry(id?: number) {
+    retry(
+      id?: number,
+      canRetry?: (failure: Extract<ChatMessage, { role: 'failure' }>) => boolean
+    ) {
       const failure = id === undefined
         ? [...messages].reverse().find((message): message is Extract<ChatMessage, { role: 'failure' }> =>
           message.role === 'failure'
@@ -414,7 +420,8 @@ export function useChat() {
           message.id === id && message.role === 'failure'
         );
       // 无可重试项：找不到对应失败消息，或结果已知失效时都不产生空请求。
-      if (!failure || failure.fieldError || failure.knownInvalid) {
+      // 点击时再问一次页面：渲染之后目标卡可能已被新卡替代或取消。
+      if (!failure || failure.fieldError || failure.knownInvalid || (canRetry && !canRetry(failure))) {
         return;
       }
       setMessages((current) => current.filter((message) => message.id !== failure.id));

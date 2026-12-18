@@ -1358,3 +1358,142 @@ describe('整页换货卡片生命周期与聊天互斥（#140/#138 复验）', 
     expect(input).toHaveValue('还没发出的补充');
   }, 10_000);
 });
+
+describe('失效历史失败消息不可重放（复验）', () => {
+  const NOTE = '尺码偏大STALE-SYNTH';
+  const cancelled: ChatResponse = {
+    status: 'exchange_flow', outcome: 'cancelled', message: '已取消本次换货。'
+  };
+  const replacementReason: ChatResponse = {
+    ...reasonStep,
+    interactionId: 'interaction-reason-2',
+    replacesInteractionId: 'interaction-reason-1',
+    message: '请重新选择换货原因。'
+  };
+
+  function exchangeActionBodies(fetchMock: ReturnType<typeof vi.fn>): Record<string, unknown>[] {
+    return fetchMock.mock.calls
+      .filter(([url]) => url === '/api/chat/stream')
+      .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>)
+      .filter((body) => 'action' in body);
+  }
+
+  async function noteSubmitFails(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: '领取示例订单' }));
+    await user.type(screen.getByLabelText('你的问题'), '我想换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await screen.findByRole('button', { name: '其他原因' });
+    await user.click(screen.getByRole('button', { name: '其他原因' }));
+    await user.type(screen.getByTestId('reason-note-input'), NOTE);
+    await user.click(screen.getByTestId('reason-note-next'));
+    return screen.findByTestId('request-failed');
+  }
+
+  function mockFailingNoteThen(followUp: ChatResponse) {
+    let noteAttempts = 0;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/demo/session') return jsonResponse(claimed);
+      if (url === '/api/chat/stream') {
+        const body = JSON.parse(String(init?.body)) as { action?: { type?: string }; question?: string };
+        if (body.action?.type === 'exchange_reason') {
+          noteAttempts += 1;
+          throw new TypeError('network down');
+        }
+        if (body.question === '继续换货' || body.question === '取消换货') return sseResponse(followUp);
+        return sseResponse(reasonStep);
+      }
+      throw new Error(`未预期的请求：${url}`);
+    });
+    return { fetchMock, noteAttempts: () => noteAttempts };
+  }
+
+  it('说明提交失败后继续换货生成新卡，历史失败消息的重试入口失效', async () => {
+    const { fetchMock, noteAttempts } = mockFailingNoteThen(replacementReason);
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = userEvent.setup();
+    const failure = await noteSubmitFails(user);
+
+    // 结果未知且目标卡仍在：此刻重试合法。
+    expect(within(failure).getByRole('button', { name: '重试' })).toBeEnabled();
+
+    await user.type(screen.getByLabelText('你的问题'), '继续换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    expect(await screen.findByText('请重新选择换货原因。')).toBeInTheDocument();
+
+    // 旧交互已由新卡替代：重试禁用并给出提示，绕过 disabled 也不再发送旧说明。
+    expect(within(failure).getByRole('button', { name: '重试' })).toBeDisabled();
+    expect(within(failure).getByTestId('failure-stale-hint')).toBeInTheDocument();
+    fireEvent.click(within(failure).getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(exchangeActionBodies(fetchMock)).toHaveLength(1));
+    expect(noteAttempts()).toBe(1);
+  }, 10_000);
+
+  it('说明提交失败后取消换货，历史失败消息的重试入口失效', async () => {
+    const { fetchMock, noteAttempts } = mockFailingNoteThen(cancelled);
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = userEvent.setup();
+    const failure = await noteSubmitFails(user);
+    expect(within(failure).getByRole('button', { name: '重试' })).toBeEnabled();
+
+    await user.type(screen.getByLabelText('你的问题'), '取消换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    expect(await screen.findByTestId('exchange-notice')).toHaveTextContent('已取消本次换货');
+
+    expect(within(failure).getByRole('button', { name: '重试' })).toBeDisabled();
+    fireEvent.click(within(failure).getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(exchangeActionBodies(fetchMock)).toHaveLength(1));
+    expect(noteAttempts()).toBe(1);
+  }, 10_000);
+
+  it('正对照：结果未知且目标卡仍在时，历史失败消息仍可幂等重试', async () => {
+    const { fetchMock, noteAttempts } = mockFailingNoteThen(replacementReason);
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = userEvent.setup();
+    const failure = await noteSubmitFails(user);
+    expect(within(failure).getByRole('button', { name: '重试' })).toBeEnabled();
+
+    await user.click(within(failure).getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(noteAttempts()).toBe(2));
+    const actions = exchangeActionBodies(fetchMock);
+    expect(actions).toHaveLength(2);
+    expect(actions[1]?.action).toEqual({
+      type: 'exchange_reason', interactionId: 'interaction-reason-1', value: 'other', reasonNote: NOTE
+    });
+  }, 10_000);
+
+  it('正对照：确认回包丢失后原 confirmationId 仍可重试，只生成一份申请', async () => {
+    let confirmAttempts = 0;
+    const queue = [reasonStep, declarationStep, summaryResponse];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/demo/session') return jsonResponse(claimed);
+      if (url === '/api/chat/stream') {
+        const next = queue.shift();
+        if (!next) throw new Error('测试没有为这次问答准备响应');
+        return sseResponse(next);
+      }
+      if (url === '/api/exchange/confirm') {
+        confirmAttempts += 1;
+        expect((JSON.parse(String(init?.body)) as { confirmationId: string }).confirmationId)
+          .toBe('confirm-abcdefghijklmnop');
+        if (confirmAttempts === 1) throw new TypeError('network down');
+        return jsonResponse(submittedResponse);
+      }
+      throw new Error(`未预期的请求：${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = userEvent.setup();
+    await reachSummary(user);
+
+    const summary = screen.getByTestId('exchange-summary');
+    await user.click(within(summary).getByRole('button', { name: '确认提交' }));
+    const retry = await screen.findByRole('button', { name: '重试' });
+    await user.click(retry);
+    expect(await screen.findByTestId('exchange-receipt')).toBeInTheDocument();
+    expect(confirmAttempts).toBe(2);
+    expect(screen.getAllByTestId('exchange-receipt')).toHaveLength(1);
+  }, 10_000);
+});

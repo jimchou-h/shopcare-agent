@@ -1,7 +1,7 @@
 import type { EvaluateTestSuite } from 'promptfoo';
 import type { IntentDataset } from './contracts.js';
 import type { IntentFixtures } from './intent-fixtures.js';
-import { createIntentProvider, intentAssertion, type IntentProvider, type IntentProviderOptions } from './intent-provider.js';
+import { createIntentProvider, type IntentProvider, type IntentProviderOptions } from './intent-provider.js';
 
 export interface IntentSuite {
   testSuite: EvaluateTestSuite;
@@ -22,6 +22,8 @@ export function buildIntentTestSuite(
     description: 'ShopCare 公开意图分类开发集（固定传输响应）',
     prompts: [{ raw: '{{question}}', label: '公开问句' }],
     providers: [provider.callApi],
+    // 7.1：逐题判断交给 Promptfoo 原生 equals，期望标签只进原生断言配置；
+    // provider 失败时输出 ERROR:* 天然不等于合法标签，未调用也无法被最终路由掩盖。
     tests: dataset.samples.map((sample) => ({
       description: sample.id,
       vars: {
@@ -31,7 +33,8 @@ export function buildIntentTestSuite(
         hasSession: sample.hasSession,
         ...(sample.contextHint ? { contextHint: sample.contextHint } : {})
       },
-      assert: [{ type: 'javascript', value: intentAssertion(sample.expectation.label) }]
+      metadata: { sampleId: sample.id, group: sample.group },
+      assert: [{ type: 'equals', value: sample.expectation.label }]
     })),
     sharing: false,
     writeLatestResults: options.writeLatestResults ?? false,

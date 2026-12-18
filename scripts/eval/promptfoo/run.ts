@@ -43,7 +43,8 @@ import {
   type RealModeBudgetEvent,
   type RealModeRequest
 } from './real-mode.js';
-import { scoreIntent, summarizeVerdicts } from './rubric.js';
+import { summarizeVerdicts } from './rubric.js';
+import { intentClassificationMetrics, type IntentMetrics } from './metrics.js';
 import {
   gradePolicyObservation,
   type PolicyCitationVerdict,
@@ -189,6 +190,7 @@ export interface PromptfooReport {
   node: string;
   planned: number;
   summary: ReturnType<typeof summarizeVerdicts>;
+  metrics?: IntentMetrics;
   results: Array<{
     sampleId: string;
     expected: IntentLabel;
@@ -258,15 +260,31 @@ function buildReport(
     }
     const actual = String(result.response?.output ?? '');
     const metadata = (result.response?.metadata ?? {}) as IntentProviderMetadata;
-    const score = intentScoreFromProvider(actual, sample.expectation.label, metadata);
+    // 7.1：通过与否只取 Promptfoo 原生 equals 的 success，不再用项目函数二次判题。
+    // failureKind 仅从 provider 元数据说明失败原因，不决定是否为通过。
+    const success = result.success === true;
+    const failureKind = metadata.failureKind;
+    const verdict: Verdict = success
+      ? 'passed'
+      : failureKind && failureKind !== 'wrong_label'
+        ? 'execution_error'
+        : 'failed';
     return {
       sampleId: sample.id,
       expected: sample.expectation.label,
       actual,
-      verdict: score.verdict,
-      ...(score.failureKind ? { failureKind: score.failureKind } : {})
+      verdict,
+      ...(failureKind && !success ? { failureKind } : {})
     };
   });
+  // Accuracy 与九类 Macro F1 从同一次原生结果派生，不重跑请求、不另存逐题判分。
+  const metrics = intentClassificationMetrics(
+    results.map((result) => ({
+      expected: result.expected,
+      actual: result.actual,
+      success: result.verdict === 'passed'
+    }))
+  );
   return {
     suite: 'intent',
     identity,
@@ -277,6 +295,7 @@ function buildReport(
     node: process.version,
     planned: samples.length,
     summary: summarizeVerdicts(results.map((result) => result.verdict)),
+    metrics,
     results
   };
 }
@@ -402,6 +421,14 @@ function printReport(report: AnyPromptfooReport, reportPath: string, callEntries
     process.stdout.write(
       `${result.sampleId}\t${JSON.stringify(result.expected)}\t实际 ${result.actual}\t${result.verdict}` +
         `${'failureKind' in result && result.failureKind ? `\t${result.failureKind}` : ''}\n`
+    );
+  }
+  if (report.suite === 'intent' && report.metrics) {
+    const { accuracy, macroF1 } = report.metrics;
+    process.stdout.write(
+      `Accuracy ${accuracy.numerator}/${accuracy.denominator}（${(accuracy.value * 100).toFixed(1)}%）；` +
+        `Macro F1 ${macroF1.value === null ? 'N/A' : macroF1.value.toFixed(4)}` +
+        `（有标注 ${macroF1.classesWithSamples.length} 类，缺 ${macroF1.missingClasses.length} 类）\n`
     );
   }
   process.stdout.write(`本地报告：${reportPath}\n`);

@@ -1,5 +1,12 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 任务 7.1 原生分类断言交付
+
+- **交付**　`intent-suite.ts` 改用原生 `equals` 断言 + metadata；`run.ts` 的意图 verdict 改从原生 success 派生，新增 `metrics.ts` 派生 Accuracy/九类 Macro F1，去掉项目侧第二次逐题判分。
+- **验证**　先写 metrics 测试见红灯（模块缺失），实现后 5/5 + 意图 5/5；手算不均衡标签 F1 与九类齐全值吻合。CLI 跑 intent 15/15，Accuracy 100%、Macro F1 1.0，报告含 metrics。typecheck、check:structure（222 文件）通过。
+- **边界**　只改评测 suite/runner/指标与测试，未动业务分类逻辑或线上回答；失败原因仍可区分（未调用/超时/非法结构/替身未匹配）。
+- **下一步**　7.2 从正式 C 实际阶段计算检索与业务指标（依赖 7.1）：Hit@5/MRR@5/Recall@5 与引用正确率、误拒率、无依据误答率，区分模型/拦截/最终回答。
+
 ## 2026-12-18 · 任务 6.2 Vitest 承接确定性回归
 
 - **交付**　新增 `tests/promptfoo-regression-coverage.test.ts`（6/6），把 6.1 标为需承接的 32 题锁定到 6 类真实断言入口，并覆盖状态错误、保护失效、遗漏结果三类故障判据；`tests/promptfoo-denominator.test.ts` 去掉 `--out=/dev/null`，改用 `mkdtempSync(tmpdir())`。

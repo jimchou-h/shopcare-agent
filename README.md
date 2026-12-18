@@ -813,6 +813,7 @@ pnpm eval --real                    # 在默认模式外追加真实模型，需
 | [dataset.ts](scripts/eval/promptfoo/dataset.ts) | promptfoo 意图与政策题集加载 |
 | [manifest.ts](scripts/eval/promptfoo/manifest.ts) | promptfoo 套件版本、分组与题量清单 |
 | [rubric.ts](scripts/eval/promptfoo/rubric.ts) | promptfoo 判分口径与失败分类 |
+| [metrics.ts](scripts/eval/promptfoo/metrics.ts) | 从同次原生结果派生 Accuracy 与九类 Macro F1 |
 | [intent-fixtures.ts](scripts/eval/promptfoo/intent-fixtures.ts) | 意图套件固定上游响应夹具加载 |
 | [intent-provider.ts](scripts/eval/promptfoo/intent-provider.ts) | promptfoo 意图分类 provider 与断言 |
 | [intent-suite.ts](scripts/eval/promptfoo/intent-suite.ts) | 意图评测测试套件构造 |

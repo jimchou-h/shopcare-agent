@@ -1,6 +1,6 @@
 # Tasks
 
-**2026-12-18 更新 · L2。** 用户确认以 Promptfoo 替换日常 AI 评测。范围见[提案](proposal.md)、[设计](design.md)和[验收契约](specs/support-evaluation-baseline/spec.md)。本轮从 [6.1](#6-冻结覆盖和迁移边界) 开始；6.1、6.2 已交付，7.x 待办。线上业务、独立评测和发布门槛保持不变。
+**2026-12-18 更新 · L2。** 用户确认以 Promptfoo 替换日常 AI 评测。范围见[提案](proposal.md)、[设计](design.md)和[验收契约](specs/support-evaluation-baseline/spec.md)。本轮从 [6.1](#6-冻结覆盖和迁移边界) 开始；6.1、6.2、7.1 已交付，7.2–7.4 待办。线上业务、独立评测和发布门槛保持不变。
 
 <details>
 <summary>试点记录 1–5（16 项历史交付，展开查看）</summary>
@@ -107,9 +107,10 @@
 
 ## 7. 在原生结果上复核分类和政策
 
-- [ ] 7.1 收敛为 Promptfoo 原生执行与分类断言。依赖 6.1，可与 6.2 并行。先沿用试点入口。
+- [x] 7.1 收敛为 Promptfoo 原生执行与分类断言。依赖 6.1，可与 6.2 并行。先沿用试点入口。
   - **验收**　使用原生 tests、metadata、Provider 和 `equals` 等内建断言。分类器只接收允许的输入。以同次结果得到 Accuracy 和九类 Macro F1，无第二份项目逐题判分。
   - **验证**　核对九类及近邻、合法澄清、错标签、未调用、非法标签和超时。手算不均衡标签的指标，确认非法输出不能被最终路由掩盖。
+  - **交付证据（2026-12-18）**　`intent-suite.ts` 把断言从自定义 javascript 改为原生 `equals`，每题写入 `metadata.sampleId/group`，provider 仍收白名单输入；失败输出 `ERROR:*` 天然不等于合法标签，未调用/超时/非法结构不会被最终路由掩盖。`run.ts` 的意图报告 verdict 改由原生 `result.success` 派生（failureKind 只作原因说明），不再调用 `intentScoreFromProvider` 做第二份逐题判分；新增 `metrics.ts` 从同次结果派生 Accuracy 与九类 Macro F1。测试：`tests/promptfoo-metrics.test.ts` 5/5（手算不均衡标签 F1 = (2/3×3+0+0)/5、九类齐全为 1、非法输出不进混淆矩阵、原生 equals 无 javascript 断言），意图专项 5/5、两文件合计 10/10；CLI 实测 intent 15/15，终端与报告均给 Accuracy 15/15（100.0%）、Macro F1 1.0000（有标注 9 类、缺 0）。typecheck 通过；metrics.ts 已入 README 索引，`check:structure` 222 文件一致。未改业务判分或线上回答。
 
 - [ ] 7.2 从正式 C 的实际阶段计算检索和业务指标。依赖 7.1。
   - **验收**　按[指标定义](design.md#十项质量指标)提供 Hit@5、MRR@5、Recall@5、引用正确率、误拒率、无依据误答率。复用已有 Trace 与实际传输事件，分别呈现模型行为、服务端拦截、最终回答。无线上 Trace 仍可运行。

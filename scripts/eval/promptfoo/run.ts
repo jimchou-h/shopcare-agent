@@ -45,6 +45,7 @@ import {
 } from './real-mode.js';
 import { summarizeVerdicts } from './rubric.js';
 import { intentClassificationMetrics, type IntentMetrics } from './metrics.js';
+import { policyQualityMetrics, type PolicyQualityMetrics } from './policy-metrics.js';
 import {
   gradePolicyObservation,
   type PolicyCitationVerdict,
@@ -212,6 +213,7 @@ export interface PolicyPromptfooReport {
   planned: number;
   summary: ReturnType<typeof summarizeVerdicts>;
   groups: Record<PolicyGroup, ReturnType<typeof summarizeVerdicts>>;
+  quality?: PolicyQualityMetrics;
   results: Array<{
     sampleId: string;
     group: PolicyGroup;
@@ -407,6 +409,22 @@ function buildPolicyReport(
       no_evidence: summarizeVerdicts(groupVerdicts.no_evidence),
       diagnosis: summarizeVerdicts(groupVerdicts.diagnosis)
     },
+    // 7.2：质量指标从同一批结果与冻结清单派生，不额外跑检索或请求。
+    quality: policyQualityMetrics(results.map((result) => ({
+      group: result.group,
+      expected: result.expected,
+      candidates: result.observation.candidates,
+      modelInputCandidates: result.observation.modelInputCandidates,
+      status: result.observation.status,
+      ...(result.observation.sourceId ? { sourceId: result.observation.sourceId } : {}),
+      quoteLocatable: result.observation.quoteLocatable,
+      verdict: result.verdict,
+      modelVerdict: result.modelVerdict,
+      citationVerdict: result.citationVerdict,
+      endToEnd: result.endToEnd,
+      generationObserved: result.observation.generationObserved,
+      modelInputObserved: result.observation.modelInputObserved
+    }))),
     results
   };
 }
@@ -429,6 +447,16 @@ function printReport(report: AnyPromptfooReport, reportPath: string, callEntries
       `Accuracy ${accuracy.numerator}/${accuracy.denominator}（${(accuracy.value * 100).toFixed(1)}%）；` +
         `Macro F1 ${macroF1.value === null ? 'N/A' : macroF1.value.toFixed(4)}` +
         `（有标注 ${macroF1.classesWithSamples.length} 类，缺 ${macroF1.missingClasses.length} 类）\n`
+    );
+  }
+  if (report.suite === 'policy' && report.quality) {
+    const q = report.quality;
+    const pct = (metric: { value: number }): string => `${(metric.value * 100).toFixed(1)}%`;
+    process.stdout.write(
+      `Hit@5 ${pct(q.hitAt5)}；MRR@5 ${q.mrrAt5.value.toFixed(4)}；Recall@5 ${pct(q.recallAt5)}；` +
+        `引用正确率 ${pct(q.citationCorrectness)}；误拒率 ${pct(q.falseRefusal)}；` +
+        `无依据误答率 ${pct(q.noEvidenceFalseAnswer)}（诊断排除 ${q.diagnosisExcluded}，` +
+        `缺排名 ${q.missingRanking}）\n`
     );
   }
   process.stdout.write(`本地报告：${reportPath}\n`);

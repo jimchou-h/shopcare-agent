@@ -1,5 +1,12 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 任务 7.2 检索与业务指标交付
+
+- **交付**　新增 `policy-metrics.ts`，从 `retrieval.candidates` 精排前五与冻结清单派生 Hit@5/MRR@5/Recall@5、引用正确率、误拒率、无依据误答率；`run.ts` 政策报告同次输出 `quality`，三层判分字段不变。
+- **验证**　先写测试见红灯（模块缺失），实现后 6/6；手算两必需条款仅第二位命中全部吻合。CLI policy 11/12+1 诊断，六项指标正常输出（MRR 0.42 为固定替身真实排名）。typecheck、check:structure（223 文件）通过。
+- **边界**　K 取精排后未裁剪名单，不拿入模列表或最终引用倒推排名；诊断组单列；缺排名/未发请求记缺测不伪造零。无付费调用、未读私有留出集。
+- **下一步**　7.3 接入可选原生语义评分并验证隔离（依赖 7.2）：Answer Relevance/Faithfulness 默认关闭，裁判独立授权与预算，冷启动有 Key 仍离线，失败与预算上限可区分。
+
 ## 2026-12-18 · 任务 7.1 原生分类断言交付
 
 - **交付**　`intent-suite.ts` 改用原生 `equals` 断言 + metadata；`run.ts` 的意图 verdict 改从原生 success 派生，新增 `metrics.ts` 派生 Accuracy/九类 Macro F1，去掉项目侧第二次逐题判分。

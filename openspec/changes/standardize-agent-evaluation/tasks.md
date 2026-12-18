@@ -1,6 +1,6 @@
 # Tasks
 
-**2026-12-18 更新 · L2。** 用户确认以 Promptfoo 替换日常 AI 评测。范围见[提案](proposal.md)、[设计](design.md)和[验收契约](specs/support-evaluation-baseline/spec.md)。本轮从 [6.1](#6-冻结覆盖和迁移边界) 开始；6.1、6.2、7.1 已交付，7.2–7.4 待办。线上业务、独立评测和发布门槛保持不变。
+**2026-12-18 更新 · L2。** 用户确认以 Promptfoo 替换日常 AI 评测。范围见[提案](proposal.md)、[设计](design.md)和[验收契约](specs/support-evaluation-baseline/spec.md)。本轮从 [6.1](#6-冻结覆盖和迁移边界) 开始；6.1、6.2、7.1、7.2 已交付，7.3–7.4 待办。线上业务、独立评测和发布门槛保持不变。
 
 <details>
 <summary>试点记录 1–5（16 项历史交付，展开查看）</summary>
@@ -112,9 +112,10 @@
   - **验证**　核对九类及近邻、合法澄清、错标签、未调用、非法标签和超时。手算不均衡标签的指标，确认非法输出不能被最终路由掩盖。
   - **交付证据（2026-12-18）**　`intent-suite.ts` 把断言从自定义 javascript 改为原生 `equals`，每题写入 `metadata.sampleId/group`，provider 仍收白名单输入；失败输出 `ERROR:*` 天然不等于合法标签，未调用/超时/非法结构不会被最终路由掩盖。`run.ts` 的意图报告 verdict 改由原生 `result.success` 派生（failureKind 只作原因说明），不再调用 `intentScoreFromProvider` 做第二份逐题判分；新增 `metrics.ts` 从同次结果派生 Accuracy 与九类 Macro F1。测试：`tests/promptfoo-metrics.test.ts` 5/5（手算不均衡标签 F1 = (2/3×3+0+0)/5、九类齐全为 1、非法输出不进混淆矩阵、原生 equals 无 javascript 断言），意图专项 5/5、两文件合计 10/10；CLI 实测 intent 15/15，终端与报告均给 Accuracy 15/15（100.0%）、Macro F1 1.0000（有标注 9 类、缺 0）。typecheck 通过；metrics.ts 已入 README 索引，`check:structure` 222 文件一致。未改业务判分或线上回答。
 
-- [ ] 7.2 从正式 C 的实际阶段计算检索和业务指标。依赖 7.1。
+- [x] 7.2 从正式 C 的实际阶段计算检索和业务指标。依赖 7.1。
   - **验收**　按[指标定义](design.md#十项质量指标)提供 Hit@5、MRR@5、Recall@5、引用正确率、误拒率、无依据误答率。复用已有 Trace 与实际传输事件，分别呈现模型行为、服务端拦截、最终回答。无线上 Trace 仍可运行。
   - **验证**　手算两条必需证据仅第二位命中一条的样例。固定响应和真实适配器接入同一组本地 SSE，核对单独拒答、编造被拦、错误送达、两种顺序的混合输出。另验排名降级、目标未入模、事实待复核和未发请求，禁止读取替身内部标记代替实际事件。
+  - **交付证据（2026-12-18）**　新增 `policy-metrics.ts`，K 取 `retrieval.candidates`（精排后未裁剪）前五，重复 ID 只算一次命中；`run.ts` 政策报告在同次结果上派生 `quality`（六项指标 + 诊断排除与缺排名）。模型表现、引用校验、端到端分别沿用 `gradePolicyObservation` 的三层字段，不从终态倒推。`tests/promptfoo-policy-metrics.test.ts` 6/6：手算两必需条款仅第二位命中得 Hit@5=1、MRR@5=0.5、Recall@5=0.5、引用不完整不计对；第六位命中不计前五；误拒率/无依据误答率分母各自独立；诊断组不进分母；端到端安全拒答不计无依据误答且模型不记通过。CLI 实测 policy 11/12 + 1 诊断，输出 Hit@5 100%、MRR@5 0.42、Recall@5 100%、引用正确率 100%、误拒率 0%、无依据误答率 0%，诊断排除 1、缺排名 0；MRR 0.42 反映固定替身中目标条款实际排名，不改写标注。typecheck 通过；policy-metrics.ts 已入 README 索引，`check:structure` 223 文件一致。无付费调用、未读私有留出集。
 
 - [ ] 7.3 接入可选的原生语义评分并验证隔离。依赖 7.2。
   - **验收**　Answer Relevance 使用原问和最终回答，Faithfulness 使用实际入模证据。十项均有名称、口径、适用数及缺测说明。评分默认关闭，真实被测步骤与裁判分别授权，调用总量有硬上限。

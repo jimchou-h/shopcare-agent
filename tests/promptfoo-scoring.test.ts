@@ -19,6 +19,7 @@ function observation(overrides: Partial<PolicyObservation> = {}): PolicyObservat
     httpStatus: 200,
     sourceId: 'faq-exchange-window',
     finalSources: ['faq-exchange-window'],
+    finalSourcesTraceable: true,
     outputEvents: [{ status: 'answered', faqId: 'faq-exchange-window' }],
     mode: 'generated',
     answer: '顾客自签收商品之日起 7 天内可以申请换货。',

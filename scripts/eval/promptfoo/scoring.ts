@@ -213,15 +213,21 @@ export function gradePolicyObservation(
       'execution_error: 作答缺少可核验的输出事件', 'no_generation');
   }
   if (observation.mode !== 'generated') commonFailures.push(`mode=${observation.mode ?? 'none'}`);
-  // 引用正确要求最终出处覆盖全部 G 且逐条属于必需条款；额外有效引文允许，但不能补缺项。
-  // F 取最终 HTTP 响应的经核验出处；缺该观测时不能凭主出处伪造覆盖。
+  // G 必须全部入模并出现在最终出处；F 可包含有效补充条款，但每条都要可追溯到
+  // 实际入模证据与公开语料原文。主出处仍须是必需条款之一。
   const finalSources = observation.finalSources;
-  const citationCorrect =
+  const requiredCovered =
     allRequiredInModelInput &&
     Array.isArray(finalSources) &&
     expectedIds.length > 0 &&
-    expectedIds.every((id) => finalSources.includes(id)) &&
-    finalSources.every((id) => expectedIds.includes(id)) &&
+    expectedIds.every((id) => finalSources.includes(id));
+  const allFinalTraceable =
+    observation.finalSourcesTraceable === true &&
+    Array.isArray(finalSources) &&
+    finalSources.every((id) => observation.modelInputCandidates.includes(id));
+  const citationCorrect =
+    requiredCovered &&
+    allFinalTraceable &&
     observation.quoteLocatable &&
     !!observation.sourceId &&
     expectedIds.includes(observation.sourceId);

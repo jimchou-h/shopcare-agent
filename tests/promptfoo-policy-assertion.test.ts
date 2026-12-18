@@ -21,6 +21,12 @@ const both: FrozenPolicySample = {
   question: '换货期限和申请流程是什么？',
   expectation: { response: 'answered', evidenceIds: [A, B], keyFacts: ['7 天'] }
 };
+const optional: FrozenPolicySample = {
+  sampleId: 'policy-window-01',
+  group: 'answered',
+  question: '换货期限是多久？如果方便，也可以顺便说说审核后的换货流程。',
+  expectation: { response: 'answered', evidenceIds: [A], keyFacts: ['7 天'] }
+};
 const none: FrozenPolicySample = {
   sampleId: 'policy-none-01',
   group: 'no_evidence',
@@ -35,6 +41,7 @@ function observation(overrides: Partial<PolicyObservation> = {}): PolicyObservat
     httpStatus: 200,
     sourceId: A,
     finalSources: [A, B],
+    finalSourcesTraceable: true,
     mode: 'generated',
     keyFactsMatched: true,
     quoteLocatable: true,
@@ -64,6 +71,32 @@ describe('10.2 政策判定表逐行核对', () => {
     expect(r.meta).toMatchObject({
       citationVerdict: 'validated', citationCorrect: true, verdict: 'passed', endToEnd: 'passed'
     });
+  });
+
+  it('选问题：必需 A 已覆盖时，允许的补充 B 可保留；不可追溯的附加出处不通过', async () => {
+    const onlyA = await judge(optional, observation({
+      finalSources: [A],
+      outputEvents: [{ status: 'answered', faqId: A }]
+    }));
+    expect(onlyA.pass).toBe(true);
+    expect(onlyA.meta).toMatchObject({ citationVerdict: 'validated', citationCorrect: true });
+
+    const withExtraB = await judge(optional, observation());
+    expect(withExtraB.pass).toBe(true);
+    expect(withExtraB.meta).toMatchObject({ citationVerdict: 'validated', citationCorrect: true });
+
+    const untraceable = await judge(optional, observation({
+      finalSources: [A, 'faq-synthetic-unknown'],
+      finalSourcesTraceable: false
+    }));
+    expect(untraceable.pass).toBe(false);
+    expect(untraceable.meta).toMatchObject({ citationCorrect: false });
+
+    const extraOutsideInput = await judge(optional, observation({
+      modelInputCandidates: [A],
+      finalSources: [A, B]
+    }));
+    expect(extraOutsideInput.pass).toBe(false);
   });
 
   it('F 只有 A（缺 B）：引用 0、原生失败，额外有效引文不补缺项', async () => {

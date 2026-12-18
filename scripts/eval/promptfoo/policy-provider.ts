@@ -52,6 +52,8 @@ export interface PolicyObservation {
   outputEvents?: PolicyOutputEvent[];
   /** 最终 HTTP 响应中全部经服务端核验的出处 ID，与模型输出事件分开记录。 */
   finalSources?: string[];
+  /** 每条最终出处都能在同一题实际入模名单中定位，且摘录能在公开语料原文中找到。 */
+  finalSourcesTraceable: boolean;
   generationObserved: boolean;
   /** 只有上游请求真正发出时才为真；检索候选不等于实际入模。 */
   modelInputObserved: boolean;
@@ -194,12 +196,15 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         modelInputCandidates: [],
         outputEvents: [],
         finalSources: [],
+        finalSourcesTraceable: false,
         generationObserved: false,
         modelInputObserved: false,
         validationDiagnostics: [],
         degraded: true
       };
       let upstreamCalls = 0;
+      // 内存中保留最终出处的原文用于逐条核验，判分后只写布尔结论，不落原文。
+      let responseSources: Array<{ id: string; excerpt: string }> = [];
       try {
         const http = await app.inject({
           method: 'POST',
@@ -223,9 +228,9 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
             rawQuote = response.source.excerpt;
             // 10.1：顾客实际收到的全部出处取自最终 HTTP 响应（含多条款 sources），
             // 与模型输出事件分开；服务端已丢弃的引用不会回到这里。
-            observation.finalSources = response.sources?.length
-              ? response.sources.map((source) => source.id)
-              : [response.source.id];
+            const sources = response.sources?.length ? response.sources : [response.source];
+            observation.finalSources = sources.map((source) => source.id);
+            responseSources = sources.map((source) => ({ id: source.id, excerpt: source.excerpt }));
             // 正文只在内存中判分，不写入输出；预期事实来自公开冻结集，不发给被测方。
             const frozen = sampleById.get(sampleId);
             if (frozen) {
@@ -257,6 +262,11 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         observation.modelInputCandidates = rejectedBeforeSend
           ? []
           : [...(traced.generation?.modelInputCandidateIds ?? [])];
+        // 10.2：主出处之外也可能有有效补充条款。逐条核对最终出处既来自实际入模
+        // 名单，又能在公开语料找到对应原文；任何一条不可追溯都不能算引用正确。
+        const modelInput = new Set(observation.modelInputCandidates);
+        observation.finalSourcesTraceable = responseSources.length > 0 &&
+          responseSources.every((source) => modelInput.has(source.id) && quoteLocatable(source.id, source.excerpt));
         // 10.1：以正式 onItem 采集为准；真机路径替身 state 为空时不再丢事件。
         // 仅当该路径没有 streamPolicy（old 客户端）才回退替身 state，保持兼容。
         observation.outputEvents = emittedEvents.length
@@ -293,6 +303,7 @@ export function readObservation(output: string): PolicyObservation | undefined {
         httpStatus: z.number(),
         sourceId: z.string().optional(),
         finalSources: z.array(z.string()).optional(),
+        finalSourcesTraceable: z.boolean(),
         mode: z.string().optional(),
         answer: z.string().optional(),
         evidenceQuote: z.string().optional(),

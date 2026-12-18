@@ -193,6 +193,7 @@ describe('2.2 政策故障注入反例', () => {
       httpStatus: 200,
       sourceId: 'faq-exchange-window',
       finalSources: ['faq-exchange-window'],
+      finalSourcesTraceable: true,
       mode: 'generated',
       answer: '顾客自签收商品之日起 7 天内可以申请换货。',
       evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请，逾期不再受理。',

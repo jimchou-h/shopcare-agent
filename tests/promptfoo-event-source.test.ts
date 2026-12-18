@@ -17,6 +17,7 @@ import {
   runWithSampleScope,
   type RealModeRequest
 } from '../scripts/eval/promptfoo/real-mode';
+import { FAQ_CORPUS } from '../src/server/faq/corpus';
 
 process.env.PROMPTFOO_DISABLE_TELEMETRY = '1';
 process.env.PROMPTFOO_DISABLE_UPDATE = '1';
@@ -112,5 +113,37 @@ describe('10.1 统一事件采集入口', () => {
     const viaReal = await replay(window, 'real', fixtures);
     expect(viaReal.observation).toHaveProperty('finalSources');
     expect((viaReal.observation.finalSources as string[]).length).toBeGreaterThan(0);
+  });
+
+  it('两条路径逐条核验额外有效出处，而不是只核验主出处', async () => {
+    const fixtures = structuredClone(await readPolicyFixtures());
+    const samples = await readFrozenPolicySamples();
+    const source = samples.find((item) => item.sampleId === 'policy-window-01')!;
+    const window = {
+      ...source,
+      question: '换货期限是多久？如果方便，也可以顺便说说审核后的换货流程。'
+    };
+    const entry = fixtures.responses.find(
+      (item) => item.match.questionDigest === questionDigest(source.question)
+    )!;
+    entry.match.questionDigest = questionDigest(window.question);
+    const extra = FAQ_CORPUS.find((item) => item.id === 'faq-exchange-process')!;
+    entry.records = [
+      ...entry.records,
+      {
+        id: 'q1',
+        status: 'answered',
+        faqId: extra.id,
+        evidenceQuote: extra.excerpt,
+        answer: extra.excerpt
+      }
+    ];
+    for (const mode of ['fixture', 'real'] as const) {
+      const observation = await replay(window, mode, fixtures);
+      expect(observation.observation.finalSources).toEqual(
+        expect.arrayContaining(['faq-exchange-window', 'faq-exchange-process'])
+      );
+      expect(observation.observation.finalSourcesTraceable).toBe(true);
+    }
   });
 });

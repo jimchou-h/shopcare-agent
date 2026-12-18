@@ -221,6 +221,9 @@ describe('POST /api/demo/session 领取示例订单', () => {
       editReason() {
         throw new Error('db down');
       },
+      restartExpiredFlow() {
+        throw new Error('db down');
+      },
       findFlow() {
         return null;
       },

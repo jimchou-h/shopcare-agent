@@ -5,6 +5,7 @@ import { handoffResumeResponseSchema } from '../../shared/chat';
 import { handoffActionResponseSchema } from '../../shared/handoff';
 import { useChat, type ChatFlowAction, type ChatMessage } from './use-chat';
 import type { ExchangeNoteInteraction } from '../exchange/exchange-flow-message';
+import type { ExchangeCardState, ExchangeSubmissionStatus } from '../exchange/exchange-flow-message';
 import { clearChatContext, startChatContext, subscribeChatContextReset } from './context-client';
 import { AssistantMessage, modeLabel } from './assistant-message';
 import { FailureMessage } from './failure-message';
@@ -34,6 +35,12 @@ export function CustomerChat() {
   const migratedPairs = useRef(new Set<string>());
   // 正在提交的卡片标识：只锁这张卡，聊天草稿与其它卡仍可编辑。
   const [submittingStepId, setSubmittingStepId] = useState<string>();
+  // 摘要确认状态由卡片上报到页面：确认在途时聊天与所有换货卡都必须暂停。
+  const [exchangeSubmissions, setExchangeSubmissions] = useState<Record<number, ExchangeSubmissionStatus>>({});
+  const handleExchangeSubmissionChange = useCallback((messageId: number, submission: ExchangeSubmissionStatus) => {
+    setExchangeSubmissions((current) => current[messageId] === submission ? current : { ...current, [messageId]: submission });
+  }, []);
+  const exchangeSubmitting = Object.values(exchangeSubmissions).includes('submitting');
   const conversationRef = useRef<HTMLDivElement>(null);
   const scrollToLatest = useCallback(() => {
     const conversation = conversationRef.current;
@@ -184,6 +191,57 @@ export function CustomerChat() {
   });
   const currentStep = [...stepCards].reverse().find((card) => !supersededStepIds.has(card.id));
 
+  // 整页生命周期：按完整消息时间顺序聚合全部换货卡，而不是只看 outcome=step。
+  // 插问等非换货消息不顶替当前卡；新步骤/摘要、终态提示和本地确认结果共同决定唯一入口。
+  const exchangeCardStates = useMemo(() => {
+    const states = new Map<number, ExchangeCardState>();
+    let lifetime: number[] = [];
+    const endLifetime = (state: ExchangeCardState) => {
+      for (const id of lifetime) states.set(id, state);
+      lifetime = [];
+    };
+    for (const message of messages) {
+      if (message.role !== 'assistant') continue;
+      const response = message.response;
+      if (!response || response.status !== 'exchange_flow') continue;
+      if (response.outcome === 'step' || response.outcome === 'summary') {
+        // 同一办理中的新卡替代上一张；重复摘要即使确认标识相同也只保留最新一张。
+        for (const id of lifetime) states.set(id, 'superseded');
+        lifetime = [message.id];
+        states.set(message.id, 'active');
+        continue;
+      }
+      if (
+        response.outcome === 'cancelled' || response.outcome === 'ineligible' ||
+        response.outcome === 'session_required' ||
+        (response.outcome === 'notice' && response.lifecycleReason === 'expired')
+      ) {
+        endLifetime('expired');
+        continue;
+      }
+      if (response.outcome === 'already_submitted') {
+        endLifetime('completed');
+        continue;
+      }
+      // 普通 notice（如提示点击确认按钮）不替换当前卡。
+    }
+    // 本地确认结果：成功与已知失效结束本次办理；结果未知时只保留原卡的重试。
+    for (const [key, submission] of Object.entries(exchangeSubmissions)) {
+      const id = Number(key);
+      if (!states.has(id)) continue;
+      if (submission === 'submitting') states.set(id, 'submitting');
+      else if (submission === 'submitted') states.set(id, 'completed');
+      else if (submission === 'invalid') states.set(id, 'expired');
+    }
+    // 聊天在途、人工接管或确认在途时，所有可操作卡统一暂停；草稿仍保持可编辑。
+    if (status === 'pending' || handoffActive || exchangeSubmitting) {
+      for (const [id, state] of states) {
+        if (state === 'active') states.set(id, 'paused');
+      }
+    }
+    return states;
+  }, [messages, exchangeSubmissions, status, handoffActive, exchangeSubmitting]);
+
   // 草稿迁移：只在同页、同订单、同一步且服务端明确给出替换关系时，从 A 移交 B 一次。
   // 取消重开、换单、换访客和刷新都不带 replacesInteractionId，自然不会迁移。
   useEffect(() => {
@@ -276,14 +334,19 @@ export function CustomerChat() {
     target?.focus();
   }, []);
 
-  // 卡片动作与聊天发送互斥：pending 时不再发送第二次，也不中止正在回复的上一轮。
+  // 卡片动作与聊天发送互斥：聊天或确认在途时不再发送第二次，也不中止正在回复的上一轮。
   const handleFlowAction = useCallback((action: ChatFlowAction, label: string) => {
-    if (status === 'pending') return;
+    if (status === 'pending' || exchangeSubmitting) return;
     if (action.type === 'exchange_reason' || action.type === 'exchange_declaration') {
       setSubmittingStepId(action.interactionId);
     }
     sendAction(action, label);
-  }, [sendAction, status]);
+  }, [sendAction, status, exchangeSubmitting]);
+  // 旧客户端卡片没有交互标识时回退文本发送，同样受在途互斥保护。
+  const handleCardSend = useCallback((question: string) => {
+    if (status === 'pending' || exchangeSubmitting) return;
+    send(question);
+  }, [send, status, exchangeSubmitting]);
 
   // 提交结束（成功/失败/取消）后解除本卡锁定；聊天草稿不受影响。
   const previousStatus = useRef(status);
@@ -338,6 +401,8 @@ export function CustomerChat() {
   // 表单提交：阻止默认刷新，把草稿交给 useChat 的 submit 发起问答。
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // 确认在途时禁止另起聊天；草稿保持原样，等待确认结果后由顾客决定。
+    if (status === 'pending' || exchangeSubmitting) return;
     submit();
   }
 
@@ -515,7 +580,7 @@ export function CustomerChat() {
                             onClearDraft={clearSubmittedDraft}
                             onScrollToLatest={scrollToLatest}
                             onCancel={cancel}
-                            onSend={send}
+                            onSend={handleCardSend}
                             onAction={handleFlowAction}
                             onClaim={demoSession.claim}
                             claimPending={claimPending}
@@ -529,6 +594,9 @@ export function CustomerChat() {
                             exchangeStepSuperseded={supersededStepIds.has(message.id)}
                             exchangeActionsLocked={handoffActive}
                             exchangeNote={stepInteraction(message)}
+                            exchangeCardState={exchangeCardStates.get(message.id)}
+                            messageId={message.id}
+                            onExchangeSubmissionChange={handleExchangeSubmissionChange}
                             traceId={message.process?.traceId}
                             onProcess={(updater) => updateMessageProcess(message.id, updater)}
                           />}
@@ -542,6 +610,7 @@ export function CustomerChat() {
                             message={message}
                             onRetry={retry}
                             retryable={!message.fieldError && !message.knownInvalid}
+                            retryDisabled={status === 'pending' || exchangeSubmitting}
                           />
                           {message.process && <ProcessPanel process={message.process} />}
                         </>
@@ -599,8 +668,8 @@ export function CustomerChat() {
                       type="primary"
                       htmlType="submit"
                       className="composer-submit"
-                      loading={status === 'pending'}
-                      disabled={status === 'pending'}
+                      loading={status === 'pending' || exchangeSubmitting}
+                      disabled={status === 'pending' || exchangeSubmitting}
                     >
                       {handoffClosed ? '发送' : '查询'}
                     </Button>
@@ -628,11 +697,11 @@ export function CustomerChat() {
                         {example}
                       </Button>
                     ))}
-                    <Button size="small" className="prompt-chip" disabled={status === 'pending' || returnStartLocked}
+                    <Button size="small" className="prompt-chip" disabled={status === 'pending' || exchangeSubmitting || returnStartLocked}
                       onClick={() => sendAction({ type: 'return_start' }, '发起退货')}>
                       发起退货
                     </Button>
-                    <Button size="small" className="prompt-chip" disabled={status === 'pending' || returnSubmitting}
+                    <Button size="small" className="prompt-chip" disabled={status === 'pending' || exchangeSubmitting || returnSubmitting}
                       onClick={() => sendAction({ type: 'return_resume' }, '继续退货')}>
                       继续退货
                     </Button>

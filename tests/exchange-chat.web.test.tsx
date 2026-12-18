@@ -134,6 +134,26 @@ function userMessageTexts(): string[] {
   return screen.getAllByTestId('user-message').map((node) => node.textContent ?? '');
 }
 
+/** 整页统计：只有带 active 生命周期标记的换货卡才是可操作入口。 */
+function activeExchangeCardCount(): number {
+  return document.querySelectorAll('[data-testid="exchange-card"][data-card-state="active"]').length;
+}
+
+function exchangeCardStates(): string[] {
+  return Array.from(document.querySelectorAll('[data-testid="exchange-card"]'))
+    .map((node) => node.getAttribute('data-card-state') ?? '');
+}
+
+async function reachSummary(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(screen.getByLabelText('你的问题'), '我想换货');
+  await user.click(screen.getByRole('button', { name: '查询' }));
+  await screen.findByRole('button', { name: '质量问题' });
+  await user.click(screen.getByRole('button', { name: '质量问题' }));
+  await screen.findByRole('button', { name: '齐全' });
+  await user.click(screen.getByRole('button', { name: '齐全' }));
+  return screen.findByTestId('exchange-summary');
+}
+
 describe('顾客在对话里办理换货', () => {
   it('逐轮补充原因和申报，摘要展示订单、运费、出处并可确认提交', async () => {
     const fetchMock = mockConversation([reasonStep, declarationStep, summaryResponse]);
@@ -1084,5 +1104,257 @@ describe('请求中断与人工暂停边界（2.3）', () => {
     expect(await screen.findByText('原摘要已失效，请重新核对。')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '确认提交' })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => url === '/api/exchange/confirm')).toBe(false);
+  }, 10_000);
+});
+
+describe('整页换货卡片生命周期与聊天互斥（#140/#138 复验）', () => {
+  const cancelledResponse: ChatResponse = {
+    status: 'exchange_flow', outcome: 'cancelled', message: '已取消本次换货。'
+  };
+  const alreadySubmittedResponse: ChatResponse = {
+    status: 'exchange_flow', outcome: 'already_submitted',
+    application: { applicationId: 'EX-AB12CD34EF56', status: 'submitted' },
+    message: '该订单已有换货申请。'
+  };
+  const expiredNotice: ChatResponse = {
+    status: 'exchange_flow', outcome: 'notice',
+    message: '该换货摘要已过期，请重新核对。', lifecycleReason: 'expired'
+  };
+
+  it('原因→申报→首次摘要：整页始终只有一张可操作卡，旧步骤只读', async () => {
+    vi.stubGlobal('fetch', mockConversation([reasonStep, declarationStep, summaryResponse]));
+    render(<App />);
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText('你的问题'), '我想换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await screen.findByRole('button', { name: '质量问题' });
+    expect(activeExchangeCardCount()).toBe(1);
+
+    await user.click(screen.getByRole('button', { name: '质量问题' }));
+    await screen.findByRole('button', { name: '齐全' });
+    expect(activeExchangeCardCount()).toBe(1);
+
+    await user.click(screen.getByRole('button', { name: '齐全' }));
+    await screen.findByTestId('exchange-summary');
+    expect(activeExchangeCardCount()).toBe(1);
+    expect(exchangeCardStates()).toEqual(['superseded', 'superseded', 'active']);
+  }, 10_000);
+
+  it('返回修改原因后新原因与新摘要各只有一张可操作卡，旧摘要和申报只读', async () => {
+    const edited: ChatResponse = { ...reasonStep, interactionId: 'reason-after-edit' };
+    const declaration2: ChatResponse = { ...declarationStep, interactionId: 'declaration-after-edit' };
+    const summary2: ChatResponse = { ...summaryResponse, confirmationId: 'confirm-after-edit-0001' };
+    vi.stubGlobal('fetch', mockConversation([
+      reasonStep, declarationStep, summaryResponse, edited, declaration2, summary2
+    ]));
+    render(<App />);
+    const user = userEvent.setup();
+
+    await reachSummary(user);
+    await user.click(within(screen.getByTestId('exchange-summary'))
+      .getByRole('button', { name: '返回修改原因' }));
+    await waitFor(() => expect(screen.getAllByTestId('exchange-step')).toHaveLength(3));
+    expect(activeExchangeCardCount()).toBe(1);
+
+    await user.click(screen.getAllByRole('button', { name: '质量问题' }).at(-1)!);
+    await waitFor(() => expect(screen.getAllByTestId('exchange-step')).toHaveLength(4));
+    expect(activeExchangeCardCount()).toBe(1);
+
+    await user.click(screen.getAllByRole('button', { name: '齐全' }).at(-1)!);
+    await waitFor(() => expect(screen.getAllByTestId('exchange-summary')).toHaveLength(2));
+    expect(activeExchangeCardCount()).toBe(1);
+    expect(exchangeCardStates()).toEqual([
+      'superseded', 'superseded', 'superseded', 'superseded', 'superseded', 'active'
+    ]);
+  }, 10_000);
+
+  it('确认成功后可操作卡为 0，再次诉求返回同一回执仍为 0', async () => {
+    vi.stubGlobal('fetch', mockConversation([
+      reasonStep, declarationStep, summaryResponse, alreadySubmittedResponse
+    ]));
+    render(<App />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText('你的问题');
+
+    await reachSummary(user);
+    await user.click(screen.getByRole('button', { name: '确认提交' }));
+    expect(await screen.findByTestId('exchange-receipt')).toBeInTheDocument();
+    expect(activeExchangeCardCount()).toBe(0);
+    expect(exchangeCardStates()).toEqual(['superseded', 'superseded', 'completed']);
+
+    await user.clear(input);
+    await user.type(input, '我要换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    expect(await screen.findByText('该订单已有换货申请。')).toBeInTheDocument();
+    expect(activeExchangeCardCount()).toBe(0);
+  }, 10_000);
+
+  it('在摘要处说「取消换货」后整页可操作卡为 0', async () => {
+    vi.stubGlobal('fetch', mockConversation([
+      reasonStep, declarationStep, summaryResponse, cancelledResponse
+    ]));
+    render(<App />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText('你的问题');
+
+    await reachSummary(user);
+    await user.clear(input);
+    await user.type(input, '取消换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    expect(await screen.findByText('已取消本次换货。')).toBeInTheDocument();
+    expect(activeExchangeCardCount()).toBe(0);
+    expect(exchangeCardStates()).toEqual(['superseded', 'superseded', 'expired']);
+  }, 10_000);
+
+  it('在原因步骤说「取消换货」后整页可操作卡为 0', async () => {
+    vi.stubGlobal('fetch', mockConversation([reasonStep, cancelledResponse]));
+    render(<App />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText('你的问题');
+
+    await user.type(input, '我想换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await screen.findByRole('button', { name: '质量问题' });
+    expect(activeExchangeCardCount()).toBe(1);
+
+    await user.clear(input);
+    await user.type(input, '取消换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    expect(await screen.findByText('已取消本次换货。')).toBeInTheDocument();
+    expect(activeExchangeCardCount()).toBe(0);
+    expect(exchangeCardStates()).toEqual(['expired']);
+  }, 10_000);
+
+  it('「继续换货」重新展示同一有效摘要时只保留最新一张可操作卡', async () => {
+    vi.stubGlobal('fetch', mockConversation([
+      reasonStep, declarationStep, summaryResponse, summaryResponse
+    ]));
+    render(<App />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText('你的问题');
+
+    await reachSummary(user);
+    await user.clear(input);
+    await user.type(input, '继续换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => expect(screen.getAllByTestId('exchange-summary')).toHaveLength(2));
+    expect(activeExchangeCardCount()).toBe(1);
+    expect(exchangeCardStates()).toEqual([
+      'superseded', 'superseded', 'superseded', 'active'
+    ]);
+  }, 10_000);
+
+  it('过期提示使全部历史换货卡失效，可操作卡为 0', async () => {
+    vi.stubGlobal('fetch', mockConversation([
+      reasonStep, declarationStep, summaryResponse, expiredNotice
+    ]));
+    render(<App />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText('你的问题');
+
+    await reachSummary(user);
+    await user.clear(input);
+    await user.type(input, '继续换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    expect(await screen.findByText('该换货摘要已过期，请重新核对。')).toBeInTheDocument();
+    expect(activeExchangeCardCount()).toBe(0);
+    expect(exchangeCardStates()).toEqual(['superseded', 'superseded', 'expired']);
+  }, 10_000);
+
+  it('政策问题流式返回期间确认按钮禁用且不发出确认请求', async () => {
+    let resolvePolicy: (value: Response) => void = () => undefined;
+    const pendingPolicy = new Promise<Response>((resolve) => { resolvePolicy = resolve; });
+    const queue = [reasonStep, declarationStep, summaryResponse];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/demo/session') return jsonResponse(claimed);
+      if (url === '/api/chat/stream') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        if (body.question === '换货期限是多久？') return pendingPolicy;
+        return sseResponse(queue.shift());
+      }
+      if (url === '/api/exchange/confirm') return jsonResponse(submittedResponse);
+      throw new Error(`未预期的请求：${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText('你的问题');
+
+    await reachSummary(user);
+    await user.type(input, '换货期限是多久？');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => {
+      const submit = document.querySelector<HTMLButtonElement>('.composer-submit');
+      expect(submit?.disabled).toBe(true);
+    });
+
+    const confirm = within(screen.getByTestId('exchange-summary'))
+      .getByRole('button', { name: '确认提交' });
+    expect(confirm).toBeDisabled();
+    expect(activeExchangeCardCount()).toBe(0);
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/exchange/confirm')).toHaveLength(0);
+
+    resolvePolicy(sseResponse(answered));
+    expect(await screen.findByTestId('answer-text')).toHaveTextContent(answered.answer);
+    await waitFor(() => expect(confirm).toBeEnabled());
+    expect(activeExchangeCardCount()).toBe(1);
+  }, 10_000);
+
+  it('确认在途时聊天发送、快捷动作与重试全部锁定，草稿仍可编辑', async () => {
+    let resolveConfirm: (value: unknown) => void = () => undefined;
+    const pendingConfirm = new Promise((resolve) => { resolveConfirm = resolve; });
+    let editFailed = false;
+    const queue = [reasonStep, declarationStep, summaryResponse];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/demo/session') return jsonResponse(claimed);
+      if (url === '/api/chat/stream') {
+        const body = JSON.parse(String(init?.body)) as { action?: { type?: string } };
+        if (body.action?.type === 'exchange_edit_reason' && !editFailed) {
+          editFailed = true;
+          throw new TypeError('network down');
+        }
+        return sseResponse(queue.shift());
+      }
+      if (url === '/api/exchange/confirm') return pendingConfirm;
+      throw new Error(`未预期的请求：${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = userEvent.setup();
+
+    await reachSummary(user);
+    const summaryCard = screen.getByTestId('exchange-summary');
+    await user.click(within(summaryCard).getByRole('button', { name: '返回修改原因' }));
+    expect(await screen.findByTestId('request-failed')).toBeInTheDocument();
+    const retry = screen.getByRole('button', { name: '重试' });
+    expect(retry).toBeEnabled();
+
+    const chatCallsBefore = fetchMock.mock.calls.filter(([url]) => url === '/api/chat/stream').length;
+    await user.click(within(summaryCard).getByRole('button', { name: '确认提交' }));
+    await waitFor(() => expect(summaryCard.parentElement).toHaveAttribute('data-card-state', 'submitting'));
+
+    expect(document.querySelector<HTMLButtonElement>('.composer-submit')?.disabled).toBe(true);
+    expect(screen.getByRole('button', { name: '发起退货' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '继续退货' })).toBeDisabled();
+    expect(retry).toBeDisabled();
+    expect(within(summaryCard).getByRole('button', { name: '返回修改原因' })).toBeDisabled();
+    expect(activeExchangeCardCount()).toBe(0);
+
+    const input = screen.getByLabelText('你的问题');
+    await user.type(input, '还没发出的补充');
+    expect(input).toHaveValue('还没发出的补充');
+
+    // 绕过原生 disabled 直接派发事件，确认互斥由页面逻辑再次拦截。
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.composer-submit')!);
+    fireEvent.click(retry);
+    fireEvent.click(screen.getByRole('button', { name: '发起退货' }));
+    fireEvent.click(within(summaryCard).getByRole('button', { name: '返回修改原因' }));
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/chat/stream')).toHaveLength(chatCallsBefore);
+
+    resolveConfirm(jsonResponse(submittedResponse));
+    expect(await screen.findByTestId('exchange-receipt')).toBeInTheDocument();
+    expect(document.querySelector<HTMLButtonElement>('.composer-submit')?.disabled).toBe(false);
+    expect(input).toHaveValue('还没发出的补充');
   }, 10_000);
 });

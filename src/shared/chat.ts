@@ -261,7 +261,12 @@ const exchangeFlowCancelledSchema = z.object({
 const exchangeFlowNoticeSchema = z.object({
   ...exchangeFlowBase,
   outcome: z.literal('notice'),
-  message: z.string()
+  message: z.string(),
+  /**
+   * 提示对应的生命周期原因；只有明确给出原因的提示才改变页面卡片权限。
+   * 当前仅「摘要过期」会顶替旧卡，普通确认提示不使当前卡失效。
+   */
+  lifecycleReason: z.literal('expired').optional()
 });
 
 /** 缺少会话令牌时无法归属订单，先引导领取示例订单。 */

@@ -374,7 +374,8 @@ function parseDeclaration(question: string): ExchangeDeclaration | null {
 function reasonStep(
   orderId: string,
   interactionId: string,
-  replacesInteractionId?: string
+  replacesInteractionId?: string,
+  message?: string
 ): ExchangeFlowResponse {
   return {
     status: 'exchange_flow',
@@ -384,7 +385,7 @@ function reasonStep(
     interactionId,
     // 只有同一步接续轮换标识时才指向上一标识；首问与重提示都不生成。
     ...(replacesInteractionId ? { replacesInteractionId } : {}),
-    message: EXCHANGE_FLOW_MESSAGES.reasonStep,
+    message: message ?? EXCHANGE_FLOW_MESSAGES.reasonStep,
     options: REASON_OPTIONS
   };
 }
@@ -483,8 +484,16 @@ function summaryResponse(input: {
   };
 }
 
-function notice(message: string): ExchangeFlowResponse {
-  return { status: 'exchange_flow', outcome: 'notice', message };
+function notice(
+  message: string,
+  lifecycleReason?: 'expired'
+): ExchangeFlowResponse {
+  return {
+    status: 'exchange_flow',
+    outcome: 'notice',
+    message,
+    ...(lifecycleReason ? { lifecycleReason } : {})
+  };
 }
 
 function cancelled(): ExchangeFlowResponse {
@@ -571,7 +580,7 @@ function summaryFromFlow(
   // 摘要过期时不再拼出带确认标识的可提交卡片：页面否则会显示可点确认，
   // 只有点击后才报 expired。这里直接返回失效提示，引导顾客重新核对。
   if (flow.expiresAt <= deps.now) {
-    return notice(EXCHANGE_FLOW_MESSAGES.confirmExpired);
+    return notice(EXCHANGE_FLOW_MESSAGES.confirmExpired, 'expired');
   }
   // 订单查不到时同样不展示摘要，避免引用失效订单的信息。
   const order = deps.repository.findOrder(visitorId, flow.orderId);
@@ -607,6 +616,34 @@ function resumeOwnFlow(
   if (application) {
     deps.repository.clearFlow(session.visitorId);
     return alreadySubmitted(application);
+  }
+
+  // 明确再次发起或恢复时，过期确认不再只给提示：先原子作废旧摘要、清空说明并
+  // 重置进度，再返回可执行的原因步骤。陈旧分类结果（rotate=false）不改状态，
+  // 仍可得到带 lifecycleReason 的过期提示；不延长旧确认、不迁移旧草稿。
+  if (
+    rotate &&
+    flow.step === 'confirmation' &&
+    flow.expiresAt !== null &&
+    flow.expiresAt <= deps.now
+  ) {
+    const restarted = deps.repository.restartExpiredFlow(session.visitorId, deps.now);
+    if (restarted.outcome === 'restarted') {
+      return reasonStep(
+        session.orderId,
+        restarted.interactionId,
+        undefined,
+        EXCHANGE_FLOW_MESSAGES.expiredRestart
+      );
+    }
+    // 并发提交等预条件变化：回读本人回执，不按旧快照写任何东西。
+    const submitted = deps.repository.findExchangeApplication(
+      session.visitorId, session.orderId
+    );
+    if (submitted) {
+      deps.repository.clearFlow(session.visitorId);
+      return alreadySubmitted(submitted);
+    }
   }
 
   // 有效确认摘要：原标识、原截止时间，不轮换、不续期。

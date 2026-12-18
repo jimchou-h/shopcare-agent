@@ -2165,34 +2165,144 @@ describe('说明在旧按钮、跨访客与过期入口后不被改写（2.3）'
     }, { now: () => now });
   });
 
-  it('摘要过期后再说「我要换货」不返回可点的旧确认，提示重新核对', async () => {
-    // 验收 P2：design.md 第 6 节要求「摘要过期或已被替换 → 禁用旧确认，
-    // 不从旧进度拼出可提交的过期摘要」。恢复路径曾原样返回带确认标识的摘要，
-    // 页面因此仍显示可点确认，只有点击后才报 expired。
+  it('摘要过期后陈旧按钮只提示失效，明确「我要换货」才恢复为原因步骤', async () => {
+    // 验收重开缺陷 C：过期摘要不能再返回可点确认；陈旧按钮可只给过期提示，
+    // 但下一次明确发起必须给出可执行路径，且旧确认与旧说明一并作废。
     let now = NOW;
     await withHarness(async (harness) => {
-      const { cookie } = await harness.claim();
+      const { cookie, orderId } = await harness.claim();
       const { declarationId } = await reasonWithNote(harness, cookie);
       const summary = await harness.action(
         { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' },
         { cookie }
       );
       const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
-      expect(summary.json()).toMatchObject({ outcome: 'summary' });
+      expect(summary.json()).toMatchObject({ outcome: 'summary', summary: { reasonNote: marker } });
+      const before = harness.readAll<{
+        interaction_id: string; flow_trace_id: string; expires_at: number;
+      }>('SELECT interaction_id, flow_trace_id, expires_at FROM exchange_flows')[0]!;
 
       now += 11 * 60 * 1000;
-      const repeated = await harness.ask('我要换货', { cookie });
-      const body = repeated.json();
-      // 不再拼出带确认标识的过期摘要，也不回显说明原文。
-      expect(body.outcome).toBe('notice');
+
+      // 旧页面残留的申报按钮重放：只得到带生命周期原因的过期提示，不自动重办。
+      const staleButton = await harness.action(
+        { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' },
+        { cookie }
+      );
+      expect(staleButton.json()).toMatchObject({
+        outcome: 'notice', lifecycleReason: 'expired'
+      });
+      expect(staleButton.json()).not.toHaveProperty('confirmationId');
+      expect(harness.readAll<{ superseded_at: number | null; reason_note: string | null }>(
+        'SELECT superseded_at, reason_note FROM exchange_summaries'
+      )).toEqual([{ superseded_at: null, reason_note: marker }]);
+      expect(harness.readAll('SELECT * FROM exchange_applications')).toEqual([]);
+
+      // 明确再次发起：回到可操作的原因步骤，不迁移旧草稿、不延长旧截止时间。
+      const recovered = await harness.ask('我要换货', { cookie });
+      const body = recovered.json<{
+        outcome: string; step: string; orderId: string; interactionId: string;
+        options: string[]; message: string;
+      }>();
+      expect(recovered.statusCode, recovered.body).toBe(200);
+      expect(body).toMatchObject({ outcome: 'step', step: 'reason', orderId });
+      expect(body.options).toEqual(['质量问题', '其他原因']);
+      expect(String(body.message)).toContain('重新选择换货原因');
+      expect(body).not.toHaveProperty('replacesInteractionId');
       expect(body).not.toHaveProperty('confirmationId');
       expect(body).not.toHaveProperty('summary');
       expect(JSON.stringify(body)).not.toContain(marker);
-      expect(String(body.message)).toContain('重新核对');
-      // 旧确认仍未产生申请，说明仍只留在摘要行里供本人回查。
+      expect(body.interactionId).not.toBe(before.interaction_id);
+
+      const summaries = harness.readAll<{
+        confirmation_id: string; superseded_at: number | null; reason_note: string | null;
+        expires_at: number;
+      }>('SELECT confirmation_id, superseded_at, reason_note, expires_at FROM exchange_summaries');
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0]).toMatchObject({
+        confirmation_id: confirmationId,
+        reason_note: null,
+        expires_at: before.expires_at
+      });
+      expect(summaries[0]!.superseded_at).not.toBeNull();
+      const flow = harness.readAll<{
+        step: string; reason: string | null; reason_note: string | null;
+        confirmation_id: string | null; expires_at: number | null;
+        interaction_id: string; flow_trace_id: string;
+      }>('SELECT * FROM exchange_flows')[0]!;
+      expect(flow).toMatchObject({
+        step: 'reason', reason: null, reason_note: null,
+        confirmation_id: null, expires_at: null,
+        interaction_id: body.interactionId
+      });
+      expect(flow.flow_trace_id).not.toBe(before.flow_trace_id);
       expect(harness.readAll('SELECT * FROM exchange_applications')).toEqual([]);
+
+      // 旧确认不可再用；旧说明不进入失效响应。
       const stale = await harness.confirm({ confirmationId }, { cookie });
-      expect(stale.json()).toMatchObject({ outcome: 'expired' });
+      expect(stale.json()).toMatchObject({ outcome: 'superseded' });
+      expect(stale.json()).not.toHaveProperty('application');
+      expect(JSON.stringify(stale.json())).not.toContain(marker);
+      expect(harness.readAll('SELECT * FROM exchange_applications')).toEqual([]);
+
+      // 重新选择原因并申报，只生成一笔带新说明的申请。
+      const newNote = 'SYNTH-MARK-P2-新说明';
+      const newReason = await harness.action(
+        { type: 'exchange_reason', interactionId: body.interactionId, value: 'other', reasonNote: newNote },
+        { cookie }
+      );
+      expect(newReason.json()).toMatchObject({ outcome: 'step', step: 'declaration', reason: 'other' });
+      const newSummary = await harness.action(
+        {
+          type: 'exchange_declaration',
+          interactionId: newReason.json<{ interactionId: string }>().interactionId,
+          value: 'complete'
+        },
+        { cookie }
+      );
+      expect(newSummary.json()).toMatchObject({ outcome: 'summary', summary: { reasonNote: newNote } });
+      const submitted = await harness.confirm(
+        { confirmationId: newSummary.json<{ confirmationId: string }>().confirmationId },
+        { cookie }
+      );
+      expect(submitted.json()).toMatchObject({ outcome: 'submitted', application: { reasonNote: newNote } });
+      expect(harness.readAll('SELECT * FROM exchange_applications')).toHaveLength(1);
+      expect(harness.readAll<{ reason_note: string | null }>(
+        'SELECT reason_note FROM exchange_applications'
+      )).toEqual([{ reason_note: newNote }]);
+      const receipt = await harness.ask(`查订单 ${orderId}`, { cookie });
+      expect(receipt.json()).toMatchObject({ exchange: { reasonNote: newNote } });
+      expect(JSON.stringify(receipt.json())).not.toContain(marker);
+    }, { now: () => now });
+  });
+
+  it('过期摘要明确「继续换货」同样恢复到原因步骤且不写申请', async () => {
+    let now = NOW;
+    await withHarness(async (harness) => {
+      const { cookie, orderId } = await harness.claim();
+      const { declarationId } = await reasonWithNote(harness, cookie);
+      const summary = await harness.action(
+        { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' },
+        { cookie }
+      );
+      const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+
+      now += 11 * 60 * 1000;
+      const resumed = await harness.ask('继续换货', { cookie });
+      expect(resumed.json()).toMatchObject({
+        outcome: 'step', step: 'reason', orderId
+      });
+      expect(resumed.json().options).toEqual(['质量问题', '其他原因']);
+      expect(resumed.json()).not.toHaveProperty('replacesInteractionId');
+      expect(JSON.stringify(resumed.json())).not.toContain(marker);
+      expect(harness.readAll<{ reason_note: string | null; superseded_at: number | null }>(
+        'SELECT reason_note, superseded_at FROM exchange_summaries'
+      )).toEqual([{ reason_note: null, superseded_at: expect.any(Number) }]);
+      expect(harness.readAll('SELECT * FROM exchange_applications')).toEqual([]);
+
+      const stale = await harness.confirm({ confirmationId }, { cookie });
+      expect(stale.json()).toMatchObject({ outcome: 'superseded' });
+      expect(JSON.stringify(stale.json())).not.toContain(marker);
     }, { now: () => now });
   });
 });

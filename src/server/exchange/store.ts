@@ -84,6 +84,11 @@ export type EditExchangeReasonResult =
   | { outcome: 'already_submitted'; application: ExchangeApplicationRecord }
   | { outcome: 'invalid' };
 
+/** 过期恢复结果；invalid 表示预条件已变化，调用方按当前状态继续，不写入申请。 */
+export type RestartExpiredFlowResult =
+  | { outcome: 'restarted'; interactionId: string }
+  | { outcome: 'invalid' };
+
 /** 确认结果；只有 `submitted` 产生了或复用了已写入的申请。 */
 export type ConfirmExchangeResult =
   | {
@@ -140,6 +145,13 @@ export interface ExchangeStore {
     input: EditExchangeReasonInput,
     now: number
   ): EditExchangeReasonResult;
+  /**
+   * 原子恢复过期的确认办理：作废旧摘要并清空说明，把同单进度重置到原因步骤。
+   *
+   * 只在本人同单进度处于 confirmation、摘要已过期、未提交申请且无人工接管时生效；
+   * 成功时轮换交互标识与办理关联标识，供新一轮办理使用。
+   */
+  restartExpiredFlow(visitorId: string, now: number): RestartExpiredFlowResult;
   /** 读取当前访客的办理进度；不存在时返回 null。 */
   findFlow(visitorId: string): ExchangeFlowRecord | null;
   /**
@@ -299,10 +311,11 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
           return null;
         }
         // 先把该订单尚未使用或替换的旧摘要标记为替换，凭旧标识提交时即告失效。
+        // 旧快照中的说明随作废一起清空，只保留在新摘要与最终申请里。
         db.prepare(
           `UPDATE exchange_summaries
-             SET superseded_at = ?
-           WHERE order_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
+              SET superseded_at = ?, reason_note = NULL
+            WHERE order_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
         ).run(input.now, input.orderId);
 
         // 写入新摘要，绑定会话摘要、原因、商品状态与有效期供确认时复核。
@@ -351,6 +364,13 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
     },
 
     confirmExchange(input) {
+      // 不合资格时摘要没有产生申请，也没有被新摘要替换；仍保留失效原因供重试查看，
+      // 但不再保存本人说明，避免失效快照长期滞留。
+      const clearIneligibleNote = db.prepare(
+        `UPDATE exchange_summaries
+            SET reason_note = NULL
+          WHERE confirmation_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
+      );
       // 摘要上的关联标识在确认后仍然保留，重试时也能回查到同一办理。
       const flowIdOf = (confirmationId: string): string | undefined => {
         const row = findSummary.get(confirmationId);
@@ -421,6 +441,7 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         // 已验证摘要归属且没有原换货结果时，先说明已经提交的退货冲突。
         // 退货工具在同一数据库用写事务复核换货申请；先提交的一方才会写入。
         if (submittedReturn.get(orderId, input.visitorId)) {
+          clearIneligibleNote.run(input.confirmationId);
           db.exec('COMMIT');
           return {
             outcome: 'ineligible', reason: 'return_exists',
@@ -468,6 +489,7 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         });
         // 复核不通过则不写入申请，返回原因由接口附上对应政策。
         if (!eligibility.eligible) {
+          clearIneligibleNote.run(input.confirmationId);
           db.exec('COMMIT');
           return {
             outcome: 'ineligible',
@@ -491,8 +513,9 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
           summaryReasonNote ?? null,
           input.now
         );
+        // 摘要已消费：说明只留在申请行，供幂等回执与回读使用。
         db.prepare(
-          'UPDATE exchange_summaries SET consumed_at = ? WHERE confirmation_id = ?'
+          'UPDATE exchange_summaries SET consumed_at = ?, reason_note = NULL WHERE confirmation_id = ?'
         ).run(input.now, input.confirmationId);
 
         // 已提交后不再保留对话办理进度；恢复时直接返回已受理的申请。
@@ -561,9 +584,10 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
       db.exec('BEGIN IMMEDIATE');
       try {
         // 重新发起即作废该访客尚未提交的摘要，避免旧确认沿用旧原因和运费条件提交。
+        // 作废快照不再保存说明。
         db.prepare(
           `UPDATE exchange_summaries
-              SET superseded_at = ?
+              SET superseded_at = ?, reason_note = NULL
             WHERE visitor_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
         ).run(input.now, input.visitorId);
 
@@ -651,7 +675,7 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         // 同一写事务里作废该访客所有未消费摘要，并撤销下游申报与失效说明。
         db.prepare(
           `UPDATE exchange_summaries
-              SET superseded_at = ?
+              SET superseded_at = ?, reason_note = NULL
             WHERE visitor_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
         ).run(now, visitorId);
         const interactionId = createInteractionId();
@@ -667,6 +691,58 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
 
         db.exec('COMMIT');
         return { outcome: 'edited', interactionId };
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+
+    restartExpiredFlow(visitorId, now) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const flow = findFlowRow.get(visitorId);
+        if (
+          !flow ||
+          String(flow.step) !== 'confirmation' ||
+          flow.expires_at === null ||
+          Number(flow.expires_at) > now
+        ) {
+          db.exec('COMMIT');
+          return { outcome: 'invalid' };
+        }
+        const orderId = String(flow.order_id);
+        // 已受理或并发提交时只回当前状态，不重开办理、不写第二笔申请。
+        if (findOwnedApplication.get(orderId, visitorId)) {
+          db.exec('COMMIT');
+          return { outcome: 'invalid' };
+        }
+        // 人工接管期间禁止恢复；沿用与其他写操作相同的交接守卫。
+        if (db.prepare("SELECT 1 FROM handoff_tickets WHERE visitor_id = ? AND state IN ('waiting', 'in_progress')").get(visitorId)) {
+          throw new Error('handoff_active');
+        }
+
+        // 旧摘要即使尚未过期戳记也一并作废，说明只随新一轮选择生成。
+        db.prepare(
+          `UPDATE exchange_summaries
+              SET superseded_at = ?, reason_note = NULL
+            WHERE visitor_id = ? AND order_id = ?
+              AND superseded_at IS NULL AND consumed_at IS NULL`
+        ).run(now, visitorId, orderId);
+
+        const interactionId = createInteractionId();
+        const flowId = createFlowId();
+        db.prepare(
+          `UPDATE exchange_flows
+              SET step = 'reason', reason = NULL, reason_note = NULL,
+                  item_intact = 0, accessories_complete = 0,
+                  original_packaging = 0, gift_complete = 0,
+                  confirmation_id = NULL, expires_at = NULL,
+                  interaction_id = ?, flow_trace_id = ?, updated_at = ?
+            WHERE visitor_id = ?`
+        ).run(interactionId, flowId, now, visitorId);
+
+        db.exec('COMMIT');
+        return { outcome: 'restarted', interactionId };
       } catch (error) {
         db.exec('ROLLBACK');
         throw error;
@@ -740,7 +816,7 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         // 撤销该访客所有尚未使用或替换的摘要，旧确认按钮因此无法再提交。
         db.prepare(
           `UPDATE exchange_summaries
-              SET superseded_at = ?
+              SET superseded_at = ?, reason_note = NULL
             WHERE visitor_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
         ).run(now, visitorId);
         db.prepare('DELETE FROM exchange_flows WHERE visitor_id = ?').run(visitorId);

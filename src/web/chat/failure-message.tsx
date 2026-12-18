@@ -4,7 +4,8 @@ import { Alert, Button, Flex, Typography } from 'antd';
 export function FailureMessage({
   message,
   onRetry,
-  retryable = true
+  retryable = true,
+  retryDisabled = false
 }: {
   message: {
     id: number;
@@ -18,6 +19,8 @@ export function FailureMessage({
   onRetry: (id: number) => void;
   /** 已知失效时关闭重放入口，改由当前卡就地修正或重新核对。 */
   retryable?: boolean;
+  /** 聊天或确认在途时暂时锁定原请求重试，不改变结果未知时的重试权限。 */
+  retryDisabled?: boolean;
 }) {
   return (
     <Alert
@@ -37,7 +40,7 @@ export function FailureMessage({
           {message.knownInvalid && <span data-testid="failure-known-invalid-hint">该操作已失效，请查看当前办理。</span>}
           {retryable && (
             <div>
-              <Button size="small" onClick={() => onRetry(message.id)}>
+              <Button size="small" disabled={retryDisabled} onClick={() => onRetry(message.id)}>
                 重试
               </Button>
             </div>

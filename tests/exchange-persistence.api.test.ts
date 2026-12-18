@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { removeTempDir } from './support/temp';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/server/app';
+import { createExchangeStore } from '../src/server/exchange/store';
 import type { ChatResponse } from '../src/shared/chat';
 import type { DemoSessionResponse } from '../src/shared/orders';
 
@@ -433,5 +434,197 @@ describe('中断重试与过期清理后的说明边界（2.3）', () => {
     } finally {
       removeTempDir(directory);
     }
+  });
+});
+
+describe('失效与消费后的摘要不再保留说明（P2 #139/#142）', () => {
+  const note = 'SYNTH-MARK-P2-尺码偏大';
+
+  interface StoreHarness {
+    app: ReturnType<typeof buildApp>;
+    databasePath: string;
+    claim(): Promise<{ cookie: string; orderId: string }>;
+    read<T>(sql: string, ...params: unknown[]): T[];
+    setNow(value: number): void;
+  }
+
+  async function withStoreHarness(run: (harness: StoreHarness) => Promise<void>): Promise<void> {
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-exchange-note-cleanup-'));
+    const databasePath = join(directory, 'shopcare.sqlite');
+    let now = START;
+    const app = buildApp({
+      config: { chatMode: 'preset', databasePath },
+      now: () => now
+    });
+    const read = <T>(sql: string, ...params: unknown[]): T[] => {
+      const db = new DatabaseSync(databasePath, { readOnly: true });
+      try {
+        return db.prepare(sql).all(...(params as never[])) as T[];
+      } finally {
+        db.close();
+      }
+    };
+    try {
+      await run({
+        app,
+        databasePath,
+        async claim() {
+          const response = await post(app, '/api/demo/session', {});
+          return {
+            cookie: readCookie(response.headers),
+            orderId: response.json<DemoSessionResponse>().order.orderId
+          };
+        },
+        read,
+        setNow(value) {
+          now = value;
+        }
+      });
+    } finally {
+      await app.close();
+      removeTempDir(directory);
+    }
+  }
+
+  /** 用对话动作生成带说明的待确认摘要。 */
+  async function reachNotedSummary(
+    app: StoreHarness['app'],
+    cookie: string
+  ): Promise<{ confirmationId: string; interactionId: string }> {
+    const started = await ask(app, '我想换货', cookie);
+    const reasonId = started.json<{ interactionId: string }>().interactionId;
+    const reason = await post(app, '/api/chat', {
+      action: { type: 'exchange_reason', interactionId: reasonId, value: 'other', reasonNote: note }
+    }, cookie);
+    const summary = await post(app, '/api/chat', {
+      action: {
+        type: 'exchange_declaration',
+        interactionId: reason.json<{ interactionId: string }>().interactionId,
+        value: 'complete'
+      }
+    }, cookie);
+    expect(summary.json()).toMatchObject({ outcome: 'summary', summary: { reasonNote: note } });
+    return summary.json<{ confirmationId: string; interactionId: string }>();
+  }
+
+  it('取消、返回修改、替换、消费与过期恢复后摘要说明均为空，申请与回执仍可回读', async () => {
+    await withStoreHarness(async (harness) => {
+      const { app, read } = harness;
+      type SummaryRow = {
+        confirmation_id: string; visitor_id: string; order_id: string;
+        reason_note: string | null; superseded_at: number | null; consumed_at: number | null;
+        token_hash: string;
+      };
+      const summaryOf = (confirmationId: string): SummaryRow =>
+        read<SummaryRow>(
+          'SELECT confirmation_id, visitor_id, order_id, reason_note, superseded_at, consumed_at, token_hash FROM exchange_summaries WHERE confirmation_id = ?',
+          confirmationId
+        )[0]!;
+
+      // 1. 明确取消：摘要作废且清空说明。
+      const cancelled = await harness.claim();
+      const cancelledSummary = await reachNotedSummary(app, cancelled.cookie);
+      expect((await ask(app, '取消换货', cancelled.cookie)).json()).toMatchObject({
+        outcome: 'cancelled'
+      });
+      expect(summaryOf(cancelledSummary.confirmationId)).toMatchObject({ reason_note: null });
+      expect(summaryOf(cancelledSummary.confirmationId).superseded_at).not.toBeNull();
+
+      // 2. 返回修改：旧摘要作废且清空说明，流程回到原因步骤。
+      const edited = await harness.claim();
+      const editedSummary = await reachNotedSummary(app, edited.cookie);
+      expect((await post(app, '/api/chat', {
+        action: { type: 'exchange_edit_reason', confirmationId: editedSummary.confirmationId }
+      }, edited.cookie)).json()).toMatchObject({ outcome: 'step', step: 'reason' });
+      expect(summaryOf(editedSummary.confirmationId)).toMatchObject({ reason_note: null });
+      expect(summaryOf(editedSummary.confirmationId).superseded_at).not.toBeNull();
+
+      // 3. 旧预览入口替换摘要：同一订单的旧摘要清空说明，新摘要保存新说明。
+      const replaced = await harness.claim();
+      const replacedSummary = await reachNotedSummary(app, replaced.cookie);
+      const previous = summaryOf(replacedSummary.confirmationId);
+      const db = new DatabaseSync(harness.databasePath);
+      try {
+        const store = createExchangeStore(db);
+        store.replacePreview({
+          tokenHash: previous.token_hash,
+          visitorId: previous.visitor_id,
+          orderId: previous.order_id,
+          reason: 'quality',
+          declaration: DECLARATION,
+          now: START + 1000,
+          reasonNote: 'SYNTH-MARK-P2-替换说明'
+        });
+      } finally {
+        db.close();
+      }
+      expect(summaryOf(replacedSummary.confirmationId)).toMatchObject({ reason_note: null });
+      expect(summaryOf(replacedSummary.confirmationId).superseded_at).not.toBeNull();
+      expect(read<{ reason_note: string | null }>(
+        'SELECT reason_note FROM exchange_summaries WHERE reason_note IS NOT NULL'
+      )).toContainEqual({ reason_note: 'SYNTH-MARK-P2-替换说明' });
+
+      // 4. 消费：摘要说明清空，申请与回执保留原说明。
+      const consumed = await harness.claim();
+      const consumedSummary = await reachNotedSummary(app, consumed.cookie);
+      const submitted = await post(app, '/api/exchange/confirm', {
+        confirmationId: consumedSummary.confirmationId
+      }, consumed.cookie);
+      expect(submitted.json()).toMatchObject({
+        outcome: 'submitted', application: { reasonNote: note }
+      });
+      expect(summaryOf(consumedSummary.confirmationId)).toMatchObject({
+        reason_note: null, consumed_at: START
+      });
+      expect(read<{ reason_note: string | null }>(
+        'SELECT reason_note FROM exchange_applications WHERE confirmation_id = ?',
+        consumedSummary.confirmationId
+      )).toEqual([{ reason_note: note }]);
+      const receipt = await ask(app, `查订单 ${consumed.orderId}`, consumed.cookie);
+      expect(receipt.json()).toMatchObject({ exchange: { reasonNote: note } });
+
+      // 幂等重试仍从申请读回同一说明，不依赖已消费摘要。
+      const retried = await post(app, '/api/exchange/confirm', {
+        confirmationId: consumedSummary.confirmationId
+      }, consumed.cookie);
+      expect(retried.json()).toMatchObject({
+        outcome: 'submitted', application: { reasonNote: note }
+      });
+
+      // 5. 过期后明确恢复：摘要说明清空、进度重置，旧确认不能写申请。
+      const expired = await harness.claim();
+      const expiredSummary = await reachNotedSummary(app, expired.cookie);
+      harness.setNow(START + 11 * 60 * 1000);
+      const recovered = await ask(app, '我要换货', expired.cookie);
+      expect(recovered.json()).toMatchObject({ outcome: 'step', step: 'reason' });
+      expect(summaryOf(expiredSummary.confirmationId)).toMatchObject({ reason_note: null });
+      expect(summaryOf(expiredSummary.confirmationId).superseded_at).not.toBeNull();
+      expect(read<{ step: string; reason: string | null; reason_note: string | null; confirmation_id: string | null; expires_at: number | null }>(
+        'SELECT step, reason, reason_note, confirmation_id, expires_at FROM exchange_flows WHERE visitor_id = ?',
+        summaryOf(expiredSummary.confirmationId).visitor_id
+      )).toEqual([{
+        step: 'reason', reason: null, reason_note: null,
+        confirmation_id: null, expires_at: null
+      }]);
+      expect((await post(app, '/api/exchange/confirm', {
+        confirmationId: expiredSummary.confirmationId
+      }, expired.cookie)).json()).toMatchObject({ outcome: 'superseded' });
+      expect(read('SELECT * FROM exchange_applications WHERE order_id = ?', expired.orderId)).toEqual([]);
+
+      // 所有失效摘要都不再持有说明；只有申请行与原回执持有。
+      expect(read<{ reason_note: string | null }>(
+        'SELECT reason_note FROM exchange_summaries WHERE reason_note IS NOT NULL'
+      )).toEqual([{ reason_note: 'SYNTH-MARK-P2-替换说明' }]);
+      // 取消/返回修改/过期恢复三段进度都不再持有说明；直接替换摘要的对照段未走
+      // 聊天进度重置，因此不作为本项断言对象。
+      const invalidatedVisitors = [
+        cancelledSummary, editedSummary, expiredSummary
+      ].map(({ confirmationId }) => summaryOf(confirmationId).visitor_id);
+      const invalidatedFlows = read<{ visitor_id: string; reason_note: string | null }>(
+        'SELECT visitor_id, reason_note FROM exchange_flows WHERE visitor_id IN (?, ?, ?)',
+        ...invalidatedVisitors
+      );
+      expect(invalidatedFlows.every((row) => row.reason_note === null)).toBe(true);
+    });
   });
 });

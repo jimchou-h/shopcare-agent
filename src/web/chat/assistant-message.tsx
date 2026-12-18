@@ -4,7 +4,7 @@ import { AddressFlowMessage } from '../address/address-message';
 import type { ChatFlowAction } from './use-chat';
 import { PolicyReply } from './policy-reply';
 import { OrderMessage } from '../orders/order-message';
-import { ExchangeFlowMessage, type ExchangeNoteInteraction } from '../exchange/exchange-flow-message';
+import { ExchangeFlowMessage, type ExchangeCardState, type ExchangeNoteInteraction, type ExchangeSubmissionStatus } from '../exchange/exchange-flow-message';
 import { ReturnFlowMessage } from '../returns/return-message';
 import type { ReturnSubmissionStatus } from '../returns/return-summary-card';
 import type { TurnProcess } from './stream-decoder';
@@ -45,7 +45,10 @@ export function AssistantMessage({
   onProcess,
   exchangeStepSuperseded,
   exchangeActionsLocked,
-  exchangeNote
+  exchangeNote,
+  exchangeCardState,
+  messageId,
+  onExchangeSubmissionChange
 }: {
   response?: ChatResponse;
   streamedAnswer?: string;
@@ -68,6 +71,12 @@ export function AssistantMessage({
   exchangeActionsLocked?: boolean;
   /** 当前换货原因卡的选填说明交互，由页面按 interactionId 提供。 */
   exchangeNote?: ExchangeNoteInteraction;
+  /** 页面按完整消息列表推导的卡片生命周期。 */
+  exchangeCardState?: ExchangeCardState;
+  /** 本条助手消息标识，确认状态上报时原样带回。 */
+  messageId?: number;
+  /** 确认状态上报页面，统一聊天与确认的在途互斥。 */
+  onExchangeSubmissionChange?: (messageId: number, status: ExchangeSubmissionStatus) => void;
 }) {
   // 等待、正文到达与终态共用同一个节点，避免终态替换尚在显示的正文。
   if (!response || response.status === 'answered' || response.status === 'multi_policy' || response.status === 'insufficient_evidence') {
@@ -148,6 +157,9 @@ export function AssistantMessage({
       stepSuperseded={exchangeStepSuperseded}
       actionsLocked={exchangeActionsLocked}
       note={exchangeNote}
+      cardState={exchangeCardState}
+      messageId={messageId}
+      onExchangeSubmissionChange={onExchangeSubmissionChange}
     />
   );
 }

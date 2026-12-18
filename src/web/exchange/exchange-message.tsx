@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Button, Card, Descriptions, Flex, Typography } from 'antd';
 import {
   exchangeConfirmResponseSchema,
@@ -9,6 +9,7 @@ import {
 import type { FaqSource } from '../../shared/faq';
 import { TRACE_HEADER, type ChatStreamEvent } from '../../shared/chat-stream';
 import { mergeTurnProcess, type TurnProcess } from '../chat/stream-decoder';
+import type { ExchangeCardState, ExchangeSubmissionStatus } from './exchange-flow-message';
 
 const DEFAULT_FAILURE_MESSAGE = '换货服务暂时不可用，请稍后重试。';
 
@@ -102,6 +103,9 @@ export function ExchangeSummaryCard({
   expiresAt,
   traceId,
   actionsLocked,
+  cardState,
+  messageId,
+  onExchangeSubmissionChange,
   onProcess,
   onEditReason
 }: {
@@ -112,19 +116,42 @@ export function ExchangeSummaryCard({
   traceId?: string;
   /** 人工接管期间禁止确认、重试与返回修改。 */
   actionsLocked?: boolean;
+  /** 页面推导的卡片生命周期；非 active 时所有操作入口只读。 */
+  cardState?: ExchangeCardState;
+  /** 本条助手消息标识，确认状态上报时原样带回。 */
+  messageId?: number;
+  /** 确认状态上报页面，统一聊天与确认的在途互斥。 */
+  onExchangeSubmissionChange?: (messageId: number, status: ExchangeSubmissionStatus) => void;
   onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
   /** 有效摘要可返回原因步骤；不传时不展示修改入口（如旧预览摘要）。 */
   onEditReason?: () => void;
 }) {
   const [state, setState] = useState<SummaryState>({ kind: 'idle' });
   // 摘要过期后只读：服务端也会拒绝过期确认，页面提前禁用避免顾客点了才报错。
-  const expired = expiresAt !== undefined && expiresAt <= Date.now();
+  // 有效期可能在停留页面期间跨过，所以到点主动重渲染，而不是只在初次渲染时判断。
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (expiresAt === undefined) return;
+    if (expiresAt <= Date.now()) {
+      setNow(Date.now());
+      return;
+    }
+    const timer = window.setTimeout(() => setNow(Date.now()), expiresAt - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [expiresAt]);
+  const expired = expiresAt !== undefined && expiresAt <= now;
+  const locked = Boolean(actionsLocked) || expired || (cardState !== undefined && cardState !== 'active');
+  // 状态变化只上报一次，页面按消息 id 记录，避免本卡内部状态与整页生命周期脱节。
+  const report = (status: ExchangeSubmissionStatus): void => {
+    if (messageId !== undefined) onExchangeSubmissionChange?.(messageId, status);
+  };
 
   async function requestConfirm() {
-    // 人工接管或摘要过期时即使迟到点击也不发确认。
-    if (actionsLocked || expired) return;
+    // 人工接管、摘要过期或整页已有在途请求时，即使迟到点击也不发确认。
+    if (locked || state.kind === 'pending') return;
     // 状态：提交前进入 pending，让确认按钮显示加载并禁用重复点击。
     setState({ kind: 'pending' });
+    report('submitting');
     const requestTraceId = traceId ?? 'a'.repeat(32);
     const startedAt = performance.now();
     let settled = false;
@@ -188,22 +215,26 @@ export function ExchangeSummaryCard({
       // 已受理：服务端确认提交成功，切到回执状态并结束后续判断。
       if (parsed.outcome === 'submitted') {
         setState({ kind: 'submitted', application: parsed.application });
+        report('submitted');
         return;
       }
       // 不符合：服务端判定不可换货，展示原因与对应政策出处。
       if (parsed.outcome === 'ineligible') {
         setState({ kind: 'ineligible', message: parsed.message, sources: parsed.sources });
+        report('invalid');
         return;
       }
-      // 其它结果：按 notice 展示服务端提示文案。
+      // 其它结果（过期、被替代、无效标识等）：按 notice 展示服务端提示文案，结束本次办理。
       setState({ kind: 'notice', message: parsed.message });
+      report('invalid');
     } catch (error) {
-      // 失败兜底：记录 failed 阶段与提示，保留原确认标识供用户重试。
+      // 失败兜底：结果未知，只保留本卡原确认标识的重试，不结束生命周期。
       settle('failed', 'error');
       setState({
         kind: 'failed',
         message: error instanceof SummaryRequestError ? error.message : DEFAULT_FAILURE_MESSAGE
       });
+      report('settled');
     }
   }
 
@@ -234,7 +265,7 @@ export function ExchangeSummaryCard({
         action={
           // 失败分支：重试复用同一 confirmationId，由服务端幂等保证不会重复受理。
           state.kind === 'failed' ? (
-            <Button size="small" disabled={actionsLocked} onClick={() => void requestConfirm()}>
+            <Button size="small" disabled={locked} onClick={() => void requestConfirm()}>
               重试
             </Button>
           ) : undefined
@@ -293,7 +324,7 @@ export function ExchangeSummaryCard({
         type="primary"
         block
         loading={state.kind === 'pending'}
-        disabled={state.kind === 'pending' || actionsLocked || expired}
+        disabled={state.kind === 'pending' || locked}
         onClick={() => void requestConfirm()}
         style={{ marginTop: 12 }}
       >
@@ -306,7 +337,7 @@ export function ExchangeSummaryCard({
           </Typography.Paragraph>
           <Button
             size="small"
-            disabled={state.kind === 'pending' || actionsLocked}
+            disabled={state.kind === 'pending' || locked}
             onClick={onEditReason}
           >
             返回修改原因

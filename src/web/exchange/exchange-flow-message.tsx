@@ -6,6 +6,15 @@ import type { TurnProcess } from '../chat/stream-decoder';
 type ExchangeFlow = Extract<ChatResponse, { status: 'exchange_flow' }>;
 
 /**
+ * 页面按整段对话推导的换货卡生命周期。只有 active 允许推进，
+ * 其余状态都保留展示但关闭全部操作入口。
+ */
+export type ExchangeCardState = 'active' | 'submitting' | 'completed' | 'superseded' | 'paused' | 'expired';
+
+/** 摘要确认的本页状态，由卡片上报给页面统一管理在途互斥。 */
+export type ExchangeSubmissionStatus = 'submitting' | 'settled' | 'submitted' | 'invalid';
+
+/**
  * 原因卡内的选填说明交互。草稿只放在页面内存，按 interactionId 归属到具体卡片。
  */
 export type ExchangeNoteInteraction = {
@@ -37,7 +46,10 @@ export function ExchangeFlowMessage({
   onProcess,
   stepSuperseded,
   actionsLocked,
-  note
+  note,
+  cardState,
+  messageId,
+  onExchangeSubmissionChange
 }: {
   response: ExchangeFlow;
   onSend: (question: string) => void;
@@ -48,19 +60,29 @@ export function ExchangeFlowMessage({
   onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
   /** 本卡已被同一步的新卡替代：只读、不可推进、不可重试。 */
   stepSuperseded?: boolean;
-  /** 人工接管或在途请求：步骤和摘要的操作入口全部暂停。 */
+  /** 人工接管期间步骤和摘要的操作入口全部暂停。 */
   actionsLocked?: boolean;
   /** 当前卡的选填说明交互；非当前步骤或旧客户端响应可缺省。 */
   note?: ExchangeNoteInteraction;
+  /** 页面按完整消息列表推导的卡片生命周期；缺省时按本卡自身属性推断。 */
+  cardState?: ExchangeCardState;
+  /** 本条助手消息的标识，确认状态上报时原样带回。 */
+  messageId?: number;
+  /** 确认状态上报到页面，用于聊天与确认双向互斥。 */
+  onExchangeSubmissionChange?: (messageId: number, status: ExchangeSubmissionStatus) => void;
 }) {
   // 换货分支：按办理结果分别渲染步骤引导、摘要、不可换货、已提交、通知和需领取会话。
   switch (response.outcome) {
     // 步骤分支：展示当前办理步骤与选项按钮，引导用户完成换货。
     case 'step': {
       const step = response;
-      const readOnly = Boolean(stepSuperseded);
-      const locked = readOnly || Boolean(actionsLocked) || Boolean(note?.submitting) || Boolean(note?.actionsLocked);
-      const noteDisabled = readOnly || Boolean(actionsLocked) || Boolean(note?.submitting);
+      const state: ExchangeCardState = cardState ?? (stepSuperseded ? 'superseded' : 'active');
+      const readOnly = Boolean(stepSuperseded) ||
+        state === 'superseded' || state === 'completed' || state === 'expired';
+      const locked = readOnly || Boolean(actionsLocked) || Boolean(note?.submitting) ||
+        Boolean(note?.actionsLocked) || state === 'paused' || state === 'submitting';
+      // 聊天在途时草稿仍可编辑；人工接管和本卡提交中才锁定字段。
+      const noteDisabled = readOnly || Boolean(actionsLocked) || Boolean(note?.submitting) || state === 'submitting';
       const reasonStep = step.step === 'reason' && Boolean(step.interactionId);
 
       // 按钮提交绑定本轮步骤的交互标识；标识缺失时才退回文本，兼容旧响应。
@@ -102,6 +124,7 @@ export function ExchangeFlowMessage({
       }
 
       return (
+        <div data-testid="exchange-card" data-card-state={state}>
         <Card
           size="small"
           className="flow-card"
@@ -233,24 +256,30 @@ export function ExchangeFlowMessage({
             </Button>
           )}
         </Card>
+        </div>
       );
     }
     // 摘要分支：复用 ExchangeSummaryCard，让用户确认后再提交换货申请。
     case 'summary':
       return (
-        <ExchangeSummaryCard
-          confirmationId={response.confirmationId}
-          summary={response.summary}
-          expiresAt={response.expiresAt}
-          traceId={traceId}
-          actionsLocked={actionsLocked}
-          onProcess={onProcess}
-          // 确认标识只用于核对要撤销的摘要，不能被借去提交申请。
-          onEditReason={() => onAction(
-            { type: 'exchange_edit_reason', confirmationId: response.confirmationId },
-            '返回修改原因'
-          )}
-        />
+        <div data-testid="exchange-card" data-card-state={cardState ?? 'active'}>
+          <ExchangeSummaryCard
+            confirmationId={response.confirmationId}
+            summary={response.summary}
+            expiresAt={response.expiresAt}
+            traceId={traceId}
+            actionsLocked={actionsLocked}
+            cardState={cardState}
+            messageId={messageId}
+            onExchangeSubmissionChange={onExchangeSubmissionChange}
+            onProcess={onProcess}
+            // 确认标识只用于核对要撤销的摘要，不能被借去提交申请。
+            onEditReason={() => onAction(
+              { type: 'exchange_edit_reason', confirmationId: response.confirmationId },
+              '返回修改原因'
+            )}
+          />
+        </div>
       );
     // 不符合分支：展示不可换货警告与支撑结论的政策出处。
     case 'ineligible':
@@ -269,10 +298,12 @@ export function ExchangeFlowMessage({
     // 已提交分支：展示换货申请回执，提示用户无需重复办理。
     case 'already_submitted':
       return (
-        <Flex vertical gap={8} data-testid="exchange-flow-message">
-          <Typography.Text>{response.message}</Typography.Text>
-          <ApplicationReceipt application={response.application} />
-        </Flex>
+        <div data-testid="exchange-card" data-card-state={cardState ?? 'completed'}>
+          <Flex vertical gap={8} data-testid="exchange-flow-message">
+            <Typography.Text>{response.message}</Typography.Text>
+            <ApplicationReceipt application={response.application} />
+          </Flex>
+        </div>
       );
     // 通知分支：取消换货与普通通知共用警告提示，只展示服务端文案。
     case 'cancelled':

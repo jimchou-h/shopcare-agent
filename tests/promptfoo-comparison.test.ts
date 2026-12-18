@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -177,6 +177,50 @@ describe('4.4 冻结清单与五个反例', () => {
       expect(result.reasons.join()).toMatch(/应用后响应摘要/);
       // 非法原值不回显到原因。
       expect(JSON.stringify(result)).not.toContain(bad);
+    }
+  });
+
+  it('10.4 非法变体只输出稳定原因，不把原值写进可见结果', () => {
+    const sentinel = 'PRIVATE_SYNTHETIC_PROBE';
+    const base = reportFixture();
+    const candidate = reportFixture('candidate');
+    (candidate as Record<string, unknown>).variant = sentinel;
+    const result = compareReports(base, candidate);
+    expect(result.comparable).toBe(false);
+    expect(result.transitions).toEqual([]);
+    expect(JSON.stringify(result)).not.toContain(sentinel);
+    expect(result.suite).toBe('intent');
+    expect(result.planned).toBe(base.planned);
+  });
+
+  it('10.4 对照校验失败时结果文件只含脱敏后的稳定字段', async () => {
+    const root = tempDir();
+    mkdirSync(root, { recursive: true });
+    const sentinel = 'PRIVATE_SYNTHETIC_PROBE';
+    const basePath = join(root, 'base-report.json');
+    const candidatePath = join(root, 'candidate-report.json');
+    const candidate = reportFixture('candidate');
+    (candidate as Record<string, unknown>).variant = sentinel;
+    writeFileSync(basePath, JSON.stringify(reportFixture()), 'utf8');
+    writeFileSync(candidatePath, JSON.stringify(candidate), 'utf8');
+    try {
+      await expect(runPromptfooEval([
+        '--compare',
+        '--suite=intent',
+        '--run-id=invalid-variant',
+        `--base=${basePath}`,
+        `--candidate=${candidatePath}`,
+        `--out=${root}`
+      ])).rejects.toThrow(/对照不可比/);
+      const saved = readFileSync(join(root, 'invalid-variant', 'comparison.json'), 'utf8');
+      expect(saved).not.toContain(sentinel);
+      expect(JSON.parse(saved)).toMatchObject({
+        comparable: false,
+        suite: 'intent',
+        transitions: []
+      });
+    } finally {
+      removeTempDir(root);
     }
   });
 

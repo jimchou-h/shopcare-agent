@@ -201,13 +201,11 @@ export function expectedAppliedDigest(suite: string, variant: 'base' | 'candidat
 /** 冻结清单先校验，再按 ID 对齐；任何缺题、版本缺失或角色/配置变化都不可比。 */
 export function compareReports(base: ComparableReport, candidate: ComparableReport): ComparisonResult {
   const reasons: string[] = [];
+  // 校验前只放安全空值；任何输入原值都不得进入可保存的结果文件。
   const result: ComparisonResult = {
     comparable: false,
     reasons,
-    suite: base?.suite,
-    baseVariant: base?.variant,
-    candidateVariant: candidate?.variant,
-    planned: base?.planned,
+    suite: '',
     conservation: { base: false, candidate: false },
     transitions: [],
     nonBusinessChanges: [],
@@ -216,6 +214,13 @@ export function compareReports(base: ComparableReport, candidate: ComparableRepo
   // 先完整校验输入；schema 不合法时稳定返回不可比，绝不读后半段字段或输出未知值。
   const parsedBase = parseReport(base);
   const parsedCandidate = parseReport(candidate);
+  // 即使另一侧损坏，也只从已通过校验的这一侧取安全元信息。
+  if (parsedBase) {
+    result.suite = parsedBase.suite;
+    result.baseVariant = parsedBase.variant;
+    result.planned = parsedBase.planned;
+  }
+  if (parsedCandidate) result.candidateVariant = parsedCandidate.variant;
   if (!parsedBase || !parsedCandidate || !base || !candidate || !base.identity || !candidate.identity) {
     reasons.push('报告 schema 或版本字段缺失/非法');
     return result;

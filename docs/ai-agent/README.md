@@ -644,7 +644,8 @@ mindmap
 pnpm test tests/conversation-memory.api.test.ts tests/conversation-memory-joint.api.test.ts
 pnpm test tests/hybrid-chat.api.test.ts tests/hybrid-rerank.test.ts tests/validate-generation.test.ts
 pnpm test tests/order-mcp.api.test.ts tests/return-recovery-fault.api.test.ts
-pnpm eval --subset=dev
+pnpm eval --suite=intent
+pnpm eval --suite=rag
 ```
 
 ## 如何维护

@@ -206,9 +206,10 @@
   - **验证**　固定公开题、上游与标注，并行复跑旧 CI 和新套件加 Vitest。复核分组、阶段、错误及失败退出码。模拟遗漏一个旧断言会阻止切换。新旧总通过率不直接比较。
   - **交付证据（2026-12-18，候选 `680b1d9`）**　`assertMigrationReady` 按六类旧题最小数量、唯一 ID、承接文件和专项命令收口，专项入口保持 `vitest run tests/strategy-evaluation.test.ts` 与 `tests/policy-answer-chain.test.ts`；CI 新产物登记为 `reports/eval/promptfoo/ci`，与旧目录隔离。隔离目录并行复跑旧 preset 40/40、新意图 15/15 与政策 11/12+1 诊断（10/1/1），两组评测退出 0；四组承接/专项测试 31/31 退出 0。少一题和承接入口缺失两种注入均触发迁移门禁；`policy-ambiguous-01` 口径变化已声明，无其他未解释差异。详见 [coverage.md](coverage.md#81-迁移收口2026-12-18-候选-680b1d9)。
 
-- [ ] 8.2 切换默认命令与 CI，保留可验证回退。依赖 8.1。
+- [x] 8.2 切换默认命令与 CI，保留可验证回退。依赖 8.1。
   - **验收**　同批更新包脚本、CI、测试、README、追踪与学习文档及活跃消费者。`pnpm eval`、两个单套件与 `pnpm eval:view` 可直接使用，旧参数仅按已声明兼容方式运行并提示迁移，不静默改变含义。
   - **验证**　干净安装后跑一次完整 CI，确认无 Key 即可执行两套件和业务回归，生产安装不含 Promptfoo。在隔离环境按记录恢复旧命令与 CI 并核对基线。无法恢复则暂停清理。
+  - **交付证据（2026-12-18）**　新增 `entry.ts` 作为默认入口：新参数先过 8.1 门禁再走 `runCli`，旧专属参数打印弃用提示后按原语义调用 `eval:legacy`。包脚本登记 `eval`、`eval:legacy`、`eval:promptfoo`、`eval:view`，`--suite=rag` 为政策套件别名；CI 改为 `pnpm eval --run-id=ci --out=reports/eval/promptfoo`。README、docs/tracing、学习笔记、Agent 手册、面试材料同步迁出旧默认口径。隔离目录实跑默认 all 退出 0（意图 15/15，政策 11/12+1）、intent 与 rag 单套件退出 0；旧参数经新默认入口退出 0 且输出 40/40 与弃用提示；`eval:view` 仅回环 HTTP 200；`pnpm install --frozen-lockfile --offline` 退出 0，生产安装仍为 `--prod`、Promptfoo 仍只作开发依赖。完整 CI 的 Docker 阶段不在本机复跑，作为未验范围记录。
 
 - [ ] 8.3 删除已替代的旧实现并复核最终候选。依赖 8.2 的完整 CI、回退演练及消费者迁移证据。
   - **验收**　按[旧入口去向](design.md#旧入口去向)清除旧日常 runner、重复报告与比较器、临时别名、失效变体和专属依赖。共享函数、历史产物、发布裁决及仍用的专项保留。没有活跃调用方要求旧报告。

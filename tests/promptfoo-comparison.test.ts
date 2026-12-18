@@ -316,7 +316,8 @@ describe('3.2 命令与依赖边界', () => {
       dependencies: Record<string, string>;
     };
     const docker = readFileSync(join(process.cwd(), 'Dockerfile'), 'utf8');
-    expect(pkg.scripts.eval).toBe('tsx scripts/eval/index.ts');
+    expect(pkg.scripts.eval).toBe('tsx scripts/eval/promptfoo/entry.ts');
+    expect(pkg.scripts['eval:legacy']).toBe('tsx scripts/eval/index.ts');
     expect(pkg.scripts['eval:promptfoo']).toBe('tsx scripts/eval/promptfoo/run.ts');
     expect(pkg.devDependencies.promptfoo).toBe('0.120.0');
     expect(pkg.dependencies.promptfoo).toBeUndefined();

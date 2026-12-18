@@ -93,10 +93,12 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
   for (const arg of argv) {
     if (arg.startsWith('--suite=')) {
       const value = arg.slice('--suite='.length);
-      if (value !== 'all' && !(PROMPTFOO_SUITES as readonly string[]).includes(value)) {
+      // 8.2：公开使用 rag 指政策套件，保留 policy 作为历史别名。
+      const normalized = value === 'rag' ? 'policy' : value;
+      if (normalized !== 'all' && !(PROMPTFOO_SUITES as readonly string[]).includes(normalized)) {
         throw new Error('未知套件参数（已脱敏）');
       }
-      suite = value as PromptfooSuite | 'all';
+      suite = normalized as PromptfooSuite | 'all';
       suiteExplicit = true;
     } else if (arg.startsWith('--out=')) {
       outDir = arg.slice('--out='.length);
@@ -782,16 +784,19 @@ export function gateRunResult(result: PromptfooRunResult): NativeGateOutcome {
   return outcome;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  runPromptfooEval()
-    .then((result) => {
-      const gate = gateRunResult(result);
-      if (!gate.ok) {
-        process.stderr.write(`原生结果门禁未通过：${gate.reasons.join('；')}\n`);
-        process.exitCode = 1;
-      }
-    })
-    .catch((error: unknown) => {
+/**
+ * 日常命令入口：执行一次评测并套用原生门禁，错误对外只暴露稳定原因。
+ * 新默认入口与 eval:promptfoo 共用这段逻辑，避免两处退出码口径分叉。
+ */
+export async function runCli(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
+  try {
+    const result = await runPromptfooEval(argv);
+    const gate = gateRunResult(result);
+    if (!gate.ok) {
+      process.stderr.write(`原生结果门禁未通过：${gate.reasons.join('；')}\n`);
+      process.exitCode = 1;
+    }
+  } catch (error: unknown) {
     // 只放行本工具生成的稳定错误；第三方异常细节可能含正文或凭证，一律脱敏。
     const allowed = /^(未知|真实模式|预算不足|请先确认|缺少|离线模式|受控|当前受控|对照|评测数据|政策固定响应|结果出现|运行 ID)/;
     const message = error instanceof Error && allowed.test(error.message)
@@ -799,5 +804,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       : '评测执行异常（详细原因已脱敏）';
     process.stderr.write(`Promptfoo 评测失败：${message}\n`);
     process.exitCode = 1;
-  });
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await runCli();
 }

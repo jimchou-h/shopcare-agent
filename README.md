@@ -324,23 +324,28 @@ TRACE_MODE=local pnpm dev
 
 ## 客服评测基线
 
-维护者用一条命令复跑客服链路基线，默认离线、无需模型 Key：
+维护者用一条命令复跑已登记的公开开发套件，默认离线、无需模型 Key，也不访问外部网络：
 
 ```bash
-pnpm eval
+pnpm eval                       # intent + rag 两个套件
+pnpm eval --suite=intent        # 只测分类器
+pnpm eval --suite=rag           # 只测政策回答与引用
+pnpm eval:view reports/eval/promptfoo  # 仅在 127.0.0.1 打开原生结果视图
 ```
 
-默认执行预置模式与可控模型替身，逐题结果写入 `reports/eval/results.json`，同次运行的摘要写入 `reports/eval/summary.md`。报告记录数据集、语料、代码版本、执行模式与运行环境，汇总证据命中 `Hit@1`、无答案误答、多轮通过、护栏误拦与漏拦、脱敏通过率及 P95 延迟，每项显示适用分母，无适用样本显示 `N/A`。评测使用独立内存 SQLite 会话，不读写演示数据文件。
-
-常用参数：
+每次运行按 `--run-id` 隔离，默认落在 `reports/eval/promptfoo/<run-id>/<suite>/`；`report.json` 是冻结清单分母下的摘要，`promptfoo-results.json` 是同一批原生逐题结果。必测缺题、失败、执行错误、模式或身份冲突会让命令非零退出；历史歧义诊断与未授权的语义分只记说明，不阻断。确定性回归（护栏、换货、脱敏、改地址）由 `pnpm test` 承接，策略与回答链路对照保留独立 Vitest 入口：
 
 ```bash
-pnpm eval --subset=dev              # 只跑开发集（默认 all，调参只用 dev）
-pnpm eval --out=reports/eval/run-1  # 指定输出目录
-pnpm eval --real                    # 在默认模式外追加真实模型，需显式配置 Key
+pnpm exec vitest run tests/strategy-evaluation.test.ts tests/policy-answer-chain.test.ts
 ```
 
-真实模式必须显式启用并设置 `DEEPSEEK_API_KEY`，结果、模型与延迟与预置/替身分开呈现；没有 Key 时拒绝运行并只提示变量名。标注集位于 `scripts/eval/dataset/v1.json`，含稳定 ID、类别与开发/测试子集；变更样本或语料后应提升对应版本以保持报告可对照。
+真实模式只对单个套件生效，须显式指定步骤、模型、调用上限与预算确认；凭证只进入服务端鉴权头：
+
+```bash
+pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --max-calls=<上限> --confirm-budget
+```
+
+没有 Key 或缺少上述任一参数时在外呼前退出。旧参数仍可复现旧基线，但会提示迁移；清理前的回退入口为 `pnpm eval:legacy --subset=dev --modes=preset --out=reports/eval/ci`。新旧题集分母不同，不比较总通过率。
 
 ## 文件职责索引
 
@@ -827,7 +832,9 @@ pnpm eval --real                    # 在默认模式外追加真实模型，需
 | [policy-retrieval.ts](scripts/eval/promptfoo/policy-retrieval.ts) | 政策评测的固定检索替身，无网络无 Key |
 | [policy-suite.ts](scripts/eval/promptfoo/policy-suite.ts) | 政策评测测试套件构造 |
 | [real-mode.ts](scripts/eval/promptfoo/real-mode.ts) | 真机模式边界：单套件单步骤、显式模型与调用上限，外呼前校验凭证与预算 |
-| [run.ts](scripts/eval/promptfoo/run.ts) | 意图与政策评测运行入口、预算与数据边界、报告落盘 |
+| [run.ts](scripts/eval/promptfoo/run.ts) | 意图与政策评测运行入口、预算与数据边界、报告落盘与统一门禁退出码 |
+| [entry.ts](scripts/eval/promptfoo/entry.ts) | 默认评测入口：新参数走 Promptfoo，旧参数提示迁移并按旧语义回退 |
+| [migration.ts](scripts/eval/promptfoo/migration.ts) | 旧题到新入口的覆盖映射与切换前置门禁 |
 | [frozen-manifest.ts](scripts/eval/promptfoo/frozen-manifest.ts) | 冻结题集、分组与内容摘要，提供对照分母 |
 | [scoring.ts](scripts/eval/promptfoo/scoring.ts) | 模型表现、引用校验与端到端结果共用的三层判分 |
 | [policy-trace.ts](scripts/eval/promptfoo/policy-trace.ts) | 采集生成阶段的入模证据与引用校验观测 |

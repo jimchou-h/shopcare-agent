@@ -119,16 +119,18 @@ grep '"flowId":"flow_' trace.log | jq -c '{traceId, spans: [.spans[].name]}'
 
 ## 评测报告回查
 
-`pnpm eval` 默认用本地记录器运行，不写标准输出、不需要凭证：
+`pnpm eval` 默认离线运行，不写模型凭证、不需要外部 Trace：
 
-- `results.json` 中发出过 HTTP 请求的结果带 `actual.traceId`（首个请求）与 `actual.traceIds`（该样本全部请求）；纯规则脱敏这类没有发出请求的样本不含这两个字段，文件本身也不含轨迹；
-- 同目录 `traces.json` 是本次运行的全部脱敏轨迹，按 `traceId` 检索；
-- `summary.md` 的失败样本表直接列出追踪 ID，没有发出请求的样本（如纯规则脱敏题）显示「未采集」。
+- `reports/eval/promptfoo/<run-id>/<suite>/promptfoo-results.json` 是原生逐题记录，按 `vars.sampleId` 定位样本；
+- 同目录 `report.json` 只投影冻结分母下的判定与脱敏观测，不重复保存模型正文；
+- 需要排障时按 `traceId` 到对应环境的 Langfuse 回查；本地公开替身没有外部 Trace 时显示「未采集」，不影响评测。
 
 ```bash
-pnpm eval --subset=all --modes=preset,mock --out=reports/eval
-jq '.[] | select(.traceId=="<trace-id>")' reports/eval/traces.json
+pnpm eval --run-id=trace-check --out=reports/eval/promptfoo
+pnpm eval:view reports/eval/promptfoo/trace-check
 ```
+
+旧 `results.json` / `traces.json` / `summary.md` 只由 `pnpm eval:legacy` 产出，作为迁移前的回退基线，不再作为默认评测的回查入口。
 
 ## 在 Langfuse 查看
 

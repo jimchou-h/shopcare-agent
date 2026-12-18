@@ -35,5 +35,5 @@ jobs:
           trap 'docker compose -p shopcare-ci down --volumes' EXIT
           docker compose -p shopcare-ci up --no-build --detach --wait --wait-timeout 60
           pnpm smoke
-      # 无 Key、固定题集的政策回归；CI 不接触真实凭证，报告留在构建产物里。
-      - run: pnpm eval --subset=dev --modes=preset --out=reports/eval/ci
+      # 无 Key、固定题集的意图与政策回归；报告按运行 ID 留在构建产物里，旧目录保留作回退基线。
+      - run: pnpm eval --run-id=ci --out=reports/eval/promptfoo

@@ -118,7 +118,8 @@ export function parseArgs(argv: readonly string[]): CliOptions {
   return { subset, modes, outputDir, datasetPath, strategies, chains };
 }
 
-async function main(): Promise<void> {
+/** 8.2 兼容回退入口：旧参数仍按旧语义执行，由新入口显式调用。 */
+export async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
   const run = await runEvaluation({
     subset: options.subset,

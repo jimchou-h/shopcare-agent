@@ -19,8 +19,9 @@ describe('6.2 Vitest 承接确定性回归', () => {
     for (const entry of carry) {
       expect(existsSync(entry.target), `${entry.legacyId} 的承接入口 ${entry.target} 不存在`).toBe(true);
     }
-    expect(existsSync(COVERAGE_CLI.specialized.strategies)).toBe(true);
-    expect(existsSync(COVERAGE_CLI.specialized.chains)).toBe(true);
+    expect(existsSync(COVERAGE_CLI.specializedFiles.strategies)).toBe(true);
+    expect(existsSync(COVERAGE_CLI.specializedFiles.generation)).toBe(true);
+    expect(existsSync(COVERAGE_CLI.chainRegression)).toBe(true);
   });
 
   // 9.4：用真实函数逐题断言取代源码关键词检查，证明旧样本的确定性行为已迁移。

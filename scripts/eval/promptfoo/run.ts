@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { EvaluateResult, EvaluateSummaryV2, EvaluateSummaryV3, EvaluateTestSuite } from 'promptfoo';
 import { createHandoffClassifier } from '../../../src/server/chat/handoff-classifier.js';
+import { codeCommit } from './code-version.js';
 import { FAQ_CORPUS_VERSION } from '../../../src/server/faq/corpus.js';
 import type { IntentFailureKind, IntentLabel, PolicyGroup, Verdict } from './contracts.js';
 import { readFrozenPolicySamples, readIntentDataset, type FrozenPolicySample } from './dataset.js';
@@ -30,6 +31,7 @@ import {
 } from './policy-provider.js';
 import { readShopcareMetadata } from './policy-verdict.js';
 import { buildPolicyTestSuite } from './policy-suite.js';
+import { promptfooProjectDir } from './storage.js';
 import {
   createGuardedFetch,
   newBudget,
@@ -124,12 +126,14 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
   };
 }
 
-function configureOffline(outputDir: string): void {
+function configureOffline(projectDir: string, cacheDir: string): void {
   // 在动态导入 promptfoo 之前设置，避免遥测、更新检查或结果共享产生外发。
   process.env.PROMPTFOO_DISABLE_TELEMETRY = '1';
   process.env.PROMPTFOO_DISABLE_UPDATE = '1';
-  process.env.PROMPTFOO_CONFIG_DIR = resolve(outputDir, '.promptfoo');
-  process.env.PROMPTFOO_CACHE_PATH = resolve(outputDir, '.cache');
+  // 11.1：原生 SQLite 历史写到共用项目库（outDir 根），查看器用同一路径读取；
+  // 逐题 JSON 导出仍落在 <out>/<runId>/<suite>/，按运行 ID 隔离互不覆盖。
+  process.env.PROMPTFOO_CONFIG_DIR = promptfooProjectDir(projectDir);
+  process.env.PROMPTFOO_CACHE_PATH = resolve(cacheDir, '.cache');
 }
 
 export interface RealRunInfo {
@@ -150,6 +154,8 @@ export interface ReportIdentity {
   fixtureVersion: string;
   toolVersion: string;
   scoringVersion: string;
+  /** 被测代码提交版本；判分版本只描述口径，不能代替代码版本。 */
+  codeCommit: string;
   corpusVersion: string;
   datasetDigest: string;
   /** 套用变体之前的公用固定响应摘要、变体清单摘要与实际入模响应摘要。 */
@@ -413,6 +419,10 @@ function buildPolicyReport(
     // 质量指标从同一批判定布尔与冻结清单派生，不重新判题、不重跑检索。
     quality: policyQualityMetrics(metricSamples),
     results
+  }, {
+    // 两项可选语义分只适用于有据作答的 answered 题；关闭时按冻结分母记录预定/有效/未评。
+    'answer-relevance': samples.filter((sample) => sample.group === 'answered').length,
+    'context-faithfulness': samples.filter((sample) => sample.group === 'answered').length
   });
 }
 
@@ -449,6 +459,13 @@ function printReport(report: AnyPromptfooReport, reportPath: string, callEntries
         `缺排名 ${q.missingRanking}）\n`
     );
   }
+  // 11.3：两项可选语义分默认关闭，终端与 JSON 一致展示 N/A 及预定/有效/未评数量。
+  if (report.semantic && report.semantic.length > 0) {
+    const summary = report.semantic.map((item) =>
+      `${item.name} N/A（预定 ${item.planned ?? '未统计'}，有效 ${item.valid}，未评 ${item.unevaluated ?? '未统计'}）`
+    ).join('；');
+    process.stdout.write(`可选语义分：${summary}\n`);
+  }
   process.stdout.write(`本地报告：${reportPath}\n`);
   process.stdout.write(`被测调用次数：${callEntries}\n`);
 }
@@ -457,6 +474,55 @@ export interface CombinedPromptfooReport {
   suite: 'all';
   mode: 'fixture' | 'real';
   reports: AnyPromptfooReport[];
+}
+
+/**
+ * 11.3 落盘投影：原生 `promptfoo-results.json` 是唯一逐题明细，
+ * `report.json` 只保留冻结分母下的分组、指标与运行引用，不再重复保存逐题数据。
+ * 内存 report 仍含完整 results，供门禁与指标派生使用，两者不共用落盘结构。
+ */
+export type ReportProjection = Omit<AnyPromptfooReport, 'results'> & {
+  resultRef: string;
+  resultCount: number;
+};
+
+export function projectReportForDisk(report: AnyPromptfooReport): ReportProjection {
+  const { results, ...projection } = report;
+  return { ...projection, resultRef: 'promptfoo-results.json', resultCount: results.length };
+}
+
+/** 汇总只描述运行引用与各套件摘要，不内嵌重复的完整逐题报告。 */
+export interface SummaryProjection {
+  suite: 'all';
+  mode: 'fixture' | 'real';
+  runId: string;
+  reports: Array<{
+    suite: PromptfooSuite;
+    path: string;
+    resultRef: string;
+    identity: AnyPromptfooReport['identity'];
+    summary: AnyPromptfooReport['summary'];
+    groups?: PolicyPromptfooReport['groups'];
+  }>;
+}
+
+export function projectSummaryForDisk(
+  combined: CombinedPromptfooReport,
+  runId: string
+): SummaryProjection {
+  return {
+    suite: 'all',
+    mode: combined.mode,
+    runId,
+    reports: combined.reports.map((report) => ({
+      suite: report.suite,
+      path: `${report.suite}/report.json`,
+      resultRef: 'promptfoo-results.json',
+      identity: report.identity,
+      summary: report.summary,
+      ...('groups' in report ? { groups: report.groups } : {})
+    }))
+  };
 }
 
 export type PromptfooRunResult = AnyPromptfooReport | CombinedPromptfooReport;
@@ -515,6 +581,7 @@ function reportIdentityOf(
     fixtureVersion: isIntent ? 'intent-fixtures-v1' : 'policy-fixtures-v1',
     toolVersion: PROMPTFOO_VERSION,
     scoringVersion: SCORING_VERSION,
+    codeCommit: codeCommit(),
     corpusVersion: FAQ_CORPUS_VERSION,
     datasetDigest: manifest.datasetDigest,
     fixturesDigest: contentDigest(fixtures.base),
@@ -552,7 +619,7 @@ export async function runPromptfooEval(
   mkdirSync(outputDir, { recursive: true });
   // 必须在动态导入 Promptfoo 之前：0.120 的禁用遥测路径仍会发一条统计事件。
   installOfflineFetchGuard(options.mode);
-  configureOffline(outputDir);
+  configureOffline(options.outDir, outputDir);
 
   // 4.1：真实模式的套件选择必须在展开套件和导入框架之前确认；缺省或 all 一律零调用退出。
   let realRequest: RealModeRequest | undefined;
@@ -586,6 +653,8 @@ export async function runPromptfooEval(
       const budget = realBudget;
       const { testSuite, provider } = buildIntentTestSuite(dataset, fixtures, {
         outputPath: resolve(suiteDir, 'promptfoo-results.json'),
+        // 11.1：写入共用原生库供查看器回读；JSON 导出仍按 runId 隔离。
+        writeLatestResults: true,
         ...(request && budget && realFetch
           ? {
               mode: 'real' as const,
@@ -611,7 +680,7 @@ export async function runPromptfooEval(
       report.mode = identity.mode;
       if (request && budget) report.real = realInfoOf(request, budget, report);
       const reportPath = resolve(suiteDir, 'report.json');
-      writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+      writeFileSync(reportPath, `${JSON.stringify(projectReportForDisk(report), null, 2)}\n`, 'utf8');
       printReport(report, reportPath, [...provider.callCounts().values()].reduce((sum, value) => sum + value, 0));
       reports.push(report);
       continue;
@@ -623,6 +692,8 @@ export async function runPromptfooEval(
     const budget = realBudget;
     const { testSuite, provider } = buildPolicyTestSuite(samples, fixtures, {
       outputPath: resolve(suiteDir, 'promptfoo-results.json'),
+      // 11.1：写入共用原生库供查看器回读；JSON 导出仍按 runId 隔离。
+      writeLatestResults: true,
       // 离线与真机都由入口显式声明模式，Provider 与断言据此写入实际观测。
       mode: options.mode,
       ...(request && budget && realFetch
@@ -646,7 +717,7 @@ export async function runPromptfooEval(
     report.mode = report.identity.mode;
     if (request && budget) report.real = realInfoOf(request, budget, report);
     const reportPath = resolve(suiteDir, 'report.json');
-    writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+    writeFileSync(reportPath, `${JSON.stringify(projectReportForDisk(report), null, 2)}\n`, 'utf8');
     printReport(report, reportPath, [...provider.callCounts().values()].reduce((sum, value) => sum + value, 0));
     reports.push(report);
   }
@@ -655,7 +726,7 @@ export async function runPromptfooEval(
     const combined: CombinedPromptfooReport = { suite: 'all', mode: options.mode, reports };
     writeFileSync(
       resolve(outputDir, 'summary.json'),
-      `${JSON.stringify(combined, null, 2)}\n`,
+      `${JSON.stringify(projectSummaryForDisk(combined, runId), null, 2)}\n`,
       'utf8'
     );
     return combined;

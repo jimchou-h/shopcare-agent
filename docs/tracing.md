@@ -121,13 +121,13 @@ grep '"flowId":"flow_' trace.log | jq -c '{traceId, spans: [.spans[].name]}'
 
 `pnpm eval` 默认离线运行，不写模型凭证、不需要外部 Trace：
 
-- `reports/eval/promptfoo/<run-id>/<suite>/promptfoo-results.json` 是原生逐题记录，按 `vars.sampleId` 定位样本；
-- 同目录 `report.json` 只投影冻结分母下的判定与脱敏观测，不重复保存模型正文；
+- 原生 SQLite 运行历史写在共用的 `reports/eval/promptfoo` 项目库，查看器用同一路径读回多次运行，可按 evalId 打开详情并按样本 ID 对照；
+- `reports/eval/promptfoo/<run-id>/<suite>/promptfoo-results.json` 是唯一原生逐题导出，按 `vars.sampleId` 定位样本；同目录 `report.json` 只投影冻结分母下的分组、指标、代码版本与结果引用，不再重复逐题明细；`summary.json` 只留运行引用；
 - 需要排障时按 `traceId` 到对应环境的 Langfuse 回查；本地公开替身没有外部 Trace 时显示「未采集」，不影响评测。
 
 ```bash
 pnpm eval --run-id=trace-check --out=reports/eval/promptfoo
-pnpm eval:view reports/eval/promptfoo/trace-check
+pnpm eval:view reports/eval/promptfoo
 ```
 
 旧 `results.json` / `traces.json` / `summary.md` 只存在于切换前 Git 历史与已保存产物，默认评测不再产出或读取这类报告。

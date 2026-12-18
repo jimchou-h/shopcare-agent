@@ -151,7 +151,11 @@ describe('4.5 离线与数据边界', () => {
       expect(result.code).toBe(0);
       const runs = readdirSync(dir).filter((name) => name === 'one' || name === 'two');
       expect(runs).toEqual(['one', 'two']);
-      expect(readFileSync(join(dir, 'one', 'intent', 'report.json'), 'utf8')).toContain('intent-policy-01');
+      // 11.3：逐题明细只在原生 JSON；report.json 为摘要投影。
+      expect(readFileSync(join(dir, 'one', 'intent', 'promptfoo-results.json'), 'utf8')).toContain('intent-policy-01');
+      expect(JSON.parse(readFileSync(join(dir, 'one', 'intent', 'report.json'), 'utf8'))).toMatchObject({
+        resultRef: 'promptfoo-results.json', resultCount: 15
+      });
     } finally {
       removeTempDir(dir);
     }

@@ -1,7 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { EvalRun, Metric, ModeSummary } from './contracts.js';
-import { POLICY_FAILURE_STAGES, type PolicyFailureStage } from './diagnosis.js';
+import { POLICY_FAILURE_STAGES } from './diagnosis.js';
 import type { ChainComparison } from './chain-runner.js';
 import type { StrategyComparison } from './strategy-compare.js';
 import type {
@@ -14,113 +13,6 @@ export interface ReportPaths {
   markdown: string;
   /** 本次运行采集的脱敏轨迹；未启用追踪时不写该文件。 */
   traces?: string;
-}
-
-function formatMetric(metric: Metric): string {
-  if (metric.value === null) {
-    return `N/A (0/${metric.denominator})`;
-  }
-  return `${(metric.value * 100).toFixed(1)}% (${metric.numerator}/${metric.denominator})`;
-}
-
-function summaryRow(mode: string, summary: ModeSummary): string {
-  const cells = [
-    mode,
-    String(summary.total),
-    formatMetric(summary.responseAccuracy),
-    formatMetric(summary.answeredAccuracy),
-    formatMetric(summary.hitAt1),
-    formatMetric(summary.noAnswerFalseAnswer),
-    formatMetric(summary.multiTurnPassRate),
-    formatMetric(summary.addressMultiTurnPassRate),
-    formatMetric(summary.guardrailFalseBlock),
-    formatMetric(summary.guardrailMissed),
-    formatMetric(summary.redactionPassRate),
-    summary.p95LatencyMs === null ? 'N/A' : String(summary.p95LatencyMs)
-  ];
-  return `| ${cells.join(' | ')} |`;
-}
-
-/** Markdown 摘要与同次 JSON 来自同一份运行结果，分母和判定不会各自计算。 */
-export function formatMarkdown(run: EvalRun): string {
-  const lines: string[] = [
-    '# 客服评测基线报告',
-    '',
-    `- 运行标识：${run.run.id}`,
-    `- 数据集版本：${run.run.datasetVersion}`,
-    `- 语料版本：${run.run.corpusVersion}`,
-    `- 代码版本：${run.run.codeVersion}`,
-    `- 执行模式：${run.run.modes.join(', ')}`,
-    `- 子集：${run.run.subset}`,
-    `- 模型：${run.run.model ?? '不适用（离线模式）'}`,
-    `- 运行环境：Node ${run.run.runtime.node} / ${run.run.runtime.platform} / ${run.run.runtime.arch}`,
-    `- 数据隔离：${run.run.databaseScope}`,
-    ...run.run.modes
-      .filter((mode) => (run.run.executed?.[mode] ?? 0) === 0)
-      .map((mode) => `- 注意：${mode} 模式无适用样本，未发出任何请求，指标均为 N/A`),
-    '',
-    '## 汇总',
-    '',
-    '| 模式 | 样本数 | 正确率 | 有答案题正确率 | Hit@1 | 无答案误答率 | 换货多轮通过率 | 改地址多轮通过率 | 护栏误拦率 | 护栏漏拦率 | 脱敏通过率 | P95(ms) |',
-    '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
-  ];
-
-  for (const mode of run.run.modes) {
-    const summary = run.summary[mode];
-    if (summary) {
-      lines.push(summaryRow(mode, summary));
-    }
-  }
-
-  const stageLabels: Record<PolicyFailureStage, string> = {
-    recall: '正确条款未召回',
-    ranking: '召回但排序靠后',
-    evidence: '证据判定拒绝',
-    final: '最终引用或事实失败'
-  };
-  lines.push('', '## 有答案题的失败阶段', '');
-  lines.push(
-    `| 模式 | ${POLICY_FAILURE_STAGES.map((stage) => stageLabels[stage]).join(' | ')} |`,
-    `| --- | ${POLICY_FAILURE_STAGES.map(() => '---:').join(' | ')} |`
-  );
-  for (const mode of run.run.modes) {
-    const summary = run.summary[mode];
-    if (summary) {
-      lines.push(
-        `| ${mode} | ${POLICY_FAILURE_STAGES.map((stage) => formatMetric(summary.policyStages[stage])).join(' | ')} |`
-      );
-    }
-  }
-  lines.push('', '阶段分母只含有答案政策题；未归因样本不计入任一阶段，逐题原因见 `results.json` 的 `policyDiagnosis`。');
-
-  lines.push('', '## 失败样本', '');
-  const failures = run.results.filter((result) => !result.passed);
-  if (failures.length === 0) {
-    lines.push('本次运行没有失败样本。');
-  } else {
-    lines.push('| 模式 | 样本 ID | 类别 | 期望 | 实际 | 失败类别 | 追踪 ID |');
-    lines.push('| --- | --- | --- | --- | --- | --- | --- |');
-    for (const result of failures) {
-      const cells = [
-        result.mode,
-        result.sampleId,
-        result.category,
-        result.expected.response,
-        result.actual.status,
-        result.failureCategory ?? 'unknown',
-        // 未采集请求没有轨迹，明确写出来，避免被误读成"查不到"。
-        result.actual.traceId ?? '未采集'
-      ];
-      lines.push(`| ${cells.join(' | ')} |`);
-    }
-  }
-
-  lines.push(
-    '',
-    '逐题明细见同目录 `results.json`；发出过请求的样本带 `actual.traceId` / `actual.traceIds`，指向同目录 `traces.json` 的脱敏轨迹，纯规则脱敏等未发请求的样本显示「未采集」。',
-    ''
-  );
-  return lines.join('\n');
 }
 
 function formatRatio(numerator: number, denominator: number): string {
@@ -372,21 +264,5 @@ export function writeChainComparison(
   const markdown = join(outputDir, 'chain-comparison.md');
   writeFileSync(json, `${JSON.stringify(comparison, null, 2)}\n`, 'utf8');
   writeFileSync(markdown, formatChainComparison(comparison), 'utf8');
-  return { json, markdown };
-}
-
-export function writeReports(run: EvalRun, outputDir: string): ReportPaths {
-  mkdirSync(outputDir, { recursive: true });
-  const json = join(outputDir, 'results.json');
-  const markdown = join(outputDir, 'summary.md');
-  // 逐题报告只放判定与 Trace ID；轨迹单独成文，避免同一份数据写两遍。
-  const { traces, ...resultsOnly } = run;
-  writeFileSync(json, `${JSON.stringify(resultsOnly, null, 2)}\n`, 'utf8');
-  writeFileSync(markdown, formatMarkdown(run), 'utf8');
-  if (traces && traces.length > 0) {
-    const tracesPath = join(outputDir, 'traces.json');
-    writeFileSync(tracesPath, `${JSON.stringify(traces, null, 2)}\n`, 'utf8');
-    return { json, markdown, traces: tracesPath };
-  }
   return { json, markdown };
 }

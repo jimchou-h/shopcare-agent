@@ -92,10 +92,14 @@ describe('2.1 意图套件接入', () => {
           first.summary.needsReview + first.summary.notExecuted
       ).toBe(first.planned);
 
+      // 11.3：落盘 report.json 只投影摘要与运行引用，逐题明细只在原生 JSON 一份。
       const saved = JSON.parse(readFileSync(join(firstDir, 'first', 'intent', 'report.json'), 'utf8')) as {
-        results: Array<{ verdict: string }>;
+        resultRef: string;
+        resultCount: number;
       };
-      expect(saved.results).toHaveLength(15);
+      expect(saved.resultRef).toBe('promptfoo-results.json');
+      expect(saved.resultCount).toBe(15);
+      expect(saved).not.toHaveProperty('results');
       expect(readFileSync(join(firstDir, 'first', 'intent', 'promptfoo-results.json'), 'utf8')).toContain('intent-policy-01');
     } finally {
       if (previous === undefined) delete process.env.DEEPSEEK_API_KEY;

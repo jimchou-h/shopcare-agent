@@ -184,6 +184,12 @@ export interface UnavailableSemanticItem {
   definition: string;
   applicable: string;
   score: null;
+  /** 预定应评题数；无适用题或未统计时为 null。 */
+  planned: number | null;
+  /** 得到有效评分的题数；默认关闭时为 0。 */
+  valid: number;
+  /** 未评分题数；等于 planned - valid，未统计时为 null。 */
+  unevaluated: number | null;
   reason: string;
 }
 
@@ -192,16 +198,25 @@ export interface UnavailableSemanticItem {
  * 9.3：其余八项由 Accuracy/Macro F1 与检索业务指标各自提供，
  * 不因语义评分关闭而记 N/A，避免把已计算的指标误报为缺测。
  */
-export function semanticUnavailableSection(precheck: PrecheckResult): UnavailableSemanticItem[] {
+export function semanticUnavailableSection(
+  precheck: PrecheckResult,
+  plannedByMetric: Readonly<Record<string, number>> = {}
+): UnavailableSemanticItem[] {
   const reason = precheck.enabled ? 'scoring_not_run' : precheck.reason;
-  return SEMANTIC_METRICS.filter((metric) => metric.optional).map((metric) => ({
-    id: metric.id,
-    name: metric.name,
-    definition: metric.definition,
-    applicable: metric.applicable,
-    score: null,
-    reason
-  }));
+  return SEMANTIC_METRICS.filter((metric) => metric.optional).map((metric) => {
+    const planned = plannedByMetric[metric.id] ?? null;
+    return {
+      id: metric.id,
+      name: metric.name,
+      definition: metric.definition,
+      applicable: metric.applicable,
+      score: null,
+      planned,
+      valid: 0,
+      unevaluated: planned === null ? null : planned,
+      reason
+    };
+  });
 }
 
 /**
@@ -209,14 +224,17 @@ export function semanticUnavailableSection(precheck: PrecheckResult): Unavailabl
  * 其余八项由各自的原生断言与业务指标提供，不在此重复记缺测。
  * 不接裁判 provider、不改逐题结果，避免在没有独立授权时用默认供应商外发或落原文。
  */
-export function attachSemanticSection<T extends object>(report: T): T & {
+export function attachSemanticSection<T extends object>(
+  report: T,
+  plannedByMetric: Readonly<Record<string, number>> = {}
+): T & {
   semantic: UnavailableSemanticItem[];
   semanticUnavailableReason: string;
 } {
   const precheck = precheckSemanticJudge(undefined, {});
   return {
     ...report,
-    semantic: semanticUnavailableSection(precheck),
+    semantic: semanticUnavailableSection(precheck, plannedByMetric),
     semanticUnavailableReason: `disabled_by_default: 未授权原生语义评分；${precheck.reason}`
   };
 }

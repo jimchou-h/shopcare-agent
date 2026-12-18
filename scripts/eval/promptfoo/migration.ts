@@ -33,14 +33,17 @@ export const COVERAGE_CLI = {
   ciArtifact: 'reports/eval/ci',
   /** 8.2 切换后的 CI 产物；与旧目录隔离，便于按提交回退。 */
   replacementCiArtifact: 'reports/eval/promptfoo/ci',
-  specialized: {
-    strategies: 'tests/strategy-evaluation.test.ts',
-    chains: 'tests/policy-answer-chain.test.ts'
-  },
-  /** 8.1：专项对照保留的独立可复跑入口，不并入公开 dev。 */
+  /** 回答链路的确定性单元回归仍保留；专项复跑口径见 specializedFiles。 */
+  chainRegression: 'tests/policy-answer-chain.test.ts',
+  /** 11.2：专项对照用独立可复跑 CLI，按子集逐题对照，不并入公开 dev。 */
   specializedCommands: {
-    strategies: 'pnpm exec vitest run tests/strategy-evaluation.test.ts',
-    chains: 'pnpm exec vitest run tests/policy-answer-chain.test.ts'
+    strategies: 'pnpm eval:strategies --subset=test',
+    generation: 'pnpm eval:generation --subset=test'
+  },
+  /** 专项命令背后的可执行模块；门禁核对文件存在，业务覆盖另由回放清单逐题证明。 */
+  specializedFiles: {
+    strategies: 'scripts/eval/specialized.ts',
+    generation: 'scripts/eval/generation-replay.ts'
   },
   consumers: [
     '.github/workflows/ci.yml',
@@ -79,7 +82,8 @@ const REDACTION_IDS = [
 ] as const;
 
 const GENERATION_IDS = [
-  'gen-window-answered', 'gen-pii-request-response', 'gen-fallback-auth', 'gen-insufficient-fallback'
+  'gen-window-answered', 'gen-pii-request-response', 'gen-fallback-auth', 'gen-insufficient-fallback',
+  'gen-fact-mismatch-fallback', 'gen-upstream-error'
 ] as const;
 
 const ADDRESS_IDS = ['address-complete'] as const;
@@ -122,14 +126,10 @@ export const COVERAGE_ENTRIES: readonly CoverageEntry[] = [
   ...GENERATION_IDS.map((id): CoverageEntry => ({
     legacyId: id,
     legacyKind: 'generation',
-    destination: 'vitest',
-    target: id === 'gen-pii-request-response'
-      ? 'tests/chat-redaction.api.test.ts'
-      : id === 'gen-window-answered' || id === 'gen-insufficient-fallback'
-        ? 'tests/promptfoo-policy.test.ts'
-        : 'tests/promptfoo-failure-stages.test.ts',
+    destination: 'specialized',
+    target: 'scripts/eval/generation-replay.ts',
     basis: 'carry',
-    note: '生成替身与降级断言已迁到真实业务/评测入口：脱敏、政策答复或传输失败阶段'
+    note: '11.2：生成样本按旧 ID 与预期经真实业务链路回放，逐项核对状态、引用与两端脱敏'
   })),
   ...ADDRESS_IDS.map((id): CoverageEntry => ({
     legacyId: id,
@@ -160,7 +160,7 @@ export const REQUIRED_COVERAGE_COUNTS = {
   guardrail: 15,
   exchange: 4,
   redaction: 8,
-  generation: 4,
+  generation: 6,
   address: 1
 } as const;
 
@@ -180,10 +180,19 @@ export function assertMigrationReady(entries: readonly CoverageEntry[] = COVERAG
     const actual = entries.filter((entry) => entry.legacyKind === kind).length;
     if (actual !== required) failures.push(`${kind} 覆盖 ${actual}/${required}`);
   }
-  for (const [name, file] of Object.entries(COVERAGE_CLI.specialized)) {
+  // 11.2：生成样本按旧 ID 逐项登记业务断言；漏项或错引运费条款直接阻断。
+  for (const id of GENERATION_IDS) {
+    if (!ids.has(id)) failures.push(`生成样本未登记承接：${id}`);
+  }
+  if (REQUIRED_COVERAGE_COUNTS.generation !== GENERATION_IDS.length) {
+    failures.push('生成样本承接数量与清单不一致');
+  }
+  if (!existsSync(COVERAGE_CLI.chainRegression)) failures.push('回答链路单元回归入口缺失');
+  for (const [name, file] of Object.entries(COVERAGE_CLI.specializedFiles)) {
     if (!existsSync(file)) failures.push(`专项入口缺失：${name}`);
     const command = COVERAGE_CLI.specializedCommands[name as keyof typeof COVERAGE_CLI.specializedCommands];
-    if (!command.includes(file)) failures.push(`专项复跑命令未指向入口：${name}`);
+    // 命令须指向可执行 CLI（含 eval:<kind> 脚本），不再靠命令文本包含测试文件名充当覆盖。
+    if (!command?.startsWith('pnpm eval:')) failures.push(`专项复跑命令未指向 CLI：${name}`);
   }
   if (failures.length > 0) throw new Error(`迁移覆盖未收口：${failures.join('；')}`);
 }

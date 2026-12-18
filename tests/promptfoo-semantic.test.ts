@@ -104,6 +104,18 @@ describe('7.3 可选语义评分隔离', () => {
     expect(SEMANTIC_METRICS).toHaveLength(10);
   });
 
+  it('11.3 缺测段列出预定、有效与未评数量，关闭时有效为 0、未评等于预定', () => {
+    const plain = semanticUnavailableSection(precheckSemanticJudge(undefined, {}));
+    expect(plain.every((item) => item.planned === null && item.valid === 0 && item.unevaluated === null)).toBe(true);
+
+    const planned = semanticUnavailableSection(
+      precheckSemanticJudge(undefined, {}),
+      { 'answer-relevance': 10, 'context-faithfulness': 10 }
+    );
+    expect(planned.every((item) => item.planned === 10 && item.valid === 0 && item.unevaluated === 10)).toBe(true);
+    expect(planned.every((item) => item.score === null)).toBe(true);
+  });
+
   it('9.3 401/429/503 在嵌套与 Response 形态下也分开', () => {
     expect(classifyJudgeFailure({ error: { status: 401 } })).toBe('judge_auth');
     expect(classifyJudgeFailure({ response: { status: 429 } })).toBe('judge_rate_limited');

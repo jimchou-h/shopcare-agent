@@ -9,19 +9,24 @@ import { runCli } from './run.js';
 const REMOVED_FLAGS = /^--(subset|modes|dataset|strategies|chains)=|^--real$/;
 const REMOVED_MESSAGE =
   '旧评测参数已移除；请使用 pnpm eval --suite=intent|rag，或按 Git 历史回退到切换前提交。';
+// 11.3：对照类参数已由原生运行历史与查看器替代，给出明确迁移指令而非笼统“未知参数”。
+const COMPARISON_FLAGS = /^--(compare|variant|base|candidate)\b|^--compare$/;
+const COMPARISON_MESSAGE =
+  '--compare/--variant 已移除；请用 pnpm eval 多次运行，再以 pnpm eval:view 在原生运行历史中对照。';
 
 export interface EvalEntryDeps {
   modern?: (argv: readonly string[]) => Promise<void>;
 }
 
 export function isRemovedInvocation(argv: readonly string[]): boolean {
-  return argv.some((arg) => REMOVED_FLAGS.test(arg));
+  return argv.some((arg) => REMOVED_FLAGS.test(arg) || COMPARISON_FLAGS.test(arg));
 }
 
 export async function runEvalEntry(
   argv: readonly string[] = process.argv.slice(2),
   deps: EvalEntryDeps = {}
 ): Promise<void> {
+  if (argv.some((arg) => COMPARISON_FLAGS.test(arg))) throw new Error(COMPARISON_MESSAGE);
   if (isRemovedInvocation(argv)) throw new Error(REMOVED_MESSAGE);
   assertMigrationReady();
   await (deps.modern ?? runCli)(argv);

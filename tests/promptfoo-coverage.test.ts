@@ -75,9 +75,10 @@ describe('6.1 旧检查到新入口的覆盖映射', () => {
     expect(COVERAGE_CLI.subsets).toEqual(['dev', 'test', 'all']);
     expect(COVERAGE_CLI.strategies).toEqual(['rule', 'bm25', 'vector', 'rrf', 'rrf-rerank']);
     expect(COVERAGE_CLI.chains).toEqual(['legacy', 'rewrite', 'candidate']);
-    // 策略与回答链路对照是专项参数，承接入口在专项测试中登记而非逐题映射。
-    expect(COVERAGE_CLI.specialized.strategies).toBe('tests/strategy-evaluation.test.ts');
-    expect(COVERAGE_CLI.specialized.chains).toBe('tests/policy-answer-chain.test.ts');
+    // 11.2：专项用独立 CLI 按子集复跑；回答链路保留确定性单元回归。
+    expect(COVERAGE_CLI.chainRegression).toBe('tests/policy-answer-chain.test.ts');
+    expect(COVERAGE_CLI.specializedCommands.strategies).toContain('eval:strategies');
+    expect(COVERAGE_CLI.specializedCommands.generation).toContain('eval:generation');
     expect(COVERAGE_CLI.ciArtifact).toContain('reports/eval');
     expect(COVERAGE_CLI.consumers.length).toBeGreaterThan(0);
     expect(COVERAGE_CLI.consumers.some((item) => item.includes('.github/workflows/ci.yml'))).toBe(true);
@@ -88,9 +89,9 @@ describe('6.1 旧检查到新入口的覆盖映射', () => {
     expect(COVERAGE_CLI.replacementCiArtifact).not.toBe(COVERAGE_CLI.ciArtifact);
     expect(COVERAGE_CLI.replacementCiArtifact).toBe('reports/eval/promptfoo/ci');
     for (const [name, command] of Object.entries(COVERAGE_CLI.specializedCommands)) {
-      const file = COVERAGE_CLI.specialized[name as keyof typeof COVERAGE_CLI.specialized];
-      expect(command).toContain(file);
-      expect(command).toContain('vitest run');
+      const file = COVERAGE_CLI.specializedFiles[name as keyof typeof COVERAGE_CLI.specializedFiles];
+      expect(command.startsWith('pnpm eval:')).toBe(true);
+      expect(file.startsWith('scripts/eval/')).toBe(true);
     }
   });
 
@@ -144,11 +145,17 @@ describe('6.1 旧检查到新入口的覆盖映射', () => {
     });
   });
 
-  it('映射只引用公开 dev 题，不读取或复制私有留出集', async () => {
+  it('映射只引用公开 dev 题与公开 v1 test 生成样本，不读取私有留出集', async () => {
     const dataset = await readEvaluationDataset();
     const devIds = new Set(selectSamples(dataset.samples, 'dev').map((sample) => sample.id));
+    const publicTestGeneration = new Set(
+      selectSamples(dataset.samples, 'test')
+        .filter((sample) => sample.kind === 'generation')
+        .map((sample) => sample.id)
+    );
     for (const entry of COVERAGE_ENTRIES) {
-      expect(devIds.has(entry.legacyId), `${entry.legacyId} 不是公开 dev 题`).toBe(true);
+      const isPublic = devIds.has(entry.legacyId) || publicTestGeneration.has(entry.legacyId);
+      expect(isPublic, `${entry.legacyId} 不是公开样本`).toBe(true);
     }
     const raw = await readFile(new URL('./support/eval-coverage-map.ts', import.meta.url), 'utf8');
     expect(raw).not.toMatch(/independent[-_]holdout|independent-holdout/i);

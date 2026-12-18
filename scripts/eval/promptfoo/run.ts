@@ -579,7 +579,7 @@ export async function runPromptfooEval(
           : {})
       });
       // 原生视图也要能区分真机与替身，以及不同运行 ID。
-      testSuite.description = `${testSuite.description ?? ''}｜模式=${options.mode}｜运行=${runId}`;
+      testSuite.description = `${testSuite.description ?? ''}｜模式=${options.mode}｜运行=${runId}${options.variant ? `｜变体=${options.variant}` : ''}`;
       if (request) bindSampleScope(testSuite);
       const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 4 });
       const identity = reportIdentityOf('intent', request, runId, {
@@ -615,7 +615,7 @@ export async function runPromptfooEval(
           }
         : {})
     });
-    testSuite.description = `${testSuite.description ?? ''}｜模式=${options.mode}｜运行=${runId}`;
+    testSuite.description = `${testSuite.description ?? ''}｜模式=${options.mode}｜运行=${runId}${options.variant ? `｜变体=${options.variant}` : ''}`;
     if (request) bindSampleScope(testSuite);
     const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 1 });
     const identity = reportIdentityOf('policy', request, runId, {

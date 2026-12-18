@@ -268,6 +268,8 @@ export function compareReports(base: ComparableReport, candidate: ComparableRepo
   }
   result.configFingerprint = baseFingerprint;
 
+  // 校验失败先停止对照：差异清单只按已知公开 ID 生成，不回显任何未冻结值。
+  if (reasons.length > 0) return result;
   const byId = new Map(candidate.results.map((item) => [item.sampleId, item]));
   for (const item of base.results) {
     const other = byId.get(item.sampleId);

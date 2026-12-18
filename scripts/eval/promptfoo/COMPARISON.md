@@ -42,9 +42,9 @@ pnpm exec tsx scripts/eval/promptfoo/view.ts \
   reports/eval/promptfoo/compare/controlled/.promptfoo --port=15532
 ```
 
-`view.ts` 在加载 Promptfoo 前把 HTTP `listen` 固定到 `127.0.0.1`，并安装离线外发闸门；不要直接调用原生 `promptfoo view`，它的 0.120 版本会监听所有网卡。
+`view.ts` 在加载 Promptfoo 前把 HTTP `listen` 固定到 `127.0.0.1`、安装离线外发闸门，并把 `PROMPTFOO_CONFIG_DIR` 指向传入的历史目录；不显式指定配置目录会读到旧记录。不要直接调用原生 `promptfoo view`，它的 0.120 版本会监听所有网卡。
 
-在桌面上访问 `http://127.0.0.1:15532/`。用 **Eval selector** 选择 base 与 candidate，再用 **Compare** 或 **Different** 过滤定位退化题；按样本 ID 打开详情查看变量、实际标签与断言原因。查看器只读取本地历史，不使用分享链接。
+在桌面上访问 `http://127.0.0.1:15532/`。用 **Eval selector** 选择 base 与 candidate，描述中的 `｜变体=base` / `｜变体=candidate` 标明角色，模式与运行 ID 一并可见；再用 **Compare** 或 **Different** 过滤定位退化题，按样本 ID 打开详情查看变量、实际标签与断言原因。查看器只读取本地历史，不使用分享链接。
 
 `promptfoo` 的查看历史依赖 `better-sqlite3` 原生绑定；`package.json` 的 `pnpm.onlyBuiltDependencies` 只为这一个依赖放开构建脚本。生产安装仍走 `pnpm install --prod --frozen-lockfile`，不包含 Promptfoo 与其原生依赖。
 

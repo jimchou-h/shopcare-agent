@@ -162,6 +162,17 @@ describe('4.4 冻结清单与五个反例', () => {
     expect(result.reasons.join()).toMatch(/固定响应摘要|变化/);
   });
 
+  it('5.4 未知样本 ID 不进入差异清单与原因', () => {
+    const base = reportFixture();
+    const candidate = reportFixture('candidate');
+    base.results[0] = { ...base.results[0]!, sampleId: 'synthetic-marker' };
+    const result = compareReports(base, candidate);
+    expect(result.comparable).toBe(false);
+    expect(JSON.stringify(result)).not.toContain('synthetic-marker');
+    expect(result.reasons.join()).toMatch(/已脱敏|数量/);
+    expect(result.transitions).toEqual([]);
+  });
+
   it('5.3 缺整段身份与顶层模式矛盾稳定返回不可比且不抛异常', () => {
     const base = reportFixture();
     const candidate = reportFixture('candidate');

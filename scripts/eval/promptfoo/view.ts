@@ -15,6 +15,9 @@ if (!Number.isSafeInteger(portValue) || portValue < 1 || portValue > 65535) {
 }
 process.env.PROMPTFOO_DISABLE_TELEMETRY = '1';
 process.env.PROMPTFOO_DISABLE_UPDATE = '1';
+// Promptfoo 的查看器从 CONFIG_DIR 读取本地 SQLite 历史；不显式指定会落到默认目录，
+// 显示上一次的旧记录。在加载 CLI 之前指向本次传入的历史目录。
+process.env.PROMPTFOO_CONFIG_DIR = resolve(directory);
 installOfflineFetchGuard('fixture');
 
 const listen = http.Server.prototype.listen as (...params: unknown[]) => http.Server;

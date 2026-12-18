@@ -833,3 +833,72 @@ describe('卡片内选填说明与双草稿（2.2）', () => {
     }
   }, 10_000);
 });
+
+describe('返回修改原因入口（2.4）', () => {
+  const editedReason: ChatResponse = {
+    ...reasonStep,
+    interactionId: 'interaction-reason-after-edit'
+  };
+
+  function chatBodies(fetchMock: ReturnType<typeof vi.fn>): Record<string, unknown>[] {
+    return fetchMock.mock.calls
+      .filter(([url]) => url === '/api/chat/stream')
+      .map(([, init]) => JSON.parse(String(init?.body)));
+  }
+
+  async function startFlow(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: '领取示例订单' }));
+    await user.type(screen.getByLabelText('你的问题'), '我想换货');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await screen.findByRole('button', { name: '质量问题' });
+  }
+
+  it('申报卡的返回修改只提交当前 interactionId，并提示原摘要将失效', async () => {
+    const fetchMock = mockConversation([reasonStep, declarationStep, editedReason]);
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = userEvent.setup();
+    await startFlow(user);
+    await user.click(screen.getByRole('button', { name: '质量问题' }));
+    await screen.findByRole('button', { name: '齐全' });
+
+    const card = screen.getAllByTestId('exchange-step').at(-1)!;
+    const edit = within(card).getByRole('button', { name: '返回修改原因' });
+    expect(card).toHaveTextContent('修改后需重新申报，原摘要将失效');
+    await user.click(edit);
+    await waitFor(() => expect(chatBodies(fetchMock)).toHaveLength(3));
+    expect(chatBodies(fetchMock)[2]).toEqual({
+      action: {
+        type: 'exchange_edit_reason',
+        interactionId: 'interaction-declaration-1'
+      }
+    });
+    expect(fetchMock.mock.calls.some(([url]) => url === '/api/exchange/confirm')).toBe(false);
+    // 气泡展示动作标签「返回修改原因」，但动作载荷不含新的原因、说明或申报。
+    expect(userMessageTexts()).toContain('返回修改原因');
+  }, 10_000);
+
+  it('有效摘要卡的返回修改只提交 confirmationId，不会顺手确认提交', async () => {
+    const fetchMock = mockConversation([reasonStep, declarationStep, summaryResponse, editedReason]);
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = userEvent.setup();
+    await startFlow(user);
+    await user.click(screen.getByRole('button', { name: '质量问题' }));
+    await screen.findByRole('button', { name: '齐全' });
+    await user.click(screen.getByRole('button', { name: '齐全' }));
+    const card = await screen.findByTestId('exchange-summary');
+
+    const edit = within(card).getByRole('button', { name: '返回修改原因' });
+    expect(card).toHaveTextContent('修改后需重新申报，原摘要将失效');
+    await user.click(edit);
+    await waitFor(() => expect(chatBodies(fetchMock)).toHaveLength(4));
+    expect(chatBodies(fetchMock)[3]).toEqual({
+      action: {
+        type: 'exchange_edit_reason',
+        confirmationId: 'confirm-abcdefghijklmnop'
+      }
+    });
+    expect(fetchMock.mock.calls.some(([url]) => url === '/api/exchange/confirm')).toBe(false);
+  }, 10_000);
+});

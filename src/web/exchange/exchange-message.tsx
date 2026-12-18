@@ -100,12 +100,15 @@ export function ExchangeSummaryCard({
   confirmationId,
   summary,
   traceId,
-  onProcess
+  onProcess,
+  onEditReason
 }: {
   confirmationId: string;
   summary: ExchangeSummary;
   traceId?: string;
   onProcess?: (updater: (current: TurnProcess | undefined) => TurnProcess) => void;
+  /** 有效摘要可返回原因步骤；不传时不展示修改入口（如旧预览摘要）。 */
+  onEditReason?: () => void;
 }) {
   const [state, setState] = useState<SummaryState>({ kind: 'idle' });
 
@@ -276,6 +279,20 @@ export function ExchangeSummaryCard({
       >
         确认提交
       </Button>
+      {onEditReason && (
+        <div data-testid="exchange-edit-reason" style={{ marginTop: 8 }}>
+          <Typography.Paragraph type="secondary" style={{ marginBottom: 4, fontSize: 12 }}>
+            修改后需重新申报，原摘要将失效
+          </Typography.Paragraph>
+          <Button
+            size="small"
+            disabled={state.kind === 'pending'}
+            onClick={onEditReason}
+          >
+            返回修改原因
+          </Button>
+        </div>
+      )}
     </Card>
   );
 }

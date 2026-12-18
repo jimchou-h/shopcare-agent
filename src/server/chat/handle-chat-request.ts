@@ -88,6 +88,7 @@ import type { PolicyReplyOutput } from '../policy/policy-reply-stream.js';
 import { containsSensitiveInfo, redactPolicyText } from '../guardrails/redact.js';
 import {
   EXCHANGE_ACTION_WITH_QUESTION_MESSAGE,
+  EXCHANGE_EDIT_REASON_INVALID_MESSAGE,
   EXCHANGE_REASON_NOTE_MAX_CODEPOINTS,
   EXCHANGE_REASON_NOTE_ON_QUALITY_MESSAGE,
   EXCHANGE_REASON_NOTE_RESTRICTED_MESSAGE,
@@ -197,9 +198,30 @@ type ParsedChatRequest = ReturnType<typeof chatRequestSchema.parse>;
 function validateExchangeAction(
   action: ParsedChatRequest['action'],
   hasQuestion: boolean,
-  rawNotePresent: boolean
+  rawNotePresent: boolean,
+  rawAction: unknown
 ): string | null {
-  if (!action || (action.type !== 'exchange_reason' && action.type !== 'exchange_declaration')) {
+  if (!action) {
+    return null;
+  }
+  if (action.type === 'exchange_edit_reason') {
+    // 修改只撤销当前进度，不与聊天问题混传；zod 会剥掉未声明字段，
+    // 因此按原始报文检查夹带，避免新原因、说明或申报被静默忽略后仍退回。
+    if (hasQuestion) {
+      return EXCHANGE_ACTION_WITH_QUESTION_MESSAGE;
+    }
+    if (
+      typeof rawAction === 'object' && rawAction !== null &&
+      ['reasonNote', 'value', 'reason', 'declaration'].some((field) => field in rawAction)
+    ) {
+      return EXCHANGE_EDIT_REASON_INVALID_MESSAGE;
+    }
+    if (Boolean(action.interactionId) === Boolean(action.confirmationId)) {
+      return EXCHANGE_EDIT_REASON_INVALID_MESSAGE;
+    }
+    return null;
+  }
+  if (action.type !== 'exchange_reason' && action.type !== 'exchange_declaration') {
     return null;
   }
   // zod 会剥掉未声明的字段，因此从原始报文判断说明是否被夹带到非「其他原因」动作。
@@ -325,7 +347,7 @@ async function runChatRequest(
   const rawNotePresent =
     typeof rawAction === 'object' && rawAction !== null && 'reasonNote' in rawAction;
   const actionError = validateExchangeAction(
-    parsed.data.action, parsed.data.question !== undefined, rawNotePresent
+    parsed.data.action, parsed.data.question !== undefined, rawNotePresent, rawAction
   );
   if (actionError) {
     startRoute('invalid');

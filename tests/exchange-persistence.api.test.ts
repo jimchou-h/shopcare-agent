@@ -234,4 +234,64 @@ describe('换货申请在数据卷重建后恢复', () => {
       removeTempDir(directory);
     }
   });
+
+  it('返回修改后重建数据卷仍不能提交旧确认，新原因可继续办理', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-exchange-edit-reason-'));
+    const databasePath = join(directory, 'shopcare.sqlite');
+    const now = START;
+
+    try {
+      let cookie: string;
+      let confirmationId: string;
+      let editedId: string;
+
+      const first = buildApp({ config: { chatMode: 'preset', databasePath }, now: () => now });
+      try {
+        cookie = readCookie((await post(first, '/api/demo/session', {})).headers);
+        const reasonId = (await ask(first, '我想换货', cookie)).json<{ interactionId: string }>().interactionId;
+        const declaration = await post(first, '/api/chat', {
+          action: { type: 'exchange_reason', interactionId: reasonId, value: 'other', reasonNote: '旧说明' }
+        }, cookie);
+        const declarationId = declaration.json<{ interactionId: string }>().interactionId;
+        const summary = await post(first, '/api/chat', {
+          action: { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' }
+        }, cookie);
+        confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+        const edited = await post(first, '/api/chat', {
+          action: { type: 'exchange_edit_reason', confirmationId }
+        }, cookie);
+        expect(edited.json()).toMatchObject({ outcome: 'step', step: 'reason' });
+        editedId = edited.json<{ interactionId: string }>().interactionId;
+      } finally {
+        await first.close();
+      }
+
+      const rebuilt = buildApp({ config: { chatMode: 'preset', databasePath }, now: () => now });
+      try {
+        const stale = await post(rebuilt, '/api/exchange/confirm', { confirmationId }, cookie);
+        expect(['superseded', 'invalid_confirmation']).toContain(stale.json().outcome);
+        expect(stale.json()).not.toHaveProperty('application');
+
+        const reason = await post(rebuilt, '/api/chat', {
+          action: { type: 'exchange_reason', interactionId: editedId, value: 'quality' }
+        }, cookie);
+        expect(reason.json()).toMatchObject({ outcome: 'step', step: 'declaration', reason: 'quality' });
+        const summary = await post(rebuilt, '/api/chat', {
+          action: {
+            type: 'exchange_declaration',
+            interactionId: reason.json<{ interactionId: string }>().interactionId,
+            value: 'complete'
+          }
+        }, cookie);
+        expect(summary.json().summary).not.toHaveProperty('reasonNote');
+        expect((await post(rebuilt, '/api/exchange/confirm', {
+          confirmationId: summary.json<{ confirmationId: string }>().confirmationId
+        }, cookie)).json()).toMatchObject({ outcome: 'submitted' });
+      } finally {
+        await rebuilt.close();
+      }
+    } finally {
+      removeTempDir(directory);
+    }
+  });
 });

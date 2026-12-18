@@ -218,6 +218,9 @@ describe('POST /api/demo/session 领取示例订单', () => {
       startFlow() {
         throw new Error('db down');
       },
+      editReason() {
+        throw new Error('db down');
+      },
       findFlow() {
         return null;
       },

@@ -743,6 +743,37 @@ function handleAction(
     return notice(EXCHANGE_FLOW_MESSAGES.noActiveFlow);
   }
 
+  // 返回修改先撤销当前进度：成功后即使没有生成新摘要，旧申报和旧确认都不可用。
+  if (action.type === 'exchange_edit_reason') {
+    const result = deps.repository.editReason(
+      flow.visitorId,
+      {
+        ...(action.interactionId ? { interactionId: action.interactionId } : {}),
+        ...(action.confirmationId ? { confirmationId: action.confirmationId } : {})
+      },
+      deps.now
+    );
+    if (result.outcome === 'already_submitted') {
+      deps.repository.clearFlow(flow.visitorId);
+      return alreadySubmitted(result.application);
+    }
+    if (result.outcome === 'invalid') {
+      // 预条件已变化：只回当前步骤，不轮换标识、不改状态。
+      return repromptCurrent(flow, deps);
+    }
+    // 原原因和说明都不自动带入新卡，顾客必须重新选择并核对。
+    const editedFlow: FlowRecord = {
+      ...flow,
+      step: 'reason',
+      reason: null,
+      reasonNote: null,
+      interactionId: result.interactionId,
+      confirmationId: null,
+      expiresAt: null
+    };
+    return stepResponse(editedFlow, deps, result.interactionId);
+  }
+
   // 摘要已生成时重复点击同一按钮直接返回原摘要，不重复写入。
   if (flow.step === 'confirmation') {
     return summaryFromFlow(flow, session.visitorId, deps) ?? notice(EXCHANGE_FLOW_MESSAGES.confirmHint);
@@ -796,7 +827,21 @@ function createProgressStore(repository: DemoRepository): FlowProgressStore {
 /** 把按钮动作中的交互标识交给运行器校验，动作本体仍由步骤处理函数消费。 */
 function claimExchangeAction(action: unknown) {
   const value = action as ExchangeFlowAction | undefined;
-  if (!value || (value.type !== 'exchange_reason' && value.type !== 'exchange_declaration')) {
+  if (!value) {
+    return null;
+  }
+  if (value.type === 'exchange_edit_reason') {
+    // 修改动作在摘要挂起态也要进入匹配；二选一由共用入口和仓储双重校验。
+    if (Boolean(value.interactionId) === Boolean(value.confirmationId)) {
+      return null;
+    }
+    return {
+      type: value.type,
+      interactionId: value.interactionId ?? '',
+      ...(value.confirmationId ? { confirmationId: value.confirmationId } : {})
+    };
+  }
+  if (value.type !== 'exchange_reason' && value.type !== 'exchange_declaration') {
     return null;
   }
   return { type: value.type, interactionId: value.interactionId };
@@ -865,11 +910,27 @@ function createExchangeDefinition(deps: ExchangeFlowDeps): FlowDefinition {
     steps: ['reason', 'declaration', 'confirmation'],
     actionSteps: {
       exchange_reason: ['reason'],
-      exchange_declaration: ['declaration']
+      exchange_declaration: ['declaration'],
+      exchange_edit_reason: ['declaration', 'confirmation']
     },
     detectIntent,
     claimAction: claimExchangeAction,
     isSuspended: (step) => step === 'confirmation',
+    // 只有返回修改能在挂起的摘要上重新核对，其余按钮仍被挂起态挡住。
+    allowsActionWhileSuspended: (type) => type === 'exchange_edit_reason',
+    matchesAction(ref, progress) {
+      if (ref.type !== 'exchange_edit_reason') {
+        return undefined;
+      }
+      // 申报卡按交互标识绑定；摘要卡按确认标识绑定，二者不能互换。
+      if (progress.step === 'declaration') {
+        return Boolean(ref.interactionId) && progress.interactionId === ref.interactionId;
+      }
+      if (progress.step === 'confirmation') {
+        return Boolean(ref.confirmationId) && progress.confirmationId === ref.confirmationId;
+      }
+      return false;
+    },
     yieldsToOtherCapability: (question) =>
       containsOrderToken(question) || POLICY_TOPIC.test(question),
     isConflictingQuery: (question) =>

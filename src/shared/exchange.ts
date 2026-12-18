@@ -20,6 +20,9 @@ export const EXCHANGE_ACTION_WITH_QUESTION_MESSAGE =
   '其他原因说明不能与聊天问题一起提交，请分开提交。';
 export const EXCHANGE_REASON_NOTE_RESTRICTED_MESSAGE =
   '其他原因说明含有限制填写的个人信息，请删除后重试。';
+/** 返回修改动作只撤销当前进度，不接受新原因、说明或申报。 */
+export const EXCHANGE_EDIT_REASON_INVALID_MESSAGE =
+  '返回修改只能携带当前申报或确认标识，不能夹带原因、说明或申报。';
 
 /**
  * 顾客对商品现状的申报。服务端只按申报判断，无法核实实物；

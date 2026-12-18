@@ -197,6 +197,28 @@ export function ExchangeFlowMessage({
               </Button>
             </div>
           )}
+          {/* 返回修改只撤销旧进度，不带新原因或说明；成功后必须重新申报。 */}
+          {step.step === 'declaration' && step.interactionId && (
+            <div data-testid="exchange-edit-reason" style={{ marginTop: 10 }}>
+              <Typography.Paragraph type="secondary" style={{ margin: '0 0 6px', fontSize: 12 }}>
+                修改后需重新申报，原摘要将失效
+              </Typography.Paragraph>
+              <Button
+                size="small"
+                data-testid="edit-reason"
+                disabled={locked}
+                onClick={() => {
+                  if (locked) return;
+                  onAction(
+                    { type: 'exchange_edit_reason', interactionId: step.interactionId! },
+                    '返回修改原因'
+                  );
+                }}
+              >
+                返回修改原因
+              </Button>
+            </div>
+          )}
           <Typography.Paragraph type="secondary" style={{ margin: '10px 0 0', fontSize: 12 }}>
             {stepSuperseded
               ? '已移至最新卡片，请在最新卡片继续办理。'
@@ -218,6 +240,11 @@ export function ExchangeFlowMessage({
           summary={response.summary}
           traceId={traceId}
           onProcess={onProcess}
+          // 确认标识只用于核对要撤销的摘要，不能被借去提交申请。
+          onEditReason={() => onAction(
+            { type: 'exchange_edit_reason', confirmationId: response.confirmationId },
+            '返回修改原因'
+          )}
         />
       );
     // 不符合分支：展示不可换货警告与支撑结论的政策出处。

@@ -38,6 +38,16 @@ export const exchangeFlowActionSchema = z.discriminatedUnion('type', [
     type: z.literal('exchange_declaration'),
     interactionId: z.string().trim().min(1),
     value: z.enum(['complete', 'incomplete'])
+  }),
+  z.object({
+    type: z.literal('exchange_edit_reason'),
+    /**
+     * 申报卡携带当前交互标识，有效摘要携带当前确认标识，严格二选一。
+     * 两者都只用于核对要撤销的进度，确认标识绝不用于提交申请。
+     * 二选一与禁止夹带新字段由服务端在原始报文上复核，zod 只做基础类型约束。
+     */
+    interactionId: z.string().trim().min(1).optional(),
+    confirmationId: z.string().trim().min(1).optional()
   })
 ]);
 

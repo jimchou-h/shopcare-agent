@@ -69,6 +69,21 @@ export interface StartExchangeFlowInput {
   now: number;
 }
 
+/**
+ * 返回修改入参：申报卡带交互标识，待确认摘要带确认标识，严格二选一。
+ * 确认标识只用于核对要撤销的摘要，不参与任何申请写入。
+ */
+export interface EditExchangeReasonInput {
+  interactionId?: string;
+  confirmationId?: string;
+}
+
+/** 退回结果；invalid 表示条件已失效，调用方只重问当前步骤且不改变状态。 */
+export type EditExchangeReasonResult =
+  | { outcome: 'edited'; interactionId: string }
+  | { outcome: 'already_submitted'; application: ExchangeApplicationRecord }
+  | { outcome: 'invalid' };
+
 /** 确认结果；只有 `submitted` 产生了或复用了已写入的申请。 */
 export type ConfirmExchangeResult =
   | {
@@ -116,6 +131,15 @@ export interface ExchangeStore {
   confirmExchange(input: ConfirmExchangeInput): ConfirmExchangeResult;
   /** 从原因步骤重新开始一段办理；已有进度会被重置，返回新步骤的交互标识。 */
   startFlow(input: StartExchangeFlowInput): string;
+  /**
+   * 原子退回原因步骤：作废摘要与确认、撤销下游申报、清除原因说明并轮换标识。
+   * 重新核对归属、步骤、标识、摘要有效期、人工状态和未提交条件；失败不改状态。
+   */
+  editReason(
+    visitorId: string,
+    input: EditExchangeReasonInput,
+    now: number
+  ): EditExchangeReasonResult;
   /** 读取当前访客的办理进度；不存在时返回 null。 */
   findFlow(visitorId: string): ExchangeFlowRecord | null;
   /**
@@ -565,6 +589,84 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
 
         db.exec('COMMIT');
         return interactionId;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+
+    editReason(visitorId, input, now) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const flow = findFlowRow.get(visitorId);
+        if (!flow) {
+          db.exec('COMMIT');
+          return { outcome: 'invalid' };
+        }
+        const orderId = String(flow.order_id);
+        // 已受理只回原回执：确认先成功时修改不能重新开启一笔。
+        const application = findOwnedApplication.get(orderId, visitorId);
+        if (application) {
+          db.exec('COMMIT');
+          return { outcome: 'already_submitted', application: toApplication(application) };
+        }
+        // 人工接管期间禁止一切推进与撤销；触发既有交接守卫。
+        if (db.prepare("SELECT 1 FROM handoff_tickets WHERE visitor_id = ? AND state IN ('waiting', 'in_progress')").get(visitorId)) {
+          throw new Error('handoff_active');
+        }
+
+        const step = String(flow.step);
+        const hasInteraction = typeof input.interactionId === 'string';
+        const hasConfirmation = typeof input.confirmationId === 'string';
+        if (
+          (step !== 'declaration' && step !== 'confirmation') ||
+          hasInteraction === hasConfirmation
+        ) {
+          db.exec('COMMIT');
+          return { outcome: 'invalid' };
+        }
+        if (hasInteraction) {
+          if (flow.interaction_id !== input.interactionId) {
+            db.exec('COMMIT');
+            return { outcome: 'invalid' };
+          }
+        } else {
+          // 摘要标识必须与进度绑定、仍然有效且未被消费或替换。
+          const confirmationId = input.confirmationId as string;
+          const summary = findSummary.get(confirmationId);
+          if (
+            flow.confirmation_id !== confirmationId ||
+            !summary ||
+            String(summary.visitor_id) !== visitorId ||
+            String(summary.order_id) !== orderId ||
+            summary.superseded_at !== null ||
+            summary.consumed_at !== null ||
+            Number(summary.expires_at) <= now
+          ) {
+            db.exec('COMMIT');
+            return { outcome: 'invalid' };
+          }
+        }
+
+        // 同一写事务里作废该访客所有未消费摘要，并撤销下游申报与失效说明。
+        db.prepare(
+          `UPDATE exchange_summaries
+              SET superseded_at = ?
+            WHERE visitor_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
+        ).run(now, visitorId);
+        const interactionId = createInteractionId();
+        db.prepare(
+          `UPDATE exchange_flows
+              SET step = 'reason', reason = NULL, reason_note = NULL,
+                  item_intact = 0, accessories_complete = 0,
+                  original_packaging = 0, gift_complete = 0,
+                  confirmation_id = NULL, expires_at = NULL,
+                  interaction_id = ?, updated_at = ?
+            WHERE visitor_id = ?`
+        ).run(interactionId, now, visitorId);
+
+        db.exec('COMMIT');
+        return { outcome: 'edited', interactionId };
       } catch (error) {
         db.exec('ROLLBACK');
         throw error;

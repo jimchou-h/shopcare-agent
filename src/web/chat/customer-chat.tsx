@@ -238,7 +238,9 @@ export function CustomerChat() {
   const stepFieldErrors = new Map<string, string>();
   for (const message of messages) {
     if (message.role === 'failure' && message.fieldError && 'action' in message.payload &&
-      'interactionId' in message.payload.action) {
+      'interactionId' in message.payload.action &&
+      typeof message.payload.action.interactionId === 'string') {
+      // 修改动作的确认标识不带交互标识，字段错误只归属有标识的步骤卡。
       stepFieldErrors.set(message.payload.action.interactionId, message.message);
     }
   }

@@ -42,6 +42,8 @@ export type FlowIntent = 'start' | 'resume' | 'cancel' | 'confirm' | null;
 export interface FlowActionRef {
   type: string;
   interactionId: string;
+  /** 仅挂在待确认摘要上的动作可用；运行器不解释其业务含义。 */
+  confirmationId?: string;
 }
 
 /** 交给业务用例的运行时上下文；进度已由运行器按访客读取。 */
@@ -74,6 +76,16 @@ export interface FlowDefinition {
   claimAction(action: unknown): FlowActionRef | null;
   /** 当前步骤是否处于等待外部确认的挂起态。 */
   isSuspended(step: string): boolean;
+  /**
+   * 挂起态是否允许某类动作继续处理；默认全部挡住，只有业务显式声明的
+   * 撤销类动作可以穿过挂起检查，运行器仍按下面的动作匹配规则校验标识。
+   */
+  allowsActionWhileSuspended?(type: string): boolean;
+  /**
+   * 自定义动作与当前进度的匹配规则；缺省按允许步骤与交互标识比较。
+   * 摘要上的动作以确认标识绑定，由业务定义自行声明，运行器不认识业务字段。
+   */
+  matchesAction?(ref: FlowActionRef, progress: FlowProgress): boolean | undefined;
   /** 文本应交给查单或政策问答，而不是推进本流程。 */
   yieldsToOtherCapability(question: string): boolean;
   /** 办理中的补问与其他补问流程冲突，需要提示先结束当前办理。 */
@@ -171,15 +183,21 @@ export function runFlow(
     }
 
     const ctx = context(session, progress, deps, null);
-    // 挂起步骤只展示可恢复的结果，旧按钮无法再次推进业务。
-    if (definition.isSuspended(progress.step)) {
+    // 挂起步骤只展示可恢复的结果；业务显式允许的撤销动作可以重新核对并退回。
+    if (
+      definition.isSuspended(progress.step) &&
+      !definition.allowsActionWhileSuspended?.(ref.type)
+    ) {
       return definition.resumeResponse(ctx) ?? definition.messages.confirmHint();
     }
 
-    // 动作匹配：类型必须允许在当前步骤出现，且按钮携带的交互标识等于库里的标识。
+    // 动作匹配：类型必须允许在当前步骤出现，默认用交互标识校验本轮按钮。
     // 不匹配就只重问当前步骤，不推进、不写入，防止旧按钮或乱序点击改错数据。
     const allowedSteps = definition.actionSteps[ref.type] ?? [];
-    if (!allowedSteps.includes(progress.step) || progress.interactionId !== ref.interactionId) {
+    const matches = definition.matchesAction?.(ref, progress) ?? (
+      allowedSteps.includes(progress.step) && progress.interactionId === ref.interactionId
+    );
+    if (!matches) {
       return definition.reprompt(ctx);
     }
     // 匹配才交给业务回调，写入只发生在业务用例里。

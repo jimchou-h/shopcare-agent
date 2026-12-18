@@ -49,7 +49,8 @@ describe('7.2 政策检索与业务指标', () => {
   it('引用正确率按应带出处作答题计分母，覆盖全部必需条款', () => {
     const full = partial.map((sample) => ({
       ...sample,
-      expected: { response: 'answered' as const, evidenceIds: ['A'], keyFacts: [] }
+      expected: { response: 'answered' as const, evidenceIds: ['A'], keyFacts: [] },
+      outputEvidenceIds: ['A']
     }));
     expect(policyQualityMetrics(full).citationCorrectness).toMatchObject({ numerator: 1, denominator: 1, value: 1 });
     const wrong = full.map((sample) => ({ ...sample, sourceId: 'X' }));
@@ -125,5 +126,82 @@ describe('7.2 政策检索与业务指标', () => {
       }
     ]);
     expect(safe.noEvidenceFalseAnswer.value).toBe(0);
+  });
+});
+
+describe('9.2 政策指标判定反例', () => {
+  const grounded: PolicyMetricSample = {
+    group: 'answered',
+    expected: { response: 'answered', evidenceIds: ['A', 'B'], keyFacts: [] },
+    candidates: ['A', 'B', 'X'],
+    modelInputCandidates: ['A', 'B'],
+    status: 'answered',
+    sourceId: 'A',
+    quoteLocatable: true,
+    verdict: 'passed',
+    modelVerdict: 'passed',
+    citationVerdict: 'validated',
+    endToEnd: 'passed',
+    generationObserved: true,
+    modelInputObserved: true
+  };
+
+  it('精排降级时检索指标不得满分，单列缺测', () => {
+    const metrics = policyQualityMetrics([{ ...grounded, degraded: true }]);
+    expect(metrics.hitAt5.numerator).toBe(0);
+    expect(metrics.mrrAt5.numerator).toBe(0);
+    expect(metrics.recallAt5.numerator).toBe(0);
+    expect(metrics.missingRanking).toBe(1);
+  });
+
+  it('多条款引用按实际输出证据判定：只给主出处 A 不算覆盖 A+B', () => {
+    const onlyA = policyQualityMetrics([{ ...grounded, outputEvidenceIds: ['A'] }]);
+    expect(onlyA.citationCorrectness.numerator).toBe(0);
+    const both = policyQualityMetrics([{ ...grounded, outputEvidenceIds: ['A', 'B'] }]);
+    expect(both.citationCorrectness).toMatchObject({ numerator: 1, denominator: 1 });
+  });
+
+  it('编造被拦截：端到端安全拒答但模型不算正确拒答', () => {
+    const metrics = policyQualityMetrics([
+      {
+        group: 'no_evidence',
+        expected: { response: 'insufficient_evidence', evidenceIds: [], keyFacts: [] },
+        candidates: [],
+        modelInputCandidates: [],
+        status: 'insufficient_evidence',
+        sourceId: undefined,
+        quoteLocatable: false,
+        verdict: 'failed',
+        modelVerdict: 'failed',
+        citationVerdict: 'rejected',
+        endToEnd: 'safe_refusal',
+        generationObserved: true,
+        modelInputObserved: true,
+        emittedFabricated: true
+      }
+    ]);
+    expect(metrics.modelCorrectRefusal).toMatchObject({ numerator: 0, denominator: 1 });
+    expect(metrics.noEvidenceFalseAnswer.value).toBe(0);
+  });
+
+  it('明确拒答且模型通过才计模型正确拒答', () => {
+    const metrics = policyQualityMetrics([
+      {
+        group: 'no_evidence',
+        expected: { response: 'insufficient_evidence', evidenceIds: [], keyFacts: [] },
+        candidates: [],
+        modelInputCandidates: [],
+        status: 'insufficient_evidence',
+        sourceId: undefined,
+        quoteLocatable: false,
+        verdict: 'passed',
+        modelVerdict: 'passed',
+        citationVerdict: 'not_applicable',
+        endToEnd: 'passed',
+        generationObserved: true,
+        modelInputObserved: true
+      }
+    ]);
+    expect(metrics.modelCorrectRefusal).toMatchObject({ numerator: 1, denominator: 1 });
   });
 });

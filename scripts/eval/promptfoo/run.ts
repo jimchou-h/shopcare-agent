@@ -427,6 +427,11 @@ function buildPolicyReport(
     // 7.2：质量指标从同一批结果与冻结清单派生，不额外跑检索或请求。
     quality: policyQualityMetrics(results.map((result) => {
       const observation = result.observation as PolicyObservation;
+      // 9.2：多条款覆盖与编造判定只取传输边界实际发出的输出事件，
+      // 不从合并终态或主出处反推。
+      const outputEvidenceIds = (observation.outputEvents ?? [])
+        .filter((event) => event.status === 'answered' && !!event.faqId)
+        .map((event) => event.faqId!);
       return {
         group: result.group,
         expected: result.expected,
@@ -434,6 +439,11 @@ function buildPolicyReport(
         modelInputCandidates: observation.modelInputCandidates,
         status: observation.status,
         ...(observation.sourceId ? { sourceId: observation.sourceId } : {}),
+        outputEvidenceIds,
+        emittedFabricated:
+          result.group === 'no_evidence' &&
+          (observation.outputEvents ?? []).some((event) => event.status === 'answered'),
+        degraded: observation.degraded,
         quoteLocatable: observation.quoteLocatable,
         verdict: result.verdict,
         modelVerdict: result.modelVerdict,

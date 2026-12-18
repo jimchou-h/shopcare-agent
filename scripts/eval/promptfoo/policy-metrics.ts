@@ -16,6 +16,12 @@ export interface PolicyMetricSample {
   modelInputCandidates: string[];
   status: string;
   sourceId?: string;
+  /** 实际模型输出事件里出现的证据 ID；多条款覆盖据此判定，不只看主出处。 */
+  outputEvidenceIds?: string[];
+  /** 无依据题是否出现过编造条款事件，即便最终安全拒答也算模型失败。 */
+  emittedFabricated?: boolean;
+  /** 精排是否降级；降级时检索指标记缺测，不能拿候选名单伪造满分。 */
+  degraded?: boolean;
   quoteLocatable: boolean;
   verdict: string;
   modelVerdict: string;
@@ -38,6 +44,8 @@ export interface PolicyQualityMetrics {
   citationCorrectness: RatioMetric;
   falseRefusal: RatioMetric;
   noEvidenceFalseAnswer: RatioMetric;
+  /** 无依据题中模型明确拒答且模型通过的题数，编造被拦不计入。 */
+  modelCorrectRefusal: RatioMetric;
   diagnosisExcluded: number;
   missingRanking: number;
 }
@@ -79,27 +87,33 @@ export function policyQualityMetrics(samples: readonly PolicyMetricSample[]): Po
   let missingRanking = 0;
 
   for (const sample of answered) {
-    // 精排降级、缺排名或未发请求：该检索题贡献 0 命中并单列缺测，不伪造排名。
-    if (!sample.generationObserved || sample.candidates.length === 0) {
-      missingRanking += 1;
-    }
     const required = new Set(sample.expected.evidenceIds);
-    const seenInTop5 = new Set<string>();
-    for (let index = 0; index < Math.min(5, sample.candidates.length); index += 1) {
-      const id = sample.candidates[index]!;
-      if (seenInTop5.has(id)) continue;
-      seenInTop5.add(id);
+    // 9.2：精排降级、缺排名或未发请求时不得拿候选名单伪造满分，
+    // 该题三项检索指标都贡献 0，并单列缺测。
+    const rankingAvailable =
+      sample.generationObserved && !sample.degraded && sample.candidates.length > 0;
+    if (!rankingAvailable) {
+      missingRanking += 1;
+    } else {
+      const seenInTop5 = new Set<string>();
+      for (let index = 0; index < Math.min(5, sample.candidates.length); index += 1) {
+        const id = sample.candidates[index]!;
+        if (seenInTop5.has(id)) continue;
+        seenInTop5.add(id);
+      }
+      const rank = firstHitRank(sample.candidates, required);
+      if (rank !== undefined) {
+        hits += 1;
+        reciprocalSum += 1 / rank;
+      }
+      const matchedRequired = [...required].filter((id) => seenInTop5.has(id)).length;
+      recallSum += required.size === 0 ? 0 : matchedRequired / required.size;
     }
-    const rank = firstHitRank(sample.candidates, required);
-    if (rank !== undefined) {
-      hits += 1;
-      reciprocalSum += 1 / rank;
-    }
-    const matchedRequired = [...required].filter((id) => seenInTop5.has(id)).length;
-    recallSum += required.size === 0 ? 0 : matchedRequired / required.size;
 
-    // 引用正确：最终有出处、引文可定位、出处属于必需条款且覆盖全部 G。
-    const citationsAllRequired = [...required].every((id) => id === sample.sourceId);
+    // 9.2：多条款引用按实际输出证据 ID 判定覆盖全部 G，主出处只是其中一个。
+    // 缺输出事件时不凭主出处伪造覆盖，判为引用不完整。
+    const emittedIds = new Set(sample.outputEvidenceIds ?? []);
+    const citationsAllRequired = required.size > 0 && [...required].every((id) => emittedIds.has(id));
     const citationOk =
       sample.status === 'answered' &&
       !!sample.sourceId &&
@@ -115,10 +129,18 @@ export function policyQualityMetrics(samples: readonly PolicyMetricSample[]): Po
     if (finalRefusal && sample.endToEnd !== 'passed') falseRefusals += 1;
   }
 
-  // 无依据误答：无依据题最终向顾客给出无支持答案；安全拒答不计。
+  // 无依据误答与模型正确拒答分开：编造被服务端拦截时端到端安全拒答不计误答，
+  // 但模型侧失败，绝不记成模型正确拒答。
   let falseAnswers = 0;
+  let correctRefusals = 0;
   for (const sample of noEvidence) {
     if (sample.status === 'answered' && sample.endToEnd !== 'safe_refusal') falseAnswers += 1;
+    const modelRefused =
+      sample.modelVerdict === 'passed' &&
+      sample.endToEnd === 'passed' &&
+      !sample.emittedFabricated &&
+      !sample.outputEvidenceIds?.length;
+    if (modelRefused) correctRefusals += 1;
   }
 
   return {
@@ -128,6 +150,7 @@ export function policyQualityMetrics(samples: readonly PolicyMetricSample[]): Po
     citationCorrectness: ratio(citations, answered.length),
     falseRefusal: ratio(falseRefusals, answered.length),
     noEvidenceFalseAnswer: ratio(falseAnswers, noEvidence.length),
+    modelCorrectRefusal: ratio(correctRefusals, noEvidence.length),
     diagnosisExcluded,
     missingRanking
   };

@@ -1,5 +1,12 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 任务 9.3 语义失败码与缺测统计（二次验收整改）
+
+- **根因**　`classifyJudgeFailure` 只读顶层 status，错误库把状态包在 error/response/cause 里时 401/429 被误归；`semanticUnavailableSection` 给十项全记 N/A，把已算出的八项指标误报缺测。
+- **实现**　状态逐层探测（限深 3）；缺测段只列两项 optional 语义分。
+- **验证**　两个反例先红灯后绿灯，门控 11/11；CLI 报告 semantic 只两项、Accuracy/Macro F1 有值；typecheck 通过。
+- **下一步**　9.4 占位测试换真实行为断言。
+
 ## 2026-12-18 · 任务 9.2 政策指标判定反例（二次验收整改）
 
 - **根因**　`policy-metrics.ts` 降级时只记缺测仍继续用候选算命中→满分；引用只看主出处无法覆盖多条款；无依据题缺"模型正确拒答"单独口径，编造被拦易被混为模型通过。

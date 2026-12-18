@@ -146,13 +146,33 @@ interface FailureLike {
   status?: number;
   name?: string;
   message?: string;
+  error?: unknown;
+  response?: unknown;
+  cause?: unknown;
 }
 
-/** 裁判边界失败码：状态优先，其次超时/中止，最后按结构非法。 */
+/**
+ * 裁判边界失败码：状态优先，其次超时/中止，最后按结构非法。
+ * 9.3：错误库常把 HTTP 状态包在 error/response/cause 里，直接读顶层 status
+ * 会把 401/429 与 503 都归为 5xx 或结构非法，必须逐层探测。
+ */
+function statusOf(error: FailureLike, depth = 0): number | undefined {
+  if (depth > 3) return undefined;
+  if (typeof error.status === 'number') return error.status;
+  for (const nested of [error.error, error.response, error.cause]) {
+    if (nested && typeof nested === 'object') {
+      const found = statusOf(nested as FailureLike, depth + 1);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+}
+
 export function classifyJudgeFailure(error: FailureLike): JudgeFailureCode {
-  if (error.status === 401) return 'judge_auth';
-  if (error.status === 429) return 'judge_rate_limited';
-  if (typeof error.status === 'number' && error.status >= 500) return 'judge_http_5xx';
+  const status = statusOf(error);
+  if (status === 401) return 'judge_auth';
+  if (status === 429) return 'judge_rate_limited';
+  if (typeof status === 'number' && status >= 500) return 'judge_http_5xx';
   if (error.name === 'TimeoutError') return 'judge_timeout';
   if (error.name === 'AbortError') return 'judge_aborted';
   return 'judge_invalid';
@@ -167,10 +187,14 @@ export interface UnavailableSemanticItem {
   reason: string;
 }
 
-/** 关闭或缺测时逐项列名称、口径、适用数与原因，不生成任何分数。 */
+/**
+ * 关闭或缺测时只列两项可选语义分的缺测说明。
+ * 9.3：其余八项由 Accuracy/Macro F1 与检索业务指标各自提供，
+ * 不因语义评分关闭而记 N/A，避免把已计算的指标误报为缺测。
+ */
 export function semanticUnavailableSection(precheck: PrecheckResult): UnavailableSemanticItem[] {
   const reason = precheck.enabled ? 'scoring_not_run' : precheck.reason;
-  return SEMANTIC_METRICS.map((metric) => ({
+  return SEMANTIC_METRICS.filter((metric) => metric.optional).map((metric) => ({
     id: metric.id,
     name: metric.name,
     definition: metric.definition,
@@ -181,7 +205,8 @@ export function semanticUnavailableSection(precheck: PrecheckResult): Unavailabl
 }
 
 /**
- * 默认路径：报告附十项 N/A 段并声明未授权语义评分。
+ * 默认路径：报告附两项可选语义分的 N/A 段并声明未授权语义评分；
+ * 其余八项由各自的原生断言与业务指标提供，不在此重复记缺测。
  * 不接裁判 provider、不改逐题结果，避免在没有独立授权时用默认供应商外发或落原文。
  */
 export function attachSemanticSection<T extends object>(report: T): T & {

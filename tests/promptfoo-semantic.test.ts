@@ -94,9 +94,26 @@ describe('7.3 可选语义评分隔离', () => {
     for (const code of JUDGE_FAILURE_CODES) expect(typeof code).toBe('string');
   });
 
+  it('9.3 不可用只列两项可选语义分缺测，其余八项不因语义关闭记 N/A', () => {
+    const section = semanticUnavailableSection(precheckSemanticJudge(undefined, {}));
+    expect(section).toHaveLength(2);
+    expect(section.map((item) => item.id).sort()).toEqual(['answer-relevance', 'context-faithfulness']);
+    expect(section.every((item) => item.score === null)).toBe(true);
+    expect(section.every((item) => item.reason.length > 0)).toBe(true);
+    // 十项清单仍完整，只是非语义项不进缺测段。
+    expect(SEMANTIC_METRICS).toHaveLength(10);
+  });
+
+  it('9.3 401/429/503 在嵌套与 Response 形态下也分开', () => {
+    expect(classifyJudgeFailure({ error: { status: 401 } })).toBe('judge_auth');
+    expect(classifyJudgeFailure({ response: { status: 429 } })).toBe('judge_rate_limited');
+    expect(classifyJudgeFailure({ status: 503 })).toBe('judge_http_5xx');
+    expect(classifyJudgeFailure({ cause: { status: 401 } })).toBe('judge_auth');
+  });
+
   it('不可用时不生成逐项分数，只列名称、口径、适用数与缺测原因', () => {
     const section = semanticUnavailableSection(precheckSemanticJudge(undefined, {}));
-    expect(section).toHaveLength(10);
+    expect(section.length).toBeGreaterThan(0);
     expect(section.every((item) => item.score === null)).toBe(true);
     expect(section.every((item) => item.reason.length > 0)).toBe(true);
     expect(JSON.stringify(section)).not.toMatch(/退货期限|七日内/);
@@ -105,7 +122,7 @@ describe('7.3 可选语义评分隔离', () => {
   it('报告默认附十项 N/A 段，并声明未做真实语义评分', () => {
     const report = { suite: 'intent', planned: 15 };
     const decorated = attachSemanticSection(report);
-    expect(decorated.semantic).toHaveLength(10);
+    expect(decorated.semantic).toHaveLength(2);
     expect(decorated.semantic.every((item: { score: null }) => item.score === null)).toBe(true);
     expect(decorated.semanticUnavailableReason).toMatch(/disabled_by_default|未授权/);
   });

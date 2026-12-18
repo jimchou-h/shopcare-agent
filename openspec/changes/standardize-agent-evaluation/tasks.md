@@ -155,7 +155,10 @@
   - **验收**　降级题检索指标不满分且单列缺测；多条款覆盖按实际输出证据判定；编造被拦不计模型正确拒答。
   - **验证**　先写四个反例测试见红灯，修复后政策指标 10/10；判分 8/8、政策 8/8、端到端 policy 11/12+1 诊断不受影响；typecheck 通过。
   - **交付证据（2026-12-18）**　`policy-metrics.ts` 的 `PolicyMetricSample` 新增 `degraded`、`outputEvidenceIds`、`emittedFabricated`：精排降级/未发请求时该题三项检索指标贡献 0 并计 `missingRanking`，不再拿候选名单伪造满分；引用正确率按输出事件实际证据 ID 判定覆盖全部 G，只给主出处不算多条款完整；新增 `modelCorrectRefusal` 指标，无依据题只有模型通过、端到端通过且无编造事件才计入，编造被服务端拦截时端到端记安全拒答、模型不算正确拒答。`run.ts` 从 `outputEvents` 派生实际证据 ID 与编造标记传入指标。未改业务、检索与引用校验。
-- [ ] 9.3 语义评分失败码与缺测统计。对应复验「401/429/503 均记 5xx」「语义缺测统计不准确」。
+- [x] 9.3 语义评分失败码与缺测统计。对应复验「401/429/503 均记 5xx」「语义缺测统计不准确」。
+  - **验收**　401/429/503 在多种错误形态下分开；只有两项可选语义分因关闭记缺测，其余八项不误记为 N/A。
+  - **验证**　两个反例先红灯后修复，语义门控测试 11/11；CLI intent 报告 semantic 段只含 answer-relevance、context-faithfulness 两项，Accuracy/Macro F1 仍有值；typecheck 通过。
+  - **交付证据（2026-12-18）**　`classifyJudgeFailure` 逐层探测 `status`/`error`/`response`/`cause`（限深 3），401→`judge_auth`、429→`judge_rate_limited`、5xx→`judge_http_5xx`，不再把嵌套状态归为 5xx 或结构非法；`semanticUnavailableSection` 与 `attachSemanticSection` 只列两项 optional 语义分，十项清单仍完整但 Accuracy/Macro F1 与检索业务指标不因语义关闭被记为 N/A。未开启真实裁判、未付费。
 - [ ] 9.4 占位式测试改为真实行为断言。对应复验 6.2「只查文件存在与源码关键词无法证明迁移」。
 - [ ] 9.5 整改后整体验证与提交。
 

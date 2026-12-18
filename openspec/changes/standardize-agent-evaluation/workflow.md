@@ -1,5 +1,15 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 独立复验四处收尾（10.7，候选 `fa36ea7`）
+
+按 `review-e90b90a` 的暂缓结论修复四项，未调整架构、未新增判分机制、未启动 8.x。三次代码提交依次为 `a4b844b`（原生执行/身份门禁）、`8e926ca`（可追溯补充引用）、`fa36ea7`（非法对照脱敏）。
+
+- **修复**：`policy-verdict.ts` 的唯一回读入口同时核对 `result.success`、汇总 `pass`、业务组件 `pass` 与元数据结论，任何缺失、矛盾、损坏副本或可由 `citationVerdict` 推出的布尔矛盾都不回读；`run.ts` 由入口显式传模式并按冻结分组与身份模式核对，`native-gate.ts` 检查缺模式与改组。`policy-provider.ts` 对最终出处逐条核对实际入模名单与公开语料原文，新增 `finalSourcesTraceable` 观测；`scoring.ts` 只要求 G 全覆盖，允许可追溯的额外出处。`comparison.ts` 校验前只放安全空值，校验失败只回显已通过 schema 的安全字段。
+- **版本化回归**：专项 `tests/promptfoo` 18 文件 132/132；全量结果 1689 项中非 Web 1553 通过、2 Redis 跳过，20 个 Web 测试文件 133 项在本机因 `@testing-library/react` 的 `act` 与 React 实例解析失败；相同 `node_modules` 下 HEAD 归档快照可复跑同一 Web 用例通过，确认属于本机路径/依赖解析差异，与本轮评测改动无关。Web 源码与配置相对 HEAD 无内容差异。
+- **定向复验**：按报告入口重建 `study`、`single-intent`、`single-policy`、`pair` 两组报告，全部默认套件退出 0；`metadata-102` 中原生失败、缺三个执行字段、组件失败、引用布尔矛盾、元数据模式冲突和损坏第二副本均转 `execution_error` 并非零退出；`optional-102` 中选问题仅 A 与 A+B 在 fixture/real 两路径均通过；`check-boundaries` 74 项 0 失败。旧 `pnpm eval --subset=dev --modes=preset` 退出 0，受控失败变体退出 1。
+- **静态检查**：`pnpm typecheck`、`pnpm build`、`openspec validate standardize-agent-evaluation --strict` 退出 0；HEAD 受版本管理快照 `check:structure` 通过。当前工作树直接运行会因他人未提交的 AGENTS/CONTEXT 链接指向未跟踪 `docs/shopcare-knowledge.md` 而失败，未改动这些文件。
+- **限制**：未验证 Linux CI、真实模型语义与独立留出集；未切 CI、未删旧框架、未调用付费模型。工作区他人对 AGENTS、CONTEXT、README、proposal、design、spec、product-scope、roadmap 的未提交改动全部保留；本轮未提交 design 的单行契约补充，避免夹带其上下文改动。等待独立复验签收。
+
 ## 2026-12-18 · 任务 10.5 整体验证与独立复验交接
 
 最终候选 `6da75a0`（10.2 `d522ff7` + 10.4 `6da75a0`，父 `21c7f8d`）。按 10.2 → 10.4 → 10.5 顺序执行完毕，停在独立复验，不启动 8.x。

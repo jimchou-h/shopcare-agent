@@ -25,7 +25,7 @@
 
 ## 3. 验证完整对话
 
-- [ ] 3.1 在同一服务版本和合成订单条件下，对照「同一句填在卡片」与「发在聊天框」的两条路径，连同旧版相邻场景形成 `verification.md`。依赖以上任务，运行 `pnpm typecheck`、`pnpm test`、`pnpm build` 和 `openspec validate separate-exchange-form-from-chat --strict`。
+- [x] 3.1 在同一服务版本和合成订单条件下，对照「同一句填在卡片」与「发在聊天框」的两条路径，连同旧版相邻场景形成 `verification.md`。依赖以上任务，运行 `pnpm typecheck`、`pnpm test`、`pnpm build` 和 `openspec validate separate-exchange-form-from-chat --strict`。
   - **验收**　按[产品基线](../../product-scope.md#如何验收成品)在对照前冻结版本、样本、通过条件及延迟预算，由独立评测方扩充并运行统一留出集。分开报告受控与真实模型结果，列出步骤误接数和分母、调用数、P95、进度及最终写入。已知复现通过，卡片无模型调用，无越权、误写、重复申请或说明外泄。保留版本摘要、回归差异与发布判断。
   - **跨步骤验收**　每次状态变化检查同一页同次办理的可操作卡片数不超过一，暂停及最终提交后为零。核对草稿移交、实际说明、摘要、回执和申请行数。明确列出被替代卡误写、重复提交和已撤销确认成功数，三项均须为零。
 

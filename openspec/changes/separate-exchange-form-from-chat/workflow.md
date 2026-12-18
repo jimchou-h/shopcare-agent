@@ -60,4 +60,11 @@
 - 新实现：失败重试按点击的消息 id 绑定，严格复用发送时保存的原动作/说明/标识，不读最新草稿、不换标识；HTTP/SSE 的 `invalid_request` 标记为已知失效，关闭重试入口（字段错误仍只在原卡修正）。人工接管期间步骤、说明框、摘要确认/修改/重试全部暂停，撤回/结单后恢复。
 - 已由既有实现满足，仅补回归断言：旧标识/跨访客/迟到/过期不改写说明；确认中断/并发/重建后只有一笔带说明申请；合成说明不进入模型、工具、缓存、焦点、工单、坐席、日志与追踪；订单过期级联删除说明；接单/撤回/结单与失效摘要不可提交。
 - 证据：`pnpm typecheck` 通过；7 文件 235 项通过。
-- 六个开发票 1.1–2.4 全部交付。进入 3.1 整合检查与验收。
+- 六个开发票 1.1–2.4 全部交付。进入 3.1 整合检查与验收。2.3 实际提交为 `46032f2`。
+
+## 2026-12-18 · 交付 3.1（#143，提交待记）
+
+- 交付：`verification.md` 在对照前冻结候选 `46032f2`、六条样本、通过条件与受控 P95 预算 2000ms；同一句「帮我申请退货」两路径对照（卡片零分类零生成仅作字段；聊天三阶段各分类一次、互斥提示、进度保留、申请 0）。受控 P95（40 样本）卡片≈3.9ms、聊天≈1.7ms，非真实模型。跨步骤可操作卡片 reason/declaration/confirmation=1、submitted/paused=0；三项零容忍（替代卡误写、重复提交、撤销确认成功）均 0。真实模型与独立留出集因未授权预算记未验证/暂缓。
+- 新增证据：`tests/exchange-form-vs-chat.verification.test.ts`（9 项）、`tests/exchange-form-vs-chat.verification.web.test.tsx`（6 项），15/15 通过。
+- 整合检查：`pnpm typecheck` 通过；`pnpm build` 通过；`pnpm exec openspec validate separate-exchange-form-from-chat --strict` 通过；全量 `pnpm test` 1592 通过/2 失败/2 跳过——2 项失败为既有 `better-sqlite3` Node ABI 137↔127（promptfoo），与本 Change 无关。`pnpm check:structure` 仅因并行评测 Change 的未跟踪产物 `scripts/eval/promptfoo/verify-582b994.mjs` 漏登失败，按约定不登记、记已知例外。
+- 七个执行票全部交付。进入两轮独立验收与浏览器实测。

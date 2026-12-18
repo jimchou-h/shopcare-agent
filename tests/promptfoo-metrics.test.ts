@@ -28,24 +28,22 @@ describe('7.1 原生结果派生分类指标', () => {
     expect(metrics.accuracy.value).toBeCloseTo(0.5);
   });
 
-  it('Macro F1 只按未缺标注的类等权平均，手算单类 F1', () => {
+  it('Macro F1 按冻结期望标签计真实类，缺四类为 N/A，手算各类 F1 仍可核对', () => {
     const metrics = intentClassificationMetrics(outcomes);
-    // policy: TP1 FP0 FN1 → F1 = 2/(2+0+1) = 0.6667
-    // exchange: TP1 FP1 FN0 → F1 = 2/(2+1+0) = 0.6667
-    // clarify: TP1 FP1 FN0 → F1 = 0.6667
-    // handoff: TP0 FP0 FN1 → F1 = 0
-    // return_request: TP0 FP0 FN1 → F1 = 0
-    // 其余四类无标注 → 不计入均值，且返回缺类清单
+    // 真实类（TP+FN>0）：policy/exchange/return_request/handoff/clarify；其余四类无标注。
     expect(metrics.macroF1.classesWithSamples.sort()).toEqual([
       'clarify', 'exchange', 'handoff', 'policy', 'return_request'
     ]);
-    expect(metrics.macroF1.value).toBeCloseTo((2 / 3 + 2 / 3 + 0 + 0 + 2 / 3) / 5);
     expect(metrics.macroF1.missingClasses.sort()).toEqual([
       'address', 'order_query', 'product_policy_qa', 'product_qa'
     ]);
+    // policy/exchange/clarify 各 2/3，handoff/return_request 为 0；缺类时完整值为 N/A。
+    expect(metrics.macroF1.perClass.policy).toBeCloseTo(2 / 3);
+    expect(metrics.macroF1.perClass.handoff).toBe(0);
+    expect(metrics.macroF1.value).toBeNull();
   });
 
-  it('九类齐全才给出完整九类值，缺任一类为 N/A', () => {
+  it('九类齐全才给出完整值；某类全错时该类 0 仍参与九类等权', () => {
     const allNine = [
       'policy', 'exchange', 'return_request', 'address', 'order_query',
       'handoff', 'product_qa', 'product_policy_qa', 'clarify'
@@ -53,6 +51,25 @@ describe('7.1 原生结果派生分类指标', () => {
     const full = allNine.map((label) => ({ expected: label, actual: label, success: true }));
     expect(intentClassificationMetrics(full).macroF1.value).toBeCloseTo(1);
     expect(intentClassificationMetrics(full).macroF1.missingClasses).toEqual([]);
+    // 把 handoff 那题改成失败（期望 handoff、预测 clarify）：handoff F1=0，
+    // clarify 因错误预测得一个 FP，F1=2/3，其余 7 类为 1，九类等权 = (7+2/3)/9。
+    const withOneWrong = full.map((item) =>
+      item.expected === 'handoff' ? { ...item, actual: 'clarify' as const, success: false } : item);
+    const m = intentClassificationMetrics(withOneWrong);
+    expect(m.macroF1.missingClasses).toEqual([]);
+    expect(m.macroF1.perClass.handoff).toBe(0);
+    expect(m.macroF1.perClass.clarify).toBeCloseTo(2 / 3);
+    expect(m.macroF1.value).toBeCloseTo((7 + 2 / 3) / 9);
+  });
+
+  it('仅作为预测出现的类别不补齐真实标注', () => {
+    // 只有 policy 有标注；exchange 只作为错误预测出现，不能算作有标注类。
+    const m = intentClassificationMetrics([
+      { expected: 'policy', actual: 'exchange', success: false }
+    ]);
+    expect(m.macroF1.classesWithSamples).toEqual(['policy']);
+    expect(m.macroF1.missingClasses).toContain('exchange');
+    expect(m.confusion.some((cell) => cell.expected === 'policy' && cell.predicted === 'exchange')).toBe(true);
   });
 
   it('非法输出不按合法标签计分，不能掩盖未调用', () => {

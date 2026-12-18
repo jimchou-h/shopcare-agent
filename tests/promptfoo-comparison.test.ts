@@ -11,7 +11,8 @@ import {
 } from '../scripts/eval/promptfoo/comparison';
 import { readIntentDataset } from '../scripts/eval/promptfoo/dataset';
 import { frozenManifestOf } from '../scripts/eval/promptfoo/frozen-manifest';
-import { frozenInputDigests } from '../scripts/eval/promptfoo/manifest';
+import { frozenInputDigests, SCORING_VERSION } from '../scripts/eval/promptfoo/manifest';
+import { expectedAppliedDigest } from '../scripts/eval/promptfoo/comparison';
 import { readIntentFixtures } from '../scripts/eval/promptfoo/intent-fixtures';
 import { runPromptfooEval, type PromptfooReport } from '../scripts/eval/promptfoo/run';
 import { removeTempDir } from './support/temp';
@@ -34,12 +35,12 @@ function reportFixture(variant: 'base' | 'candidate' = 'base'): ComparableReport
       suiteVersion: manifest.version,
       fixtureVersion: 'intent-fixtures-v1',
       toolVersion: '0.120.0',
-      scoringVersion: 'scoring-v2',
+      scoringVersion: SCORING_VERSION,
       corpusVersion: 'v1',
       datasetDigest: manifest.datasetDigest,
       fixturesDigest: inputs.fixturesDigest,
       variantsDigest: inputs.variantsDigest,
-      appliedDigest: `${variant}-applied`,
+      appliedDigest: expectedAppliedDigest('intent', variant)!,
       groups: { ...manifest.groups },
       mode: 'fixture',
       model: 'fixture-transport',
@@ -90,7 +91,7 @@ describe('3.2 受控对照夹具', () => {
 
     const changedRubric = {
       ...candidate,
-      identity: { ...candidate.identity, scoringVersion: 'scoring-v3' }
+      identity: { ...candidate.identity, scoringVersion: 'scoring-other' }
     };
     expect(compareReports(base, changedRubric).reasons.join()).toMatch(/配置或判分/);
   });
@@ -132,7 +133,7 @@ describe('4.4 冻结清单与五个反例', () => {
     candidate.identity.model = 'other-model';
     expect(compareReports(base, candidate).reasons.join()).toMatch(/model变化|配置或判分/);
     const scoring = reportFixture('candidate');
-    scoring.identity.scoringVersion = 'scoring-v3';
+    scoring.identity.scoringVersion = 'scoring-other';
     expect(compareReports(base, scoring).reasons.join()).toMatch(/scoringVersion变化|配置或判分/);
   });
 
@@ -160,6 +161,33 @@ describe('4.4 冻结清单与五个反例', () => {
     const result = compareReports(base, candidate);
     expect(result.comparable).toBe(false);
     expect(result.reasons.join()).toMatch(/固定响应摘要|变化/);
+  });
+
+  it('10.4 appliedDigest 必须按角色复算：占位、截断、格式正确但值错误均不可比', () => {
+    const base = reportFixture();
+    const legalCandidate = reportFixture('candidate');
+    // 合法：两侧各自按角色复算，摘要不同仍可比。
+    expect(compareReports(base, legalCandidate).comparable).toBe(true);
+
+    for (const bad of ['candidate-applied', '0000000', '00000000000g', '000000000000']) {
+      const candidate = reportFixture('candidate');
+      candidate.identity.appliedDigest = bad;
+      const result = compareReports(base, candidate);
+      expect(result.comparable).toBe(false);
+      expect(result.reasons.join()).toMatch(/应用后响应摘要/);
+      // 非法原值不回显到原因。
+      expect(JSON.stringify(result)).not.toContain(bad);
+    }
+  });
+
+  it('10.4 判分版本变化不可比，合法重排按 ID 对齐不受影响', () => {
+    const base = reportFixture();
+    const candidate = reportFixture('candidate');
+    const changed = reportFixture('candidate');
+    changed.identity.scoringVersion = 'scoring-legacy';
+    expect(compareReports(base, changed).comparable).toBe(false);
+    // 顺序变化不影响按 ID 对齐。
+    expect(compareReports(base, { ...candidate, results: [...candidate.results].reverse() }).comparable).toBe(true);
   });
 
   it('5.4 未知样本 ID 不进入差异清单与原因', () => {

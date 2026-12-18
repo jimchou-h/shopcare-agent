@@ -746,12 +746,18 @@ export function gateRunResult(result: PromptfooRunResult): NativeGateOutcome {
     suite: report.suite,
     mode: report.mode,
     planned: report.planned,
-    results: report.results.map((row) => ({
-      sampleId: row.sampleId,
-      verdict: row.verdict,
-      ...('group' in row && row.group ? { group: String(row.group) } : {}),
-      ...('mode' in row && row.mode ? { mode: row.mode as 'fixture' | 'real' } : {})
-    })),
+    results: report.results.map((row) => {
+      // 10.4：实际运行身份取 provider 写入的 observation.runMode，不看手填的行 mode。
+      // 报告行即使没有 mode 字段，也要用实际观测核对，不能用预定值覆盖。
+      const observation = 'observation' in row ? (row.observation as PolicyObservation | undefined) : undefined;
+      const actualMode = observation?.runMode;
+      return {
+        sampleId: row.sampleId,
+        verdict: row.verdict,
+        ...('group' in row && row.group ? { group: String(row.group) } : {}),
+        ...(actualMode === 'fixture' || actualMode === 'real' ? { mode: actualMode } : {})
+      };
+    }),
     expectedIds,
     diagnosisIds,
     ...(report.semantic && report.semantic.length ? { semanticMissing: report.semantic.length } : {})

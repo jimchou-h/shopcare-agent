@@ -187,7 +187,7 @@ function parseReport(report: ComparableReport): ComparableReport | undefined {
  * 10.4：按声明的 base/candidate 角色从冻结输入复算应用后响应摘要。
  * 两侧合法对照的 appliedDigest 本就不同，不能要求相等；但与复算值不符即被篡改。
  */
-function expectedAppliedDigest(suite: string, variant: 'base' | 'candidate'): string | undefined {
+export function expectedAppliedDigest(suite: string, variant: 'base' | 'candidate'): string | undefined {
   const isIntent = suite === 'intent';
   const fixturesPath = new URL(isIntent ? './dataset/intent-fixtures-v1.json' : './dataset/policy-fixtures-v1.json', import.meta.url);
   const fixtures = JSON.parse(readFileSync(fixturesPath, 'utf8')) as unknown;
@@ -266,8 +266,11 @@ export function compareReports(base: ComparableReport, candidate: ComparableRepo
     // 但任一侧被改成复算值之外的内容即视为篡改，不能靠"两侧不同"蒙混。
     const expectedApplied = expectedAppliedDigest(report.suite, side === '基线' ? 'base' : 'candidate');
     const declared = report.identity.appliedDigest;
-    // 仅对真实报告（合法 12 位 hex 摘要）复算校验；单测占位串不参与。
-    if (expectedApplied && /^[0-9a-f]{12}$/.test(declared) && declared !== expectedApplied) {
+    // 10.4：appliedDigest 必须是 12 位小写十六进制，并按角色用冻结输入复算比对。
+    // 缺失、占位、截断、格式正确但值错误一律拒绝，不为测试占位串保留例外。
+    if (!/^[0-9a-f]{12}$/.test(declared)) {
+      reasons.push(`${side}应用后响应摘要格式非法`);
+    } else if (expectedApplied && declared !== expectedApplied) {
       reasons.push(`${side}应用后响应摘要与冻结输入及变体角色不一致`);
     }
   }

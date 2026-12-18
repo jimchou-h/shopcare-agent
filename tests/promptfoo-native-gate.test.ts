@@ -3,6 +3,8 @@ import {
   evaluateNativeGate,
   type NativeGateReport
 } from '../scripts/eval/promptfoo/native-gate';
+import { gateRunResult } from '../scripts/eval/promptfoo/run';
+import { frozenManifestOf } from '../scripts/eval/promptfoo/frozen-manifest';
 
 /**
  * 7.4：CI 判定只读原生结果与运行前清单，不重跑请求、不另存逐题判分。
@@ -91,6 +93,27 @@ describe('7.4 原生结果门禁', () => {
     expect(allowed.exitCode).toBe(0);
     expect(allowed.notes).toContain('diagnosis_needs_review_allowed');
     expect(allowed.notes).toContain('semantic_missing_allowed');
+  });
+
+  it('10.4 实际 observation.runMode 与声明模式冲突时阻断，行无 mode 也按实际观测核对', () => {
+    const manifest = frozenManifestOf('policy');
+    const mkReport = (runMode: 'fixture' | 'real', declared: 'fixture' | 'real') => ({
+      suite: 'policy' as const,
+      identity: { suite: 'policy' as const },
+      mode: declared,
+      planned: manifest.planned,
+      results: manifest.samples.map((sample) => ({
+        sampleId: sample.sampleId,
+        verdict: 'passed' as const,
+        observation: { runMode }
+      }))
+    });
+    // 报告声明 fixture 但实际观测 real：隔离违规，非零。
+    const conflict = gateRunResult(mkReport('real', 'fixture') as never);
+    expect(conflict.exitCode).toBe(1);
+    expect(conflict.reasons).toContain('isolation_mixed_mode');
+    // 声明与观测一致：通过；行为这里没有手填 mode 字段，仍按实际观测核对。
+    expect(gateRunResult(mkReport('fixture', 'fixture') as never).exitCode).toBe(0);
   });
 
   it('对照不可比只由 comparison 处理，门禁不给出发布结论', () => {

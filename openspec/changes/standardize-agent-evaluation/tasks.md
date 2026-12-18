@@ -175,10 +175,11 @@
   - **验收**　三种状态各记一次且 provider 失败、判分原因互不相同；测试必须经过传输入口。
   - **验证**　用验收探针三组 HTTP 反例核对，替代只测裁判辅助函数的断言。
   - **交付证据（2026-12-18）**　`real-mode.ts` 新增 `httpStatusTransportReason`，401/403→`http_auth`、402/429→`http_rate_limited`、其余非 2xx→`http_5xx`；`createGuardedFetch` 按实际状态记录，失败码透传进 `POLICY_FAILURE_KINDS`、`INTENT_FAILURE_KINDS` 与 `realFailureOf`，rubric 补对应文案。验收探针三组：401 events `request,http_auth`、429 `request,http_rate_limited`、503 `request,http_5xx`，provider 与 scoring 原因三者互不相同（修复前均 `http_5xx`）。新测试经 `createGuardedFetch` 入口验证，failure-stages 3/3、real-mode 7/7、scoring 通过；typecheck 通过。
-- [ ] 10.4 重开 · 从预定标注和实际运行身份核对分母与对照。依赖 10.2 的结果契约。
+- [x] 10.4 重开 · 从预定标注和实际运行身份核对分母与对照。依赖 10.2 的结果契约。
   - **开发**　按[分母与对照校验](design.md#分母与对照校验)修改 `metrics.ts`、`run.ts`、`native-gate.ts`、`comparison.ts` 和相关测试。比较夹具按真实角色生成合法摘要，去掉测试豁免。
   - **验收**　对冻结九类分别构造 0 至 9 类真实标注。缺任一类显示 N/A，预测独有的类别不补齐标注。九类齐全时手算全对及某类全错。零分母 JSON 为 `null`，CLI 为 N/A。未知 ID、缺题、重复、必测改诊断或实际模式冲突均不能通过。
   - **验证**　在本轮生成的原生结果中注入 `observation.runMode` 冲突，覆盖报告行无 `mode` 的情况。按角色核对合法不同摘要、错序、缺失、占位、截断、格式正确但值错误以及裁判或判分版本变化。仅合法对照可输出改善结论，非法输入不回显。
+  - **交付证据（2026-12-18）**　`metrics.ts` 真实类别按冻结期望标签 `TP+FN>0` 判定，仅作预测的 FP 不补齐标注，九类齐全才输出 Macro F1、缺任一类记 null；标注齐全但某类全错时该类 0 仍参与等权。手算验证全对=1、一类误判=(7+2/3)/9、缺四类=N/A。`run.ts` 的门禁实际模式取 `observation.runMode` 而非手填行 mode，报告行无 mode 仍按实际观测核对，冲突阻断（`promptfoo-native-gate.test.ts` 8/8）。`comparison.ts` 的 `appliedDigest` 强制 12 位小写 hex 并按 base/candidate 角色复算，删除"仅格式正确才比较"与测试占位例外，判分版本纳入可比；测试用 `expectedAppliedDigest` 生成真实摘要，覆盖占位/截断/格式正确但值错误/版本变化/合法重排（`promptfoo-comparison.test.ts` 15/15）。专项 18 文件 125/125，默认评测意图 15/15、政策 11/12+1；typecheck 通过。未改业务、未留特判。
 
 - [ ] 10.5 重开 · 对同一候选做整体验证并交独立复验。依赖 10.2、10.4 和已通过的三项。
   - **行为**　按 10.2 和 10.4 用公开数据复跑，保留每组预期、实测、命令退出码与证据位置。已有隔离目录的脚本仅供辅助，版本化回归必须能在无历史报告的新检出中运行。不要为满足旧脚本而保留已删的函数或伪造摘要。

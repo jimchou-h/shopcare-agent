@@ -37,7 +37,11 @@ export interface IntentMetrics {
   confusion: ConfusionCell[];
 }
 
-/** 合法九类等权：每类按 TP/FP/FN 算 F1，未出现的类不计均值但单列缺失。 */
+/**
+ * 合法九类等权。真实类别只看冻结期望标签是否出现（TP+FN>0），仅出现在预测里的
+ * 类只贡献 FP，不能补齐标注。九类标注齐全才输出完整 Macro F1，缺任一类记 N/A；
+ * 标注齐全但某类没有正确预测时该类 F1 为 0，仍参与九类等权。
+ */
 export function intentClassificationMetrics(outcomes: readonly ClassificationOutcome[]): IntentMetrics {
   const successCount = outcomes.filter((item) => item.success).length;
   const accuracy: AccuracyMetric = {
@@ -88,7 +92,9 @@ export function intentClassificationMetrics(outcomes: readonly ClassificationOut
     const t = tp.get(label) ?? 0;
     const f = fp.get(label) ?? 0;
     const n = fn.get(label) ?? 0;
-    if (t + f + n === 0) {
+    // 10.4：真实类别只看该标签是否作为冻结期望出现（TP+FN>0），
+    // 仅作为预测出现的 FP 不算有标注，不能补齐九类分母。
+    if (t + n === 0) {
       missingClasses.push(label);
       continue;
     }
@@ -101,9 +107,10 @@ export function intentClassificationMetrics(outcomes: readonly ClassificationOut
   return {
     accuracy,
     macroF1: {
-      // 10.4：只有零个或一个类别有样本时不足以代表九类宏平均，记 N/A；
-      // 否则缺 8 类却被算成 1.0 会掩盖分母不足。
-      value: classesWithSamples.length < 2 ? null : sum / classesWithSamples.length,
+      // 九类标注齐全才输出完整等权值；缺任一类为零分母/不可比，记 N/A。
+      value: missingClasses.length > 0 || classesWithSamples.length !== INTENT_LABELS.length
+        ? null
+        : sum / classesWithSamples.length,
       classesWithSamples,
       missingClasses,
       perClass

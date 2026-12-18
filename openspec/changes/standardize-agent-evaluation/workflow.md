@@ -1,5 +1,9 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 任务 10.4 分母与对照校验（重开）
+
+按 design「分母与对照校验」：`metrics.ts` 真实类别只看冻结期望标签 TP+FN>0，FP 不补齐标注，九类齐全才输出 Macro F1，缺任一类 N/A；`run.ts` 门禁实际模式取 `observation.runMode`（报告行无 mode 也核对），冲突阻断；`comparison.ts` 的 appliedDigest 强制 12 位小写 hex 并按角色复算，删除测试占位例外，判分版本纳入可比。测试用 `expectedAppliedDigest` 生成真实摘要，覆盖占位/截断/值错/版本变化/合法重排。专项 125/125、默认评测 15/15 与 11/12+1；未改业务、未留特判，等待独立复验。
+
 ## 2026-12-18 · 任务 10.2 一次判定的原生元数据回读（重开）
 
 三次复验基线 `21c7f8d` 仍可复现：缺 B 引用只有 9/10，原生断言与报告结论不一致。根因是 `scoring.ts`、`policy-metrics.ts`、`run.ts` 对同一输出各判一次，解码方式不同即产生相反结论。按 design「本轮重构与删除清单」前五行，把政策业务判定收敛为 `policyAssertion` 内一次 `gradePolicyObservation`，结论写入原生 `metadata.shopcare`；新增 `policy-verdict.ts` 从 `componentResults` 按 sampleId 回读（严格 zod 校验，缺失/重复/非法/矛盾不回读）。`run.ts` 只投影回读结论，删除非空强转、二次判分、事件重算与原始输出兜底；`native-verdict.ts` 删除政策展示补丁；`policy-metrics.ts` 只按布尔计数；`SCORING_VERSION` 升 v3。判定表逐行反例 7/7、原生回读损坏反例、指标计数 6/6、专项 121/121、默认政策 11/12+1 诊断通过。未改业务，未用特判修补验收样例，等待独立复验。

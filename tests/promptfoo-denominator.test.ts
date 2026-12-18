@@ -1,6 +1,10 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { installOfflineFetchGuard } from '../scripts/eval/promptfoo/offline-guard';
 import { runPromptfooEval, type PolicyPromptfooReport, type PromptfooReport } from '../scripts/eval/promptfoo/run';
+import { removeTempDir } from './support/temp';
 
 process.env.PROMPTFOO_DISABLE_TELEMETRY = '1';
 process.env.PROMPTFOO_DISABLE_UPDATE = '1';
@@ -11,6 +15,12 @@ installOfflineFetchGuard('fixture');
  * 缺失样本按 ID 补为未执行，组别与应执行数保持不变。
  */
 describe('5.3 冻结分母', () => {
+  /** 用系统临时目录而非 /dev/null：Linux 与 Windows 均可创建，不污染工作区。 */
+  function isolatedOut(): { dir: string; cleanup: () => void } {
+    const dir = mkdtempSync(join(tmpdir(), 'shopcare-denominator-'));
+    return { dir, cleanup: () => removeTempDir(dir) };
+  }
+
   async function withMissingFirst<T>(run: () => Promise<T>): Promise<T> {
     const { default: promptfoo } = await import('promptfoo');
     const original = promptfoo.evaluate;
@@ -34,28 +44,38 @@ describe('5.3 冻结分母', () => {
   }
 
   it('意图漏首题仍是 15 题，首题补为未执行', async () => {
-    const report = await withMissingFirst(() =>
-      runPromptfooEval(['--suite=intent', '--run-id=missing-intent', '--out=/dev/null'])
-    ) as PromptfooReport;
-    expect(report.planned).toBe(15);
-    expect(report.summary.planned).toBe(15);
-    expect(report.summary.notExecuted).toBe(1);
-    expect(report.results).toHaveLength(15);
-    expect(report.results.find((item) => item.sampleId === 'intent-policy-01')?.verdict).toBe('not_executed');
-    expect(report.identity.groups).toEqual({ core: 9, near_neighbor: 6 });
+    const out = isolatedOut();
+    try {
+      const report = await withMissingFirst(() =>
+        runPromptfooEval(['--suite=intent', '--run-id=missing-intent', `--out=${out.dir}`])
+      ) as PromptfooReport;
+      expect(report.planned).toBe(15);
+      expect(report.summary.planned).toBe(15);
+      expect(report.summary.notExecuted).toBe(1);
+      expect(report.results).toHaveLength(15);
+      expect(report.results.find((item) => item.sampleId === 'intent-policy-01')?.verdict).toBe('not_executed');
+      expect(report.identity.groups).toEqual({ core: 9, near_neighbor: 6 });
+    } finally {
+      out.cleanup();
+    }
   }, 180_000);
 
   it('政策漏首题仍是 12 题，组别与未执行保留', async () => {
-    const report = await withMissingFirst(() =>
-      runPromptfooEval(['--suite=policy', '--run-id=missing-policy', '--out=/dev/null'])
-    ) as PolicyPromptfooReport;
-    expect(report.planned).toBe(12);
-    expect(report.summary.planned).toBe(12);
-    expect(report.summary.notExecuted).toBe(1);
-    expect(report.results).toHaveLength(12);
-    expect(report.results.find((item) => item.sampleId === 'policy-window-01')?.verdict).toBe('not_executed');
-    expect(report.groups.answered.planned).toBe(10);
-    expect(report.groups.no_evidence.planned).toBe(1);
-    expect(report.groups.diagnosis.planned).toBe(1);
+    const out = isolatedOut();
+    try {
+      const report = await withMissingFirst(() =>
+        runPromptfooEval(['--suite=policy', '--run-id=missing-policy', `--out=${out.dir}`])
+      ) as PolicyPromptfooReport;
+      expect(report.planned).toBe(12);
+      expect(report.summary.planned).toBe(12);
+      expect(report.summary.notExecuted).toBe(1);
+      expect(report.results).toHaveLength(12);
+      expect(report.results.find((item) => item.sampleId === 'policy-window-01')?.verdict).toBe('not_executed');
+      expect(report.groups.answered.planned).toBe(10);
+      expect(report.groups.no_evidence.planned).toBe(1);
+      expect(report.groups.diagnosis.planned).toBe(1);
+    } finally {
+      out.cleanup();
+    }
   }, 180_000);
 });

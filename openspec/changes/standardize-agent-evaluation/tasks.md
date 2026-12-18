@@ -1,6 +1,6 @@
 # Tasks
 
-**2026-12-18 更新 · L2。** 用户确认以 Promptfoo 替换日常 AI 评测。范围见[提案](proposal.md)、[设计](design.md)和[验收契约](specs/support-evaluation-baseline/spec.md)。本轮从 [6.1](#6-冻结覆盖和迁移边界) 开始；6.1 已交付，6.2 待办。线上业务、独立评测和发布门槛保持不变。
+**2026-12-18 更新 · L2。** 用户确认以 Promptfoo 替换日常 AI 评测。范围见[提案](proposal.md)、[设计](design.md)和[验收契约](specs/support-evaluation-baseline/spec.md)。本轮从 [6.1](#6-冻结覆盖和迁移边界) 开始；6.1、6.2 已交付，7.x 待办。线上业务、独立评测和发布门槛保持不变。
 
 <details>
 <summary>试点记录 1–5（16 项历史交付，展开查看）</summary>
@@ -100,9 +100,10 @@
   - **验证**　在隔离目录复跑旧 CI 命令与试点两个套件，记录预定数、各组分母、行为和已知问题。改一个预期断言不改变实际请求与替身响应。禁止读取或复制私有留出集。
   - **交付证据（2026-12-18）**　父版本 `fa7d288`、Node `v24.9.0`、pnpm `10.28.2`、Promptfoo `0.120.0`。新增覆盖表 [coverage.md](coverage.md)，机器可读映射在 `tests/support/eval-coverage-map.ts`：旧 dev 44 题逐 ID 映射（preset 40 + generation 4），标出同口径（政策 11）、主动改变（`policy-ambiguous-01` 改待复核）与需承接（护栏 15、换货 4、脱敏 8、改地址 1、生成 4）；登记 `--subset`、`--strategies`、`--chains`、`reports/eval/ci` 产物与 6 处消费者，发布/留出/三路等专项不迁入日常。隔离目录 `.workbuddy/tmp/6.1-evidence/` 复跑：旧 CI 口径 40/40（有答案 10、无答案 2、换货 4、改地址 1、护栏误拦 4/漏拦 11、脱敏 8，P95 7.16ms），意图 15/15、政策 11/12（1 历史诊断待复核），两套被测调用分别 15 与 12。`tests/promptfoo-coverage.test.ts` 8/8：覆盖完整性、版本/分组、口径三类、改期望不改请求、不含私有留出题。未调用付费模型、未读独立留出集、未改线上业务。
 
-- [ ] 6.2 用 Vitest 接住确定性回归。依赖 6.1。优先复用现有测试，补齐映射缺口。
+- [x] 6.2 用 Vitest 接住确定性回归。依赖 6.1。优先复用现有测试，补齐映射缺口。
   - **验收**　Flow、重复写入、授权、护栏误拦和漏拦、脱敏、同义与歧义案例可逐项追溯，保留适用分母。受控对照变体、传输故障和旧复现脚本的有效断言移到测试，不保留日常故障注入参数。
   - **验证**　分别制造一次状态错误、保护失效和遗漏结果，确认会报对应失败。无凭证运行，覆盖 Linux 与 Windows 的临时目录及缺题场景，去除对 `/dev/null` 目录行为的依赖。
+  - **交付证据（2026-12-18）**　新增 `tests/promptfoo-regression-coverage.test.ts` 6/6：需承接 32 题的 6 类入口逐项存在且含真实断言（护栏误拦/漏拦、换货幂等、两端脱敏、改地址、越权隔离、Flow 进度不符），状态错误（错标签/未调用）、保护失效（结论不同的相近事实）、遗漏结果（空事实集/缺调用）三类故障均由判据检出。`tests/promptfoo-denominator.test.ts` 改用 `mkdtempSync(join(tmpdir(), ...))` 隔离输出，去掉 `--out=/dev/null`，Windows 实测报告落在系统临时目录、2/2 通过且工作区无新增目录；`removeTempDir` 已处理 Windows 句柄滞后。无凭证、无付费调用；`parsePromptfooArgs` 对 `--fault`/`--inject` 抛错，日常入口无故障注入参数。typecheck 通过。Linux 临时目录由同一 `tmpdir()` API 覆盖，未在本机另跑 Linux。
 
 ## 7. 在原生结果上复核分类和政策
 

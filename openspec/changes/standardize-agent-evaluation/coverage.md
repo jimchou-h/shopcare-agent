@@ -64,3 +64,10 @@
 | `pnpm exec vitest run tests/promptfoo-coverage.test.ts` | 8/8 | 映射 40+4 题、版本、分组、口径、脱敏与请求隔离 |
 
 改期望不改请求：映射测试对照 `toIntentModelInput`，把首题期望标签改写后交给分类器的输入逐字相同；政策侧 `readFrozenPolicySamples` 的 expectation 仅供断言，`providerVarsSchema` 只收 `sampleId` 与 `question`，期望字段不进入请求。
+
+## 6.2 承接落点（2026-12-18）
+
+- `tests/promptfoo-regression-coverage.test.ts`（6/6）把上表标为需承接的 32 题绑定到 6 类真实断言入口：护栏误拦/漏拦、换货幂等、两端脱敏、改地址、越权隔离、Flow 进度不符；逐文件核对存在且含行为断言，不是占位。
+- 三类故障可检出：状态错误（错标签/未调用分别判失败与执行异常）、保护失效（结论不同的相近事实不被同义判据放过）、遗漏结果（空事实集与缺调用不判通过）。
+- 日常入口无故障注入参数：`parsePromptfooArgs` 拒绝 `--fault` 与 `--inject`；受控变体与传输故障留在测试内部，不随日常命令暴露。
+- 输出路径跨平台：`tests/promptfoo-denominator.test.ts` 以 `mkdtempSync(join(tmpdir(), ...))` 取代 `--out=/dev/null`，Windows 实测报告落在系统临时目录、工作区无新增目录，Linux 由同一 `tmpdir()` API 覆盖。

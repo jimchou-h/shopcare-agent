@@ -1,5 +1,12 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 任务 6.2 Vitest 承接确定性回归
+
+- **交付**　新增 `tests/promptfoo-regression-coverage.test.ts`（6/6），把 6.1 标为需承接的 32 题锁定到 6 类真实断言入口，并覆盖状态错误、保护失效、遗漏结果三类故障判据；`tests/promptfoo-denominator.test.ts` 去掉 `--out=/dev/null`，改用 `mkdtempSync(tmpdir())`。
+- **验证**　先写测试见红灯（keyFactsMatched 导入来源错、parseRunArgs 未导出），修正导入后转绿；typecheck 通过；denominator 2/2 在 Windows 系统临时目录完成、工作区无污染。无凭证、无付费调用。Linux 侧由 `tmpdir()` 跨平台 API 保证，未在本机另跑 Linux。
+- **边界**　只加测试与改测试输出路径，未改生产业务、评测入口参数或 CI。故障注入仍留在测试内部，日常命令无 `--fault`/`--inject` 参数。
+- **下一步**　7.1 收敛 Promptfoo 原生执行与分类断言（依赖 6.1，可与 6.2 并行）：原生 tests/metadata/provider 与 equals，同次结果给出 Accuracy 与九类 Macro F1，无第二份项目逐题判分。
+
 ## 2026-12-18 · 任务 6.1 覆盖映射交付
 
 - **级别与边界**　续跑 `unified-dev-workflow`，L2 无票，从已确认的任务 6.1 开始。父版本 `fa7d288`；只盘点与验证，不改生产业务、Prompt、检索、引用校验、线上 API 或 CI。工作区里他人对 AGENTS/CONTEXT/README/product-scope/roadmap/docs 与本 Change 1–5 的未提交改动全部保留。

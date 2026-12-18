@@ -151,35 +151,59 @@ function firstMetadata(raw: GradingLike): ShopcareMetadata | undefined {
   return undefined;
 }
 
-/** 结果对象上的 gradingResult，内存摘要与导出 JSON 共用同一形状。 */
-type ResultWithGrading = Pick<EvaluateResult, 'gradingResult'>;
+/** 结果对象上的原生执行字段，内存摘要与导出 JSON 共用同一形状。 */
+type ResultWithGrading = Pick<EvaluateResult, 'gradingResult' | 'success'>;
+
+/** 回读时核对本行应有的身份；不传时只校验单题元数据本身。 */
+export interface ShopcareReadIdentity {
+  /** 冻结身份声明的运行模式。 */
+  mode?: 'fixture' | 'real';
+  /** Provider 写入的本次实际运行模式；缺失不能拿声明值补。 */
+  observedMode?: 'fixture' | 'real';
+}
+
+/** 由引用结论唯一决定的布尔标记，避免同一事实出现两份互相矛盾的值。 */
+function declaredCitationCorrect(verdict: ShopcareMetadata['citationVerdict']): boolean {
+  return verdict === 'validated';
+}
 
 /**
- * 按 sampleId 回读每题唯一业务结论。找不到、重复、非法或与断言成功矛盾时返回
- * undefined，由调用方记执行错误。禁止固定取第一个组件或借用可选语义分。
+ * 按 sampleId 回读每题唯一业务结论。执行状态、业务组件、汇总状态与元数据必须
+ * 完整匹配；缺失、重复、非法、身份冲突或任何矛盾都返回 undefined，由调用方
+ * 记执行错误。禁止固定取第一个组件、忽略损坏副本或借用可选语义分。
  */
 export function readShopcareMetadata(
   result: ResultWithGrading,
-  sampleId: string
+  sampleId: string,
+  identity: ShopcareReadIdentity = {}
 ): ShopcareMetadata | undefined {
   const grading = result?.gradingResult;
   const components = grading?.componentResults;
   if (!Array.isArray(components)) return undefined;
 
-  const matches: ShopcareMetadata[] = [];
+  const matches: Array<{ metadata: ShopcareMetadata; pass: unknown }> = [];
   for (const component of components) {
-    const candidate = component as { metadata?: { shopcare?: unknown } } | undefined;
+    const candidate = component as { pass?: unknown; metadata?: { shopcare?: unknown } } | undefined;
     const value = candidate?.metadata?.shopcare;
     if (value === undefined) continue;
-    // 组件按标识归属：metadata 中的 sampleId 必须与本行一致，重复的算损坏。
+    // 任何一份 shopcare 副本解析失败都算损坏，不能靠"另一份是好的"蒙混过去。
     const parsed = shopcareMetadataSchema.safeParse(value);
-    if (parsed.success && parsed.data.sampleId === sampleId) matches.push(parsed.data);
+    if (!parsed.success) return undefined;
+    matches.push({ metadata: parsed.data, pass: candidate?.pass });
   }
   if (matches.length !== 1) return undefined;
-  const metadata = matches[0]!;
-  // 原生执行成功与否必须与业务断言 pass 一致，矛盾时视为损坏。
-  const nativePass = grading?.pass === true;
-  if (nativePass !== (metadata.verdict === 'passed')) return undefined;
+  const { metadata, pass } = matches[0]!;
+  if (metadata.sampleId !== sampleId) return undefined;
+  if (identity.mode !== undefined) {
+    // 声明模式与实际观测缺一不可；二者还须与元数据里的模式完全一致。
+    if (identity.observedMode === undefined) return undefined;
+    if (metadata.runMode !== identity.mode || metadata.runMode !== identity.observedMode) return undefined;
+  }
+  const expectedPass = metadata.verdict === 'passed';
+  // 原生 success、汇总 pass、业务组件 pass 三者都必须是布尔且与结论一致。
+  if (result?.success !== expectedPass || grading?.pass !== expectedPass || pass !== expectedPass) return undefined;
+  // citationCorrect 可由 citationVerdict 唯一推出，重复存储时必须一致。
+  if (metadata.citationCorrect !== declaredCitationCorrect(metadata.citationVerdict)) return undefined;
   return metadata;
 }
 

@@ -104,6 +104,7 @@ describe('7.4 原生结果门禁', () => {
       planned: manifest.planned,
       results: manifest.samples.map((sample) => ({
         sampleId: sample.sampleId,
+        group: sample.group,
         verdict: 'passed' as const,
         observation: { runMode }
       }))
@@ -114,6 +115,36 @@ describe('7.4 原生结果门禁', () => {
     expect(conflict.reasons).toContain('isolation_mixed_mode');
     // 声明与观测一致：通过；行为这里没有手填 mode 字段，仍按实际观测核对。
     expect(gateRunResult(mkReport('fixture', 'fixture') as never).exitCode).toBe(0);
+  });
+
+  it('10.4 缺实际模式和把必测改成诊断都阻断，不依赖报告自证分组', () => {
+    const manifest = frozenManifestOf('policy');
+    const mkReport = () => ({
+      suite: 'policy' as const,
+      identity: { suite: 'policy' as const },
+      mode: 'fixture' as const,
+      planned: manifest.planned,
+      results: manifest.samples.map((sample) => ({
+        sampleId: sample.sampleId,
+        group: sample.group,
+        verdict: 'passed' as const,
+        observation: { runMode: 'fixture' }
+      }))
+    });
+
+    const missingMode = mkReport();
+    delete (missingMode.results[0] as Record<string, unknown>).observation;
+    const modeGate = gateRunResult(missingMode as never);
+    expect(modeGate.exitCode).toBe(1);
+    expect(modeGate.reasons).toContain('isolation_mode_missing');
+
+    const regrouped = mkReport();
+    const row = regrouped.results[0] as Record<string, unknown>;
+    row.group = 'diagnosis';
+    row.verdict = 'needs_review';
+    const groupGate = gateRunResult(regrouped as never);
+    expect(groupGate.exitCode).toBe(1);
+    expect(groupGate.reasons).toContain('group_mismatch');
   });
 
   it('对照不可比只由 comparison 处理，门禁不给出发布结论', () => {

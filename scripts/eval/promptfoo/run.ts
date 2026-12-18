@@ -330,6 +330,7 @@ function emptyObservation(failure?: PolicyFailureKind): PolicyObservation {
     candidates: [],
     modelInputCandidates: [],
     outputEvents: [],
+    finalSourcesTraceable: false,
     generationObserved: false,
     modelInputObserved: false,
     validationDiagnostics: [],
@@ -381,7 +382,10 @@ function buildPolicyReport(
     }
     const output = String(result.response?.output ?? '');
     const observation = readObservation(output);
-    const metadata = readShopcareMetadata(result, sample.sampleId);
+    const metadata = readShopcareMetadata(result, sample.sampleId, {
+      mode,
+      observedMode: observation?.runMode
+    });
     if (!metadata) {
       // 元数据缺失、重复、非法或与原生断言矛盾：记执行错误，禁止重算通过。
       groupVerdicts[sample.group].push('execution_error');
@@ -586,6 +590,7 @@ export async function runPromptfooEval(
       try {
         return JSON.parse(readFileSync(resolve(path), 'utf8')) as ComparableReport;
       } catch {
+        // 不回显第三方解析细节，避免非法输入值进入终端或结果文件。
         throw new Error('对照报告无法解析（已脱敏）');
       }
     };
@@ -677,9 +682,10 @@ export async function runPromptfooEval(
     const budget = realBudget;
     const { testSuite, provider } = buildPolicyTestSuite(samples, fixtures, {
       outputPath: resolve(suiteDir, 'promptfoo-results.json'),
+      // 离线与真机都由入口显式声明模式，Provider 与断言据此写入实际观测。
+      mode: options.mode,
       ...(request && budget && realFetch
         ? {
-            mode: 'real' as const,
             model: request.model,
             apiKey: request.apiKey,
             fetchImpl: realFetch,
@@ -742,7 +748,7 @@ export function gateRunResult(result: PromptfooRunResult): NativeGateOutcome {
   const diagnosisIds = manifest.samples
     .filter((item) => item.group === 'diagnosis')
     .map((item) => item.sampleId);
-  return evaluateNativeGate({
+  const outcome = evaluateNativeGate({
     suite: report.suite,
     mode: report.mode,
     planned: report.planned,
@@ -760,8 +766,20 @@ export function gateRunResult(result: PromptfooRunResult): NativeGateOutcome {
     }),
     expectedIds,
     diagnosisIds,
+    expectedGroups: Object.fromEntries(manifest.samples.map((item) => [item.sampleId, item.group])),
     ...(report.semantic && report.semantic.length ? { semanticMissing: report.semantic.length } : {})
   });
+  // 冻结身份里的模式也必须与实际报告模式一致，不能只靠顶层 mode 自证。
+  const declared = (report.identity as { mode?: unknown } | undefined)?.mode;
+  if (declared !== undefined && declared !== report.mode) {
+    return {
+      ok: false,
+      exitCode: 1,
+      reasons: [...new Set([...outcome.reasons, 'identity_mode_mismatch'])],
+      notes: outcome.notes
+    };
+  }
+  return outcome;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -23,6 +23,8 @@ export interface NativeGateReport {
   expectedIds: readonly string[];
   /** 历史诊断样本 ID，其 needs_review 不阻断。 */
   diagnosisIds: readonly string[];
+  /** 运行前冻结的样本分组，用于核对报告行没有把必测偷偷改成诊断。 */
+  expectedGroups?: Readonly<Record<string, string>>;
   semanticMissing?: number;
 }
 
@@ -45,7 +47,10 @@ export function evaluateNativeGate(report: NativeGateReport): NativeGateOutcome 
   const notes: string[] = [];
   const expected = new Set(report.expectedIds);
   const diagnosis = new Set(report.diagnosisIds);
+  const expectedGroups = report.expectedGroups;
   const seen = new Set<string>();
+  // 政策题由 Provider 写入观测模式；未执行行允许缺测，其余行缺模式就是身份不完整。
+  const modeRequired = report.suite === 'policy';
 
   if (report.results.length !== report.planned || report.results.length !== expected.size) {
     reasons.push('planned_mismatch');
@@ -58,6 +63,17 @@ export function evaluateNativeGate(report: NativeGateReport): NativeGateOutcome 
     seen.add(row.sampleId);
     if (!expected.has(row.sampleId)) unknown += 1;
     if (row.mode && row.mode !== report.mode) reasons.push('isolation_mixed_mode');
+    if (modeRequired && row.verdict !== 'not_executed' && row.mode === undefined) {
+      reasons.push('isolation_mode_missing');
+    }
+    // 政策报告逐行带分组，必须与冻结清单核对，不能用报告自己提供的组别自证。
+    // 意图报告不带该字段，保持既有门禁语义。
+    if (expectedGroups && (modeRequired || row.group !== undefined)) {
+      const plannedGroup = expectedGroups[row.sampleId];
+      if (plannedGroup === undefined || row.group === undefined || row.group !== plannedGroup) {
+        reasons.push('group_mismatch');
+      }
+    }
 
     const isDiagnosis = diagnosis.has(row.sampleId);
     const blocking = BLOCKING_VERDICT_REASON[row.verdict];

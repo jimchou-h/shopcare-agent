@@ -62,8 +62,15 @@ function score(overrides: Partial<PolicyScore> = {}): PolicyScore {
 }
 
 /** 模拟原生 GradingResult：业务组件带 shopcare，可选语义分组件不带。 */
-function resultOf(components: unknown[], pass = true): { gradingResult: Record<string, unknown> } {
-  return { gradingResult: { pass, componentResults: components } };
+function resultOf(
+  components: unknown[],
+  pass = true,
+  success = pass
+): { success?: boolean; gradingResult: Record<string, unknown> } {
+  return {
+    ...(success === undefined ? {} : { success }),
+    gradingResult: { pass, componentResults: components }
+  };
 }
 
 describe('10.2 从原生结果回读唯一业务结论', () => {
@@ -72,9 +79,9 @@ describe('10.2 从原生结果回读唯一业务结论', () => {
 
   it('按 sampleId 精确定位业务组件，语义分组件不干扰', () => {
     const result = resultOf([
-      { metadata: { shopcare: { ...meta, sampleId: 'other-id' } } },
       { metadata: { other: true } },
-      { metadata: { shopcare: meta } }
+      { metadata: { other: true } },
+      { pass: true, metadata: { shopcare: meta } }
     ]);
     expect(readShopcareMetadata(result as never, id)).toMatchObject({
       sampleId: id,
@@ -93,8 +100,10 @@ describe('10.2 从原生结果回读唯一业务结论', () => {
     // 原生整体 pass=false 但元数据写 passed：矛盾，判损坏。
     expect(readShopcareMetadata(resultOf([{ metadata: { shopcare: meta } }], false) as never, id)).toBeUndefined();
     // 原生失败且元数据一致写失败：正常回读失败结论。
-    const failed = shopcareMetadataOf(id, 'fixture', score({ verdict: 'failed', pass: false, citationCorrect: false }));
-    expect(readShopcareMetadata(resultOf([{ metadata: { shopcare: failed } }], false) as never, id)).toMatchObject({
+    const failed = shopcareMetadataOf(id, 'fixture', score({
+      verdict: 'failed', pass: false, citationVerdict: 'rejected', citationCorrect: false
+    }));
+    expect(readShopcareMetadata(resultOf([{ pass: false, metadata: { shopcare: failed } }], false) as never, id)).toMatchObject({
       verdict: 'failed', citationCorrect: false
     });
   });
@@ -103,8 +112,52 @@ describe('10.2 从原生结果回读唯一业务结论', () => {
     const metaPartial = shopcareMetadataOf(id, 'fixture', score({
       verdict: 'failed', pass: false, factVerdict: 'missing', citationCorrect: true
     }));
-    expect(readShopcareMetadata(resultOf([{ metadata: { shopcare: metaPartial } }], false) as never, id)).toMatchObject({
+    expect(readShopcareMetadata(resultOf([{ pass: false, metadata: { shopcare: metaPartial } }], false) as never, id)).toMatchObject({
       citationVerdict: 'validated', factVerdict: 'missing', citationCorrect: true
     });
+  });
+
+  it('10.2 原生执行状态、汇总与业务组件缺一或矛盾都不回读', () => {
+    const component = { pass: true, metadata: { shopcare: meta } };
+    expect(readShopcareMetadata(resultOf([component], true, false) as never, id)).toBeUndefined();
+    expect(readShopcareMetadata(resultOf([{ ...component, pass: false }]) as never, id)).toBeUndefined();
+    expect(readShopcareMetadata(resultOf([{ metadata: { shopcare: meta } }]) as never, id)).toBeUndefined();
+    const withoutSuccess = resultOf([component]) as Record<string, unknown>;
+    delete withoutSuccess.success;
+    expect(readShopcareMetadata(withoutSuccess as never, id)).toBeUndefined();
+
+    const failed = shopcareMetadataOf(id, 'fixture', score({ verdict: 'failed', pass: false }));
+    expect(readShopcareMetadata(resultOf(
+      [{ pass: false, metadata: { shopcare: failed } }], false, false
+    ) as never, id)).toMatchObject({ verdict: 'failed' });
+  });
+
+  it('10.2 损坏副本、导出布尔矛盾与环境身份冲突都不静默忽略', () => {
+    const malformed = { ...meta, schemaVersion: 0 };
+    expect(readShopcareMetadata(resultOf([
+      { pass: true, metadata: { shopcare: meta } },
+      { pass: true, metadata: { shopcare: malformed } }
+    ]) as never, id)).toBeUndefined();
+
+    const contradictory = shopcareMetadataOf(id, 'fixture', score({
+      citationVerdict: 'validated', citationCorrect: false
+    }));
+    expect(readShopcareMetadata(resultOf([
+      { pass: true, metadata: { shopcare: contradictory } }
+    ]) as never, id)).toBeUndefined();
+
+    const component = { pass: true, metadata: { shopcare: meta } };
+    expect(readShopcareMetadata(resultOf([component]) as never, id, {
+      mode: 'fixture', observedMode: 'fixture'
+    })).toMatchObject({ sampleId: id, runMode: 'fixture' });
+    expect(readShopcareMetadata(resultOf([component]) as never, id, {
+      mode: 'fixture', observedMode: 'real'
+    })).toBeUndefined();
+    expect(readShopcareMetadata(resultOf([component]) as never, id, {
+      mode: 'real', observedMode: 'real'
+    })).toBeUndefined();
+    expect(readShopcareMetadata(resultOf([component]) as never, id, {
+      mode: 'fixture'
+    })).toBeUndefined();
   });
 });

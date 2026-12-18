@@ -1,5 +1,13 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 任务 6.1 覆盖映射交付
+
+- **级别与边界**　续跑 `unified-dev-workflow`，L2 无票，从已确认的任务 6.1 开始。父版本 `fa7d288`；只盘点与验证，不改生产业务、Prompt、检索、引用校验、线上 API 或 CI。工作区里他人对 AGENTS/CONTEXT/README/product-scope/roadmap/docs 与本 Change 1–5 的未提交改动全部保留。
+- **交付**　新增 `coverage.md`（6.1 覆盖表）与机器可读 `tests/support/eval-coverage-map.ts`，`tests/promptfoo-coverage.test.ts` 8/8 锁定完整性。先写测试见红灯（support 缺失→顺序/专项参数两处失败），再补数据与文档转绿，非事后补测。
+- **证据**　隔离目录复跑三命令与一份定向测试：旧 `pnpm eval --subset=dev --modes=preset` 40/40（P95 7.16ms）；意图 `pnpm eval:promptfoo --suite=intent` 15/15、调用 15；政策 11/12 + 1 诊断、调用 12；覆盖测试 8/8。环境锁定 Node `v24.9.0` / pnpm `10.28.2` / Promptfoo `0.120.0`。
+- **口径**　政策 11 题同口径；`policy-ambiguous-01` 由旧失败主动改为待复核；护栏、换货、脱敏、改地址、生成共 32 题标为需 Vitest 承接（6.2 处理）。策略/链作为专项参数登记而非逐题映射。意图/政策题集独立登记，新增反例另起版本。
+- **下一步**　6.2 用 Vitest 接住确定性回归：Flow、重复写入、授权、护栏误拦漏拦、脱敏、同义歧义逐项追溯，移入有效故障注入断言并覆盖 Windows/Linux 临时目录与缺题场景。
+
 ## 2026-12-18 · 任务 5.5 整体验证与收尾
 
 - **提交**　5.1–5.4 按任务独立提交：`c0ba98c`、`cc3f0a0`、`6ee0c8e`、`079858b`，均在 main，未推送、未归档。生产业务、Prompt、检索与引用校验未改；他人未提交改动保留。

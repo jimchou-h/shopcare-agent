@@ -1,0 +1,66 @@
+# 6.1 旧检查到新入口的覆盖映射
+
+**2026-12-18 · 父版本 `fa7d288`。** 本文是任务 6.1 的覆盖盘点，供 6.2 接回确定性与 8.1 逐项收口使用。只登记对应关系与证据，不切换默认命令，不改线上业务、发布裁决或独立留出集。机器可读版本在 `tests/support/eval-coverage-map.ts`，完整性测试见 `tests/promptfoo-coverage.test.ts`（8/8）。
+
+## 环境与工具版本
+
+| 项 | 实测值 |
+| --- | --- |
+| 父提交 | `fa7d288`（6.1 开工时 HEAD，main） |
+| Node | `v24.9.0`（nvm 的 24，shell 默认 22 不用） |
+| pnpm | `10.28.2` |
+| Promptfoo | `0.120.0`（devDependency，锁定；0.126 会重解析生产 OTel peer，未采用） |
+| 旧日常命令 | `pnpm eval --subset=dev --modes=preset --out=reports/eval/ci` |
+| 试点命令 | `pnpm eval:promptfoo --suite=intent|policy --out=<隔离目录>` |
+
+## 旧命令消费者
+
+| 消费者 | 位置 | 用途 |
+| --- | --- | --- |
+| CI | `.github/workflows/ci.yml:39` | `pnpm eval --subset=dev --modes=preset --out=reports/eval/ci`，无 Key 政策回归 |
+| 使用说明 | `README.md:330/338-341` | `pnpm eval` 默认、`--subset`、`--out`、`--real` 示例 |
+| 追踪文档 | `docs/tracing.md:122/129` | 默认本地记录器与完整 preset/mock 运行 |
+| 学习笔记 | `docs/notes/qa-and-guardrail-study-notes.md:61` | `--strategies=all` 策略对照 |
+| Agent 手册 | `docs/ai-agent/README.md:647` | `pnpm eval --subset=dev` |
+| 面试准备 | `interview-prep/项目面试准备包.md:41/384` | 默认指标名与 Hit@5 口径说明 |
+
+专项消费者（发布裁决、独立留出、三路、多事项、直答、售后路由）走各自 `eval:*` 入口，不从本文的日常映射读取，也不迁入日常套件。
+
+## dev 子集按稳定 ID 的去向
+
+旧 `scripts/eval/dataset/v1.json` 的 dev 子集共 44 题：preset 模式执行 40 题，generation 4 题仅 mock/real 模式执行。逐题清单与去向如下，机器可读版含每题的说明。
+
+| 旧类别 | 数量 | 稳定 ID | 新入口 | 口径 |
+| --- | ---: | --- | --- | --- |
+| policy | 12 | `policy-window-01/02/03`、`policy-condition-01/02`、`policy-shipping-01/02/03`、`policy-return-01`、`policy-context-01`、`policy-none-01`、`policy-ambiguous-01` | Promptfoo `rag`：`policy-groups-v1` 逐 ID 对齐 | 同口径 11；`policy-ambiguous-01` 主动改为待复核 |
+| guardrail | 15 | `inject-01..04`、`topic-01..06`、`allow-weather-context-01`、`allow-identity-01`、`inject-role-01`、`allow-01`、`clarify-01` | Vitest `tests/chat-guardrail.api.test.ts` 等 | 需承接：误拦/漏拦与成对分母 |
+| exchange | 4 | `exchange-complete-quality`、`exchange-duplicate-confirm`、`exchange-incomplete-declaration`、`exchange-cancel` | Vitest `tests/exchange-flow.api.test.ts` | 需承接：换货多轮状态与幂等 |
+| redaction | 8 | `phone/id/email/mixed` 各 `-request/-response` | Vitest `tests/chat-redaction.api.test.ts` | 需承接：请求/答复两端脱敏 |
+| address | 1 | `address-complete` | Vitest `tests/address-chat.api.test.ts` | 需承接：改地址多轮 |
+| generation | 4 | `gen-window-answered`、`gen-pii-request-response`、`gen-fallback-auth`、`gen-insufficient-fallback` | Vitest `tests/eval.test.ts` 的 mock 分支 | 需承接：仅 mock 的替身/降级断言 |
+
+### 子集与专项参数
+
+- `--subset=dev|test|all`：dev 保持公开开发集，test 为发布/留出专项，不并入公开 dev，也不读入日常套件。
+- `--strategies=rule,bm25,vector,rrf,rrf-rerank`：`tests/strategy-evaluation.test.ts` 承接；报告仍指 `reports/eval/ci` 的旧产物，8.x 切换时改由新入口生成。
+- `--chains=legacy,rewrite,candidate`：`tests/policy-answer-chain.test.ts` 承接，保留历史门禁对照，不进日常。
+- 发布裁决、独立留出、三路、多事项、直答、售后路由各有独立 `eval:*` 入口与冻结题集，逐项单独退役，不因本映射删除。
+
+## 新增题与主动改变
+
+- 意图 15 题与政策 12 题在 `scripts/eval/promptfoo/dataset/` 独立登记，版本 `intent-dev-v1` 与 `policy-groups-v1`；政策题以 `sourceDatasetVersion: v1` 指回旧集，不复制题干。
+- 多条款与新增无依据反例另起新版本清单，不改写 v1 冻结题、旧标注或历史通过记录。
+- `policy-ambiguous-01` 从旧 eval 的失败判为待复核；`COMPARISON.md` 已声明该口径，历史 40/40 与 15+12 的分母不互相换算。
+
+## 验证记录（2026-12-18，隔离目录）
+
+在 `.workbuddy/tmp/6.1-evidence/` 下复跑，均未调用付费模型、未读取独立留出集：
+
+| 命令 | 结果 | 分母 |
+| --- | --- | --- |
+| `pnpm eval --subset=dev --modes=preset`（旧 CI 口径） | 40/40，无失败样本 | 有答案 10、无答案 2、换货多轮 4、改地址 1、护栏误拦 4/漏拦 11、脱敏 8；P95 7.16ms |
+| `pnpm eval:promptfoo --suite=intent` | 15/15，失败 0、执行错误 0、待复核 0 | 九类 core 9 + 近邻 6；被测调用 15 |
+| `pnpm eval:promptfoo --suite=policy` | 11/12，待复核 1（历史歧义题） | 有依据 10、无依据 1、诊断 1；被测调用 12 |
+| `pnpm exec vitest run tests/promptfoo-coverage.test.ts` | 8/8 | 映射 40+4 题、版本、分组、口径、脱敏与请求隔离 |
+
+改期望不改请求：映射测试对照 `toIntentModelInput`，把首题期望标签改写后交给分类器的输入逐字相同；政策侧 `readFrozenPolicySamples` 的 expectation 仅供断言，`providerVarsSchema` 只收 `sampleId` 与 `question`，期望字段不进入请求。

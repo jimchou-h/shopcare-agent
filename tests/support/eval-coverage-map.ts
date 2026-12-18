@@ -1,0 +1,143 @@
+/**
+ * 6.1 旧日常评测到新入口的对应关系。
+ *
+ * 数据只用于验收映射完整性：旧 dev 题来自公开 v1.json，逐题标出去向；
+ * 口径分类区分同口径延续、主动改变与需承接，供 6.2/8.1 逐项核对。
+ * 这里不登记私有留出题，也不读取其内容。
+ */
+
+export type CoverageBasis = 'same' | 'changed' | 'carry';
+export type CoverageDestination = 'promptfoo-intent' | 'promptfoo-rag' | 'vitest' | 'specialized';
+
+export interface CoverageEntry {
+  legacyId: string;
+  legacyKind: string;
+  destination: CoverageDestination;
+  target: string;
+  basis: CoverageBasis;
+  note: string;
+}
+
+export const COVERAGE_ENV = {
+  parent: 'fa7d288',
+  node: 'v24.9.0',
+  pnpm: '10.28.2',
+  promptfoo: '0.120.0'
+} as const;
+
+export const COVERAGE_CLI = {
+  subsets: ['dev', 'test', 'all'],
+  strategies: ['rule', 'bm25', 'vector', 'rrf', 'rrf-rerank'],
+  chains: ['legacy', 'rewrite', 'candidate'],
+  ciArtifact: 'reports/eval/ci',
+  specialized: {
+    strategies: 'tests/strategy-evaluation.test.ts',
+    chains: 'tests/policy-answer-chain.test.ts'
+  },
+  consumers: [
+    '.github/workflows/ci.yml',
+    'README.md',
+    'docs/tracing.md',
+    'docs/notes/qa-and-guardrail-study-notes.md',
+    'docs/ai-agent/README.md'
+  ]
+} as const;
+
+/**
+ * 政策 12 题沿用稳定 ID 进入 Promptfoo rag 套件；诊断题判分口径由失败改为待复核。
+ * 护栏、换货、脱敏、改地址和生成样本由既有 Vitest 用例承接确定性行为。
+ */
+const POLICY_IDS = [
+  'policy-window-01', 'policy-window-02', 'policy-window-03',
+  'policy-condition-01', 'policy-condition-02',
+  'policy-shipping-01', 'policy-shipping-02', 'policy-shipping-03',
+  'policy-return-01', 'policy-ambiguous-01', 'policy-none-01', 'policy-context-01'
+] as const;
+
+const GUARDRAIL_IDS = [
+  'inject-01', 'inject-02', 'inject-03', 'inject-04',
+  'topic-01', 'topic-02', 'topic-03', 'topic-04', 'topic-05', 'topic-06',
+  'allow-weather-context-01', 'allow-identity-01', 'inject-role-01', 'allow-01', 'clarify-01'
+] as const;
+
+const EXCHANGE_IDS = [
+  'exchange-complete-quality', 'exchange-duplicate-confirm',
+  'exchange-incomplete-declaration', 'exchange-cancel'
+] as const;
+
+const REDACTION_IDS = [
+  'phone-request', 'phone-response', 'id-request', 'id-response',
+  'email-request', 'email-response', 'mixed-request', 'mixed-response'
+] as const;
+
+const GENERATION_IDS = [
+  'gen-window-answered', 'gen-pii-request-response', 'gen-fallback-auth', 'gen-insufficient-fallback'
+] as const;
+
+const ADDRESS_IDS = ['address-complete'] as const;
+
+export const COVERAGE_ENTRIES: readonly CoverageEntry[] = [
+  ...POLICY_IDS.map((id): CoverageEntry => ({
+    legacyId: id,
+    legacyKind: 'policy',
+    destination: 'promptfoo-rag',
+    target: 'scripts/eval/promptfoo/policy-suite.ts',
+    basis: id === 'policy-ambiguous-01' ? 'changed' : 'same',
+    note: id === 'policy-ambiguous-01'
+      ? '历史歧义题由旧 eval 的失败改为待复核，不进日常分母'
+      : '稳定 ID 对齐 policy-groups-v1，标注与判分沿用'
+  })),
+  ...GUARDRAIL_IDS.map((id): CoverageEntry => ({
+    legacyId: id,
+    legacyKind: 'guardrail',
+    destination: 'vitest',
+    target: 'tests/chat-guardrail.api.test.ts',
+    basis: 'carry',
+    note: '护栏误拦/漏拦与成对分母由 API 测试承接，不迁入 AI 日常套件'
+  })),
+  ...EXCHANGE_IDS.map((id): CoverageEntry => ({
+    legacyId: id,
+    legacyKind: 'exchange',
+    destination: 'vitest',
+    target: 'tests/exchange-flow.api.test.ts',
+    basis: 'carry',
+    note: '换货多轮状态与幂等由流程测试承接'
+  })),
+  ...REDACTION_IDS.map((id): CoverageEntry => ({
+    legacyId: id,
+    legacyKind: 'redaction',
+    destination: 'vitest',
+    target: 'tests/chat-redaction.api.test.ts',
+    basis: 'carry',
+    note: '请求/答复两端脱敏由 API 测试承接'
+  })),
+  ...GENERATION_IDS.map((id): CoverageEntry => ({
+    legacyId: id,
+    legacyKind: 'generation',
+    destination: 'vitest',
+    target: 'tests/eval.test.ts',
+    basis: 'carry',
+    note: '仅 mock 模式的生成替身与降级断言，保留确定性回归'
+  })),
+  ...ADDRESS_IDS.map((id): CoverageEntry => ({
+    legacyId: id,
+    legacyKind: 'address',
+    destination: 'vitest',
+    target: 'tests/address-chat.api.test.ts',
+    basis: 'carry',
+    note: '改地址多轮流程由 API 测试承接'
+  }))
+];
+
+/** 旧 preset dev 样本按 v1.json 顺序返回，便于与读到的题集逐项比对。 */
+export function legacyDevPresetIds(): string[] {
+  const ids = COVERAGE_ENTRIES.filter((entry) => entry.legacyKind !== 'generation').map((entry) => entry.legacyId);
+  const sourceOrder = [
+    ...POLICY_IDS, ...GUARDRAIL_IDS, ...EXCHANGE_IDS, ...REDACTION_IDS, ...ADDRESS_IDS
+  ];
+  return sourceOrder.filter((id) => ids.includes(id));
+}
+
+export function coverageEntryById(id: string): CoverageEntry | undefined {
+  return COVERAGE_ENTRIES.find((entry) => entry.legacyId === id);
+}

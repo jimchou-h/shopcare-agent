@@ -1,5 +1,12 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 任务 9.4 占位测试换真实断言（二次验收整改）
+
+- **根因**　6.2 的承接测试用 `readFileSync` + 正则匹配源码关键词，只能证明文件存在与文字出现，不能证明行为迁移。
+- **实现**　删除源码正则用例；改为对 `GUARDRAIL_SAMPLES` 的 blocked/allow 样本逐题调用 `classifyInputGuardrail` 断言原因与放行，对 `REDACTION_SAMPLES` 逐题调用 `redactPii` 断言遮盖结果。
+- **验证**　回归测试 8/8，typecheck、check:structure（226 文件）通过。
+- **下一步**　9.5 整改后整体验证。
+
 ## 2026-12-18 · 任务 9.3 语义失败码与缺测统计（二次验收整改）
 
 - **根因**　`classifyJudgeFailure` 只读顶层 status，错误库把状态包在 error/response/cause 里时 401/429 被误归；`semanticUnavailableSection` 给十项全记 N/A，把已算出的八项指标误报缺测。

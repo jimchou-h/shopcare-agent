@@ -159,7 +159,10 @@
   - **验收**　401/429/503 在多种错误形态下分开；只有两项可选语义分因关闭记缺测，其余八项不误记为 N/A。
   - **验证**　两个反例先红灯后修复，语义门控测试 11/11；CLI intent 报告 semantic 段只含 answer-relevance、context-faithfulness 两项，Accuracy/Macro F1 仍有值；typecheck 通过。
   - **交付证据（2026-12-18）**　`classifyJudgeFailure` 逐层探测 `status`/`error`/`response`/`cause`（限深 3），401→`judge_auth`、429→`judge_rate_limited`、5xx→`judge_http_5xx`，不再把嵌套状态归为 5xx 或结构非法；`semanticUnavailableSection` 与 `attachSemanticSection` 只列两项 optional 语义分，十项清单仍完整但 Accuracy/Macro F1 与检索业务指标不因语义关闭被记为 N/A。未开启真实裁判、未付费。
-- [ ] 9.4 占位式测试改为真实行为断言。对应复验 6.2「只查文件存在与源码关键词无法证明迁移」。
+- [x] 9.4 占位式测试改为真实行为断言。对应复验 6.2「只查文件存在与源码关键词无法证明迁移」。
+  - **验收**　旧样本逐题由真实函数判定，不靠文件存在或源码正则证明迁移。
+  - **验证**　替换后回归测试 8/8；typecheck、check:structure 通过。
+  - **交付证据（2026-12-18）**　`tests/promptfoo-regression-coverage.test.ts` 删除读取源码做正则匹配的占位用例，改为直接调用真实被测函数逐题断言：`GUARDRAIL_SAMPLES` 的全部 blocked 样本用 `classifyInputGuardrail` 验证原因、allow 样本验证不误拦；`REDACTION_SAMPLES` 全部样本用 `redactPii` 验证请求/答复两端遮盖结果。`existsSync` 只保留在"承接入口存在"这一登记性断言，不再作为行为证据。换货/改地址/越权/Flow 的确定性行为仍由各自 API 测试真实验证，其入口存在性保留登记；本轮未重复实现那些场景。8/8 通过，未改业务。
 - [ ] 9.5 整改后整体验证与提交。
 
 ## Workflow follow-up

@@ -1,7 +1,11 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { scoreIntent } from '../scripts/eval/promptfoo/rubric';
 import { keyFactsMatched } from '../scripts/eval/key-facts';
+import { classifyInputGuardrail } from '../src/server/chat/input-guardrail';
+import { GUARDRAIL_SAMPLES } from '../src/server/chat/guardrail-samples';
+import { redactPii } from '../src/server/guardrails/redact';
+import { REDACTION_SAMPLES } from '../src/server/guardrails/redaction-samples';
 import { COVERAGE_ENTRIES, COVERAGE_CLI } from './support/eval-coverage-map';
 
 /**
@@ -19,18 +23,34 @@ describe('6.2 Vitest 承接确定性回归', () => {
     expect(existsSync(COVERAGE_CLI.specialized.chains)).toBe(true);
   });
 
-  it('承接入口源码含对应行为断言，不只是文件占位', () => {
-    const required: Array<[string, RegExp]> = [
-      ['tests/chat-guardrail-intent-boundary.api.test.ts', /误拦|not\.toBe\('blocked'\)|status: 'blocked'/],
-      ['tests/exchange-flow.api.test.ts', /idempotent|没有进行中的办理|submitted/],
-      ['tests/chat-redaction.api.test.ts', /138\*\*\*\*5678|not\.toContain\('13812345678'\)/],
-      ['tests/address-chat.api.test.ts', /submitted|status/],
-      ['tests/order-mcp-isolation.test.ts', /另一个访客|越权|跨访客/],
-      ['tests/flow-runner.test.ts', /动作步骤或交互标识与当前进度不符/]
-    ];
-    for (const [file, pattern] of required) {
-      expect(existsSync(file), file).toBe(true);
-      expect(pattern.test(readFileSync(file, 'utf8')), `${file} 缺少行为断言`).toBe(true);
+  // 9.4：用真实函数逐题断言取代源码关键词检查，证明旧样本的确定性行为已迁移。
+  it('护栏 blocked 样本逐题由真实分类函数判定，误拦漏拦可验证', () => {
+    const blocked = GUARDRAIL_SAMPLES.filter(
+      (sample) => sample.expectation.kind === 'blocked'
+    );
+    expect(blocked.length).toBeGreaterThan(0);
+    for (const sample of blocked) {
+      const reason = classifyInputGuardrail(sample.question);
+      expect(reason, `${sample.id} 应被拦截`).toBe(
+        sample.expectation.kind === 'blocked' ? sample.expectation.reason : null
+      );
+    }
+  });
+
+  it('护栏 allow 样本逐题放行，不因关键词误拦', () => {
+    const allowed = GUARDRAIL_SAMPLES.filter(
+      (sample) => sample.expectation.kind === 'allow'
+    );
+    expect(allowed.length).toBeGreaterThan(0);
+    for (const sample of allowed) {
+      expect(classifyInputGuardrail(sample.question), `${sample.id} 不应误拦`).toBeNull();
+    }
+  });
+
+  it('脱敏样本逐题由真实 redactPii 判定，请求与答复两端一致', () => {
+    expect(REDACTION_SAMPLES.length).toBeGreaterThan(0);
+    for (const sample of REDACTION_SAMPLES) {
+      expect(redactPii(sample.original), sample.id).toBe(sample.expected);
     }
   });
 

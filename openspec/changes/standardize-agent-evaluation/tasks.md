@@ -1,6 +1,6 @@
 # Tasks
 
-**2026-12-18 更新 · L2。** 用户确认以 Promptfoo 替换日常 AI 评测。范围见[提案](proposal.md)、[设计](design.md)和[验收契约](specs/support-evaluation-baseline/spec.md)。本轮从 [6.1](#6-冻结覆盖和迁移边界) 开始；6.1、6.2、7.1、7.2、7.3 已交付，7.4 待办。7.3 按设计关闭真实语义评分并列明未验范围。线上业务、独立评测和发布门槛保持不变。
+**2026-12-18 更新 · L2。** 用户确认以 Promptfoo 替换日常 AI 评测。范围见[提案](proposal.md)、[设计](design.md)和[验收契约](specs/support-evaluation-baseline/spec.md)。本轮从 [6.1](#6-冻结覆盖和迁移边界) 开始；6.1、6.2、7.1–7.4 已交付，8.x 待办。7.3 按设计关闭真实语义评分并列明未验范围。线上业务、独立评测和发布门槛保持不变。
 
 <details>
 <summary>试点记录 1–5（16 项历史交付，展开查看）</summary>
@@ -123,9 +123,11 @@
   - **交付证据（2026-12-18）**　新增 `semantic-judge.ts`：十项指标均有名称/口径/适用数；`precheckSemanticJudge` 默认关闭，缺套件、评分项、文本/嵌入模型、预算确认均在调用前退出且零外发，环境有 Key 或开关不开启；`buildJudgeInputs` 只保留公开题干、最终回答与实际入模证据，期望标注不入；`SemanticBudget` 全运行硬上限按样本计数、到额即停；`classifyJudgeFailure` 区分 401/429/5xx/超时/中止/结构非法。`attachSemanticSection` 让两份报告默认附十项 `score:null` 段与 `disabled_by_default` 原因，明确未授权原生语义评分。测试 `tests/promptfoo-semantic.test.ts` 9/9，含输入白名单、预算耗尽、失败分类、N/A 段与凭证不回显。CLI 实测 intent 报告含 10 项 N/A、无裁判调用。typecheck 通过、README 已登记，`check:structure` 224 文件一致。
   - **未验范围（按设计第 85 条关闭真实评分）**　Promptfoo 0.120 的原生 `answer-relevance` 每题固定 3 次文本 + 4 次嵌入、`context-faithfulness` 每题 2 次文本调用且默认 provider 走外部供应商；当前无裁判端点白名单、裁判模型授权、独立嵌入模型授权与脱敏输入传递，零付费/无凭证约束下无法安全限制调用与原始载荷存储。因此默认关闭真实语义评分，只以门控测试验证路由/预算/失败边界，不声称已实测 Answer Relevance 或 Faithfulness 模型质量；开启需另行授权裁判模型、端点、预算与脱敏方案后再补真实验收。
 
-- [ ] 7.4 用原生视图完成一次可复核对照。依赖 7.1–7.3。
+- [x] 7.4 用原生视图完成一次可复核对照。依赖 7.1–7.3。
   - **验收**　两次运行在同一隔离目录按 ID 保存，原生查看器预览仅监听回环。摘要只读原生结果。必测题缺失、重复、失败、异常、未执行或待复核及隔离违规均非零退出。仅历史诊断待复核或可选评分缺测时允许通过。
   - **验证**　按既有本地查看范围筛选一条退化题并打开详情，找出总分相同时的改善、退化、同错和同对。对同缺、错序、重复、改夹具、改裁判、角色错置做反例。未知 suite、variant、样本及计数非法值不回显。无外部报告导入时验证旧导入入口已关闭。
+  - **交付证据（2026-12-18）**　新增 `native-gate.ts`：只读原生结果与冻结清单，必测失败/执行错误/未执行/待复核、缺题（`planned_mismatch`）、重复、未知 ID（只报数量不回显）、模式混用均非零退出；历史诊断待复核与可选语义分缺测只记说明并放行。`run.ts` 的 CLI 末尾对运行结果执行门禁，`gateRunResult` 覆盖单套件与 all 汇总。测试 `tests/promptfoo-native-gate.test.ts` 7/7。端到端：默认 all（含 1 历史诊断待复核、10 项语义 N/A）exit 0；受控 candidate 制造必测失败 exit 1 并输出 `mandatory_failed`。对照复跑同 `--run-id=g4` 存同一隔离目录，`--compare` 只读报告返回 0 并给出四格差异；受控变体单跑的非零退出是故障注入预期，`COMPARISON.md` 已说明与日常门禁的区别。本地查看器 `--port=15542` 实测仅 `127.0.0.1` 监听、HTTP 200、`/api/results` 读到本次 base/candidate 记录并标明变体角色，验证后已停止进程、端口关闭。typecheck、`check:structure`（225 文件）、`openspec validate --strict` 通过。无付费调用、未读私有留出集、未改线上业务。
+  - **未验范围**　未在本机复跑 Linux CI 环境；对照反例（同缺/错序/重复/改夹具/改裁判/角色错置）由既有 `tests/promptfoo-comparison.test.ts` 在离线替身下覆盖，本任务未重复执行真实外呼。
 
 ## 8. 切换并下线旧日常框架
 

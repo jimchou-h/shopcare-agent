@@ -47,6 +47,7 @@ import { summarizeVerdicts } from './rubric.js';
 import { intentClassificationMetrics, type IntentMetrics } from './metrics.js';
 import { policyQualityMetrics, type PolicyQualityMetrics } from './policy-metrics.js';
 import { attachSemanticSection, type UnavailableSemanticItem } from './semantic-judge.js';
+import { evaluateNativeGate, type NativeGateOutcome } from './native-gate.js';
 import {
   gradePolicyObservation,
   type PolicyCitationVerdict,
@@ -703,8 +704,52 @@ export async function runPromptfooEval(
   return reports[0]!;
 }
 
+/**
+ * 7.4：CLI 对每次运行做原生结果门禁。只读报告与冻结清单，
+ * 历史诊断待复核与可选语义分缺测不阻断；不产出发布结论。
+ */
+export function gateRunResult(result: PromptfooRunResult): NativeGateOutcome {
+  if ('reports' in result) {
+    const outcomes: NativeGateOutcome[] = result.reports.map((report) => gateRunResult(report));
+    const blocking = outcomes.filter((outcome) => !outcome.ok);
+    const notes = [...new Set(outcomes.flatMap((outcome) => outcome.notes))];
+    if (blocking.length === 0) return { ok: true, exitCode: 0, reasons: [], notes };
+    return {
+      ok: false,
+      exitCode: 1,
+      reasons: [...new Set(blocking.flatMap((outcome) => outcome.reasons))],
+      notes
+    };
+  }
+  if (!('results' in result)) return { ok: true, exitCode: 0, reasons: [], notes: [] };
+  const report = result;
+  return evaluateNativeGate({
+    suite: report.suite,
+    mode: report.mode,
+    planned: report.planned,
+    results: report.results.map((row) => ({
+      sampleId: row.sampleId,
+      verdict: row.verdict,
+      ...('group' in row && row.group ? { group: String(row.group) } : {})
+    })),
+    expectedIds: report.results.map((row) => row.sampleId),
+    diagnosisIds: 'group' in report.results[0]!
+      ? report.results.filter((row) => 'group' in row && row.group === 'diagnosis').map((row) => row.sampleId)
+      : [],
+    ...(report.semantic && report.semantic.length ? { semanticMissing: report.semantic.length } : {})
+  });
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  runPromptfooEval().catch((error: unknown) => {
+  runPromptfooEval()
+    .then((result) => {
+      const gate = gateRunResult(result);
+      if (!gate.ok) {
+        process.stderr.write(`原生结果门禁未通过：${gate.reasons.join('；')}\n`);
+        process.exitCode = 1;
+      }
+    })
+    .catch((error: unknown) => {
     // 只放行本工具生成的稳定错误；第三方异常细节可能含正文或凭证，一律脱敏。
     const allowed = /^(未知|真实模式|预算不足|请先确认|缺少|离线模式|受控|当前受控|对照|评测数据|政策固定响应|结果出现|运行 ID)/;
     const message = error instanceof Error && allowed.test(error.message)

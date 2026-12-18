@@ -816,6 +816,7 @@ pnpm eval --real                    # 在默认模式外追加真实模型，需
 | [metrics.ts](scripts/eval/promptfoo/metrics.ts) | 从同次原生结果派生 Accuracy 与九类 Macro F1 |
 | [policy-metrics.ts](scripts/eval/promptfoo/policy-metrics.ts) | 从正式 C 实际阶段派生检索与业务六项指标 |
 | [semantic-judge.ts](scripts/eval/promptfoo/semantic-judge.ts) | 原生语义评分门控：默认关闭、独立授权、输入白名单与硬预算 |
+| [native-gate.ts](scripts/eval/promptfoo/native-gate.ts) | 原生结果 CI 门禁：必测异常非零退出，诊断与语义缺测放行 |
 | [intent-fixtures.ts](scripts/eval/promptfoo/intent-fixtures.ts) | 意图套件固定上游响应夹具加载 |
 | [intent-provider.ts](scripts/eval/promptfoo/intent-provider.ts) | promptfoo 意图分类 provider 与断言 |
 | [intent-suite.ts](scripts/eval/promptfoo/intent-suite.ts) | 意图评测测试套件构造 |

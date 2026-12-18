@@ -27,6 +27,8 @@ pnpm eval:promptfoo --compare --suite=intent --run-id=controlled \
   --out=reports/eval/promptfoo/compare
 ```
 
+受控变体故意制造失败题，因此上面的两次单跑命令会被 7.4 原生结果门禁判为非零退出（`mandatory_failed`），这是故障注入的预期行为，不代表对照失败；只需确认报告已落盘，再执行只读的 `--compare`，对照命令本身仍返回 0 并给出可比结论。日常正式评测不应含受控失败，必测题失败应视为门禁未通过。
+
 输出位置：
 
 - 逐题与分组摘要：`reports/eval/promptfoo/compare/controlled/{base,candidate}/intent/report.json`

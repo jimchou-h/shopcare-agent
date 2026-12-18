@@ -218,7 +218,7 @@
 
 ## Workflow follow-up
 
-- **当前状态**　L2。10.2、10.4、10.5 已重开，8.1–8.3 暂缓。按[当前执行记录](workflow.md)接续。下列试点数据只作历史基线，不代表本轮复验通过。
+- **当前状态**　L2。10.2、10.4、10.5 与 10.7 已完成独立复验整改；8.1–8.3 已实施并停在最终候选 `438d755`，等待独立验收。按[当前执行记录](workflow.md)接续。下列试点数据只作历史基线，不代表本轮复验通过。
 - **本轮整合证据（2026-12-18，候选 `e678398`）**　`pnpm typecheck`、`pnpm build`、`pnpm check:structure`（225 文件一致）、`openspec validate --strict` 通过；旧 `pnpm eval --subset=dev --modes=preset` 退出 0；默认 `pnpm eval:promptfoo` 退出 0，意图 15/15（Accuracy 100%、Macro F1 1.0）、政策 11/12 + 1 诊断（六项指标正常输出）。单 worker 全量 `vitest run` 1645/1648 通过、1 失败 1 跳过；唯一失败是 `tests/exchange-chat.web.test.tsx` 的确认在途按钮禁用断言（他人并行修改的换货 UI 文件，本轮未触碰），隔离重跑该文件 33/33 全绿，属 Windows 并行时序偶发，不记本 Change 回归。
-- **后续整合**　8.x 在同一候选上补跑 `pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm check:structure`、切换后的默认评测及单套件、`openspec validate standardize-agent-evaluation --strict`。保留冻结安装、CI、生产依赖隔离与回退证据。
+- **最终整合**　候选 `438d755` 上已跑 `pnpm typecheck`、`pnpm test`、`pnpm build`、受版本快照 `check:structure`、切换后的默认 all/intent/rag 与 `openspec validate standardize-agent-evaluation --strict`；全仓 Web 失败为本机依赖解析已知差异，非 Web 无新增失败。保留冻结安装、CI、生产依赖隔离与按提交倒序回退证据。
 - **后续验收**　一名独立验收者核对覆盖映射、原生视图、指标手算、预算隔离及旧入口清理，再交用户签收。按[影响范围](../../product-scope.md#按影响选择验证范围)选择证据。工具行为可用公开题与替身验证，模型收益或发布结论仍需独立对照。

@@ -8,6 +8,13 @@
 - **说明**：`docs/notes/` 与 `interview-prep/` 属于未跟踪/忽略的工作区文件，未纳入提交，本轮未把其改动带入候选。完整 CI 的 Docker/Smoke 阶段未在本机复跑；生产安装仍为 `--prod`、Promptfoo 仍只作开发依赖。
 - **下一步**：依赖 8.2 完整 CI 与回退证据进入 8.3，按旧入口去向删除已替代实现并复核最终候选。
 
+## 2026-12-18 · 8.3 删除旧实现与最终候选（候选 `438d755`，main）
+
+- 三次实现提交 `f2cb935`（8.1）、`a7e4d3c`（8.2）、`438d755`（8.3），文档记录 `d5d1bf1` 与本条。回退按倒序还原：先撤 8.3 删除，再撤 8.2 切换，最后撤 8.1 映射；旧命令与 CI 原文在各提交的父版本中可查。
+- **删除**：旧日常 `index.ts`、`runner.ts` 及专属测试；自建 `comparison.ts`、变体夹具、`--compare`/`--variant`、`COMPARISON.md` 与一次性探针。包脚本移除 `eval:legacy`，旧参数由新入口以稳定原因拒绝。共享 `diagnosis.ts`、策略/回答链路专项、发布裁决与历史产物保留。生成四项承接改指政策/脱敏/失败阶段测试。
+- **验证**：全局搜索无活跃旧导入；专项与专项入口 23 文件 150/150；切换后 all/intent/rag 退出 0；`pnpm typecheck`、`pnpm build`、`openspec validate --strict` 与受版本快照 `check:structure` 通过。全仓单 worker 1652 项：1517 通过、2 Redis 跳过、133 失败；失败文件与上一轮完全一致，仍为本机 React 解析差异的 20 个 Web 测试，未引入新的非 Web 失败。
+- **限制**：未在本机执行 GitHub Actions 的 Docker/Smoke 阶段、真实模型与独立留出集；未归档、未推送、未改线上业务。工作区他人的 AGENTS/CONTEXT/README 单行链接、proposal/design/spec/product-scope/roadmap、未跟踪 `docs/` 与 `.miora` 等改动全部保留。等待独立验收签收。
+
 ## 2026-12-18 · 独立复验四处收尾（10.7，候选 `fa36ea7`）
 
 按 `review-e90b90a` 的暂缓结论修复四项，未调整架构、未新增判分机制、未启动 8.x。三次代码提交依次为 `a4b844b`（原生执行/身份门禁）、`8e926ca`（可追溯补充引用）、`fa36ea7`（非法对照脱敏）。

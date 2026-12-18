@@ -1,5 +1,13 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 任务 9.1 原生判定优先（二次验收整改）
+
+- **来源**　用户复验列出 8 项「评测失败却判通过」，收敛为 4 项根因整改 + 整体验证。不切 CI、不删旧框架、不改业务。
+- **根因**　intent verdict 虽已取原生 success，但零调用命中正确标签仍通过；policy verdict 由 `gradePolicyObservation` 二次判分，不看原生 success，原生失败可被项目翻盘。
+- **实现**　新增 `native-verdict.ts`：intent 零调用强制 `execution_error/not_called`，其余取原生；policy 原生失败一律不采纳项目通过，只用项目 verdict 归类，返回 `source:'native'`。`run.ts` 两报告接入，政策结果带 `verdictSource`。
+- **验证**　原生判定测试 8/8（含零调用翻盘、原生失败翻盘、待复核保留）；两套件端到端 intent 15/15、policy 11/12+1 诊断不受影响；comparison 13/13、typecheck 通过。
+- **下一步**　9.2 政策指标降级与编造判定（三项），9.3 语义失败码与缺测，9.4 占位测试换真实断言，9.5 整体验证。
+
 ## 2026-12-18 · 6.x/7.x 整合验证（候选 e678398）
 
 - **提交**　6.1/6.2/7.1/7.2/7.3/7.4 依次独立提交：`2d8bdd3`、`4d84afb`、`2f5c9d1`、`80a46de`、`d4f04e7`、`e678398`，均在 main，未推送、未归档、未建票。工作区里他人对换货/文档/规格的并行改动全部保留。

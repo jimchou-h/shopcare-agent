@@ -48,6 +48,7 @@ import { intentClassificationMetrics, type IntentMetrics } from './metrics.js';
 import { policyQualityMetrics, type PolicyQualityMetrics } from './policy-metrics.js';
 import { attachSemanticSection, type UnavailableSemanticItem } from './semantic-judge.js';
 import { evaluateNativeGate, type NativeGateOutcome } from './native-gate.js';
+import { intentVerdictFromNative, policyVerdictFromNative } from './native-verdict.js';
 import {
   gradePolicyObservation,
   type PolicyCitationVerdict,
@@ -230,6 +231,8 @@ export interface PolicyPromptfooReport {
     };
     actual: string;
     verdict: Verdict;
+    /** 判定来源恒为 Promptfoo 原生断言，便于核对无第二份逐题判分。 */
+    verdictSource?: 'native';
     /** 三层判分：模型表现、服务端引用校验、端到端结果互不代替。 */
     modelVerdict: PolicyModelVerdict;
     citationVerdict: PolicyCitationVerdict;
@@ -268,21 +271,19 @@ function buildReport(
     }
     const actual = String(result.response?.output ?? '');
     const metadata = (result.response?.metadata ?? {}) as IntentProviderMetadata;
-    // 7.1：通过与否只取 Promptfoo 原生 equals 的 success，不再用项目函数二次判题。
-    // failureKind 仅从 provider 元数据说明失败原因，不决定是否为通过。
-    const success = result.success === true;
-    const failureKind = metadata.failureKind;
-    const verdict: Verdict = success
-      ? 'passed'
-      : failureKind && failureKind !== 'wrong_label'
-        ? 'execution_error'
-        : 'failed';
+    // 9.1：原生 success 是唯一逐题判定来源；完整性检查由 native-verdict 统一处理
+    // ——零调用即使原生命中正确标签也不能通过。
+    const nativeVerdict = intentVerdictFromNative({
+      nativeSuccess: result.success === true,
+      calls: metadata.calls ?? 0,
+      ...(metadata.failureKind ? { failureKind: metadata.failureKind } : {})
+    });
     return {
       sampleId: sample.id,
       expected: sample.expectation.label,
       actual,
-      verdict,
-      ...(failureKind && !success ? { failureKind } : {})
+      verdict: nativeVerdict.verdict,
+      ...(nativeVerdict.failureKind ? { failureKind: nativeVerdict.failureKind } : {})
     };
   });
   // Accuracy 与九类 Macro F1 从同一次原生结果派生，不重跑请求、不另存逐题判分。
@@ -370,7 +371,14 @@ function buildPolicyReport(
     const output = String(result.response?.output ?? '');
     const observation = parsePolicyObservation(output);
     const score = gradePolicyObservation(sample, observation, mode);
-    groupVerdicts[sample.group].push(score.verdict);
+    // 9.1：通过与否只取原生断言；三层判定仍是业务指标，不再决定 verdict。
+    const native = policyVerdictFromNative({
+      nativeSuccess: result.success === true,
+      projectPass: score.pass,
+      projectVerdict: score.verdict,
+      ...(score.failureKind ? { failureKind: score.failureKind } : {})
+    });
+    groupVerdicts[sample.group].push(native.verdict);
     return {
       sampleId: sample.sampleId,
       group: sample.group,
@@ -378,12 +386,13 @@ function buildPolicyReport(
       actual: observation
         ? `${observation.status}|出处=${observation.sourceId ?? 'none'}|生成=${observation.generationCalls}`
         : output,
-      verdict: score.verdict,
+      verdict: native.verdict,
+      verdictSource: native.source,
       modelVerdict: score.modelVerdict,
       citationVerdict: score.citationVerdict,
       factVerdict: score.factVerdict,
       endToEnd: score.endToEnd,
-      ...(score.failureKind ? { failureKind: score.failureKind } : {}),
+      ...(native.failureKind ? { failureKind: native.failureKind } : {}),
       observation: observation ?? {
         status: 'invalid_structure',
         httpStatus: 0,
@@ -416,21 +425,24 @@ function buildPolicyReport(
       diagnosis: summarizeVerdicts(groupVerdicts.diagnosis)
     },
     // 7.2：质量指标从同一批结果与冻结清单派生，不额外跑检索或请求。
-    quality: policyQualityMetrics(results.map((result) => ({
-      group: result.group,
-      expected: result.expected,
-      candidates: result.observation.candidates,
-      modelInputCandidates: result.observation.modelInputCandidates,
-      status: result.observation.status,
-      ...(result.observation.sourceId ? { sourceId: result.observation.sourceId } : {}),
-      quoteLocatable: result.observation.quoteLocatable,
-      verdict: result.verdict,
-      modelVerdict: result.modelVerdict,
-      citationVerdict: result.citationVerdict,
-      endToEnd: result.endToEnd,
-      generationObserved: result.observation.generationObserved,
-      modelInputObserved: result.observation.modelInputObserved
-    }))),
+    quality: policyQualityMetrics(results.map((result) => {
+      const observation = result.observation as PolicyObservation;
+      return {
+        group: result.group,
+        expected: result.expected,
+        candidates: observation.candidates,
+        modelInputCandidates: observation.modelInputCandidates,
+        status: observation.status,
+        ...(observation.sourceId ? { sourceId: observation.sourceId } : {}),
+        quoteLocatable: observation.quoteLocatable,
+        verdict: result.verdict,
+        modelVerdict: result.modelVerdict,
+        citationVerdict: result.citationVerdict,
+        endToEnd: result.endToEnd,
+        generationObserved: observation.generationObserved,
+        modelInputObserved: observation.modelInputObserved
+      };
+    })),
     results
   });
 }

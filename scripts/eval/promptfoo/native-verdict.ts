@@ -1,0 +1,67 @@
+import type { IntentFailureKind, Verdict } from './contracts.js';
+
+/**
+ * 9.1：逐题通过与否的唯一来源是 Promptfoo 原生断言结果（result.success）。
+ * 项目不再用第二套判分把原生失败翻成通过；只保留完整性检查：
+ * 分类器零调用时即便原生 equals 命中正确标签，也判执行异常。
+ * 三层业务字段（模型/引用/端到端）仍由各自指标提供，不参与通过判定。
+ */
+export interface NativeIntentEvidence {
+  nativeSuccess: boolean;
+  calls: number;
+  failureKind?: IntentFailureKind;
+  output?: string;
+}
+
+export interface IntentNativeVerdict {
+  verdict: Verdict;
+  failureKind?: IntentFailureKind;
+}
+
+export function intentVerdictFromNative(evidence: NativeIntentEvidence): IntentNativeVerdict {
+  // 完整性检查优先于原生通过：没有真实调用就没有分类结果。
+  if (evidence.calls < 1) {
+    return {
+      verdict: 'execution_error',
+      failureKind: evidence.failureKind ?? 'not_called'
+    };
+  }
+  if (evidence.nativeSuccess) return { verdict: 'passed' };
+  if (evidence.failureKind && evidence.failureKind !== 'wrong_label') {
+    return { verdict: 'execution_error', failureKind: evidence.failureKind };
+  }
+  return { verdict: 'failed', ...(evidence.failureKind ? { failureKind: evidence.failureKind } : {}) };
+}
+
+export interface NativePolicyEvidence<F = string> {
+  nativeSuccess: boolean;
+  projectPass: boolean;
+  projectVerdict: Verdict;
+  failureKind?: F;
+}
+
+export interface PolicyNativeVerdict<F = string> {
+  verdict: Verdict;
+  failureKind?: F;
+  /** 判定来源恒为原生，便于报告核对没有第二份逐题判分。 */
+  source: 'native';
+}
+
+/**
+ * 政策 verdict 直接取原生断言：原生失败时项目判通过一律不采纳；
+ * 项目侧 verdict 只在原生失败时用于归类（执行错误/待复核），不决定通过。
+ */
+export function policyVerdictFromNative<F = string>(evidence: NativePolicyEvidence<F>): PolicyNativeVerdict<F> {
+  if (evidence.nativeSuccess) return { verdict: 'passed', source: 'native' };
+  const verdict: Verdict =
+    evidence.projectVerdict === 'execution_error'
+      ? 'execution_error'
+      : evidence.projectVerdict === 'needs_review'
+        ? 'needs_review'
+        : 'failed';
+  return {
+    verdict,
+    ...(evidence.failureKind ? { failureKind: evidence.failureKind } : {}),
+    source: 'native'
+  };
+}

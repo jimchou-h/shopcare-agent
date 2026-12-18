@@ -105,6 +105,38 @@ describe('5.1 失败阶段与入模观测', () => {
     expect(new Set([auth.observation.failure, limited.observation.failure, server.observation.failure]).size).toBe(3);
   });
 
+  it('10.6 发送前被拒（invalid_request）时不得显示已入模名单', async () => {
+    const samples = await readFrozenPolicySamples();
+    const sample = samples.find((item) => item.sampleId === 'policy-window-01')!;
+    const fetched = newBudget(2);
+    // 守卫用不同 apiKey 构造，请求在交给底层 fetch 前被 invalid_request 拒绝。
+    const guarded = createGuardedFetch(
+      { ...realRequest(), apiKey: 'different-synthetic-key' },
+      fetched,
+      async () => new Response('', { status: 200 })
+    );
+    const provider = createPolicyProvider({
+      samples,
+      fixtures: await readPolicyFixtures(),
+      fetchImpl: guarded,
+      mode: 'real',
+      model: 'deepseek-chat',
+      apiKey: API_KEY,
+      timeoutMs: 200,
+      upstreamCallCount: (id) => fetched.callsBySample.get(id ?? '') ?? 0,
+      upstreamFailure: (id) => fetched.failuresBySample.get(id ?? '') as PolicyFailureKind | undefined
+    });
+    const raw = await runWithSampleScope(sample.sampleId, () =>
+      provider.callApi('', { vars: { sampleId: sample.sampleId, question: sample.question } } as never)
+    );
+    const observation = JSON.parse(String(raw.output)) as Record<string, unknown>;
+    expect(observation.generationCalls).toBe(0);
+    expect(observation.modelInputCandidates).toEqual([]);
+    expect(observation.modelInputObserved).toBe(false);
+    // 检索候选是发送前的准备名单，仍独立保留，不与入模混淆。
+    expect((observation.candidates as string[]).length).toBeGreaterThan(0);
+  });
+
   it('意图侧零调用的预算失败保留具体原因，不改写为未调用', () => {
     const score = intentScoreFromProvider('ERROR:budget_exhausted', 'policy', {
       calls: 0,

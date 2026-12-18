@@ -191,6 +191,10 @@
 - [ ] 10.5 双路径验收复跑与整体验证。用验收脚本与全套检查闭环，暂缓 8.x，保持旧入口。
   - **验收**　两组验收脚本全绿；typecheck、build、structure、strict、专项与全量测试、默认评测通过；未改业务、未切 CI、未删旧框架、未调用付费模型。
   - **验证**　交付时列出实测数字与未验范围，等待用户独立验收。
+- [x] 10.6 修复发送前拒绝仍显示入模名单（10.5 复跑时发现，对应验收 7.2 实际入模）。
+  - **验收**　真机路径 `invalid_request` 外发 0 次时入模名单为空、入模观测为否；检索候选仍单列；fixture 口径不受影响。
+  - **验证**　验收探针 invalid_request calls 0、modelInput 0、inputObserved false；failure-stages 4/4、政策 8/8、事件采集 3/3。
+  - **交付证据（2026-12-18）**　`policy-provider.ts` 的真机路径把 `generationCalls<1` 作为没有实际上游调用的硬判据清零入模名单，不再依赖失败码（invalid_request 被上游映射成 invalid_structure 无法从码区分发送前后）；fixture 替身计数口径不同，不套用该判据以避免破坏既有入模观测断言。修复前探针 invalid_request calls 0 但 modelInput 5，修复后为 0。新测试经 `createGuardedFetch` 入口验证。
 
 ## Workflow follow-up
 

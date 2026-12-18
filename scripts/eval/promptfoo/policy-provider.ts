@@ -270,7 +270,12 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         observation.candidates = [...(traced.retrievalCandidateIds ?? route?.candidates ?? [])];
         // 生产在发起网络调用前就通过 onCall 记录了准备名单；预算、目的地、模型和
         // 请求结构等守卫在发出前拒绝时，不能把这份名单当作实际入模。检索候选仍单列。
-        const rejectedBeforeSend = observation.failure !== undefined && PRE_SEND_FAILURES.has(observation.failure);
+        // 10.6：没有任何实际上游调用（generationCalls=0）时，准备名单绝不等于入模；
+        // invalid_request 被上游错误映射成 invalid_structure，单看失败码无法区分发送前后。
+        const rejectedBeforeSend =
+          (observation.failure !== undefined && PRE_SEND_FAILURES.has(observation.failure)) ||
+          // 真机路径：没有任何上游调用就绝无入模；fixture 替身的调用计数口径不同，不套用此判据。
+          (options.mode === 'real' && observation.generationCalls < 1);
         observation.modelInputCandidates = rejectedBeforeSend
           ? []
           : [...(traced.generation?.modelInputCandidateIds ?? [])];

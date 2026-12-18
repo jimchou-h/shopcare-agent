@@ -1,5 +1,13 @@
 # standardize-agent-evaluation 执行记录
 
+## 2026-12-18 · 任务 10.5 整体验证与独立复验交接
+
+最终候选 `6da75a0`（10.2 `d522ff7` + 10.4 `6da75a0`，父 `21c7f8d`）。按 10.2 → 10.4 → 10.5 顺序执行完毕，停在独立复验，不启动 8.x。
+
+- **重构与删除**：政策业务判定收敛到 `policyAssertion` 内一次 `gradePolicyObservation`，结论写入原生 `metadata.shopcare`，`policy-verdict.ts` 按 sampleId 从 componentResults 唯一回读。删除项 11 个：`policyVerdictFromNative`、`reconcilePolicyFields`、`PolicyFieldConsistency`、`NativePolicyEvidence`、`PolicyNativeVerdict`、`scorePolicyObservation`、`PolicySampleExpectation`、`parsePolicyObservation`、`outputEvidenceIds`、`emittedFabricated`、`finalSources??outputEvidenceIds` 回退；全仓 grep 均为 0。保留消费者：原生 equals、意图零调用检查、`report.json`/`--compare`/`--variant` 过渡产物、Vitest 行为回归、发布专项。SCORING_VERSION 升 v3，新旧判分不可直接对照。
+- **实测**：专项 18 文件 125/125；全量单 worker 164 文件 1680 通过、2 项 Redis 跳过、exit 0。全套件/intent/policy/旧 preset 均 exit 0（意图 15/15 Accuracy 100% Macro F1 1.0；政策 11/12+1 诊断，Hit@5 100%、MRR@5 0.42、Recall@5 100%、引用 100%、误拒 0%、误答 0%）；受控失败变体 exit 1 输出 `mandatory_failed`。typecheck、build、openspec strict 退出 0；git archive 受版本候选 `check:structure` 通过。
+- **验证限制**：真实模型语义、独立留出集、Linux CI 未跑（默认离线、零付费、公开合成数据）。版本化回归只用公开数据与本地构造，不依赖本机 `reports/local-verification` 脚本或历史报告。工作区他人对 AGENTS/CONTEXT/README 链接、design/proposal/spec/product-scope/roadmap 的并行改动全部保留；README 只精确暂存我的索引行。等待独立复验签收。
+
 ## 2026-12-18 · 任务 10.4 分母与对照校验（重开）
 
 按 design「分母与对照校验」：`metrics.ts` 真实类别只看冻结期望标签 TP+FN>0，FP 不补齐标注，九类齐全才输出 Macro F1，缺任一类 N/A；`run.ts` 门禁实际模式取 `observation.runMode`（报告行无 mode 也核对），冲突阻断；`comparison.ts` 的 appliedDigest 强制 12 位小写 hex 并按角色复算，删除测试占位例外，判分版本纳入可比。测试用 `expectedAppliedDigest` 生成真实摘要，覆盖占位/截断/值错/版本变化/合法重排。专项 125/125、默认评测 15/15 与 11/12+1；未改业务、未留特判，等待独立复验。
@@ -11,7 +19,7 @@
 ## 2026-12-18 · 当前交接 · 统一政策业务判定
 
 - **用户确认**　用户同意按一次业务判定的方案更新现有 Change，指定其他模型开发。本轮只调整文档，不修改代码、创建执行票、切换 CI 或归档。沿用 L2，由一名独立验收者复验。只用公开合成题和本地响应，真实模型与裁判继续关闭。
-- **本轮状态**　[10.2、10.4、10.5](tasks.md#10-统一评测数据来源) 重新打开。10.1、10.3、10.6 的修复及测试继续保留。按 10.2 → 10.4 → 10.5 依次执行。两项实现都涉及 `run.ts` 及结果契约，避免并行改写。8.1–8.3 仍暂缓，完成 10.5 后停在独立复验。
+- **本轮状态**　[10.2、10.4、10.5](tasks.md#10-统一评测数据来源) 已按序完成并交付候选 `6da75a0`，停在独立复验。10.1、10.3、10.6 的修复及测试继续保留。8.1–8.3 仍暂缓，不自动启动。
 - **复验基线**　`21c7f8d` 使用 `c7384a3` 的评测代码。旧 dev 40/40，意图 15/15，政策 11 道必测通过、1 道历史诊断待复核，专项 122/122。但把 `policy-window-01` 改为 A、B 均必需后，漏 B 或 B 被拦时引用只有 9/10，原生断言仍通过且整组退出 0。另有空或非法事件、缺 1–7 类仍给满分、只核对行模式、非法摘要放行等差异。下方早期“已交付”仅说明当时的提交与测试，不能代替当前签收。
 - **设计决定**　上次只改指标层和展示，未消除两处判分。采用[重构与删除清单](design.md#本轮重构与删除清单)。本地 Promptfoo 0.120.0 两条受控样例分别模拟通过与失败，运行摘要和原生 JSON 都能从组件 `metadata.shopcare` 取得同一标记，顶层字段为空。此实验只验证传递能力，新实现仍需验证真实业务判定。
 - **可复跑依据**　上轮报告位于本机 `reports/local-verification/review-21c7f8d/acceptance.md`。该目录由 Git 忽略。以任务中写明的输入、期待和版本化测试为准，不依赖本机旧脚本。实现后按任务记录新候选、验证命令、对照数字、尚存限制和独立复验结论。

@@ -1,6 +1,6 @@
 # Tasks
 
-**交接 · L2 · 2026-12-18**　当前只做 [10.2 → 10.4 → 10.5](#10-统一评测数据来源)，完成后停在独立复验。10.1、10.3、10.6 保持完成。8.x 暂缓，已排到本轮任务之后。历史勾选与旧报告保留作基线，以本节重开的验收条件为准。
+**交接 · L2 · 2026-12-18**　[10.2 → 10.4 → 10.5](#10-统一评测数据来源) 已按序完成，候选 `6da75a0`，停在独立复验。10.1、10.3、10.6 保持完成。8.x 暂缓，已排到本轮任务之后。历史勾选与旧报告保留作基线，以本节重开的验收条件为准。
 
 先看[重构与删除清单](design.md#本轮重构与删除清单)、[政策题判定表](design.md#政策题判定表)和[验收契约](specs/support-evaluation-baseline/spec.md)。只改评测工具和相关测试，按实际父提交记录差异。不改线上业务、不切 CI、不删旧评测入口、不调用付费模型、不读取独立留出集。
 
@@ -181,10 +181,11 @@
   - **验证**　在本轮生成的原生结果中注入 `observation.runMode` 冲突，覆盖报告行无 `mode` 的情况。按角色核对合法不同摘要、错序、缺失、占位、截断、格式正确但值错误以及裁判或判分版本变化。仅合法对照可输出改善结论，非法输入不回显。
   - **交付证据（2026-12-18）**　`metrics.ts` 真实类别按冻结期望标签 `TP+FN>0` 判定，仅作预测的 FP 不补齐标注，九类齐全才输出 Macro F1、缺任一类记 null；标注齐全但某类全错时该类 0 仍参与等权。手算验证全对=1、一类误判=(7+2/3)/9、缺四类=N/A。`run.ts` 的门禁实际模式取 `observation.runMode` 而非手填行 mode，报告行无 mode 仍按实际观测核对，冲突阻断（`promptfoo-native-gate.test.ts` 8/8）。`comparison.ts` 的 `appliedDigest` 强制 12 位小写 hex 并按 base/candidate 角色复算，删除"仅格式正确才比较"与测试占位例外，判分版本纳入可比；测试用 `expectedAppliedDigest` 生成真实摘要，覆盖占位/截断/格式正确但值错误/版本变化/合法重排（`promptfoo-comparison.test.ts` 15/15）。专项 18 文件 125/125，默认评测意图 15/15、政策 11/12+1；typecheck 通过。未改业务、未留特判。
 
-- [ ] 10.5 重开 · 对同一候选做整体验证并交独立复验。依赖 10.2、10.4 和已通过的三项。
+- [x] 10.5 重开 · 对同一候选做整体验证并交独立复验。依赖 10.2、10.4 和已通过的三项。
   - **行为**　按 10.2 和 10.4 用公开数据复跑，保留每组预期、实测、命令退出码与证据位置。已有隔离目录的脚本仅供辅助，版本化回归必须能在无历史报告的新检出中运行。不要为满足旧脚本而保留已删的函数或伪造摘要。
   - **回归**　用 `pnpm exec vitest run tests/promptfoo` 覆盖上述反例，核对 10.1、10.3、10.6。`pnpm eval:promptfoo` 及 `--suite=intent`、`--suite=policy` 按当前命令运行。意图预定 15，政策预定 12（10 有依据、1 无依据、1 历史诊断）。核对原生结果、分组、错误码、预算、脱敏及控制组退出码。`pnpm eval --subset=dev --modes=preset` 保留旧 40 题基线。新旧题量不同，不比较总通过率。
   - **交接**　最终候选集中跑 `pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm check:structure`、`pnpm exec openspec validate standardize-agent-evaluation --strict`。在[执行记录](workflow.md)列出删除项、保留消费者、版本、验证限制和失败用例。提交独立复验后停止，不自动启动 8.x。
+  - **交付证据（2026-12-18，候选 `6da75a0`）**　专项 18 文件 125/125（含判定表逐行 7/7、原生回读损坏反例、分母 N/A、门禁实际模式冲突、对照摘要与版本反例）；全量单 worker 164 文件 1680 通过、2 项 Redis 集成跳过、exit 0。`pnpm eval:promptfoo` 全套件与 `--suite=intent`/`--suite=policy` 均 exit 0（意图 15/15、Accuracy 100%、Macro F1 1.0；政策 11/12+1 诊断，六项指标正常）；旧 `pnpm eval --subset=dev --modes=preset` exit 0；受控失败变体 exit 1、输出 `mandatory_failed`。typecheck、build、openspec strict 退出 0；受版本管理候选 `check:structure` 通过。删除项 11 个符号/补丁（`policyVerdictFromNative`、`reconcilePolicyFields`、`scorePolicyObservation`、`parsePolicyObservation`、`outputEvidenceIds`、`emittedFabricated`、`finalSources??outputEvidenceIds` 回退等）经全仓 grep 确认为 0；判定来源收敛到 `metadata.shopcare` 一次判定。版本化回归只用公开数据与本地构造，不依赖本机验收脚本或历史报告。SCORING_VERSION 升 v3，新旧判分不可直接对照。未改业务、未切 CI、未删旧框架、未调用付费模型、未读独立留出集。未验：真实模型语义、独立留出集、Linux CI。停在此处等待独立复验，不启动 8.x。
 
 - [x] 10.6 修复发送前拒绝仍显示入模名单（10.5 复跑时发现，对应验收 7.2 实际入模）。
   - **验收**　真机路径 `invalid_request` 外发 0 次时入模名单为空、入模观测为否；检索候选仍单列；fixture 口径不受影响。

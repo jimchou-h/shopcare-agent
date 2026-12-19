@@ -2,7 +2,7 @@
 
 ## Context
 
-[旧基线](../../specs/support-evaluation-baseline/spec.md)通过 `scripts/eval/index.ts` 执行多类回归。[试点](workflow.md)接入了 Promptfoo 0.120.0，但仍有项目自建的报告、比较器和故障变体。维护者需要先判断改动有没有使回答变差，再定位原因。日常结果、业务回归、线上诊断和发布判断分别有一个负责人。
+[旧基线](../../../specs/support-evaluation-baseline/spec.md)通过 `scripts/eval/index.ts` 执行多类回归。[试点](workflow.md)接入了 Promptfoo 0.120.0，但仍有项目自建的报告、比较器和故障变体。维护者需要先判断改动有没有使回答变差，再定位原因。日常结果、业务回归、线上诊断和发布判断分别有一个负责人。
 
 ## Goals / Non-Goals
 
@@ -174,4 +174,4 @@ Provider 采集 → policyAssertion 校验观测 → gradePolicyObservation 一�
 
 ### 与结构重构并行
 
-原试点的并行约定见[历史执行记录](workflow.md)。实施任务 6 起按实际父版本定位符号。同步核对 `package.json`、`.github/workflows/ci.yml`、`tests/promptfoo-comparison.test.ts`、README、`docs/tracing.md` 与仍在使用旧命令的学习文档。现有 [CI](../../../.github/workflows/ci.yml) 的 `pnpm eval --subset=dev --modes=preset --out=reports/eval/ci` 在阶段 3 才切换。
+原试点的并行约定见[历史执行记录](workflow.md)。实施任务 6 起按实际父版本定位符号。同步核对 `package.json`、`.github/workflows/ci.yml`、`tests/promptfoo-comparison.test.ts`、README、`docs/tracing.md` 与仍在使用旧命令的学习文档。现有 [CI](../../../../.github/workflows/ci.yml) 的 `pnpm eval --subset=dev --modes=preset --out=reports/eval/ci` 在阶段 3 才切换。

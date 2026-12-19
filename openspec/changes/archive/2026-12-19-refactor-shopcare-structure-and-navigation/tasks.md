@@ -46,4 +46,4 @@
 ## Workflow follow-up
 
 - **拟确认的浏览器实测**　对 2.1、2.2、4.1 在本地使用合成订单和可控替身，改前与候选各走同样操作。A 为顾客页桌面 1280×800 与窄屏 390×844，流式回复时编辑新草稿、滚动、取消、重试，比较焦点、输入区遮挡和消息布局。B 为桌面同一访客打开顾客页和 `/agent`，查单 → 换货原因 → 转人工收发 → 结单 → 恢复至有效摘要，核对卡片与滚动，不真实提交。其余路径由接口、组件和命令验证。修复后只补受影响的实测。
-- **整合**　在最终候选集中核对 `pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm check:structure`、`pnpm eval --subset=dev --modes=preset --out=reports/eval/ci` 与当前 CI，执行 `openspec validate refactor-shopcare-structure-and-navigation --strict`。复用同候选同条件的通过记录，按[等价重构基线](../../product-scope.md#按影响选择验证范围)对照公开开发集和固定替身。保留所有任务的原验收条件。
+- **整合**　在最终候选集中核对 `pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm check:structure`、`pnpm eval --subset=dev --modes=preset --out=reports/eval/ci` 与当前 CI，执行 `openspec validate refactor-shopcare-structure-and-navigation --strict`。复用同候选同条件的通过记录，按[等价重构基线](../../../product-scope.md#按影响选择验证范围)对照公开开发集和固定替身。保留所有任务的原验收条件。

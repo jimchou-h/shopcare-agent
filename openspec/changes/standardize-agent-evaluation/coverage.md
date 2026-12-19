@@ -42,8 +42,9 @@
 ### 子集与专项参数
 
 - `--subset=dev|test|all`：dev 保持公开开发集，test 为发布/留出专项，不并入公开 dev，也不读入日常套件。
-- `--strategies=rule,bm25,vector,rrf,rrf-rerank`：`tests/strategy-evaluation.test.ts` 承接；报告仍指 `reports/eval/ci` 的旧产物，8.x 切换时改由新入口生成。
-- `--chains=legacy,rewrite,candidate`：`tests/policy-answer-chain.test.ts` 承接，保留历史门禁对照，不进日常。
+- `pnpm eval:strategies --subset=test` 承接五种检索策略。核对实际路线和降级状态，完整路线未执行时不计入命中分母。
+- `pnpm eval:chains --subset=test` 在相同检索配置和固定生成替身下对照 `legacy`、`rewrite`、`candidate`。两项都从公开 v1 子集选择政策题，经 `/api/chat` 运行。见 `tests/promptfoo-specialized.test.ts`。
+- `pnpm eval:generation --subset=test` 回放生成故障。先按选定子集确定必测和诊断 ID，少返回必测题时保留分母并失败。三项均支持 `dev`、`test`、`all`，结果默认写入 `reports/eval/specialized`。
 - 发布裁决、独立留出、三路、多事项、直答、售后路由各有独立 `eval:*` 入口与冻结题集，逐项单独退役，不因本映射删除。
 
 ## 新增题与主动改变

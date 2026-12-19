@@ -10,7 +10,7 @@ import {
 import { redactPii } from '../../src/server/guardrails/redact.js';
 import type { ChatErrorResponse, ChatResponse } from '../../src/shared/chat.js';
 import { readEvaluationDataset, selectSamples } from './dataset.js';
-import type { EvalSubset } from './contracts.js';
+import type { EvalSample, EvalSubset } from './contracts.js';
 
 /**
  * 11.2 旧生成样本的可执行数据驱动回放。
@@ -147,6 +147,30 @@ export function checkCoverage(
     }
   }
   return { required, diagnosis };
+}
+
+/** 按执行前选定的生成题及冻结清单核对结果，异常行也会阻断通过。 */
+export function checkGenerationSubset(
+  outcomes: readonly GenerationOutcome[],
+  samples: readonly EvalSample[]
+): ReturnType<typeof checkCoverage> {
+  const ids = samples.filter((sample) => sample.kind === 'generation').map((sample) => sample.id);
+  const scope = new Set(ids);
+  const result = checkCoverage(outcomes, ids);
+  const manifest = new Set(GENERATION_COVERAGE.map((item) => item.sampleId));
+  const seenSamples = new Set<string>();
+  for (const id of ids) {
+    if (seenSamples.has(id)) result.required.failures.push(`预选样本重复：${id}`);
+    seenSamples.add(id);
+    if (!manifest.has(id)) result.required.failures.push(`生成样本不在冻结清单：${id}`);
+  }
+  const seenOutcomes = new Set<string>();
+  for (const outcome of outcomes) {
+    if (!scope.has(outcome.sampleId)) result.required.failures.push(`结果越界：${outcome.sampleId}`);
+    if (seenOutcomes.has(outcome.sampleId)) result.required.failures.push(`结果重复：${outcome.sampleId}`);
+    seenOutcomes.add(outcome.sampleId);
+  }
+  return result;
 }
 
 export interface GenerationOutcome {

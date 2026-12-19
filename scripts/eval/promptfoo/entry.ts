@@ -8,7 +8,7 @@ import { runCli } from './run.js';
  */
 const REMOVED_FLAGS = /^--(subset|modes|dataset|strategies|chains)=|^--real$/;
 const REMOVED_MESSAGE =
-  '旧评测参数已移除；请使用 pnpm eval --suite=intent|rag，或按 Git 历史回退到切换前提交。';
+  '旧评测参数已移除。日常回归请用 pnpm eval。检索策略用 pnpm eval:strategies，回答链路用 pnpm eval:chains，生成回放用 pnpm eval:generation。专项可加 --subset=test。';
 // 11.3：对照类参数已由原生运行历史与查看器替代，给出明确迁移指令而非笼统“未知参数”。
 const COMPARISON_FLAGS = /^--(compare|variant|base|candidate)\b|^--compare$/;
 const COMPARISON_MESSAGE =

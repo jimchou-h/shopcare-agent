@@ -32,15 +32,34 @@ describe('11.2 专项评测的独立复跑入口', () => {
       expect(result.version).toMatch(/^v\d/);
       expect(result.planned).toBeGreaterThan(0);
       expect(result.strategies?.samples.length).toBeGreaterThan(0);
-      expect(result.strategies?.summary.rule.hitAt1.denominator).toBeGreaterThan(0);
+      expect(result.strategies?.summary.rule?.full.hitAt1.denominator).toBeGreaterThan(0);
+      expect(result.strategies?.summary['rrf-rerank']?.full.executed).toBe(0);
+      expect(result.strategies?.summary['rrf-rerank']?.degraded.executed).toBeGreaterThan(0);
+      expect(result.strategies?.samples.every((sample) => sample.outcomes['rrf-rerank']?.route === 'rrf-rerank-fallback-bm25')).toBe(true);
       // 未提供向量适配器时明确记为未执行，不冒充成功。
       expect(result.strategies?.degraded.vector).toBeDefined();
       expect(result.differences.join()).toContain('vector');
       expect(existsSync(join(out, 'strategies-test.json'))).toBe(true);
       expect(readFileSync(join(out, 'strategies-test.md'), 'utf8')).toContain('Hit@1');
+      expect(readFileSync(join(out, 'strategies-test.md'), 'utf8')).toContain(result.corpusVersion);
+      expect(readFileSync(join(out, 'strategies-test.md'), 'utf8')).toContain('`strategies-test.json`');
     } finally {
       removeTempDir(dir);
     }
+  }, 120_000);
+
+  it('三条链路使用同一组政策题', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'shopcare-chains-'));
+    try {
+      const result = await runSpecialized({ kind: 'chains', subset: 'test', outDir: dir });
+      expect(result.chains?.chains).toEqual(['legacy', 'rewrite', 'candidate']);
+      expect(result.chains?.samples).toBeGreaterThan(0);
+      expect(readFileSync(join(dir, 'chains-test.md'), 'utf8')).toContain('`chains-test.json`');
+      for (const chain of result.chains!.chains) {
+        expect(result.chains!.evaluations[chain]!.samples).toHaveLength(result.chains!.samples);
+        expect(result.chains!.evaluations[chain]!.samples.every((sample) => sample.outcomes['rrf-rerank']?.answerChain === chain)).toBe(true);
+      }
+    } finally { removeTempDir(dir); }
   }, 120_000);
 
   it('生成专项按 test 子集回放，必测项通过且诊断项单列', async () => {

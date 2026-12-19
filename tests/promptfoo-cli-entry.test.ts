@@ -16,6 +16,7 @@ describe('8.2/8.3 默认评测入口', () => {
     expect(pkg.scripts['eval:promptfoo']).toBeUndefined();
     expect(pkg.scripts['eval:view']).toBe('tsx scripts/eval/promptfoo/view.ts');
     expect(pkg.scripts['eval:strategies']).toContain('--kind=strategies');
+    expect(pkg.scripts['eval:chains']).toBe('tsx scripts/eval/specialized.ts --kind=chains');
     expect(pkg.scripts['eval:generation']).toContain('--kind=generation');
     const ci = readFileSync('.github/workflows/ci.yml', 'utf8');
     expect(ci).toContain('pnpm eval --run-id=ci --out=reports/eval/promptfoo');
@@ -48,6 +49,9 @@ describe('8.2/8.3 默认评测入口', () => {
 
   it('旧参数以稳定原因拒绝，不执行任何评测入口', async () => {
     const modern = vi.fn(async () => undefined);
+    await expect(runEvalEntry(['--chains=legacy,rewrite,candidate', '--strategies=rrf-rerank'], { modern }))
+      .rejects.toThrow('pnpm eval:chains');
+    await expect(runEvalEntry(['--strategies=all'], { modern })).rejects.toThrow('pnpm eval:strategies');
     await expect(runEvalEntry(['--subset=dev', '--modes=preset'], { modern })).rejects.toThrow(/旧评测参数已移除/);
     expect(modern).not.toHaveBeenCalled();
   });

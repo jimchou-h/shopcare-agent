@@ -55,9 +55,11 @@ describe('检索策略逐题对照', () => {
     expect(withVector.summary.vector!.executed).toBeGreaterThan(0);
     expect(withVector.samples.some((entry) => entry.candidates.vector?.ids.length)).toBe(true);
 
-    const withoutVector = compareStrategies(dataset.samples, { strategies: ['bm25', 'vector'] });
+    const withoutVector = compareStrategies(dataset.samples, { strategies: ['bm25', 'vector', 'rrf-rerank'] });
     expect(withoutVector.degraded.vector).toContain('未配置');
     expect(withoutVector.summary.vector!.executed).toBe(0);
+    expect(withoutVector.degraded['rrf-rerank']).toBeDefined();
+    expect(withoutVector.summary['rrf-rerank']!.executed).toBe(0);
   });
 
   it('五策略同题对照，RRF 融合 BM25 与向量候选后按条款去重', async () => {

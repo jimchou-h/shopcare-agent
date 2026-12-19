@@ -261,7 +261,7 @@ pnpm start
 
 政策正文与 FAQ 问法分别维护在 `content/policies/` 与 `content/faq/` 的 Markdown 中，按 `## <条款ID>` 关联；正文给出「主题」「标题」「结论」，问法给出问题和「关键词」。`content/version.json` 是语料版本，改动正文、问法或版本后服务会按新指纹构建索引，出处自动指向对应版本。FAQ 关联到不存在的条款、条款缺少问法或同一条款重复等关联问题在构建时报告，`/healthz` 会反映语料状态。容器镜像已包含 `content/`，不受数据卷清空影响。
 
-回答链路由服务端的 `POLICY_ANSWER_CHAIN` 选择，公开演示与正式部署缺省 `simplified`：这是已通过三路对照验收的简化版 C，正式单问只跑这一条，不并行 A/B 对照。它用硬过滤候选一次性生成，只按规则确认的适用条件核对引用，模型超时或上游故障时返回可重试错误，不再用候选排名二次分流或确定性回退。正文数字、起算点、费用归属与规则意图冲突只作诊断，非法引用、引文不可追溯和脱敏边界仍按硬校验处理。`legacy` 是历史门禁链路，只在显式 `CHAT_MODE=preset` 的无 Key 排障中使用；`rewrite`、`candidate` 是历史对照链路。浏览器提交的字段不能切换链路，`CHAT_MODE=preset` 下设置非 `legacy` 会启动失败。三组同口径对照可用 `pnpm eval --dataset=<题集> --chains=legacy,rewrite,candidate --strategies=rrf-rerank` 复跑，报告分别给出有答案题正确率、命中、阶段归因与 P95。
+回答链路由服务端的 `POLICY_ANSWER_CHAIN` 选择，公开演示与正式部署缺省 `simplified`：这是已通过三路对照验收的简化版 C，正式单问只跑这一条，不并行 A/B 对照。它用硬过滤候选一次性生成，只按规则确认的适用条件核对引用，模型超时或上游故障时返回可重试错误，不再用候选排名二次分流或确定性回退。正文数字、起算点、费用归属与规则意图冲突只作诊断，非法引用、引文不可追溯和脱敏边界仍按硬校验处理。`legacy` 是历史门禁链路，只在显式 `CHAT_MODE=preset` 的无 Key 排障中使用；`rewrite`、`candidate` 是历史对照链路。浏览器提交的字段不能切换链路，`CHAT_MODE=preset` 下设置非 `legacy` 会启动失败。在本地运行 `pnpm eval:chains --subset=test`，可用同一批公开题和固定生成替身对照三条历史链路，查看正确率、命中、阶段归因和 P95。
 
 正式发布启用简化链路时配置：
 
@@ -333,12 +333,17 @@ pnpm eval --suite=rag           # 只测政策回答与引用
 pnpm eval:view reports/eval/promptfoo  # 仅在 127.0.0.1 打开原生结果视图
 ```
 
-原生运行历史写入共用的 `reports/eval/promptfoo` 项目库，`eval:view` 用同一路径可读回多次运行并按样本 ID 对照；逐题 JSON 导出仍按 `--run-id` 隔离在 `reports/eval/promptfoo/<run-id>/<suite>/`。其中 `promptfoo-results.json` 是唯一逐题明细，`report.json` 只投影冻结分母下的分组、指标、代码提交版本与结果引用，`summary.json` 只留运行引用，三处不再重复保存逐题数据。必测缺题、失败、执行错误、模式或身份冲突会让命令非零退出；历史歧义诊断与未授权的两项语义分只记说明（含预定/有效/未评数量），不阻断。确定性回归（护栏、换货、脱敏、改地址）由 `pnpm test` 承接；策略对照与生成样本回放有独立可复跑入口，可选择原 dev/test 子集并输出版本、分组与差异：
+原生运行历史写入共用的 `reports/eval/promptfoo` 项目库，`eval:view` 用同一路径可读回多次运行并按样本 ID 对照；逐题 JSON 导出仍按 `--run-id` 隔离在 `reports/eval/promptfoo/<run-id>/<suite>/`。其中 `promptfoo-results.json` 是唯一逐题明细，`report.json` 只投影冻结分母下的分组、指标、代码提交版本与结果引用，`summary.json` 只留运行引用，三处不再重复保存逐题数据。必测缺题、失败、执行错误、模式或身份冲突会让命令非零退出；历史歧义诊断与未授权的两项语义分只记说明（含预定/有效/未评数量），不阻断。
+
+护栏、换货、脱敏和改地址的确定性回归由 `pnpm test` 承接。以下专项只读取仓库的公开题集，使用本地替身，可选 `--subset=dev`（默认）、`test` 或 `all`。
 
 ```bash
-pnpm eval:strategies --subset=test   # 逐题对照五种检索策略，缺适配器记为未执行
+pnpm eval:strategies --subset=test   # 核对请求的检索策略和服务端实际路线
+pnpm eval:chains --subset=test       # 固定检索配置，对照 legacy、rewrite、candidate
 pnpm eval:generation --subset=test   # 按旧 ID 回放生成样本，核对状态、引用与脱敏
 ```
+
+专项结果默认写入 `reports/eval/specialized`，可用 `--out=<目录>` 隔离不同轮次。完整路线和降级路线分开统计。缺少外部适配器时，实际走 BM25 的题只计入降级组，未执行的完整路线命中率显示 N/A。生成回放按题集预定必测 ID，漏测会让命令失败，诊断题单列。
 
 真实模式只对单个套件生效，须显式指定步骤、模型、调用上限与预算确认；凭证只进入服务端鉴权头：
 
@@ -346,7 +351,7 @@ pnpm eval:generation --subset=test   # 按旧 ID 回放生成样本，核对状�
 pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --max-calls=<上限> --confirm-budget
 ```
 
-没有 Key 或缺少上述任一参数时在外呼前退出。旧 `--subset` / `--modes` / `--strategies` / `--chains` / `--real` 参数已移除，会给出稳定提示；需要复现旧基线时按 Git 历史回退到切换前提交。新旧题集分母不同，不比较总通过率。
+真实模式缺少 Key 或必填参数时会在外呼前退出。日常入口 `pnpm eval` 已移除旧的 `--subset`、`--modes`、`--strategies`、`--chains` 和 `--real`，复跑历史专项请使用上面的独立命令。新旧题集分母不同，不比较总通过率。
 
 ## 文件职责索引
 
@@ -776,7 +781,7 @@ pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --ma
 | [dataset.ts](scripts/eval/dataset.ts) | 标注数据集加载 |
 | [key-facts.ts](scripts/eval/key-facts.ts) | 关键事实判分 |
 | [generation-replay.ts](scripts/eval/generation-replay.ts) | 旧生成样本按 ID 经真实业务链路回放，逐项核对状态、引用与脱敏 |
-| [specialized.ts](scripts/eval/specialized.ts) | 策略对照与生成样本的专项可复跑 CLI，按子集输出版本、分组与差异 |
+| [specialized.ts](scripts/eval/specialized.ts) | 按公开子集对照检索策略、回答链路，回放生成故障并核对漏测 |
 | [report.ts](scripts/eval/report.ts) | 策略与回答链路专项对照的 Markdown 格式器 |
 | [release.ts](scripts/eval/release.ts) | 发布评测入口 |
 | [release-decision.ts](scripts/eval/release-decision.ts) | 发布决策判定 |

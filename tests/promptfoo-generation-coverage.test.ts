@@ -3,6 +3,7 @@ import {
   GENERATION_COVERAGE,
   assertGenerationCoverage,
   checkCoverage,
+  checkGenerationSubset,
   readGenerationSamples,
   replayGeneration,
   replayGenerations
@@ -64,6 +65,26 @@ describe('11.2 生成样本的可执行数据驱动承接', () => {
     expect(checkCoverage(wrong).required.failures.join()).toContain('gen-fallback-auth');
     // 删除该题回放则报未回放。
     expect(checkCoverage(outcomes.filter((row) => row.sampleId !== 'gen-fallback-auth')).required.failures.join()).toContain('未回放');
+  });
+
+  it('以预选题集确定分母，并报告漏测、重复和越界结果', async () => {
+    const dataset = await readEvaluationDataset();
+    const outcomes = await replayGenerations('all');
+    const test = dataset.samples.filter((sample) => sample.subset === 'test');
+    const dev = dataset.samples.filter((sample) => sample.subset === 'dev');
+    const testRows = outcomes.filter((row) => row.subset === 'test');
+    const devRows = outcomes.filter((row) => row.subset === 'dev');
+    const missingTest = checkGenerationSubset(testRows.filter((row) => row.sampleId !== 'gen-upstream-error'), test);
+    expect(missingTest.required).toMatchObject({ total: 1, passed: 0 });
+    expect(missingTest.required.failures.join()).toContain('gen-upstream-error');
+    expect(missingTest.diagnosis.total).toBe(1);
+    expect(missingTest.diagnosis.observed.join()).toContain('gen-fact-mismatch-fallback');
+    const missingDev = checkGenerationSubset(devRows.filter((row) => row.sampleId !== 'gen-fallback-auth'), dev);
+    expect(missingDev.required).toMatchObject({ total: 4, passed: 3 });
+    expect(missingDev.required.failures.join()).toContain('gen-fallback-auth');
+    const invalid = checkGenerationSubset([...testRows, testRows[0]!, devRows[0]!], test);
+    expect(invalid.required.failures.join()).toContain('重复');
+    expect(invalid.required.failures.join()).toContain('越界');
   });
 
   it('独立选择 test 子集，不把 test 样本并入公开 dev', async () => {

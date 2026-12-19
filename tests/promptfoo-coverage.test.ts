@@ -78,6 +78,7 @@ describe('6.1 旧检查到新入口的覆盖映射', () => {
     // 11.2：专项用独立 CLI 按子集复跑；回答链路保留确定性单元回归。
     expect(COVERAGE_CLI.chainRegression).toBe('tests/policy-answer-chain.test.ts');
     expect(COVERAGE_CLI.specializedCommands.strategies).toContain('eval:strategies');
+    expect(COVERAGE_CLI.specializedCommands.chains).toBe('pnpm eval:chains --subset=test');
     expect(COVERAGE_CLI.specializedCommands.generation).toContain('eval:generation');
     expect(COVERAGE_CLI.ciArtifact).toContain('reports/eval');
     expect(COVERAGE_CLI.consumers.length).toBeGreaterThan(0);

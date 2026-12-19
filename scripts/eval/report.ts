@@ -88,7 +88,7 @@ function phaseCells(phase: StrategyPhase): string {
 }
 
 /** 实际问答链路的对照报告：完整路线、降级路线、端到端分表呈现。 */
-export function formatStrategyEvaluation(evaluation: StrategyEvaluation): string {
+export function formatStrategyEvaluation(evaluation: StrategyEvaluation, jsonFileName = 'strategy-evaluation.json'): string {
   const header = [
     '# 检索策略对照报告（实际问答链路）',
     '',
@@ -133,7 +133,7 @@ export function formatStrategyEvaluation(evaluation: StrategyEvaluation): string
       `| ${strategy} | ${POLICY_FAILURE_STAGES.map((stage) => formatRatio(phase.failureStages[stage].numerator, phase.failureStages[stage].denominator)).join(' | ')} |`
     );
   }
-  lines.push('', '阶段分母只含有答案政策题；逐题稳定原因与候选见 `strategy-evaluation.json`。');
+  lines.push('', `阶段分母只含有答案政策题；逐题稳定原因与候选见 \`${jsonFileName}\`。`);
 
   lines.push('', '## 未执行与逐题路线', '');
   const unavailable = Object.entries(evaluation.degraded);
@@ -165,7 +165,7 @@ export function formatStrategyEvaluation(evaluation: StrategyEvaluation): string
   lines.push(
     '',
     '排名指标按候选名次计算：Hit@1 看第 1 位，Hit@5 看前 5 位，MRR@5 按首位命中名次取倒数。',
-    '逐题候选、关键事实核对与延迟见同目录 `strategy-evaluation.json`。',
+    `逐题候选、关键事实核对与延迟见同目录 \`${jsonFileName}\`。`,
     ''
   );
   return lines.join('\n');
@@ -184,7 +184,7 @@ export function writeStrategyEvaluation(
 }
 
 /** 三组回答链路对照：只切换链路，其余检索、判分与回答模式保持冻结。 */
-export function formatChainComparison(comparison: ChainComparison): string {
+export function formatChainComparison(comparison: ChainComparison, jsonFileName = 'chain-comparison.json'): string {
   const lines: string[] = [
     '# 政策回答链路三组对照报告',
     '',
@@ -251,7 +251,7 @@ export function formatChainComparison(comparison: ChainComparison): string {
   };
   renderPhaseTable('完整路线（未降级，收益判断只看这里）', 'full');
   renderPhaseTable('降级路线（不计入完整收益）', 'degraded');
-  lines.push('', '逐题候选、实际路线与失败原因见同目录 `chain-comparison.json`。', '');
+  lines.push('', `逐题候选、实际路线与失败原因见同目录 \`${jsonFileName}\`。`, '');
   return lines.join('\n');
 }
 

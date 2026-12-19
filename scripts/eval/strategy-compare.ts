@@ -136,6 +136,8 @@ export function compareStrategies(
     const reason = options.unavailable?.[strategy];
     if (reason) {
       degraded[strategy] = reason;
+    } else if (strategy === 'rrf-rerank') {
+      degraded[strategy] = '候选比较器不支持精排，本路线未执行';
     } else if (strategy === 'vector' && !options.vectorCandidates) {
       // 没有向量适配器时明确标为未执行；替身或空结果都不能冒充真实向量对照。
       degraded[strategy] = '向量适配器未配置，本路线未执行';

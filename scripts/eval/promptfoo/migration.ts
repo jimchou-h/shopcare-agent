@@ -38,11 +38,13 @@ export const COVERAGE_CLI = {
   /** 11.2：专项对照用独立可复跑 CLI，按子集逐题对照，不并入公开 dev。 */
   specializedCommands: {
     strategies: 'pnpm eval:strategies --subset=test',
+    chains: 'pnpm eval:chains --subset=test',
     generation: 'pnpm eval:generation --subset=test'
   },
   /** 专项命令背后的可执行模块；门禁核对文件存在，业务覆盖另由回放清单逐题证明。 */
   specializedFiles: {
     strategies: 'scripts/eval/specialized.ts',
+    chains: 'scripts/eval/chain-runner.ts',
     generation: 'scripts/eval/generation-replay.ts'
   },
   consumers: [

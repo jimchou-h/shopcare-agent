@@ -4,27 +4,31 @@ import { pathToFileURL } from 'node:url';
 import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
 import type { EvalSubset } from './contracts.js';
 import { readEvaluationDataset, selectSamples } from './dataset.js';
-import { compareStrategies, type StrategyComparison } from './strategy-compare.js';
-import { ALL_COMPARE_STRATEGIES, type CompareStrategy } from './strategy-types.js';
+import { runStrategyEvaluation, type StrategyEvaluation, type EvalQuestion } from './strategy-runner.js';
+import { runChainComparison, type ChainComparison } from './chain-runner.js';
+import { buildApp } from '../../src/server/app.js';
+import type { ChatResponse } from '../../src/shared/chat.js';
+import type { PolicyAnswerChain } from '../../src/server/config.js';
+import type { DeepSeekGenerator } from '../../src/server/deepseek/client.js';
+import { ALL_COMPARE_STRATEGIES, type CompareStrategy, type RetrievalObservation } from './strategy-types.js';
 import {
   checkCoverage,
+  checkGenerationSubset,
   replayGenerations,
   type GenerationOutcome
 } from './generation-replay.js';
 import {
-  formatStrategyComparison
+  formatStrategyEvaluation, formatChainComparison
 } from './report.js';
 
 /**
  * 11.2 旧专项能力的独立可复跑入口。
  *
- * 8.3 把 --strategies/--chains 与独立 test 子集下线后，只剩固定样例的局部测试，
- * 无法像旧入口那样按子集逐题对照策略与汇总。这里复用现有策略对照与生成回放模块，
- * 从公开 v1.json 选择 dev/test 子集，输出版本、分组与差异。全程离线、无 Key，
- * 不读独立留出集；策略未提供向量适配器时明确记为未执行，不冒充成功。
+ * 使用公开题集、本地生成替身和实际 HTTP 入口。无向量适配器时，向量单路
+ * 未执行；融合和精排由服务端回退到 BM25，仅计入降级组。
  */
 
-export type SpecializedKind = 'strategies' | 'generation';
+export type SpecializedKind = 'strategies' | 'generation' | 'chains';
 
 export interface SpecializedOptions {
   kind: SpecializedKind;
@@ -38,7 +42,8 @@ export interface SpecializedReport {
   version: string;
   corpusVersion: string;
   planned: number;
-  strategies?: StrategyComparison;
+  strategies?: StrategyEvaluation;
+  chains?: ChainComparison;
   generation?: {
     outcomes: GenerationOutcome[];
     required: ReturnType<typeof checkCoverage>['required'];
@@ -54,7 +59,7 @@ export function parseSpecializedArgs(argv: readonly string[]): SpecializedOption
   for (const arg of argv) {
     if (arg.startsWith('--kind=')) {
       const value = arg.slice('--kind='.length);
-      if (value !== 'strategies' && value !== 'generation') throw new Error('--kind 只支持 strategies 或 generation');
+      if (value !== 'strategies' && value !== 'generation' && value !== 'chains') throw new Error('--kind 只支持 strategies、generation 或 chains');
       kind = value;
     } else if (arg.startsWith('--subset=')) {
       const value = arg.slice('--subset='.length);
@@ -67,7 +72,7 @@ export function parseSpecializedArgs(argv: readonly string[]): SpecializedOption
       throw new Error('未知参数（已脱敏）');
     }
   }
-  if (!kind) throw new Error('缺少 --kind=strategies|generation');
+  if (!kind) throw new Error('缺少 --kind=strategies|generation|chains');
   return { kind, subset, outDir };
 }
 
@@ -77,23 +82,78 @@ export async function runSpecialized(options: SpecializedOptions): Promise<Speci
   const samples = selectSamples(dataset.samples, options.subset);
   const differences: string[] = [];
   let report: SpecializedReport['strategies'];
+  let chains: SpecializedReport['chains'];
   let generation: SpecializedReport['generation'];
-
-  if (options.kind === 'strategies') {
-    report = compareStrategies(samples, {
-      strategies: ALL_COMPARE_STRATEGIES,
-      budget: 5,
-      version: dataset.version
-    });
-    for (const [strategy, reason] of Object.entries(report.degraded)) {
-      differences.push(`${strategy}: 未执行（${reason}）`);
-    }
-    for (const sample of report.samples) {
-      diffsOfStrategies(sample).forEach((line) => differences.push(`${sample.sampleId}: ${line}`));
+  const questions: EvalQuestion[] = samples.filter((sample) => sample.kind === 'policy').map((sample) => ({
+    sampleId: sample.id, category: sample.category, question: sample.question,
+    expectAnswered: sample.expectation.response === 'answered',
+    evidenceIds: [...sample.expectation.evidenceIds], keyFacts: [...sample.expectation.keyFacts]
+  }));
+  if (options.kind === 'strategies' || options.kind === 'chains') {
+    // 各组复用自己的内存应用。评测器顺序发题，每次只消费当前请求的实际路线。
+    const apps = new Map<string, { app: ReturnType<typeof buildApp>; routes: RetrievalObservation[] }>();
+    // 三条链路共用同一替身，固定引用首条候选，避免生成波动影响对照。
+    const generate: DeepSeekGenerator = {
+      generate: async ({ candidates }) => {
+        const first = candidates[0];
+        return first
+          ? { status: 'answered', faqId: first.faqId, evidenceQuote: first.excerpt, answer: first.excerpt }
+          : { status: 'insufficient_evidence' };
+      }
+    };
+    const answer = async (question: EvalQuestion, strategy: CompareStrategy, chain?: PolicyAnswerChain) => {
+      const key = `${chain ?? 'preset'}:${strategy}`;
+      let group = apps.get(key);
+      if (!group) {
+        const routes: RetrievalObservation[] = [];
+        const app = buildApp({
+          config: {
+            chatMode: chain ? 'deepseek' : 'preset',
+            retrievalStrategy: strategy,
+            ...(chain ? { policyAnswerChain: chain } : {}),
+            databasePath: ':memory:',
+            rerankEnabled: strategy === 'rrf-rerank'
+          },
+          ...(chain ? { generate } : {}),
+          observeRoute: (observation) => routes.push(observation),
+          rateLimit: { limit: 100_000, windowMs: 60_000 }
+        });
+        group = { app, routes };
+        apps.set(key, group);
+      }
+      const { app, routes } = group;
+      routes.length = 0;
+      const started = performance.now();
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test' },
+        payload: { question: question.question }
+      });
+      const observation = routes.shift();
+      if (!observation) throw new Error(`未观测到检索路线：${question.sampleId}`);
+      return { response: response.json<ChatResponse>(), observation, latencyMs: performance.now() - started };
+    };
+    try {
+      if (options.kind === 'strategies') {
+        report = await runStrategyEvaluation(questions, {
+          strategies: ALL_COMPARE_STRATEGIES,
+          version: FAQ_CORPUS_VERSION,
+          unavailable: { vector: '未配置向量适配器' },
+          answer
+        });
+        for (const [strategy, reason] of Object.entries(report.degraded)) {
+          differences.push(`${strategy}: 未执行（${reason}）`);
+        }
+      } else {
+        chains = await runChainComparison(questions, { strategies: ['rrf-rerank'], version: FAQ_CORPUS_VERSION, answer });
+      }
+    } finally {
+      for (const { app } of apps.values()) await app.close();
     }
   } else {
     const outcomes = await replayGenerations(options.subset);
-    const coverage = checkCoverage(outcomes, outcomes.map((row) => row.sampleId));
+    const coverage = checkGenerationSubset(outcomes, samples);
     generation = {
       outcomes,
       required: coverage.required,
@@ -108,35 +168,23 @@ export async function runSpecialized(options: SpecializedOptions): Promise<Speci
     subset: options.subset,
     version: dataset.version,
     corpusVersion: FAQ_CORPUS_VERSION,
-    planned: samples.length,
+    planned: options.kind === 'generation' ? samples.filter((sample) => sample.kind === 'generation').length : questions.length,
     ...(report ? { strategies: report } : {}),
+    ...(chains ? { chains } : {}),
     ...(generation ? { generation } : {}),
     differences
   };
   mkdirSync(options.outDir, { recursive: true });
-  writeFileSync(resolve(options.outDir, `${options.kind}-${options.subset}.json`), `${JSON.stringify(result, null, 2)}\n`, 'utf8');
-  const markdown = options.kind === 'strategies' && report
-    ? formatStrategyComparison(report)
-    : renderGenerationMarkdown(result);
-  writeFileSync(resolve(options.outDir, `${options.kind}-${options.subset}.md`), `${markdown}\n`, 'utf8');
+  const base = `${options.kind}-${options.subset}`;
+  const jsonFile = `${base}.json`;
+  writeFileSync(resolve(options.outDir, jsonFile), `${JSON.stringify(result, null, 2)}\n`, 'utf8');
+  const header = `- 数据集版本：${dataset.version}\n\n`;
+  let markdown: string;
+  if (report) markdown = header + formatStrategyEvaluation(report, jsonFile);
+  else if (chains) markdown = header + formatChainComparison(chains, jsonFile);
+  else markdown = renderGenerationMarkdown(result);
+  writeFileSync(resolve(options.outDir, `${base}.md`), `${markdown}\n`, 'utf8');
   return result;
-}
-
-function diffsOfStrategies(sample: {
-  sampleId: string;
-  strategies?: unknown;
-  candidates: Record<CompareStrategy, { ids: string[] }>;
-  executed: Record<CompareStrategy, boolean>;
-}): string[] {
-  const lines: string[] = [];
-  const active = ALL_COMPARE_STRATEGIES.filter((strategy) => sample.executed[strategy]);
-  if (active.length < 2) return lines;
-  const base = sample.candidates[active[0]!]?.ids.join('>') ?? '';
-  for (const strategy of active.slice(1)) {
-    const current = sample.candidates[strategy]?.ids.join('>') ?? '';
-    if (current !== base) lines.push(`${active[0]}≠${strategy}`);
-  }
-  return lines;
 }
 
 function renderGenerationMarkdown(report: SpecializedReport): string {
@@ -147,6 +195,7 @@ function renderGenerationMarkdown(report: SpecializedReport): string {
     '',
     `- 数据集版本：${report.version}；语料版本：${report.corpusVersion}`,
     `- 必测：${generation.required.passed}/${generation.required.total} 通过`,
+    ...generation.required.failures.map((failure) => `- 必测失败：${failure}`),
     `- 诊断样本：${generation.diagnosis.observed.join('，') || '无'}`,
     '',
     '| 样本 ID | 子集 | 状态 | 引用 | 结论 |',
@@ -162,10 +211,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const options = parseSpecializedArgs(process.argv.slice(2));
     const result = await runSpecialized(options);
-    const failed = result.generation && result.generation.required.passed !== result.generation.required.total;
+    const failed = result.generation && (result.generation.required.passed !== result.generation.required.total || result.generation.required.failures.length > 0);
     process.stdout.write(
-      `专项 ${result.kind}（${result.subset}）：预定 ${result.planned}；差异 ${result.differences.length}\n`
+      `专项 ${result.kind}（${result.subset}）：预定 ${result.planned}${result.generation ? `；必测 ${result.generation.required.passed}/${result.generation.required.total}` : ''}\n`
     );
+    for (const failure of result.generation?.required.failures ?? []) process.stderr.write(`${failure}\n`);
     if (failed) process.exitCode = 1;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

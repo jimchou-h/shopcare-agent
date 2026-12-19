@@ -22,6 +22,16 @@ jobs:
         with:
           version: 10.26.2
       - run: pnpm install --frozen-lockfile
+      # Promptfoo 0.120.0 在 POSIX 下从包根读取迁移，发布包却将其放在 dist/。
+      # 上游修正路径后可删除此步骤。只链接已有迁移，缺少真实文件时立即失败。
+      - name: Resolve Promptfoo SQLite migrations
+        working-directory: node_modules/promptfoo
+        run: |
+          if [ ! -e drizzle ]; then
+            test -f dist/drizzle/meta/_journal.json
+            ln -s dist/drizzle drizzle
+          fi
+          test -f drizzle/meta/_journal.json
       - run: pnpm typecheck
       - run: pnpm test
       # 只读核对 README 文件索引与工作树一致，随代码移动同步更新导航。

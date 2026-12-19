@@ -324,6 +324,12 @@ TRACE_MODE=local pnpm dev
 
 ## 客服评测基线
 
+Linux 和 macOS 首次安装依赖后，在仓库根目录执行下列命令。Promptfoo 0.120.0 在这些系统上从包根目录读取 SQLite 迁移，安装包把文件放在 `dist/drizzle`。CI 自动完成这一步，Windows 无需执行。
+
+```sh
+(cd node_modules/promptfoo && test -f dist/drizzle/meta/_journal.json && { test -e drizzle || ln -s dist/drizzle drizzle; })
+```
+
 维护者用一条命令复跑已登记的公开开发套件，默认离线、无需模型 Key，也不访问外部网络：
 
 ```bash

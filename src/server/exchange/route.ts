@@ -51,6 +51,7 @@ function previewDenied(reason: ExchangeIneligibleReason): ExchangePreviewRespons
 }
 
 const CONFIRM_MESSAGES = {
+  session_required: EXCHANGE_MESSAGES.sessionRequired,
   expired: EXCHANGE_MESSAGES.expired,
   superseded: EXCHANGE_MESSAGES.superseded,
   invalid_confirmation: EXCHANGE_MESSAGES.invalidConfirmation,
@@ -311,7 +312,7 @@ async function handleConfirm(
       tokenHash,
       visitorId: session.visitorId,
       confirmationId: parsed.data.confirmationId,
-      now: currentTime
+      clock: now
     });
 
     trace.setAttribute('capability', 'confirm');
@@ -347,8 +348,7 @@ async function handleConfirm(
       return body;
     }
 
-    // 其余是过期、被替换、无效标识或订单不存在，按固定文案返回可重试结果。
-    // 除无效标识外仍带关联标识：失败结果也要能回到对应那次办理。
+    // 会话或摘要失效等结果沿用固定文案，仅在确认归属后记录办理标识。
     recordConfirm(trace, performance.now() - started, {
       outcome: result.outcome,
       ...('flowId' in result && result.flowId ? { flowId: result.flowId } : {})

@@ -38,7 +38,7 @@ export interface ConfirmAddressInput {
   tokenHash: string;
   visitorId: string;
   confirmationId: string;
-  now: number;
+  clock: () => number;
 }
 
 export interface AddressChangeRecord {
@@ -79,7 +79,7 @@ export interface AddressStore {
   findPendingAddress(visitorId: string, confirmationId: string): ShippingAddress | null;
   /** 替换当前唯一的待确认摘要，旧确认随之失效。 */
   replacePreview(input: AddressPreviewInput): AddressPreviewRecord;
-  /** 在同一事务中复核归属、发货状态与摘要有效期，再写入变更。 */
+  /** 取得写锁后统一取时，复核会话、归属、发货状态与摘要有效期，再写入变更。 */
   confirmChange(input: ConfirmAddressInput): ConfirmAddressResult;
   /** 从地址步骤重新开始，返回新交互标识。 */
   startFlow(input: { visitorId: string; orderId: string; now: number }): string;
@@ -287,6 +287,16 @@ export function createAddressStore(db: DatabaseSync, demoOnly = false): AddressS
     confirmChange(input) {
       db.exec('BEGIN IMMEDIATE');
       try {
+        // 等锁期间会话可能失效，回读原回执也必须先验证当前访客。
+        const now = input.clock();
+        const session = db.prepare(
+          'SELECT 1 FROM demo_sessions WHERE token_hash = ? AND visitor_id = ? AND expires_at > ?'
+        ).get(input.tokenHash, input.visitorId, now);
+        if (!session) {
+          db.exec('COMMIT');
+          return { outcome: 'invalid_confirmation' };
+        }
+
         const existing = findChangeByConfirmation.get(input.confirmationId);
         if (existing) {
           db.exec('COMMIT');
@@ -326,7 +336,7 @@ export function createAddressStore(db: DatabaseSync, demoOnly = false): AddressS
           db.exec('COMMIT');
           return { outcome: 'superseded' };
         }
-        if (Number(summary.expires_at) <= input.now) {
+        if (Number(summary.expires_at) <= now) {
           db.exec('COMMIT');
           return { outcome: 'expired' };
         }
@@ -346,13 +356,13 @@ export function createAddressStore(db: DatabaseSync, demoOnly = false): AddressS
           `INSERT INTO address_changes
              (change_id, confirmation_id, visitor_id, order_id, address, status, created_at)
            VALUES (?, ?, ?, ?, ?, 'submitted', ?)`
-        ).run(changeId, input.confirmationId, input.visitorId, orderId, String(summary.address), input.now);
+        ).run(changeId, input.confirmationId, input.visitorId, orderId, String(summary.address), now);
         db.prepare(
           'UPDATE shipping_orders SET address = ? WHERE order_id = ?'
         ).run(String(summary.address), orderId);
         db.prepare(
           'UPDATE address_summaries SET consumed_at = ? WHERE confirmation_id = ?'
-        ).run(input.now, input.confirmationId);
+        ).run(now, input.confirmationId);
         db.prepare('DELETE FROM address_flows WHERE visitor_id = ?').run(input.visitorId);
         db.exec('COMMIT');
         return { outcome: 'submitted', change: { changeId, status: 'submitted' } };

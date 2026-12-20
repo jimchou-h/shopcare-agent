@@ -36,7 +36,7 @@ export interface ConfirmExchangeInput {
   tokenHash: string;
   visitorId: string;
   confirmationId: string;
-  now: number;
+  clock: () => number;
 }
 
 /** 对话内办理进度；每位访客同时只有一段，`confirmation` 阶段持有待确认摘要。 */
@@ -101,10 +101,11 @@ export type ConfirmExchangeResult =
     }
   // 失败结果同样回传关联标识：确认没成功不代表这次办理不值得回查，
   // 过期/失效/资格不符恰恰是最需要按办理串起来定位的几类。
-  // `invalid_confirmation` 例外：摘要不存在或不属于该访客，不能借用他人的标识。
+  // 会话失效或无法确认摘要归属时，不回传关联标识。
   | { outcome: 'ineligible'; reason: ExchangeIneligibleReason; flowId?: string }
   | { outcome: 'expired'; flowId?: string }
   | { outcome: 'superseded'; flowId?: string }
+  | { outcome: 'session_required' }
   | { outcome: 'invalid_confirmation' }
   | { outcome: 'not_found'; flowId?: string };
 
@@ -128,7 +129,7 @@ export interface ExchangeStore {
    */
   countApplications(orderId: string): number;
   /**
-   * 在同一事务中复核摘要、订单归属与当前资格，再写入申请。
+   * 取得写锁后统一取时，复核会话、摘要、订单归属与当前资格，再写入申请。
    *
    * 确认标识是幂等键：同一确认重复或并发提交返回原申请；同一订单只保留一笔申请。
    * 提交成功后清除该访客的办理进度。
@@ -380,6 +381,16 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
 
       db.exec('BEGIN IMMEDIATE');
       try {
+        // 等锁期间会话可能失效，回读原回执也必须先验证当前访客。
+        const now = input.clock();
+        const session = db.prepare(
+          'SELECT 1 FROM demo_sessions WHERE token_hash = ? AND visitor_id = ? AND expires_at > ?'
+        ).get(input.tokenHash, input.visitorId, now);
+        if (!session) {
+          db.exec('COMMIT');
+          return { outcome: 'session_required' };
+        }
+
         // 已完成的确认直接返回原申请，响应丢失后的重试因此安全；
         // 但必须先校验归属，避免其他访客凭确认标识拿到他人回执。
         const existing = findApplicationByConfirmation.get(input.confirmationId);
@@ -464,7 +475,7 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
           };
         }
         // 以写入时刻判断是否过期，跨过有效期的摘要需重新预览。
-        if (Number(summary.expires_at) <= input.now) {
+        if (Number(summary.expires_at) <= now) {
           db.exec('COMMIT');
           return { outcome: 'expired', ...(summaryFlowId ? { flowId: summaryFlowId } : {}) };
         }
@@ -479,7 +490,7 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         // 预览与确认之间可能跨过期限或订单状态变化，以写入时刻重新判断。
         const eligibility = evaluateExchangeEligibility({
           signedAt: order.signed_at === null ? null : Number(order.signed_at),
-          now: input.now,
+          now,
           declaration: {
             itemIntact: Number(summary.item_intact) === 1,
             accessoriesComplete: Number(summary.accessories_complete) === 1,
@@ -511,12 +522,12 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
           orderId,
           String(summary.reason),
           summaryReasonNote ?? null,
-          input.now
+          now
         );
         // 摘要已消费：说明只留在申请行，供幂等回执与回读使用。
         db.prepare(
           'UPDATE exchange_summaries SET consumed_at = ?, reason_note = NULL WHERE confirmation_id = ?'
-        ).run(input.now, input.confirmationId);
+        ).run(now, input.confirmationId);
 
         // 已提交后不再保留对话办理进度；恢复时直接返回已受理的申请。
         db.prepare('DELETE FROM exchange_flows WHERE visitor_id = ?').run(input.visitorId);

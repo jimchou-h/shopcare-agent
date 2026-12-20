@@ -80,10 +80,10 @@ export function registerAddressRoute(app: FastifyInstance, deps: AddressRouteDep
     let result;
     try {
       result = deps.store.confirmChange({
-      tokenHash,
-      visitorId,
-      confirmationId: parsed.data.confirmationId,
-      now: now()
+        tokenHash,
+        visitorId,
+        confirmationId: parsed.data.confirmationId,
+        clock: now
       });
     } catch (error) {
       if (isHandoffBlocked(error)) {

@@ -88,6 +88,10 @@ openspec/    进行中的 Change 和归档后的行为规格
 
 ## Agent skills
 
+### 腾讯云部署
+
+部署 ShopCare、核验线上状态或回滚时，使用项目内的 [shopcare-deploy](.agents/skills/shopcare-deploy/SKILL.md)。查询状态只做只读检查，提交或推送代码不自动发布。
+
 ### Issue tracker
 
 使用 GitHub Issues。见 [Issue 跟踪约定](docs/agents/issue-tracker.md)。

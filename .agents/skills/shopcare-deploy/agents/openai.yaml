@@ -1,0 +1,4 @@
+interface:
+  display_name: "ShopCare 部署"
+  short_description: "通过 SSH 更新腾讯云上的 ShopCare，核对版本、备份、切换与验收"
+  default_prompt: "使用 $shopcare-deploy 将已确认的 ShopCare 版本部署到腾讯云，保留现有配置并验证线上结果。"

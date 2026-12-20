@@ -304,6 +304,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | --- | --- |
 | [cookies.ts](src/server/http/cookies.ts) | 同源 Cookie 读取与写入 |
 | [csp.ts](src/server/http/csp.ts) | 内容安全策略与 nonce 生成 |
+| [site-filing.ts](src/server/http/site-filing.ts) | 校验部署时的网站 ICP 备案号，生成指向工信部的公共页脚 |
 | [rate-limit.ts](src/server/http/rate-limit.ts) | 按来源 IP 的固定窗口限流 |
 | [same-origin.ts](src/server/http/same-origin.ts) | 请求来源信任判定 |
 

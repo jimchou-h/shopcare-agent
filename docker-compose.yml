@@ -50,6 +50,7 @@ services:
       - "127.0.0.1:${APP_PORT:-3000}:3000"
     environment:
       PORT: "3000"
+      ICP_FILING_NUMBER: "${ICP_FILING_NUMBER:-}"
       HOST: "0.0.0.0"
       # 公开演示与正式部署共用简化版 C；缺 Key 时服务端启动直接报错。
       CHAT_MODE: "${CHAT_MODE:-deepseek}"

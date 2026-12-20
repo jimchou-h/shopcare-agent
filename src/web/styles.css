@@ -31,6 +31,43 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* 备案号独占一行，聊天区使用剩余高度。坐席内容较长时只滚动工作区。 */
+body:has(> .site-filing) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100dvh;
+}
+
+body:has(> .site-filing) #root {
+  overflow: auto;
+}
+
+body:has(> .site-filing) .chat-page {
+  height: 100%;
+}
+
+.site-filing {
+  padding: 5px 12px calc(5px + env(safe-area-inset-bottom, 0px));
+  text-align: center;
+  background: var(--sc-surface);
+  border-top: 1px solid var(--sc-line);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.site-filing a {
+  color: var(--sc-ink-soft);
+  text-decoration: none;
+}
+
+.site-filing a:hover,
+.site-filing a:focus-visible {
+  color: var(--sc-desk);
+  text-decoration: underline;
+}
+
 .mono,
 [data-testid='order-id'],
 [data-testid='exchange-application-id'],

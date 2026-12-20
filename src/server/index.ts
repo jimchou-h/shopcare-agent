@@ -11,18 +11,12 @@ import {
   resolveDevelopmentEnvironment
 } from './config.js';
 import { injectCspNonce } from './http/csp.js';
+import { renderFilingFooter } from './http/site-filing.js';
 
 // 构建产物由 Vite 输出到 dist/web，生产环境由 Fastify 同源提供，
 // 避免前后端跨域并确保页面和 API 使用同一个访问地址。
 const webRoot = fileURLToPath(new URL('../web', import.meta.url));
 const indexHtmlPath = join(webRoot, 'index.html');
-
-// 直接访问 /index.html 时也注入 nonce，避免绕过页面路由导致样式被 CSP 拦截。
-async function sendIndexHtml(request: FastifyRequest, reply: FastifyReply) {
-  const html = await readFile(indexHtmlPath, 'utf8');
-  // injectCspNonce 把本次请求的 nonce 写进页面 head，让 antd 运行时样式通过 CSP。
-  return reply.type('text/html; charset=utf-8').send(injectCspNonce(html, request.cspNonce));
-}
 
 async function main(): Promise<void> {
   const envPath = fileURLToPath(new URL('../../.env', import.meta.url));
@@ -30,6 +24,7 @@ async function main(): Promise<void> {
   if (!managedDev) loadLocalEnv(envPath);
   const env = managedDev ? resolveDevelopmentEnvironment(envPath) : process.env;
   const config = loadDeploymentConfig(env);
+  const footer = renderFilingFooter(env.ICP_FILING_NUMBER);
   if (managedDev) config.databasePath = env.DATABASE_PATH?.trim() || undefined;
   const port = Number(env.PORT ?? 3000);
   const host = env.HOST ?? '0.0.0.0';
@@ -40,6 +35,13 @@ async function main(): Promise<void> {
     // 页面由下面的路由按请求注入 CSP nonce，静态插件只负责其余资源。
     index: false
   });
+
+  // 页脚在 React 挂载点之外，首屏 HTML 即可查到。每次请求仍独立注入 CSP nonce。
+  async function sendIndexHtml(request: FastifyRequest, reply: FastifyReply) {
+    const html = await readFile(indexHtmlPath, 'utf8');
+    const page = footer ? html.replace('</body>', footer + '</body>') : html;
+    return reply.type('text/html; charset=utf-8').send(injectCspNonce(page, request.cspNonce));
+  }
 
   app.get('/', sendIndexHtml);
   app.get('/index.html', sendIndexHtml);

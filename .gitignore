@@ -10,3 +10,10 @@ reports/
 .DS_Store
 .npmrc
 !.env.production.example
+
+# 本地面试资料与个人备份
+/interview-prep/
+/archive-personal/
+
+# 本机生成的历史架构快照
+/.archify/

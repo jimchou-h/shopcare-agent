@@ -6,15 +6,36 @@
 
 仓库按「页面 → HTTP 入口 → 业务用例 → 外部服务」分层。源码在 `src/`，脚本在 `scripts/`，规格在 `openspec/`，语料在 `content/`，说明文档在 `docs/`。
 
-**业务阅读路径**（按一轮请求的实际调用顺序）：
+先从 [服务启动](../src/server/index.ts) → [应用装配](../src/server/app.ts) → [运行配置](../src/server/config.ts) 看服务如何启动；前后端共享契约从 [chat](../src/shared/chat.ts)、[orders](../src/shared/orders.ts) 和 [exchange](../src/shared/exchange.ts) 进入。会话存储与数据库演进分别见 [会话仓储](../src/server/demo-session/repository.ts) 和 [迁移](../src/server/db/migrations.ts)。机制与取舍见 [Agent 设计笔记](agent-design/README.md)，历史决定见 [归档 Change](../openspec/changes/archive/)。
 
-1. 提交与展示：[src/web/chat/customer-chat.tsx](../src/web/chat/customer-chat.tsx) → [src/web/chat/use-chat.ts](../src/web/chat/use-chat.ts) → [src/server/chat/route.ts](../src/server/chat/route.ts) 与 [src/server/chat/stream-route.ts](../src/server/chat/stream-route.ts) → [src/server/chat/handle-chat-request.ts](../src/server/chat/handle-chat-request.ts)。意图判断见 [resolve-intent.ts](../src/server/chat/resolve-intent.ts)，咨询焦点（含商品与联合焦点的写入判断）见 [conversation-focus.ts](../src/server/chat/conversation-focus.ts)，请求句柄与代次解析见 [request-context.ts](../src/server/chat/request-context.ts)，展示见 [assistant-message.tsx](../src/web/chat/assistant-message.tsx)。
-   记忆读取时机：SSE 入口在写首帧之前先解析咨询上下文，句柄不可用（过期、已清除或身份不符）时才能在首帧前写出 `x-shopcare-context-state: reset`；JSON 入口先校验请求体，再解析上下文。一次请求只解析一次、共用同一代次。两种句柄下的行为要分开看：**有效句柄**时，慢分类期间插入空白问题，无插入或 JSON 空白后 Pro 焦点照常写入、配件回答 L1 Pro，SSE 空白因提前读取并推进代次使较早请求无法提交、配件回答 L1；这些空白请求两端都返回 `invalid_request`，且都不带 reset（句柄仍有效）。**过期句柄**时，请求按无记忆处理并由页面重建句柄，两端都返回 `invalid_request`，只有 SSE 在首帧前带 reset 头。这一既有并发基线由 [tests/concurrency-baseline.test.ts](../tests/concurrency-baseline.test.ts) 固定（含有效句柄的型号对照与过期句柄的错误帧对照）。
-2. 政策取证与引用：编排入口 [src/server/policy/answer-question.ts](../src/server/policy/answer-question.ts) 的 `answerChatQuestion` → 候选收集 [src/server/policy/collect-candidates.ts](../src/server/policy/collect-candidates.ts) 的 `collectGenerationCandidates`（召回、精排与证据筛选）→ 生成后由 [src/server/policy/validate-generation.ts](../src/server/policy/validate-generation.ts) 的 `validateGeneration` 核验；语料在 [src/server/faq/corpus.ts](../src/server/faq/corpus.ts)，向量预计算在 [src/server/faq/policy-vectors/](../src/server/faq/policy-vectors/)。回归见 `tests/candidate-protection.test.ts` 与 `tests/policy-vector-runtime.test.ts`。
-3. 商品追问：[src/server/products/target.ts](../src/server/products/target.ts) 与 [src/server/products/answer.ts](../src/server/products/answer.ts)，联合问答见 [joint-answer.ts](../src/server/products/joint-answer.ts)，回归见 `tests/product-policy-joint.api.test.ts`。
-4. 查单：[src/server/orders/query.ts](../src/server/orders/query.ts) → [src/server/orders-mcp/client.ts](../src/server/orders-mcp/client.ts)；换货见 [src/server/exchange/flow.ts](../src/server/exchange/flow.ts)，退货见 [src/server/returns/flow.ts](../src/server/returns/flow.ts)，改地址见 [src/server/address/flow.ts](../src/server/address/flow.ts)。注意换货与退货各有同名 `flow.ts`、`store.ts`、`eligibility.ts`，按目录区分。
-5. 转人工与接续：[src/server/handoff/handoff-store.ts](../src/server/handoff/handoff-store.ts)、[handoff-route.ts](../src/server/handoff/handoff-route.ts) 与 [handoff-conversation-route.ts](../src/server/handoff/handoff-conversation-route.ts)，通用意图规则仍留在 [src/server/chat/handoff.ts](../src/server/chat/handoff.ts)，坐席页面见 [src/web/handoff/agent-page.tsx](../src/web/handoff/agent-page.tsx)。
-6. 链路追踪：[src/server/tracing/index.ts](../src/server/tracing/index.ts)；评测入口：[scripts/eval/promptfoo/entry.ts](../scripts/eval/promptfoo/entry.ts)，复跑命令见下文「客服评测基线」。
+### 业务阅读路径
+
+| 想查什么 | 按顺序读 | 验证 |
+| --- | --- | --- |
+| 从提问到展示 | [提问组件](../src/web/chat/customer-chat.tsx) → [请求状态](../src/web/chat/use-chat.ts) → [JSON](../src/server/chat/route.ts) 或 [SSE](../src/server/chat/stream-route.ts) → [共用处理](../src/server/chat/handle-chat-request.ts) → [消息展示](../src/web/chat/assistant-message.tsx) | [普通请求](../tests/chat.api.test.ts)、[流式请求](../tests/chat-stream.api.test.ts) |
+| 为什么追问换了商品 | [句柄与代次](../src/server/chat/request-context.ts) → [意图判断](../src/server/chat/resolve-intent.ts) → [商品与联合问答焦点](../src/server/chat/conversation-focus.ts) | [并发基线](../tests/concurrency-baseline.test.ts) |
+| 政策回答引用了哪条依据 | [问答编排](../src/server/policy/answer-question.ts) → [召回与精排](../src/server/policy/collect-candidates.ts) → [生成核验](../src/server/policy/validate-generation.ts)。数据来自 [语料](../src/server/faq/corpus.ts) 和 [向量索引](../src/server/faq/policy-vectors/) | [候选保护](../tests/candidate-protection.test.ts)、[索引加载](../tests/policy-vector-runtime.test.ts) |
+| 商品参数与政策一起问 | [商品定位](../src/server/products/target.ts) → [模板答复](../src/server/products/answer.ts) → [联合问答](../src/server/products/joint-answer.ts) | [联合回归](../tests/product-policy-joint.api.test.ts) |
+| 查单和办理 | [订单归属核验](../src/server/orders/query.ts) → [订单工具客户端](../src/server/orders-mcp/client.ts)。办理入口按目录分为 [换货](../src/server/exchange/flow.ts)、[退货](../src/server/returns/flow.ts) 和 [改地址](../src/server/address/flow.ts) | [查单](../tests/orders.api.test.ts)、[换货](../tests/exchange-flow.api.test.ts)、[退货](../tests/return-flow.api.test.ts)、[改地址](../tests/address-chat.api.test.ts) |
+| 重复确认换货 | [流程运行器](../src/server/flows/runner.ts) → [换货仓储](../src/server/exchange/store.ts)。确认标识与申请同事务写入，重试返回原结果 | [换货回归](../tests/exchange-flow.api.test.ts) |
+| 人工接待与恢复 | [意图规则](../src/server/chat/handoff.ts) → [工单路由](../src/server/handoff/handoff-route.ts) → [工单存储](../src/server/handoff/handoff-store.ts)。[坐席页面](../src/web/handoff/agent-page.tsx) 通过 [会话路由](../src/server/handoff/handoff-conversation-route.ts) 收发消息 | [人工消息](../tests/handoff-chat.api.test.ts)、[办理接续](../tests/handoff-intent.api.test.ts) |
+| 定位一次失败 | [追踪入口](../src/server/tracing/index.ts) → [评测入口](../scripts/eval/promptfoo/entry.ts) | [客服评测基线](#客服评测基线) |
+
+<details>
+<summary>排查追问时，为什么 JSON 与 SSE 遇到空白输入会有差异？</summary>
+
+每次请求只解析一次上下文。JSON 先校验请求体。SSE 为了在首帧前设置 `x-shopcare-context-state: reset`，会先解析句柄。过期、已清除或身份不符的句柄按无记忆处理，页面需重建句柄。
+
+[并发回归](../tests/concurrency-baseline.test.ts) 用 L1 → L1 Pro 的慢分类演示这项差异。插入的空白请求都返回 `invalid_request`。
+
+| 句柄 | JSON 空白请求 | SSE 空白请求 |
+| --- | --- | --- |
+| 有效 | 与未插入空白请求相同，后续配件追问指向 L1 Pro | 代次已推进，较早的 Pro 请求无法提交，追问仍指向 L1 |
+| 过期 | 无 reset 头 | 首帧前带 reset 头 |
+
+有效句柄下两端都不发 reset。
+
+</details>
 
 **目录用途**：[tests/](../tests/) 为接口与界面回归，[content/](../content/) 为政策/FAQ/商品语料，[docs/](../docs/) 为设计与排障文档，[.github/workflows/](../.github/workflows/) 为 CI。规格分三类：[openspec/specs/](../openspec/specs/) 是归档后的现行行为规格，[openspec/changes/](../openspec/changes/) 是进行中的提案，[openspec/changes/archive/](../openspec/changes/archive/) 是已完成 Change 的历史记录。逐文件职责见 [README 文件职责索引](../README.md#文件职责索引)。
 
@@ -220,9 +241,9 @@ DEEPSEEK_API_KEY=sk-... pnpm start
 DEEPSEEK_API_KEY=sk-... docker compose up --build -d
 ```
 
-`CHAT_MODE` 未显式设置时为 `deepseek`，`POLICY_ANSWER_CHAIN` 未显式设置时为 `simplified`，`RETRIEVAL_STRATEGY` 未显式设置时为 `rrf-rerank`，重排默认开启。缺少 Key 时启动报错，错误只报告变量名，不会退回预置答复。
+部署缺少 Key 时启动报错，错误只报告变量名，不会退回预置答复。
 
-简化链路启用精排时，普通政策问答将 RRF 融合后的前 10 条候选一次送去精排，硬过滤后最多给回答模型 5 条。商品与政策联合问答仍精排前 5 条，成功时最多使用 3 条政策和 2 片商品资料。扩大精排候选范围可以让原本排在第 6–10 位的依据参与竞争，同一句涉及多项政策时仍有遗漏的可能。无需新增环境变量。
+配置含义和默认值以[运行配置对照](runtime-configuration.md)为准；向量构建、不可用时降级与回滚见[向量发布演练](deployment-policy-vectors.md)。
 
 Windows PowerShell：
 
@@ -282,7 +303,7 @@ RETRIEVAL_STRATEGY=rrf-rerank POLICY_ANSWER_CHAIN=simplified pnpm start
 
 政策检索策略由 `RETRIEVAL_STRATEGY` 选择，公开部署缺省 `rrf-rerank`；显式 `CHAT_MODE=preset` 时缺省回到 `rule`（规则基线），另有 `bm25`、`vector`、`rrf`。`bm25` 使用确定性中文切词，无需凭证。`vector` 通过服务端适配器调用硅基流动 Embeddings API（`BAAI/bge-large-zh-v1.5`），小语料在内存做精确余弦；适配器以接口隔离，可替换为硅基流动向量库而不动业务用例。`rrf` 融合 BM25 与向量候选并按条款去重，可选经硅基流动 Rerank API（`BAAI/bge-reranker-v2-m3`）重排；公开部署默认开启重排，可用 `RERANK_ENABLED=false` 关闭。向量凭证通过 `SILICONFLOW_API_KEY` 在服务端配置，Key 只进发往硅基流动的鉴权头，查询先脱敏；未配置凭证或向量、重排服务超时/失败时自动降级到可用路线，回答仍带同一语料版本的原文出处。公开部署必须配置 `DEEPSEEK_API_KEY`；硅基流动 Key 属于可选检索增强。
 
-公开政策单问答案缓存由服务端配置，默认关闭。设置 `REDIS_URL`（Compose 内网可用 `redis://answer-cache:6379/0`）才启用，移除并重启即恢复原 C 路径；Compose 中的 Redis 服务位于可选 `cache` profile，默认 `docker compose up` 只启动应用与订单工具，不启动也不依赖 Redis；需要缓存时用 `docker compose --profile cache up` 启动，Redis 只供服务端访问，不映射宿主机端口。缓存只复用通过出站校验的 `answered/generated` 答复，按完整问法、语料版本、提示词/模型/检索策略/回答链路指纹和环境命名空间生成键，精确匹配数字、否定与条件；`ANSWER_CACHE_TTL_MS` 默认 600000 毫秒，`ANSWER_CACHE_TIMEOUT_MS` 默认 50 毫秒，`ANSWER_CACHE_NAMESPACE` 默认 `local`。查单、办理、转人工、个人信息、依赖上下文与明确日期的问法绕过缓存，已审核直答优先；Redis 未连接、读超时或载荷失效时按 C 链路正常回答，写失败不影响已生成的答复。命中轮不再分类、召回、精排或生成，Trace 与 SSE 的 `cache.lookup` 只记录固定结果码和耗时，不含问句、键、值或连接地址。受控冷/暖对照可在服务端设置 `ANSWER_CACHE_TEST_URL` 后运行 `pnpm vitest run tests/answer-cache-redis.integration.test.ts`，该用例默认跳过，与固定样例回归分开呈现。
+公开政策单问答案缓存由服务端配置，默认关闭。设置 `REDIS_URL`（Compose 内网可用 `redis://answer-cache:6379/0`）才启用，移除并重启即恢复原 C 路径；Compose 中的 Redis 服务位于可选 `cache` profile，默认 `docker compose up` 只启动应用与订单工具，不启动也不依赖 Redis；需要缓存时用 `docker compose --profile cache up` 启动，Redis 只供服务端访问，不映射宿主机端口。缓存只复用通过出站校验的 `answered/generated` 答复，按完整问法、语料版本、提示词/模型/检索策略/回答链路指纹和环境命名空间生成键，精确匹配数字、否定与条件；缓存配置项和默认值见[运行配置对照](runtime-configuration.md)。查单、办理、转人工、个人信息、依赖上下文与明确日期的问法绕过缓存，已审核直答优先；Redis 未连接、读超时或载荷失效时按 C 链路正常回答，写失败不影响已生成的答复。命中轮不再分类、召回、精排或生成，Trace 与 SSE 的 `cache.lookup` 只记录固定结果码和耗时，不含问句、键、值或连接地址。受控冷/暖对照可在服务端设置 `ANSWER_CACHE_TEST_URL` 后运行 `pnpm vitest run tests/answer-cache-redis.integration.test.ts`，该用例默认跳过，与固定样例回归分开呈现。
 
 自由文本需要模型分类时只取得一个业务标签。单问和同轮多项政策问题都把完整原问交给 C。一次生成逐段核验出处，同一条回复可以包含多条政策出处和缺证提示。`source` 保留首条有效出处，采用多条时 `sources` 列出整组出处。旧客户端仍可发送 `policyResponseVersion: 2`，响应沿用整句 C。部署配置可移除历史拆分试验的 `MULTI_POLICY_ENABLED` 和 `MULTI_POLICY_RETRIEVAL_TIMEOUT_MS`。
 
@@ -293,6 +314,8 @@ RETRIEVAL_STRATEGY=rrf-rerank POLICY_ANSWER_CHAIN=simplified pnpm start
 简化版 C 默认启用 `POLICY_PRECLASSIFICATION_ENABLED`。当前语料版本下的 `content/policy-route-audit.json` 只授权审核完整单问跳过分类。有效直答优先，其次尝试公共缓存，仍未命中时继续由 C 检索和答复。设置 `POLICY_PRECLASSIFICATION_ENABLED=false` 并重启服务可恢复原分流。办理中、待补单号和带个案内容的提问沿原有入口分流。口语查询订单状态时，模型只选 `order_query`，服务端从原问提取单号、核验访客归属后调用 MCP。
 
 ## 检查
+
+读完源码后可按「提问 → 领取订单 → 查单 → 换货 → 确认提交 → 刷新恢复」复走上面的演示，并对照各步骤的服务端入口与测试。`pnpm typecheck` 和 `pnpm test` 检查类型与回归；启动服务后运行 `pnpm smoke` 检查基本链路。
 
 ```bash
 pnpm typecheck
@@ -315,7 +338,7 @@ pnpm verify:local   # 7 项检查，全 PASS 即链路正常
 
 ## 请求追踪（排障）
 
-追踪默认关闭。需要按请求回查检索、证据判定或换货确认时，用 `TRACE_MODE` 显式开启：
+部署默认关闭追踪，开发入口默认启用本地追踪。需要按请求回查检索、证据判定或换货确认时：
 
 ```bash
 # 本地：每次请求向标准输出写一行脱敏 JSON，无需凭证

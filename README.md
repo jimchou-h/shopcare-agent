@@ -41,14 +41,14 @@ DEEPSEEK_API_KEY=替换为你的密钥
 
 ## 继续了解
 
-- **完整售后任务** · `pnpm eval:tasks` 离线检查退换货和转人工，见[评测说明](docs/agent-task-baseline.md)和[运行入口](scripts/eval/tasks/run.ts)。
-- **分类和政策问答** · `pnpm eval` 快速检查 27 题，`pnpm eval --profile=expanded-v1` 离线复跑 200 题。见[开发集使用说明](docs/operations.md#公开扩展开发集)。
-- **复核政策答复** · `pnpm eval:judge` 配合运行 ID 预览[语义复核清单](docs/operations.md#政策语义复核)，默认不调用裁判。
-
-- **读源码** · [跟着一次请求看 React、Fastify 和订单工具如何协作](docs/operations.md#项目结构与导航)
-- **部署与排障** · [配置对照](docs/runtime-configuration.md) · [修改本地端口](docs/operations.md#开发模式热更新) · [Docker 部署](docs/operations.md#docker-部署) · [请求追踪](docs/operations.md#请求追踪排障)
-- **验证效果** · [测试与构建](docs/operations.md#检查) · [Promptfoo 评测](docs/operations.md#客服评测基线) · [产品验收标准](openspec/product-scope.md)
-- **学习原理** · [ShopCare 项目知识手册](docs/shopcare-knowledge.md) · [AI Agent 工程知识地图](docs/ai-agent/README.md) · [XMind 思维导图](docs/ai-agent/shopcare-agent.xmind)
+| 我想做什么 | 从这里开始 |
+| --- | --- |
+| 跟读一次请求 | [从页面到业务处理与回归测试](docs/operations.md#项目结构与导航) · [前后端工程速查](docs/shopcare-knowledge.md) |
+| 理解方案和取舍 | [Agent 设计与流程图](docs/agent-design/README.md) · [实验结果与失败案例](docs/shopcare-tradeoffs-and-evaluation.md) · [架构决策](docs/adr/) |
+| 配置和部署 | [配置参考](docs/runtime-configuration.md) · [开发端口](docs/operations.md#开发模式热更新) · [Docker 部署](docs/operations.md#docker-部署) · [政策向量预计算](docs/deployment-policy-vectors.md) |
+| 排查回复异常 | [按 Trace ID 定位](docs/tracing.md) · [测试与构建](docs/operations.md#检查) |
+| 验证 AI 和售后流程 | [Promptfoo 快速回归](docs/operations.md#客服评测基线) · [扩展开发集](docs/operations.md#公开扩展开发集) · [语义裁判](docs/operations.md#政策语义复核) · [售后任务](docs/agent-task-baseline.md) |
+| 查行为约定 | [产品与验收基线](openspec/product-scope.md) · [生效规格](openspec/specs/) · [进行中的变更](openspec/changes/) · [历史记录](openspec/changes/archive/) |
 
 ## 文件职责索引
 
@@ -566,6 +566,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [offline-guard.ts](scripts/eval/promptfoo/offline-guard.ts) | 框架导入前阻断非必要外发的离线闸门 |
 | [view.ts](scripts/eval/promptfoo/view.ts) | 仅在回环地址启动 Promptfoo 本地查看器，或预检两份公开报告能否对照 |
 | [manifest.json](scripts/eval/promptfoo/dataset/expanded-v1/manifest.json) | 记录公开扩展集两套独立的冻结摘要 |
+| [judge-calibration-v1.json](scripts/eval/promptfoo/dataset/judge-calibration-v1.json) | 保存公开裁判基础校准集的 14 对回答、预期标签及当轮重建的有序政策依据，供离线核对 |
 | [intent.json](scripts/eval/promptfoo/dataset/expanded-v1/intent.json) | 新增分类样本、标签及近邻对照关系 |
 | [intent-responses.json](scripts/eval/promptfoo/dataset/expanded-v1/intent-responses.json) | 按样本 ID 提供独立的分类固定响应 |
 | [policy.json](scripts/eval/promptfoo/dataset/expanded-v1/policy.json) | 新增政策样本、证据与无依据对照关系 |

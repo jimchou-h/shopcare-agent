@@ -10,3 +10,13 @@
 | 办理对象 | 顾客在已授权的售后流程中选定的订单及相关商品，由业务流程独立维护 | 办理退货时插问 L1 Pro 不会切换原订单。清除咨询记忆也保留办理进度 |
 
 见[会话记忆规格](openspec/specs/conversation-memory/spec.md)、[商品问答规格](openspec/specs/product-knowledge-qa/spec.md)和[记忆隔离决策](docs/adr/0001-page-scoped-conversation-memory.md)。
+
+## 意图识别与办理
+
+| 术语 | 含义 | 示例 |
+| --- | --- | --- |
+| 本轮主诉 | 顾客这次希望系统优先处理的诉求 | 「先帮我换货，办完再转人工」当前先办理换货 |
+| 步骤补答 | 顾客对当前办理步骤所问字段的回答 | 等待商品现状申报时，「齐全」是补答，「不齐全还能换货吗？」是政策插问 |
+| 结构化动作 | 页面将操作类型、选项值和必要的交互标识按约定提交，由服务端核验 | 点击换货原因「质量问题」提交本轮选择，仍需在摘要上确认才能提交申请 |
+
+见[意图路由规格](openspec/specs/support-intent-routing/spec.md)和[输入分流与办理决策](docs/adr/0002-intent-routing-and-flow-control.md)。

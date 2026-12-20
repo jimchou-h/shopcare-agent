@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import calibration from '../scripts/eval/promptfoo/dataset/judge-calibration-v1.json' with { type: 'json' };
+import { buildJudgeInputs } from '../scripts/eval/promptfoo/semantic-judge.js';
 import { calibrationOutcome, planReview, scoreReview } from '../scripts/eval/promptfoo/judge-review.js';
 
 const rows = ['003','007','008','009','012','020','021','044','049','053','059','064','078','079'].map(id => ({
@@ -7,6 +9,30 @@ const rows = ['003','007','008','009','012','020','021','044','049','053','059',
 }));
 const replay = { rows, total: 14, excluded: [], generationModel: 'deepseek-chat',
   evidenceSource: 'verified-evidence-digest', digest: 'fixture' };
+
+it('公开校准集 V1 在没有本机报告时仍可复原当时的 28 条裁判输入和预期标签', () => {
+  const { source, pairs } = calibration;
+  expect(calibration.version).toBe('calibration-v1');
+  const original = pairs.map(pair => ({
+    sampleId: pair.sampleId, automatic: pair.automatic,
+    input: buildJudgeInputs({
+      question: pair.question, answer: pair.positive.answer,
+      evidenceTexts: pair.evidence.map(entry => JSON.stringify(entry))
+    })
+  }));
+  const plan = planReview({
+    ...replay, rows: original, digest: source.replayDigest, generationModel: source.generationModel,
+    evidenceSource: source.evidenceSource
+  }, 'calibration-v1', source.judgeModel, source.rubric);
+  expect(plan.ready).toBe(true);
+  expect(plan.digest).toBe(source.planDigest);
+  expect(plan.items.map(item => [item.sampleId, item.input.answer, item.human])).toEqual(
+    pairs.flatMap(pair => [
+      [pair.sampleId, pair.positive.answer, pair.positive.expectedPass],
+      [pair.sampleId + '-negative', pair.negative.answer, pair.negative.expectedPass]
+    ])
+  );
+});
 
 it('定标前冻结配对，缺项不缩小分母，改模型或样本导致摘要变化', () => {
   const plan = planReview(replay, 'calibration-v1', 'model-a', 'v1');

@@ -1,6 +1,7 @@
 node_modules
 dist
 coverage
+reports
 data
 .git
 .gitignore
@@ -10,3 +11,10 @@ data
 openspec
 docs
 tests
+interview-prep
+archive-personal
+.archify
+.trae
+.workbuddy
+.codegraph
+.pnpm-store

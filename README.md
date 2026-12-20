@@ -41,6 +41,8 @@ DEEPSEEK_API_KEY=替换为你的密钥
 
 ## 继续了解
 
+- **完整售后任务** · `pnpm eval:tasks` 离线检查退换货和转人工，见[评测说明](docs/agent-task-baseline.md)和[运行入口](scripts/eval/tasks/run.ts)。
+
 - **读源码** · [跟着一次请求看 React、Fastify 和订单工具如何协作](docs/operations.md#项目结构与导航)
 - **部署与排障** · [配置对照](docs/runtime-configuration.md) · [修改本地端口](docs/operations.md#开发模式热更新) · [Docker 部署](docs/operations.md#docker-部署) · [请求追踪](docs/operations.md#请求追踪排障)
 - **验证效果** · [测试与构建](docs/operations.md#检查) · [Promptfoo 评测](docs/operations.md#客服评测基线) · [产品验收标准](openspec/product-scope.md)
@@ -536,6 +538,10 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [policy-retrieval.ts](scripts/eval/promptfoo/policy-retrieval.ts) | 政策评测的固定检索替身，无网络无 Key |
 | [policy-suite.ts](scripts/eval/promptfoo/policy-suite.ts) | 政策评测测试套件构造 |
 | [real-mode.ts](scripts/eval/promptfoo/real-mode.ts) | 真机模式边界：单套件单步骤、显式模型与调用上限，外呼前校验凭证与预算 |
+| [run.ts](scripts/eval/tasks/run.ts) | 售后任务调度、Langfuse 本地阶段记录、原生断言和落盘 |
+| [scenarios.ts](scripts/eval/tasks/scenarios.ts) | 合成访客 API 流程和申请终态检查 |
+| [meter.ts](scripts/eval/tasks/meter.ts) | 外呼限额、分服务用量和耗时 |
+| [metrics.ts](scripts/eval/tasks/metrics.ts) | 冻结分母、逐题核对、按组汇总和重复稳定性 |
 | [run.ts](scripts/eval/promptfoo/run.ts) | 意图与政策评测运行入口、预算与数据边界、报告落盘与统一门禁退出码 |
 | [entry.ts](scripts/eval/promptfoo/entry.ts) | 默认评测入口：先过覆盖门禁再走 Promptfoo，旧参数与对照参数给出明确迁移提示 |
 | [migration.ts](scripts/eval/promptfoo/migration.ts) | 旧题到新入口的覆盖映射与切换前置门禁 |

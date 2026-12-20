@@ -47,6 +47,7 @@ src/
     faq/     政策语料、检索与引用证据
   shared/    网页和本站 API 共同使用的请求、响应类型与校验
 tests/       通过 HTTP 或界面行为验证业务路径
+scripts/eval/tasks/  合成售后任务、供应商计量与 Promptfoo 报告
 openspec/    进行中的 Change 和归档后的行为规格
 ```
 

@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempDir } from './support/temp';
@@ -7,7 +7,8 @@ import {
   ConfigError,
   loadConfig,
   loadDeploymentConfig,
-  loadLocalEnv
+  loadLocalEnv,
+  resolveDevelopmentEnvironment
 } from '../src/server/config';
 
 describe('loadConfig', () => {
@@ -127,6 +128,86 @@ describe('loadDeploymentConfig', () => {
       policyAnswerChain: 'legacy',
       retrievalStrategy: 'rule'
     });
+  });
+});
+
+describe('一键开发的项目配置', () => {
+  function developmentConfig(contents?: string, env: NodeJS.ProcessEnv = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'shopcare-dev-env-'));
+    const file = join(dir, '.env');
+    if (contents !== undefined) writeFileSync(file, contents);
+    try {
+      return loadDeploymentConfig(resolveDevelopmentEnvironment(file, env));
+    } finally {
+      try {
+        if (contents !== undefined) expect(readFileSync(file, 'utf8')).toBe(contents);
+      } finally {
+        removeTempDir(dir);
+      }
+    }
+  }
+
+  it.each([undefined, 'DEEPSEEK_API_KEY=\nLANGFUSE_SECRET_KEY=', 'SILICONFLOW_API_KEY=synthetic'])(
+    '没有 DeepSeek Key 时使用预置问答（%s）',
+    (file) => {
+      expect(developmentConfig(file)).toMatchObject({
+        chatMode: 'preset', policyAnswerChain: 'legacy', retrievalStrategy: 'rule', traceMode: 'local'
+      });
+    }
+  );
+
+  it('只在 .env 写模型 Key 即启用正式简化链和默认检索', () => {
+    expect(developmentConfig('DEEPSEEK_API_KEY="  synthetic  "')).toMatchObject({
+      chatMode: 'deepseek', deepseekApiKey: 'synthetic', policyAnswerChain: 'simplified',
+      retrievalStrategy: 'rrf-rerank', rerankEnabled: true, traceMode: 'local'
+    });
+  });
+
+  it('切换到预置时忽略旧模板的模型路线并保留同层显式设置', () => {
+    const old =
+      'CHAT_MODE=deepseek\nDEEPSEEK_API_KEY=synthetic\nPOLICY_ANSWER_CHAIN=simplified\n' +
+      'RETRIEVAL_STRATEGY=rrf-rerank\nRERANK_ENABLED=true\nSILICONFLOW_API_KEY=synthetic';
+    const config = developmentConfig(old, { CHAT_MODE: 'preset', TRACE_MODE: 'off' });
+    expect(config).toEqual({ chatMode: 'preset', policyAnswerChain: 'legacy', retrievalStrategy: 'rule' });
+    expect(developmentConfig(old, { CHAT_MODE: 'preset', RETRIEVAL_STRATEGY: 'bm25' }).retrievalStrategy).toBe('bm25');
+  });
+
+  it('进程强制预置时不沿用文件层配置的外部检索', () => {
+    const file = 'CHAT_MODE=preset\nRETRIEVAL_STRATEGY=vector\nSILICONFLOW_API_KEY=synthetic\nRERANK_ENABLED=true';
+    expect(developmentConfig(file, { CHAT_MODE: 'preset', TRACE_MODE: 'off' })).toEqual({
+      chatMode: 'preset', policyAnswerChain: 'legacy', retrievalStrategy: 'rule'
+    });
+    expect(developmentConfig('CHAT_MODE=preset\nRETRIEVAL_STRATEGY=bm25', { CHAT_MODE: 'preset' })
+      .retrievalStrategy).toBe('bm25');
+  });
+
+  it('预置开发保留同层策略，但不配置外部模型适配器', () => {
+    const config = developmentConfig(undefined, {
+      CHAT_MODE: 'preset', RETRIEVAL_STRATEGY: 'vector', SILICONFLOW_API_KEY: 'synthetic',
+      DEEPSEEK_API_KEY: 'synthetic'
+    });
+    expect(config.retrievalStrategy).toBe('vector');
+    expect(config.siliconFlowApiKey).toBeUndefined();
+    expect(config.deepseekApiKey).toBeUndefined();
+  });
+
+  it.each([
+    { file: 'CHAT_MODE=preset\nPOLICY_ANSWER_CHAIN=simplified', env: {}, message: /CHAT_MODE.*POLICY_ANSWER_CHAIN/ },
+    { file: 'CHAT_MODE=typo', env: {}, message: /CHAT_MODE/ },
+    { file: 'CHAT_MODE=" "', env: {}, message: /CHAT_MODE/ },
+    { file: 'CHAT_MODE=deepseek', env: {}, message: /DEEPSEEK_API_KEY/ },
+    { file: '', env: { CHAT_MODE: 'preset', POLICY_ANSWER_CHAIN: 'simplified' }, message: /POLICY_ANSWER_CHAIN/ },
+    { file: 'DEEPSEEK_API_KEY=synthetic', env: { CHAT_MODE: 'deepseek', DEEPSEEK_API_KEY: ' ' }, message: /DEEPSEEK_API_KEY/ }
+  ])('无效配置在启动前报告对应变量（$message）', ({ file, env, message }) => {
+    expect(() => developmentConfig(file, env)).toThrowError(message);
+  });
+
+  it('进程空 Key 遮蔽文件 Key，显式检索与关闭追踪继续生效', () => {
+    const file = 'DEEPSEEK_API_KEY=synthetic\nRETRIEVAL_STRATEGY=bm25\nTRACE_MODE=off';
+    expect(developmentConfig('DEEPSEEK_API_KEY=synthetic', { DEEPSEEK_API_KEY: ' ' }).chatMode).toBe('preset');
+    const config = developmentConfig(file);
+    expect(config).toMatchObject({ chatMode: 'deepseek', retrievalStrategy: 'bm25' });
+    expect(config.traceMode).toBeUndefined();
   });
 });
 

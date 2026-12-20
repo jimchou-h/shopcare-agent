@@ -109,6 +109,8 @@ export interface BuildAppOptions {
   policyPlanReplay?: MultiPolicyRuntime;
   /** 生产部署标记；开启后强制校验订单工具端点与两把独立密钥。 */
   production?: boolean;
+  /** 监听成功后输出仅含已知状态的运行摘要。 */
+  logStartup?: boolean;
 }
 
 /**
@@ -116,7 +118,7 @@ export interface BuildAppOptions {
  * 生产入口只在返回的实例上补充静态资源注册。
  */
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
-  // 未注入配置时回退到预置模式，公开演示无需任何外部凭证即可启动。
+  // 未注入配置的测试可使用预置；正式入口明确传入已校验的部署配置。
   const config = options.config ?? { chatMode: 'preset' };
   const serverDemo = config.demoAccess === 'restricted' || config.demoAccess === 'public';
   if (options.production && serverDemo) {
@@ -274,6 +276,29 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           ...(config.rerankModel ? { model: config.rerankModel } : {})
         })
       : undefined);
+
+  if (options.logStartup) {
+    const strategy = config.retrievalStrategy ?? 'rule';
+    let retrievalNote = '';
+    if (strategy !== 'rule' && strategy !== 'bm25') {
+      if (policyVectorIndex.status === 'unavailable') {
+        retrievalNote = '（预计算索引不可用，回退 BM25）';
+      } else if (!embeddingClient) {
+        retrievalNote = '（缺少 SiliconFlow 凭证，回退 BM25）';
+      } else {
+        retrievalNote = '（实际路线待请求确认）';
+      }
+    }
+    const keyStatus = (configured: boolean) => configured ? '已配置，未验证' : '关闭';
+    app.addHook('onListen', async () => {
+      console.log(
+        `[启动] 模式 ${config.chatMode} · 回答链 ${config.policyAnswerChain ?? 'legacy'} · 检索 ${strategy}${retrievalNote} · 重排 ${keyStatus(!!rerankClient)}`
+      );
+      console.log(
+        `[启动] Redis 缓存 ${keyStatus(!!answerCacheRuntime)} · 追踪 ${config.traceMode ?? 'off'}${config.traceMode === 'langfuse' ? '（已配置，未验证）' : ''} · 订单工具 ${keyStatus(!!config.orderMcpUrl)}`
+      );
+    });
+  }
 
   // 测试可注入替身；生产默认打开配置指向的 SQLite 文件（容器内为持久卷）。
 

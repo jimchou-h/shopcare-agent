@@ -220,21 +220,22 @@ describe('追踪模式配置与导出边界', () => {
     warn.mockRestore();
   });
 
-  it('启动校验能识别凭证或区域错误，且不回显 Key', async () => {
+  it('启动校验报告状态码且不回显 Key 或连接地址', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 401 })));
 
     await verifyLangfuseCredentials({
       publicKey: 'pk-lf-startup-secret',
       secretKey: 'sk-lf-startup-secret',
-      baseUrl: 'https://us.cloud.langfuse.com/'
+      baseUrl: 'https://private-user:private-password@us.cloud.langfuse.com/'
     });
 
     expect(warn).toHaveBeenCalledTimes(1);
     const text = String(warn.mock.calls[0]![0]);
     expect(text).toContain('HTTP 401');
-    // 地址保留主机名，便于判断区域是否填错。
-    expect(text).toContain('https://us.cloud.langfuse.com');
+    expect(text).toContain('LANGFUSE_BASE_URL');
+    expect(text).not.toContain('us.cloud.langfuse.com');
+    expect(text).not.toContain('private-password');
     expect(text).not.toContain('pk-lf-startup-secret');
     expect(text).not.toContain('sk-lf-startup-secret');
 

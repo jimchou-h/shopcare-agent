@@ -16,7 +16,9 @@ import { buildOrdersMcpApp } from './server.js';
  * 追踪装配和内网监听，Web 会话与 Cookie 始终留在聊天服务。
  */
 async function main(): Promise<void> {
-  loadLocalEnv(resolve(process.cwd(), '.env'));
+  // 一键开发入口只传订单工具需要的配置，工具不能再读取 API 的凭证文件。
+  const managedDev = import.meta.url.endsWith('/index.ts') && process.argv.includes('--managed-dev');
+  if (!managedDev) loadLocalEnv(resolve(process.cwd(), '.env'));
   const config = loadConfig(process.env);
   const internalToken = process.env.MCP_INTERNAL_TOKEN?.trim();
   const delegationSecret = process.env.MCP_DELEGATION_SECRET?.trim();
@@ -68,11 +70,11 @@ async function main(): Promise<void> {
   process.once('SIGINT', () => void shutdown());
 
   await app.listen({ host, port: rawPort });
+  if (managedDev) console.log('本地订单工具就绪');
 }
 
 void main().catch((error: unknown) => {
-  // 启动失败只输出脱敏信息：凭证只存在于服务端配置，不进入日志。
-  const message = error instanceof Error ? error.message : '未知错误';
+  const message = error instanceof ConfigError ? error.message : '请检查 MCP_PORT、监听地址和本地数据库。';
   process.stderr.write(`订单工具服务启动失败：${message}\n`);
   process.exit(1);
 });

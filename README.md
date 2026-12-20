@@ -1,365 +1,55 @@
 # ShopCare Agent
 
-可部署的电商售后演示。顾客在聊天式页面提交中文售后问题，得到带政策出处的回答，证据不足时可补充信息；也可以领取一笔合成示例订单，在同一条对话里查询订单状态、办理换货。消息按时间顺序追加，输入区固定在页面底部；界面使用 antd 组件库。公开演示与正式部署默认共用服务端配置凭证的简化版 C（`CHAT_MODE=deepseek`、`POLICY_ANSWER_CHAIN=simplified`、`RETRIEVAL_STRATEGY=rrf-rerank`）；缺少 `DEEPSEEK_API_KEY` 时启动报错，不会静默退回预置答复。显式设置 `CHAT_MODE=preset` 才回到无 Key 排障模式。
+一个可以同时扮演顾客和客服的中文电商售后 AI 助手。顾客在聊天页问政策、查订单、办退换货。需要人工时，你可以在另一个标签页接单、回复，结单后让 AI 继续接待。
 
-成品效果、开发边界与验收场景见 [产品目标与验收基线](openspec/product-scope.md)。
+项目使用模拟订单。政策回答附带可查看的条款出处，提交售后申请前需要顾客确认。
 
-按知识点了解项目实现、待验证方向与常见误区，见 [AI Agent 工程知识地图](docs/ai-agent/README.md) 和 [XMind 思维导图](docs/ai-agent/shopcare-agent.xmind)。
+## 本地快速运行
 
-## 项目结构与导航
+准备好 **Node.js 24** 和 **pnpm 10**。首次体验无需 API Key、Docker 或 Redis。
 
-仓库按「页面 → HTTP 入口 → 业务用例 → 外部服务」分层。源码在 `src/`，脚本在 `scripts/`，规格在 `openspec/`，语料在 `content/`，说明文档在 `docs/`。
+> **升级提醒**　未指定模式且本机已有 DeepSeek Key，`pnpm dev` 会自动启用真实模型，提问可能产生费用。只想用预置回答时，请先[指定预置模式](docs/operations.md#开发模式热更新)。
 
-**业务阅读路径**（按一轮请求的实际调用顺序）：
-
-1. 提交与展示：[src/web/chat/customer-chat.tsx](src/web/chat/customer-chat.tsx) → [src/web/chat/use-chat.ts](src/web/chat/use-chat.ts) → [src/server/chat/route.ts](src/server/chat/route.ts) 与 [src/server/chat/stream-route.ts](src/server/chat/stream-route.ts) → [src/server/chat/handle-chat-request.ts](src/server/chat/handle-chat-request.ts)。意图判断见 [resolve-intent.ts](src/server/chat/resolve-intent.ts)，咨询焦点（含商品与联合焦点的写入判断）见 [conversation-focus.ts](src/server/chat/conversation-focus.ts)，请求句柄与代次解析见 [request-context.ts](src/server/chat/request-context.ts)，展示见 [assistant-message.tsx](src/web/chat/assistant-message.tsx)。
-   记忆读取时机：SSE 入口在写首帧之前先解析咨询上下文，句柄不可用（过期、已清除或身份不符）时才能在首帧前写出 `x-shopcare-context-state: reset`；JSON 入口先校验请求体，再解析上下文。一次请求只解析一次、共用同一代次。两种句柄下的行为要分开看：**有效句柄**时，慢分类期间插入空白问题，无插入或 JSON 空白后 Pro 焦点照常写入、配件回答 L1 Pro，SSE 空白因提前读取并推进代次使较早请求无法提交、配件回答 L1；这些空白请求两端都返回 `invalid_request`，且都不带 reset（句柄仍有效）。**过期句柄**时，请求按无记忆处理并由页面重建句柄，两端都返回 `invalid_request`，只有 SSE 在首帧前带 reset 头。这一既有并发基线由 [tests/concurrency-baseline.test.ts](tests/concurrency-baseline.test.ts) 固定（含有效句柄的型号对照与过期句柄的错误帧对照）。
-2. 政策取证与引用：编排入口 [src/server/policy/answer-question.ts](src/server/policy/answer-question.ts) 的 `answerChatQuestion` → 候选收集 [src/server/policy/collect-candidates.ts](src/server/policy/collect-candidates.ts) 的 `collectGenerationCandidates`（召回、精排与证据筛选）→ 生成后由 [src/server/policy/validate-generation.ts](src/server/policy/validate-generation.ts) 的 `validateGeneration` 核验；语料在 [src/server/faq/corpus.ts](src/server/faq/corpus.ts)，向量预计算在 [src/server/faq/policy-vectors/](src/server/faq/policy-vectors/)。回归见 `tests/candidate-protection.test.ts` 与 `tests/policy-vector-runtime.test.ts`。
-3. 商品追问：[src/server/products/target.ts](src/server/products/target.ts) 与 [src/server/products/answer.ts](src/server/products/answer.ts)，联合问答见 [joint-answer.ts](src/server/products/joint-answer.ts)，回归见 `tests/product-policy-joint.api.test.ts`。
-4. 查单：[src/server/orders/query.ts](src/server/orders/query.ts) → [src/server/orders-mcp/client.ts](src/server/orders-mcp/client.ts)；换货见 [src/server/exchange/flow.ts](src/server/exchange/flow.ts)，退货见 [src/server/returns/flow.ts](src/server/returns/flow.ts)，改地址见 [src/server/address/flow.ts](src/server/address/flow.ts)。注意换货与退货各有同名 `flow.ts`、`store.ts`、`eligibility.ts`，按目录区分。
-5. 转人工与接续：[src/server/handoff/handoff-store.ts](src/server/handoff/handoff-store.ts)、[handoff-route.ts](src/server/handoff/handoff-route.ts) 与 [handoff-conversation-route.ts](src/server/handoff/handoff-conversation-route.ts)，通用意图规则仍留在 [src/server/chat/handoff.ts](src/server/chat/handoff.ts)，坐席页面见 [src/web/handoff/agent-page.tsx](src/web/handoff/agent-page.tsx)。
-6. 链路追踪：[src/server/tracing/index.ts](src/server/tracing/index.ts)；评测入口：[scripts/eval/promptfoo/entry.ts](scripts/eval/promptfoo/entry.ts)，复跑命令见下文「客服评测基线」。
-
-**目录用途**：[tests/](tests/) 为接口与界面回归，[content/](content/) 为政策/FAQ/商品语料，[docs/](docs/) 为设计与排障文档，[.github/workflows/](.github/workflows/) 为 CI。规格分三类：[openspec/specs/](openspec/specs/) 是归档后的现行行为规格，[openspec/changes/](openspec/changes/) 是进行中的提案，[openspec/changes/archive/](openspec/changes/archive/) 是已完成 Change 的历史记录。完整逐文件职责见文末「文件职责索引」。
-
-
-## 容器启动（推荐验收方式）
-
-需要 Docker 与 Docker Compose。先在 `.env`（可复制 `.env.example`）中配置服务端 `DEEPSEEK_API_KEY`，然后在干净工作区执行：
-
-```bash
-docker compose up --build -d
-```
-
-未配置 Key 时 `app` 启动即失败并只报告 `DEEPSEEK_API_KEY` 变量名；`docker compose logs app` 可核对原因。Key 配好后访客直接打开页面即可使用 C，不需要在浏览器里选择模式。
-
-服务就绪后：
-
-- 问答页面：<http://localhost:3000>
-- 就绪端点：<http://localhost:3000/healthz>，语料有效时返回 `{"status":"ok","faq":{...}}`
-
-Compose 会同时启动 `app`（页面与 HTTP API，映射到宿主机 3000）和 `orders-mcp`（订单查询与退货提交工具，仅容器内 3100）。聊天服务经内网 MCP 调用工具，并通过 `depends_on: service_healthy` 等待工具就绪。两个服务共享数据卷 `shopcare-data`。工具进程使用 SQLite 只读连接查询订单，并使用独立写委托与退货仓储提交申请。
-
-查单演示：
-
-1. 点击「领取示例订单」，页面会显示服务端绑定的示例单号。
-2. 点击「查询示例订单」或输入 `查订单 SC-...`，结果直接显示单号、商品名和「已签收」。
-3. 只输入 `查订单` 时页面提示补充单号，下一轮直接输入该单号即可完成查询。
-
-对话内换货演示：
-
-4. 在输入框发送「我想换货」，按助手提示依次回复「质量问题」或「其他原因」，再选择商品现状「齐全」或「不齐全」。商品状态以明确选项为准，自由文本无法判断时会继续询问。
-5. 助手消息中核对待确认摘要、运费说明与政策出处后点击「确认提交」，页面显示 `EX-` 开头的申请编号和「已提交」。直接发送「确认」只会提示点击按钮，不会写入申请。
-6. 办理途中可以插问政策问题，回答后继续补充商品申报；缺单号的查单请求会提示先完成或取消换货。
-7. 刷新页面后发送「继续换货」恢复原步骤；发送「取消换货」结束办理并作废未提交的确认摘要。
-
-**对话内退货演示**
-
-1. 领取示例订单，从顾客页的退货入口发起办理。选择该订单，按页面选项填写原因与商品现状。
-2. 符合无理由退货条件时，核对摘要中的订单、寄回运费与政策出处。签收第 7 天仍可核对资格。质量问题可选择转人工。
-3. 办理途中可插问退货政策，或取消未确认的草稿。资格核对与摘要阶段只保存办理进度。
-4. 核对当前摘要后点击「确认提交」，页面显示 `RT-` 开头的申请编号和「已提交」。同一确认重复操作会返回原编号。该订单已有已提交的换货时，页面说明冲突。
-5. 如果提交结果待确认，使用页面的核对或重试按钮。刷新或重启后，原有效会话可点「继续退货」找回原回执或继续核对同一次提交。
-
-**模拟人工交接**
-
-1. 在顾客页 `/` 领取示例订单并发送「转人工」。回执会显示工单编号与状态，交接期间助手和办理暂停。
-2. 点击顾客页顶部的「模拟坐席」，在同一浏览器的新标签页打开同源的 `/agent`。坐席页会自动显示当前演示会话的新工单。核对工单编号后点击「接单」，原顾客页同步显示「处理中」。
-3. 顾客在原对话的「发给人工客服」输入框发送纯文本，坐席用「发给顾客」回复。两页自动显示双方消息，手机号等个人或订单信息会按演示规则遮盖后展示。
-4. 坐席点击「结束交接」并确认，或由顾客撤回，双方都会同步看到结束状态。顾客可继续使用助手，或点击「继续原办理」核对原步骤。摘要过期或资格变化时按提示重新核对，售后提交仍需顾客单独确认。
-   接待退货顾客时，坐席页显示原办理步骤。接待期间退货办理暂停，结单后顾客点击「继续原办理」接续。
-5. 如有未发送的人工草稿，可点击「带入 AI 输入框」。草稿会追加在已有的 AI 草稿之后。确认文本后再点击「发送」。
-6. 刷新或重连后可继续查看当前工单。顾客在原对话点击「查看历史工单」可回读同一有效会话中先前结单的消息。较长的人工对话可继续加载更早的消息。
-
-模拟坐席仅供演示，不会接通真实客服。
-
-所有问答、查单、换货步骤、摘要与回执都显示在同一条对话流中，订单消息只展示单号、商品、状态和办理提示，不再提供独立的换货表单。
-
-演示会话通过 `HttpOnly` Cookie 识别，订单、会话、换货摘要、申请与对话办理进度保存在 SQLite 中。领取和问答接口按来源 IP 限制每分钟 60 次，超限返回 429。同一聊天页另有独立 Cookie 与服务端进程内短期咨询焦点（30 分钟无有效咨询、单实例最多 2000 页），只用于接续「它的配件呢」这类追问，不代表订单或办理权限；刷新、新开页面、更换访客或重启后重新开始。该 Cookie 是浏览器会话 Cookie，不按签发时刻计时，30 分钟空闲失效完全由服务端统一执行；句柄失效的那一轮仍按完整问句作答，页面会说明「本次咨询未续记」，下一轮需要重新说明型号。已确认的商品同样可用于商品与政策的联合追问，例如 L1 之后问「它的充电线丢了还能退吗」仍按 L1 取规格与配件，并用本轮原问检索政策；本轮原问没有明确型号、也没有可核验的回指时只要求补充型号。已登记的完整政策问法可独立成立，带商品焦点时也不会被改判为商品追问，仍按审核直答与公共缓存处理；政策答复成功后焦点切换为该政策主题，旧型号不再自动沿用（未登记但成功作答的政策问法同样切换）。进入查单、换货、改地址、退货办理或转人工后本页咨询焦点退出，办理步骤、订单与提交权限只来自原流程记录；人工接管会同时作废该访客其它页面的焦点，坐席与顾客在接待中的原文都不建立新焦点，结单后需重新提问才能接续商品追问。顾客页右侧「清除咨询记忆」只作废本页的咨询焦点并立即换用新句柄，历史消息、未发送草稿、订单与办理进度都不受影响；服务端未确认清除时页面只声明本页已重置，旧记录会在 30 分钟内自然过期。Docker Compose 使用命名卷 `shopcare-data` 挂载到 `/app/data`；`docker compose down` 会保留数据卷，重建容器后原浏览器仍可继续查询未过期的会话、已提交的换货申请和未提交的办理进度。需要清空演示数据时执行：
-
-```bash
-docker compose down -v
-```
-
-若本机 3000 端口已被占用，可改用 `APP_PORT=3200 docker compose up --build -d`，并把下文地址中的端口相应替换为 3200。注意 `APP_PORT` 只影响页面对外端口，工具服务仍只在 Compose 内网 3100，不要改成宿主机端口。
-
-两个服务通过 `MCP_INTERNAL_TOKEN`（服务间身份）和 `MCP_DELEGATION_SECRET`（委托签名）通信。默认值仅用于本机开发。服务器上将 `DEMO_ACCESS_MODE` 设为 `restricted`，为每个变量独立生成一个至少 32 字符的随机值，使用干净的演示卷启动服务。受限模式与公开模式的改地址均使用预置合成地址。预检发现来源未确认的旧地址记录时，先改用干净卷或离线处置旧卷。
-
-### 服务器受限验收
-
-Compose 将应用绑定到服务器的 `127.0.0.1`。从已授权的 SSH 客户端转发端口，然后用浏览器访问 `http://127.0.0.1:13000`。MCP 和 Redis 仍在 Compose 内网。
-
-```bash
-ssh -N -L 13000:127.0.0.1:3000 user@server
-```
-
-受限与公开模式默认最多同时运行 4 个付费问答轮，每 UTC 日最多发起 300 次供应商请求。可通过 `MODEL_CONCURRENT_ROUNDS` 和 `MODEL_DAILY_CALL_LIMIT` 调整。每日计数保存在演示 SQLite 卷，查单、已审核直答和有效缓存可继续使用。
-
-### 开放 HTTPS 入口
-
-HTTPS 就绪后，将 `DEMO_ACCESS_MODE` 设为 `public`，把 `PUBLIC_ORIGIN` 设为实际 HTTPS 源地址（无需路径），把 `TRUSTED_PROXY_ADDRESS` 设为应用容器看到的最后一跳代理 IP。代理转发原始 `Host`，覆盖 `X-Forwarded-Proto` 和 `X-Forwarded-For`，并对问答 SSE 和人工状态与消息 SSE（`GET /api/handoff/events`）关闭响应缓冲。顾客页、坐席页与 API 使用同一 HTTPS 源。公网仅由代理接入，发布前核对浏览器的 `Secure` 会话 Cookie、实际流式正文及双页状态和消息同步。
-
-用仓库内冒烟脚本核对就绪、页面、示例订单领取、查单和政策出处：
-
-```bash
-pnpm smoke
-```
-
-（脚本默认访问 `http://127.0.0.1:3000`，可通过 `BASE_URL` 覆盖。）
-
-停止并清理：
-
-```bash
-docker compose down
-```
-
-整个预置流程不需要任何模型 Key 或外部数据。
-
-曾使用浏览器直连版本的访客在打开新版页面时，会自动清除同源存储中的旧 DeepSeek Key；新版页面没有 Key 输入或启用入口。
-
-## 本机用真实 Key 验收（推荐）
-
-真实模式没有页面输入框。Key 通过仓库根目录的 `.env` 提供，服务启动时会自动读取；`.env` 已被 `.gitignore` 忽略，仓库只保留不含真实 Key 的 [.env.example](.env.example)。
-
-先复制示例配置：
-
-```powershell
-cd d:\Learn\NewProject\company-agent
-Copy-Item .env.example .env
-```
-
-编辑 `.env`，至少改成：
-
-```dotenv
-CHAT_MODE=deepseek
-DEEPSEEK_API_KEY=sk-你的真实Key
-PORT=3200
-```
-
-本机非容器启动还需要单独启动订单工具进程。打开两个终端，先起工具服务：
-
-```powershell
-pnpm dev:mcp
-```
-
-另起一个终端构建并启动页面服务：
-
-```powershell
+```sh
+git clone https://github.com/jimchou-h/shopcare-agent.git
+cd shopcare-agent
 pnpm install
-pnpm build
-pnpm start
-```
-
-`pnpm start` 运行时必须配置三个变量，否则启动即失败（不会静默退化成本地直读）：`ORDER_MCP_URL` 指向工具服务、`MCP_INTERNAL_TOKEN` 与 `MCP_DELEGATION_SECRET` 为两把不同的密钥。在 `.env` 中补齐：
-
-```dotenv
-ORDER_MCP_URL=http://127.0.0.1:3100/mcp
-MCP_INTERNAL_TOKEN=换成随机值A
-MCP_DELEGATION_SECRET=换成不同的随机值B
-```
-
-- 不需要管理员权限；`pnpm start` 需要构建产物，所以先执行 `pnpm build`。
-- 已存在的环境变量优先于 `.env`，临时覆盖时仍可在 PowerShell 里 `$env:CHAT_MODE = "preset"` 等。
-- 修改 `.env` 后需要重启服务；关闭服务不会删除文件。
-- 当前仓库默认端口 3000，示例使用 `PORT=3200` 避开本机已占用的 3000。工具服务默认 3100，可用 `MCP_PORT` 覆盖；改了工具端口要同步改 `ORDER_MCP_URL`。
-- 用 `pnpm dev` 开发模式时，它会一键拉起两个服务并自动配好这些变量，无需手动设置。
-
-浏览器打开 <http://localhost:3200>。提问「换货期限是多久？」：
-
-- 显示「DeepSeek 生成」：真实 Key 和上游调用成功，正文通过了服务端校验。
-- 显示「引用未能通过核验」或「现有政策依据不足」：模型拒答或引用/事实校验未通过，简化版 C 不再硬套预置答复。
-- 显示「生成服务暂时不可用，请稍后重试。」：上游鉴权、额度、网络或超时故障，检查 Key、额度或网络后重试。
-
-停止服务用 `Ctrl+C`。`.env` 不要提交；如果不小心把 Key 写进其他文件，请立即在 DeepSeek 控制台轮换。
-
-## 开发模式（热更新）
-
-```powershell
 pnpm dev
 ```
 
-一条命令同时拉起三个进程：订单工具服务（默认 3100）、聊天服务（默认 3000）和 Vite 页面（默认 5173）。脚本自动注入 `ORDER_MCP_URL`、演示用的双密钥和 `TRACE_MODE=local`，无需手动配置；Vite 的 `/api` 代理会跟随 API 端口。
+打开 [顾客聊天页](http://127.0.0.1:5173/)。`pnpm dev` 会同时启动页面、后端和订单工具服务。下次在项目目录运行 `pnpm dev` 即可，按 `Ctrl+C` 停止。
 
-本地查看真实流式回复时，在 `.env` 配置 `DEEPSEEK_API_KEY`，然后在运行 `pnpm dev` 的同一个 PowerShell 窗口设置 `$env:CHAT_MODE = 'deepseek'`。开发脚本默认使用预置模式。可用「退款发起后多久到账？」体验生成提示、正文增量和出处展示。
+## 试试这三个场景
 
-端口冲突时用环境变量覆盖，例如：
+| 你想体验 | 怎么操作 | 能看到什么 |
+| --- | --- | --- |
+| 政策问答 | 发送「换货期限是多久？」 | 助手回答「签收之日起 7 天内」，展开「政策依据」可核对原文 |
+| 订单售后 | 点「领取示例订单」→「查询示例订单」→「查询」，再发「我想换货」 | 按提示选择原因和商品状态，核对摘要并确认提交后拿到申请编号 |
+| 人工接待 | 领取订单后发「转人工」，在同一浏览器打开[模拟坐席页](http://127.0.0.1:5173/agent)并接单 | 两个标签页可以互发消息。坐席结束交接后，顾客可继续与 AI 对话 |
 
-```powershell
-$env:PORT = "3200"; $env:MCP_PORT = "3100"; $env:VITE_PORT = "5175"; pnpm dev
+## 用 DeepSeek 体验流式回答
+
+停止服务，在项目根目录的 `.env` 填写下面一项，再运行 `pnpm dev`。已有文件直接编辑，无需覆盖。密钥只放在服务端，勿提交到 Git。
+
+```dotenv
+DEEPSEEK_API_KEY=替换为你的密钥
 ```
 
-对应的三个地址：页面 `http://127.0.0.1:5175`、API `http://127.0.0.1:3200`、工具服务 `http://127.0.0.1:3100`（仅本机）。单独启动 Vite 时可用 `API_PORT` 指定代理目标，默认 3000。
+启动时看终端的问答模式。没有 Key 时为 `preset`，填写后为 `deepseek`。如果以前手动设置过 `CHAT_MODE`，请先[清除覆盖](docs/operations.md#开发模式热更新)。
 
-验证开发模式的 MCP 链路（默认访问 Vite 页面 5173；端口不同时用 `VERIFY_BASE` 指向页面地址，脚本自动核对 MCP 直连鉴权）：
+发送「退款发起后多久到账？」观察流式回复和政策出处。只配 DeepSeek 就能生成回答。要同时体验向量召回和重排，可再配置 [`SILICONFLOW_API_KEY`](.env.example)。
 
-```powershell
-pnpm verify:local
-```
+## 继续了解
 
-端口不是默认值时：
-
-```powershell
-$env:VERIFY_BASE = "http://127.0.0.1:5175"; $env:VERIFY_MCP = "http://127.0.0.1:3100/mcp"; pnpm verify:local
-```
-
-7 项检查全为 PASS 即链路正常。按 Trace ID 可在聊天服务与工具服务的终端日志中分别找到两端轨迹。
-
-## 模型与回答链路配置（默认简化版 C）
-
-公开演示与正式部署使用同一套服务端配置，缺省就是简化版 C：
-
-```bash
-DEEPSEEK_API_KEY=sk-... pnpm start
-# 或
-DEEPSEEK_API_KEY=sk-... docker compose up --build -d
-```
-
-`CHAT_MODE` 未显式设置时为 `deepseek`，`POLICY_ANSWER_CHAIN` 未显式设置时为 `simplified`，`RETRIEVAL_STRATEGY` 未显式设置时为 `rrf-rerank`，重排默认开启。缺少 Key 时启动报错，错误只报告变量名，不会退回预置答复。
-
-简化链路启用精排时，普通政策问答将 RRF 融合后的前 10 条候选一次送去精排，硬过滤后最多给回答模型 5 条。商品与政策联合问答仍精排前 5 条，成功时最多使用 3 条政策和 2 片商品资料。扩大精排候选范围可以让原本排在第 6–10 位的依据参与竞争，同一句涉及多项政策时仍有遗漏的可能。无需新增环境变量。
-
-Windows PowerShell：
-
-```powershell
-$env:DEEPSEEK_API_KEY = "sk-你的真实Key"
-$env:APP_PORT = "3200"
-docker compose up --build -d
-```
-
-只在本地无 Key 排障时显式切回历史演示：
-
-```bash
-CHAT_MODE=preset POLICY_ANSWER_CHAIN=legacy RETRIEVAL_STRATEGY=rule docker compose up --build -d
-```
-
-Compose 不会自动继承宿主机变量；`docker-compose.yml` 的 `app.environment` 必须显式声明这些键，浏览器也无法覆盖。部署前可用下面的命令核对渲染结果：
-
-```bash
-docker compose config
-```
-
-容器方式不需要本机 Node 或管理员权限，但需要 Docker Desktop 正在运行；首次启动会构建镜像。停止用 `docker compose down`。
-
-- 部署 Key 只由 Fastify 运行时读取，只会进入服务端发往 `https://api.deepseek.com/chat/completions` 的鉴权头；浏览器、API 响应、日志和构建产物都不包含 Key。
-- 回答会标明「DeepSeek 生成」。生成正文必须通过候选身份、引文来源和脱敏校验；上游失败返回可重试错误，引用或事实核验失败只给澄清提示，不再硬套预置答复。
-- 浏览器始终只访问同源问答接口，CSP 不开放外部模型域名。
-
-## 生产构建
-
-```bash
-pnpm build
-pnpm start
-```
-
-`pnpm build` 由 Vite 生成 `dist/web`，TypeScript 编译 `dist/server`。Fastify 同源提供页面、`POST /api/chat`、`POST /api/chat/stream`、`POST /api/chat/context`、`DELETE /api/chat/context`、`POST /api/demo/session`、`POST /api/exchange/preview`、`POST /api/exchange/confirm` 与 `GET /healthz`。
-
-本机用构建产物启动时，先按上文`本机用真实 Key 验收`一节配好工具服务与双密钥；生产入口不允许缺配置退化成本地直读。镜像内由 Compose 提供这些变量，两个进程使用同一份构建产物，分别以 `dist/server/index.js` 和 `dist/server/orders-mcp/index.js` 为入口。
-
-需要 Node.js 24：服务端使用内置 `node:sqlite` 保存演示会话和订单。默认数据库文件是 `data/shopcare.sqlite`（已被 `.gitignore` 忽略），可用 `DATABASE_PATH` 覆盖；工具进程与聊天服务必须指向同一个文件。
-
-## 政策语料维护
-
-政策正文与 FAQ 问法分别维护在 `content/policies/` 与 `content/faq/` 的 Markdown 中，按 `## <条款ID>` 关联；正文给出「主题」「标题」「结论」，问法给出问题和「关键词」。`content/version.json` 是语料版本，改动正文、问法或版本后服务会按新指纹构建索引，出处自动指向对应版本。FAQ 关联到不存在的条款、条款缺少问法或同一条款重复等关联问题在构建时报告，`/healthz` 会反映语料状态。容器镜像已包含 `content/`，不受数据卷清空影响。
-
-回答链路由服务端的 `POLICY_ANSWER_CHAIN` 选择，公开演示与正式部署缺省 `simplified`：这是已通过三路对照验收的简化版 C，正式单问只跑这一条，不并行 A/B 对照。它用硬过滤候选一次性生成，只按规则确认的适用条件核对引用，模型超时或上游故障时返回可重试错误，不再用候选排名二次分流或确定性回退。正文数字、起算点、费用归属与规则意图冲突只作诊断，非法引用、引文不可追溯和脱敏边界仍按硬校验处理。`legacy` 是历史门禁链路，只在显式 `CHAT_MODE=preset` 的无 Key 排障中使用；`rewrite`、`candidate` 是历史对照链路。浏览器提交的字段不能切换链路，`CHAT_MODE=preset` 下设置非 `legacy` 会启动失败。在本地运行 `pnpm eval:chains --subset=test`，可用同一批公开题和固定生成替身对照三条历史链路，查看正确率、命中、阶段归因和 P95。
-
-正式发布启用简化链路时配置：
-
-```bash
-CHAT_MODE=deepseek DEEPSEEK_API_KEY=sk-... \
-RETRIEVAL_STRATEGY=rrf-rerank POLICY_ANSWER_CHAIN=simplified pnpm start
-```
-
-切回历史版本使用 `POLICY_ANSWER_CHAIN=legacy`；切回无 Key 排障需显式设置 `CHAT_MODE=preset` 且不配置非 `legacy` 链路。页面每轮答复下方的「查看处理流程」会展示实际执行的阶段、服务端实测耗时和 Trace ID。阶段事件只含脱敏标识、状态和计时，已核验的政策正文通过 `answer_delta` 渐进显示。
-
-是否切换默认策略由独立评测侧的聚合报告决定：`pnpm eval:release --report=<聚合报告.json> --out=reports/eval/release`。命令只接受分母、指标、版本与降级字段；夹带题集、问句或逐题作答会被拒绝。门槛为有证据题 Hit@5 ≥ 90%、有答案题端到端正确率 ≥ 85%、相对同版规则有明确收益、关键回归与新增误答为零、P95 不超预算；缺报告或真机未评估记为 `not_evaluated` 并保持 `rule`。
-
-政策检索策略由 `RETRIEVAL_STRATEGY` 选择，公开部署缺省 `rrf-rerank`；显式 `CHAT_MODE=preset` 时缺省回到 `rule`（规则基线），另有 `bm25`、`vector`、`rrf`。`bm25` 使用确定性中文切词，无需凭证。`vector` 通过服务端适配器调用硅基流动 Embeddings API（`BAAI/bge-large-zh-v1.5`），小语料在内存做精确余弦；适配器以接口隔离，可替换为硅基流动向量库而不动业务用例。`rrf` 融合 BM25 与向量候选并按条款去重，可选经硅基流动 Rerank API（`BAAI/bge-reranker-v2-m3`）重排；公开部署默认开启重排，可用 `RERANK_ENABLED=false` 关闭。向量凭证通过 `SILICONFLOW_API_KEY` 在服务端配置，Key 只进发往硅基流动的鉴权头，查询先脱敏；未配置凭证或向量、重排服务超时/失败时自动降级到可用路线，回答仍带同一语料版本的原文出处。公开部署必须配置 `DEEPSEEK_API_KEY`；硅基流动 Key 属于可选检索增强。
-
-公开政策单问答案缓存由服务端配置，默认关闭。设置 `REDIS_URL`（Compose 内网可用 `redis://answer-cache:6379/0`）才启用，移除并重启即恢复原 C 路径；Compose 中的 Redis 服务位于可选 `cache` profile，默认 `docker compose up` 只启动应用与订单工具，不启动也不依赖 Redis；需要缓存时用 `docker compose --profile cache up` 启动，Redis 只供服务端访问，不映射宿主机端口。缓存只复用通过出站校验的 `answered/generated` 答复，按完整问法、语料版本、提示词/模型/检索策略/回答链路指纹和环境命名空间生成键，精确匹配数字、否定与条件；`ANSWER_CACHE_TTL_MS` 默认 600000 毫秒，`ANSWER_CACHE_TIMEOUT_MS` 默认 50 毫秒，`ANSWER_CACHE_NAMESPACE` 默认 `local`。查单、办理、转人工、个人信息、依赖上下文与明确日期的问法绕过缓存，已审核直答优先；Redis 未连接、读超时或载荷失效时按 C 链路正常回答，写失败不影响已生成的答复。命中轮不再分类、召回、精排或生成，Trace 与 SSE 的 `cache.lookup` 只记录固定结果码和耗时，不含问句、键、值或连接地址。受控冷/暖对照可在服务端设置 `ANSWER_CACHE_TEST_URL` 后运行 `pnpm vitest run tests/answer-cache-redis.integration.test.ts`，该用例默认跳过，与固定样例回归分开呈现。
-
-自由文本需要模型分类时只取得一个业务标签。单问和同轮多项政策问题都把完整原问交给 C。一次生成逐段核验出处，同一条回复可以包含多条政策出处和缺证提示。`source` 保留首条有效出处，采用多条时 `sources` 列出整组出处。旧客户端仍可发送 `policyResponseVersion: 2`，响应沿用整句 C。部署配置可移除历史拆分试验的 `MULTI_POLICY_ENABLED` 和 `MULTI_POLICY_RETRIEVAL_TIMEOUT_MS`。
-
-用 `pnpm eval:multi-policy` 可以回放历史拆分的固定样例和模型替身，输出 `reports/eval/multi-policy/` 的 JSON 与中文报告。`--subset=holdout` 可运行配置的留出子集，`--dataset=` 可指定同 schema 的数据集。整句多事项答复的独立复评按当前 OpenSpec Change 记录题集、运行配置和判分口径。
-
-已审核问法直答由服务端配置，默认关闭：`DIRECT_ANSWER_ENABLED=true` 开启后，按 `content/direct-answers.json` 中冻结的完整问法精确匹配（只容忍首尾空白、大小写与句末标点差异），并复核绑定条款的语料版本、权限和有效期。业务路由默认让自由文本走一次模型分类；模型确认本轮明确转人工时创建模拟交接工单，并优先于同句办理请求。规则只给整句已审核肯定短指令省掉这次调用：整句明确的查单指令或单号（带单号的复合句也由模型按实际诉求分类，模型只看到遮盖后的原问）、「帮我转人工」、「我要改收货地址」以及换货的六条审核指令（我要换货、我想换货、申请换货、办理换货、开始换货、帮我申请换货，允许已审核礼貌前缀与句末标点）。办理话术含分隔标点、否定或问号时，交给模型判断整轮，例如「换货期限是多久？帮我转人工」、「不用转人工，我要改地址」和「先帮我换货，办完再转人工」。模型无法判定或没有分类器时给出澄清，分类服务失败时提示重试。办理流程中只有当前步骤能明确解析的答案（如「齐全」、结构化地址）才由原流程接住；「质量问题可以换货吗？」这类政策插问即使含步骤词也走一次分类，原进度与已收集信息保留，确认与写操作仍按原有契约执行。命中的单问直接返回冻结答复与出处，检索、精排和生成调用均为零；其余问法继续走检索与生成，精排分数只用于排序。HTTP 与 SSE 共用同一分流，Trace 中 `direct.answer` 记录直答或生成及原因。`98/40` 与单候选 `98` 只是离线试算记录，不是直答条件。
-
-简化版 C 默认启用 `POLICY_PRECLASSIFICATION_ENABLED`。当前语料版本下的 `content/policy-route-audit.json` 只授权审核完整单问跳过分类。有效直答优先，其次尝试公共缓存，仍未命中时继续由 C 检索和答复。设置 `POLICY_PRECLASSIFICATION_ENABLED=false` 并重启服务可恢复原分流。办理中、待补单号和带个案内容的提问沿原有入口分流。口语查询订单状态时，模型只选 `order_query`，服务端从原问提取单号、核验访客归属后调用 MCP。
-
-## 检查
-
-```bash
-pnpm typecheck
-pnpm test
-pnpm build
-pnpm check:structure
-```
-
-`pnpm check:structure` 只读核对 README 文件职责索引与实际工作树：新增、移动或删除 `src/`、`scripts/` 与根配置文件后，它会指出漏登、失效路径、重复主条目、空职责或大小写错误并退出非零；本地与 CI 使用同一条命令。
-MCP 查单链路的端到端检查：
-
-```bash
-pnpm dev            # 另开终端，或在当前终端后台运行
-pnpm verify:local   # 7 项检查，全 PASS 即链路正常
-```
-
-覆盖领取订单、直接查单、补单号、Trace ID、不存在的订单，以及无凭证直连工具服务被拒 401。默认访问开发模式的 Vite 页面 `http://127.0.0.1:5173` 与工具服务 `http://127.0.0.1:3100/mcp`，用 `VERIFY_BASE` / `VERIFY_MCP` 覆盖（注意与 `pnpm smoke` 用的 `BASE_URL` 是两个不同脚本的变量）。三组走真实 MCP SDK 的测试也可用 `pnpm test tests/order-mcp` 单独跑。
-
-若查单返回「订单查询服务暂时不可用，请稍后重试。」，按以下顺序排查：工具进程是否在运行、`ORDER_MCP_URL` 是否指向它、两把密钥是否一致（必须不同）、两个服务是否指向同一个 `DATABASE_PATH`。
-
-## 请求追踪（排障）
-
-追踪默认关闭。需要按请求回查检索、证据判定或换货确认时，用 `TRACE_MODE` 显式开启：
-
-```bash
-# 本地：每次请求向标准输出写一行脱敏 JSON，无需凭证
-TRACE_MODE=local pnpm dev
-```
-
-`pnpm dev` 默认已开启 `TRACE_MODE=local`；三个进程各自输出带前缀的日志，聊天服务和工具服务用同一个 Trace ID。单独用 `pnpm dev:server` / `pnpm dev:mcp` 时需要自行提供 `ORDER_MCP_URL` 与双密钥。
-
-页面通过同源 `POST /api/chat/stream` 接收 SSE。阶段事件随处理进度到达。页面以 `x-shopcare-answer-stream: 1` 协商流式正文，DeepSeek 生成的完整句子经过服务端引文核验和脱敏后，随 `answer_delta` 追加到同一条助手回复。`final` 提供出处与最终结果，直答或缓存命中时可直接显示。默认 `POST /api/chat` 继续返回 JSON。用页面每轮流程里的 Trace ID 可在本地轨迹或 Langfuse 回查同一轮阶段。取消会终止本轮浏览器连接和在途生成，重试建立新请求并独立记录流程。
-
-启用后 `POST /api/chat` 与 `POST /api/exchange/confirm` 的响应头带 `x-shopcare-trace-id`；按该 ID 可看到护栏、检索实际路线与降级原因、重排前后候选名次、证据采纳或澄清原因、查单结果，以及换货首次写入与幂等回执。`TRACE_MODE=langfuse` 会把同一套脱敏 Span 导出到 Langfuse（需 `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`）。字段允许列表、两个诊断案例与评测联动见 [docs/tracing.md](docs/tracing.md)。
-
-## 客服评测基线
-
-Linux 和 macOS 首次安装依赖后，在仓库根目录执行下列命令。Promptfoo 0.120.0 在这些系统上从包根目录读取 SQLite 迁移，安装包把文件放在 `dist/drizzle`。CI 自动完成这一步，Windows 无需执行。
-
-```sh
-(cd node_modules/promptfoo && test -f dist/drizzle/meta/_journal.json && { test -e drizzle || ln -s dist/drizzle drizzle; })
-```
-
-维护者用一条命令复跑已登记的公开开发套件，默认离线、无需模型 Key，也不访问外部网络：
-
-```bash
-pnpm eval                       # intent + rag 两个套件
-pnpm eval --suite=intent        # 只测分类器
-pnpm eval --suite=rag           # 只测政策回答与引用
-pnpm eval:view reports/eval/promptfoo  # 仅在 127.0.0.1 打开原生结果视图
-```
-
-原生运行历史写入共用的 `reports/eval/promptfoo` 项目库，`eval:view` 用同一路径可读回多次运行并按样本 ID 对照；逐题 JSON 导出仍按 `--run-id` 隔离在 `reports/eval/promptfoo/<run-id>/<suite>/`。其中 `promptfoo-results.json` 是唯一逐题明细，`report.json` 只投影冻结分母下的分组、指标、代码提交版本与结果引用，`summary.json` 只留运行引用，三处不再重复保存逐题数据。必测缺题、失败、执行错误、模式或身份冲突会让命令非零退出；历史歧义诊断与未授权的两项语义分只记说明（含预定/有效/未评数量），不阻断。
-
-护栏、换货、脱敏和改地址的确定性回归由 `pnpm test` 承接。以下专项只读取仓库的公开题集，使用本地替身，可选 `--subset=dev`（默认）、`test` 或 `all`。
-
-```bash
-pnpm eval:strategies --subset=test   # 核对请求的检索策略和服务端实际路线
-pnpm eval:chains --subset=test       # 固定检索配置，对照 legacy、rewrite、candidate
-pnpm eval:generation --subset=test   # 按旧 ID 回放生成样本，核对状态、引用与脱敏
-```
-
-专项结果默认写入 `reports/eval/specialized`，可用 `--out=<目录>` 隔离不同轮次。完整路线和降级路线分开统计。缺少外部适配器时，实际走 BM25 的题只计入降级组，未执行的完整路线命中率显示 N/A。生成回放按题集预定必测 ID，漏测会让命令失败，诊断题单列。
-
-真实模式只对单个套件生效，须显式指定步骤、模型、调用上限与预算确认；凭证只进入服务端鉴权头：
-
-```bash
-pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --max-calls=<上限> --confirm-budget
-```
-
-真实模式缺少 Key 或必填参数时会在外呼前退出。日常入口 `pnpm eval` 已移除旧的 `--subset`、`--modes`、`--strategies`、`--chains` 和 `--real`，复跑历史专项请使用上面的独立命令。新旧题集分母不同，不比较总通过率。
+- **读源码** · [跟着一次请求看 React、Fastify 和订单工具如何协作](docs/operations.md#项目结构与导航)
+- **部署与排障** · [配置对照](docs/runtime-configuration.md) · [修改本地端口](docs/operations.md#开发模式热更新) · [Docker 部署](docs/operations.md#docker-部署) · [请求追踪](docs/operations.md#请求追踪排障)
+- **验证效果** · [测试与构建](docs/operations.md#检查) · [Promptfoo 评测](docs/operations.md#客服评测基线) · [产品验收标准](openspec/product-scope.md)
+- **学习原理** · [AI Agent 工程知识地图](docs/ai-agent/README.md) · [XMind 思维导图](docs/ai-agent/shopcare-agent.xmind)
 
 ## 文件职责索引
+
+<details>
+<summary>按目录查看源码、脚本和配置文件的用途</summary>
 
 <!-- structure:begin -->
 <details>
@@ -378,7 +68,8 @@ pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --ma
 | [tsconfig.server.json](tsconfig.server.json) | 服务端编译输出配置 |
 | [vite.config.ts](vite.config.ts) | Vite 前端构建与 /api 代理配置 |
 | [vitest.config.ts](vitest.config.ts) | Vitest 测试环境配置 |
-| [.env.example](.env.example) | 环境变量示例模板，不含真实凭证 |
+| [.env.example](.env.example) | 本地开发可选配置，留空即可体验 |
+| [.env.production.example](.env.production.example) | 受限部署模板，提供模型、预算和工具授权占位项 |
 | [.gitignore](.gitignore) | Git 忽略规则，排除数据、产物与本地凭证 |
 | [.dockerignore](.dockerignore) | Docker 构建上下文忽略规则 |
 
@@ -768,7 +459,7 @@ pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --ma
 
 | 文件 | 职责 |
 | --- | --- |
-| [dev.mjs](scripts/dev.mjs) | 一键启动订单工具、聊天服务与 Vite 的开发脚本 |
+| [dev.mjs](scripts/dev.mjs) | 按本地模式预检配置，分进程启动订单工具、聊天服务与 Vite |
 | [build-products.ts](scripts/build-products.ts) | 商品目录构建脚本 |
 | [smoke.mjs](scripts/smoke.mjs) | 容器就绪与问答冒烟检查 |
 | [verify-local.mjs](scripts/verify-local.mjs) | 本机 MCP 链路端到端检查 |
@@ -862,3 +553,5 @@ pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --ma
 </details>
 
 <!-- structure:end -->
+
+</details>

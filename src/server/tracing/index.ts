@@ -127,8 +127,7 @@ export function createTracing(options: TracingOptions = {}): Tracing {
       : {})
   });
 
-  // 启动后异步核对一次凭证与区域；失败只告警，不阻塞服务启动。
-  // 区域填错时导出会全部 401，提前一行日志比事后排查轨迹缺失省事。
+  // 仅显式配置的 Langfuse 出口才异步核对凭证，诊断失败不阻塞就绪。
   void verifyLangfuseCredentials({
     publicKey,
     secretKey,

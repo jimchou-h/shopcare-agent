@@ -317,7 +317,9 @@ describe('Compose 与部署说明的发布契约', () => {
     expect(compose).not.toMatch(/shopcare-data[^\n]*:ro/u);
     expect(compose).toContain('profiles: ["cache"]');
 
-    const example = read('.env.example');
+    // 索引挂载属于部署配置，开发模板复制后必须仍可直接运行。
+    expect(read('.env.example')).not.toContain('POLICY_VECTOR_INDEX_PATH');
+    const example = read('.env.production.example');
     expect(example).toContain('POLICY_VECTOR_INDEX_PATH');
     expect(example).toMatch(/#\s*POLICY_VECTOR_INDEX_PATH=/u);
     expect(example).not.toMatch(/^POLICY_VECTOR_INDEX_PATH=/mu);

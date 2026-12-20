@@ -1,6 +1,7 @@
 import { DEFAULT_MODEL_BUDGET, type ModelBudgetLimits } from './chat/model-budget.js';
 import { isIP } from 'node:net';
 import { existsSync, readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import type { TraceMode } from './tracing/types.js';
 
 /** 部署配置错误只暴露变量名，绝不拼接 Key 值。 */
@@ -29,6 +30,54 @@ export function loadLocalEnv(path: string): boolean {
   } catch {
     throw new ConfigError('本地 .env 文件格式不正确，请检查 CHAT_MODE 和 DEEPSEEK_API_KEY。');
   }
+}
+
+/**
+ * 只供一键开发入口使用。保留 .env 和进程的来源，以便显式切换模式时
+ * 丢弃低优先级的旧路线。空串仍是显式覆盖，本函数不更改文件或 process.env。
+ */
+export function resolveDevelopmentEnvironment(
+  path: string,
+  processEnv: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  let fileEnv: NodeJS.ProcessEnv = {};
+  try {
+    fileEnv = parseEnv(readFileSync(path, 'utf8'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw new ConfigError('无法读取项目根目录的 .env，请检查文件权限和格式。');
+    }
+  }
+
+  const shellMode = processEnv.CHAT_MODE?.trim().toLowerCase();
+  const fileMode = fileEnv.CHAT_MODE?.trim().toLowerCase();
+  if (
+    (shellMode === 'preset' && fileMode !== 'preset') ||
+    (shellMode === 'deepseek' && fileMode === 'preset')
+  ) {
+    for (const field of [
+      'POLICY_ANSWER_CHAIN', 'RETRIEVAL_STRATEGY', 'RERANK_ENABLED',
+      'POLICY_PRECLASSIFICATION_ENABLED', 'DIRECT_ANSWER_ENABLED', 'POLICY_VECTOR_INDEX_PATH'
+    ]) {
+      delete fileEnv[field];
+    }
+  }
+  if (shellMode === 'preset') {
+    // 同样适用于文件已选预置但仍保留外部检索的历史配置。
+    const fileStrategy = fileEnv.RETRIEVAL_STRATEGY?.trim().toLowerCase();
+    if (fileStrategy === 'vector' || fileStrategy === 'rrf' || fileStrategy === 'rrf-rerank') {
+      delete fileEnv.RETRIEVAL_STRATEGY;
+    }
+    delete fileEnv.RERANK_ENABLED;
+    delete fileEnv.POLICY_VECTOR_INDEX_PATH;
+  }
+
+  const env = { ...fileEnv, ...processEnv };
+  env.CHAT_MODE ??= env.DEEPSEEK_API_KEY?.trim() ? 'deepseek' : 'preset';
+  // 即使同一层显式指定检索策略，开发预置也只使用本地检索。
+  if (env.CHAT_MODE.trim().toLowerCase() === 'preset') delete env.SILICONFLOW_API_KEY;
+  env.TRACE_MODE ??= 'local';
+  return env;
 }
 
 /** 服务端部署模式。浏览器提交的字段不能改变这里的取值。 */
@@ -75,7 +124,7 @@ export interface ServerConfig {
   deepseekApiKey?: string;
   /** SQLite 文件路径；容器通过环境变量指向持久化数据卷。 */
   databasePath?: string;
-  /** 政策检索策略；缺省为规则基线，保证公开演示无需凭证。 */
+  /** 应用未指定策略时使用规则基线；部署入口为真实模式提供混合检索默认值。 */
   retrievalStrategy?: RetrievalStrategy;
   /** 政策回答链路；缺省沿用原有门禁，候选链路只在受控配置启用。 */
   policyAnswerChain?: PolicyAnswerChain;
@@ -347,13 +396,7 @@ function parseOrderToolConfig(env: NodeJS.ProcessEnv): OrderToolConfig {
   };
 }
 
-/**
- * 解析部署者提供的运行时配置。
- *
- * 默认使用预置模式，公开演示无需任何外部凭证；真实模式必须显式提供 Key。
- * 错误信息只包含变量名和允许的取值，方便部署者排查且不会把 Key 写进日志。
- */
-/** 两个服务器阶段都要求独立凭据，开发默认值仅用于本机运行。 */
+/** 服务器演示的两个访问模式都要求独立工具凭据，本机默认值只用于一键开发。 */
 export function validateDemoMcpSecrets(token?: string, delegationSecret?: string): void {
   if (!token || !delegationSecret || token.length < 32 || delegationSecret.length < 32 || token === delegationSecret ||
       [token, delegationSecret].some((value) => value === 'shopcare-local-dev-token' || value === 'shopcare-local-signing-key')) {
@@ -382,6 +425,10 @@ function readModelLimit(value: string | undefined, fallback: number, name: strin
   return result;
 }
 
+/**
+ * 校验枚举、依赖凭证和业务限额。缺省选预置，部署调用方由 loadDeploymentConfig
+ * 补默认值。真实模式必须提供非空 DeepSeek Key，错误信息只含变量名和允许取值。
+ */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const demoAccess = env.DEMO_ACCESS_MODE?.trim() || undefined;
   if (demoAccess !== undefined && demoAccess !== 'local' && demoAccess !== 'restricted' && demoAccess !== 'public') {
@@ -411,12 +458,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     throw new ConfigError('CHAT_MODE 只支持 preset 或 deepseek。');
   }
 
-  // 预置模式不需要任何凭证，公开演示直接返回最小配置。
+  // 预置模式无需 DeepSeek 凭证，保留显式兼容的检索参数以供现有调用方对照。
   const retrievalStrategy = parseRetrievalStrategy(env.RETRIEVAL_STRATEGY);
   const policyAnswerChain = parsePolicyAnswerChain(env.POLICY_ANSWER_CHAIN);
   // 候选链路依赖生成模式；预置模式显式启用时直接报错，不能静默回到旧门禁。
   if (rawMode === 'preset' && policyAnswerChain && policyAnswerChain !== 'legacy') {
-    throw new ConfigError('候选链路需要 CHAT_MODE=deepseek，预置模式只支持 legacy。');
+    throw new ConfigError('CHAT_MODE=preset 时 POLICY_ANSWER_CHAIN 只支持 legacy。请修改模式或链路。');
   }
   const siliconFlowApiKey = env.SILICONFLOW_API_KEY?.trim() || undefined;
   const embeddingModel = env.EMBEDDING_MODEL?.trim() || undefined;

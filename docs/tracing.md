@@ -140,7 +140,7 @@ pnpm eval:view reports/eval/promptfoo
 
 Langfuse Cloud 分区域，Key 只对所属区域有效：EU 用 `https://cloud.langfuse.com`（默认），US 用 `https://us.cloud.langfuse.com`。区域填错会全部 401，轨迹被静默丢弃。为此启动时和导出失败时都会留日志：
 
-- 启动后异步请求一次 `GET /api/public/projects` 核对凭证与区域，失败打印 `[tracing] Langfuse 凭证校验失败：<地址> 返回 HTTP 401…`，但不阻塞启动；
+- 显式设置 `TRACE_MODE=langfuse` 时，启动后异步请求一次 `GET /api/public/projects` 核对凭证和区域。失败提示如 `[tracing] Langfuse 凭证校验失败（HTTP 401）`，不打印服务地址，不阻塞启动。
 - 批量导出失败时按 60 秒间隔打印 `[tracing] Langfuse 导出失败（HTTP 401）…`，只含状态码或错误类型，不含地址凭证、请求头与异常正文。
 
 这两条日志只用于自证「发没发」，业务响应与写入不受影响。

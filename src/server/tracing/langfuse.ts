@@ -223,7 +223,7 @@ function withFailureLogging(exporter: SpanExporterLike): SpanExporterLike {
  * 启动时校验 Langfuse 凭证与区域。
  *
  * 只发一个只读请求，失败时打印告警而不阻塞启动：追踪是诊断能力，
- * 不应因为远端不可用导致演示起不来。告警只含地址与状态码，不含 Key。
+ * 不应因为远端不可用导致演示起不来。告警只含固定消息和状态码。
  */
 export async function verifyLangfuseCredentials(options: {
   publicKey: string;
@@ -241,13 +241,11 @@ export async function verifyLangfuseCredentials(options: {
     });
     if (!response.ok) {
       console.warn(
-        `[tracing] Langfuse 凭证校验失败：${baseUrl} 返回 HTTP ${response.status}。请确认 Key 所属区域与 LANGFUSE_BASE_URL 一致。`
+        `[tracing] Langfuse 凭证校验失败（HTTP ${response.status}）。请确认 Key 所属区域与 LANGFUSE_BASE_URL 一致。`
       );
     }
-  } catch (error) {
-    // 网络不可达或超时：同样只报地址与错误类型。
-    const reason = error instanceof Error ? error.name : 'unknown';
-    console.warn(`[tracing] Langfuse 连通性检查失败：无法访问 ${baseUrl}（${reason}）。`);
+  } catch {
+    console.warn('[tracing] Langfuse 连通性检查失败，请检查 LANGFUSE_BASE_URL。');
   }
 }
 

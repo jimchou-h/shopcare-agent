@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ApiProvider, AssertionValueFunction, GradingResult } from 'promptfoo';
 import { buildApp } from '../../../src/server/app.js';
+import { redactPolicyText } from '../../../src/server/guardrails/redact.js';
 import { DeepSeekError, createDeepSeekClient } from '../../../src/server/deepseek/client.js';
 import { FAQ_CORPUS } from '../../../src/server/faq/corpus.js';
 import type { ChatResponse } from '../../../src/shared/chat.js';
@@ -9,7 +10,7 @@ import type { RetrievalObservation } from '../../../src/server/chat/retrieval-ro
 import type { PolicyTraceObservation } from './policy-trace.js';
 import { keyFactsMatched } from '../key-facts.js';
 import type { FrozenPolicySample } from './dataset.js';
-import { createPolicyTransport, type PolicyFixtures, type PolicyOutputEvent } from './policy-fixtures.js';
+import { createPolicyTransport, type PolicyFixtureSet, type PolicyOutputEvent } from './policy-fixtures.js';
 import { createPolicyEmbedding, createPolicyRerank } from './policy-retrieval.js';
 import { createPolicyTracer } from './policy-trace.js';
 import {
@@ -69,8 +70,15 @@ export interface PolicyObservation {
   failure?: PolicyFailureKind;
 }
 
+/** 复核只保留最终公开答复，先移除本次凭证，再复用线上政策文本脱敏。 */
+export function redactReviewAnswer(text: string, apiKey: string): string {
+  const safe = apiKey ? text.replaceAll(apiKey, '[凭证]') : text;
+  return redactPolicyText(safe.replace(/(?:Bearer\s+|sk-)[A-Za-z0-9_.+/=-]+/gi, '[凭证]'));
+}
+
 export interface PolicyProviderOptions {
-  fixtures: PolicyFixtures;
+  onReviewAnswer?: (sampleId: string, text: string) => void;
+  fixtures: PolicyFixtureSet;
   /** 公开冻结样本：仅在评测器内存中用于事实判分，不进入被测请求。 */
   samples?: readonly FrozenPolicySample[];
   apiKey?: string;
@@ -221,6 +229,13 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
           const parsedResponse = chatResponseSchema.safeParse(http.json<unknown>());
           const response: ChatResponse | undefined = parsedResponse.success ? parsedResponse.data : undefined;
           observation.status = response?.status ?? `http_${http.statusCode}`;
+          // 不保存被拦截的上游文本、错误、提示词或标注。复核附件不走原生结果通道。
+          if (options.mode === 'real' && options.onReviewAnswer && http.statusCode === 200 &&
+              sampleById.get(sampleId)?.question === question) {
+            const text = response?.status === 'answered' ? response.answer
+              : response?.status === 'insufficient_evidence' ? response.message : undefined;
+            if (text) options.onReviewAnswer(sampleId, redactReviewAnswer(text, apiKey));
+          }
           let rawQuote: string | undefined;
           if (response?.status === 'answered') {
             observation.sourceId = response.source.id;

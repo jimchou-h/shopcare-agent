@@ -1,29 +1,30 @@
-import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { EvaluateResult, EvaluateSummaryV2, EvaluateSummaryV3, EvaluateTestSuite } from 'promptfoo';
+import { z } from 'zod';
 import { createHandoffClassifier } from '../../../src/server/chat/handoff-classifier.js';
 import { codeCommit } from './code-version.js';
 import { FAQ_CORPUS_VERSION } from '../../../src/server/faq/corpus.js';
-import type { IntentFailureKind, IntentLabel, PolicyGroup, Verdict } from './contracts.js';
+import type { IntentFailureKind, IntentLabel, IntentSample, PolicyGroup, Verdict } from './contracts.js';
 import { readFrozenPolicySamples, readIntentDataset, type FrozenPolicySample } from './dataset.js';
-import { frozenManifestOf } from './frozen-manifest.js';
-import { readIntentFixtures } from './intent-fixtures.js';
+import { frozenManifestOf, manifestOf, type FrozenManifest, type SamplePair } from './frozen-manifest.js';
+import { readIntentFixtures, type IntentFixtureSet } from './intent-fixtures.js';
 import type { IntentProviderMetadata } from './intent-provider.js';
 import { buildIntentTestSuite } from './intent-suite.js';
 import { installOfflineFetchGuard } from './offline-guard.js';
 import {
   contentDigest,
-  INTENT_SUITE_VERSION,
-  POLICY_SUITE_VERSION,
+  EXPANDED_PROFILE,
   PROMPTFOO_VERSION,
   NO_VARIANT_DIGEST,
   PROMPTFOO_SUITES,
+  publicProfileOf,
   SCORING_VERSION,
   type PromptfooSuite
 } from './manifest.js';
-import { readPolicyFixtures } from './policy-fixtures.js';
+import { readPolicyFixtures, sentEvidenceDigest, type PolicyFixtureSet } from './policy-fixtures.js';
 import {
   readObservation,
   type PolicyFailureKind,
@@ -64,7 +65,9 @@ import type {
 } from './scoring.js';
 
 export interface PromptfooCliOptions {
+  reviewAnswers?: boolean;
   suite: PromptfooSuite | 'all';
+  profile?: typeof EXPANDED_PROFILE;
   /** 是否由调用方显式传入 --suite；真机模式以此区分缺省 all 与显式单套件。 */
   suiteExplicit: boolean;
   outDir: string;
@@ -74,6 +77,8 @@ export interface PromptfooCliOptions {
 }
 
 export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions {
+  const profile = publicProfileOf(argv);
+  const reviewAnswers = argv.includes('--review-answers');
   let suite: PromptfooSuite | 'all' = 'all';
   let suiteExplicit = false;
   let outDir = 'reports/eval/promptfoo';
@@ -82,6 +87,8 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
   const realArgs: RealModeArgs = {};
 
   for (const arg of argv) {
+    if (arg === '--review-answers') continue;
+    if (arg === `--profile=${profile}` && profile) continue;
     if (arg.startsWith('--suite=')) {
       const value = arg.slice('--suite='.length);
       // 8.2：公开使用 rag 指政策套件，保留 policy 作为历史别名。
@@ -113,11 +120,16 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
     }
   }
 
+  if (reviewAnswers && (mode !== 'real' || suite !== 'policy' || !suiteExplicit)) {
+    throw new Error('--review-answers 仅用于公开政策真机评测');
+  }
   if (mode === 'fixture' && Object.keys(realArgs).length > 0) {
     throw new Error('离线模式不接受真机参数；请显式使用 --mode=real');
   }
   return {
     suite,
+    ...(reviewAnswers ? { reviewAnswers } : {}),
+    ...(profile ? { profile } : {}),
     suiteExplicit,
     outDir,
     mode,
@@ -150,6 +162,7 @@ export interface RealRunInfo {
 /** 对照前的身份核验：分母、版本、分组、模型与运行模式都来自运行前冻结信息。 */
 export interface ReportIdentity {
   suite: PromptfooSuite;
+  profile?: typeof EXPANDED_PROFILE;
   suiteVersion: string;
   fixtureVersion: string;
   toolVersion: string;
@@ -179,6 +192,8 @@ export interface PromptfooReport {
   real?: RealRunInfo;
   node: string;
   planned: number;
+  coverage?: SuiteCoverage;
+  pairs?: readonly SamplePair[];
   summary: ReturnType<typeof summarizeVerdicts>;
   metrics?: IntentMetrics;
   semantic?: UnavailableSemanticItem[];
@@ -202,6 +217,8 @@ export interface PolicyPromptfooReport {
   real?: RealRunInfo;
   node: string;
   planned: number;
+  coverage?: SuiteCoverage;
+  pairs?: readonly SamplePair[];
   summary: ReturnType<typeof summarizeVerdicts>;
   groups: Record<PolicyGroup, ReturnType<typeof summarizeVerdicts>>;
   quality?: PolicyQualityMetrics;
@@ -231,10 +248,47 @@ export interface PolicyPromptfooReport {
 
 export type AnyPromptfooReport = PromptfooReport | PolicyPromptfooReport;
 
+interface GroupCoverage {
+  planned: number;
+  executed: number;
+  notExecuted: number;
+}
+
+interface SuiteCoverage extends GroupCoverage {
+  required: number;
+  diagnosis: number;
+  groups: Record<string, GroupCoverage>;
+}
+
+function coverageOf(
+  manifest: FrozenManifest,
+  returned: ReadonlyMap<string, EvaluateResult>
+): SuiteCoverage {
+  const groups = Object.fromEntries(Object.entries(manifest.groups).map(([group, planned]) =>
+    [group, { planned, executed: 0, notExecuted: planned }]
+  ));
+  for (const sample of manifest.samples) {
+    if (!returned.has(sample.sampleId)) continue;
+    const group = groups[sample.group]!;
+    group.executed += 1;
+    group.notExecuted -= 1;
+  }
+  const diagnosis = manifest.groups.diagnosis ?? 0;
+  return {
+    planned: manifest.planned,
+    executed: returned.size,
+    notExecuted: manifest.planned - returned.size,
+    required: manifest.planned - diagnosis,
+    diagnosis,
+    groups
+  };
+}
+
 function buildReport(
   summary: EvaluateSummaryV3 | EvaluateSummaryV2,
   samples: readonly { id: string; expectation: { label: IntentLabel } }[],
-  identity: ReportIdentity
+  identity: ReportIdentity,
+  manifest: FrozenManifest
 ): PromptfooReport {
   const expectedById = new Map(samples.map((sample) => [sample.id, sample.expectation.label]));
   const returned = new Map<string, EvaluateResult>();
@@ -283,12 +337,14 @@ function buildReport(
   return attachSemanticSection({
     suite: 'intent' as const,
     identity,
-    suiteVersion: INTENT_SUITE_VERSION,
-    fixtureVersion: 'intent-fixtures-v1',
+    suiteVersion: identity.suiteVersion,
+    fixtureVersion: identity.fixtureVersion,
     toolVersion: PROMPTFOO_VERSION,
     mode: identity.mode,
     node: process.version,
-    planned: samples.length,
+    planned: manifest.planned,
+    coverage: coverageOf(manifest, returned),
+    ...(manifest.pairs ? { pairs: manifest.pairs } : {}),
     summary: summarizeVerdicts(results.map((result) => result.verdict)),
     metrics,
     results
@@ -317,7 +373,8 @@ function emptyObservation(failure?: PolicyFailureKind): PolicyObservation {
 function buildPolicyReport(
   summary: EvaluateSummaryV3 | EvaluateSummaryV2,
   samples: readonly FrozenPolicySample[],
-  identity: ReportIdentity
+  identity: ReportIdentity,
+  manifest: FrozenManifest
 ): PolicyPromptfooReport {
   const mode = identity.mode;
   const byId = new Map(samples.map((sample) => [sample.sampleId, sample]));
@@ -404,12 +461,14 @@ function buildPolicyReport(
   return attachSemanticSection({
     suite: 'policy' as const,
     identity,
-    suiteVersion: POLICY_SUITE_VERSION,
-    fixtureVersion: 'policy-fixtures-v1',
+    suiteVersion: identity.suiteVersion,
+    fixtureVersion: identity.fixtureVersion,
     toolVersion: PROMPTFOO_VERSION,
     mode,
     node: process.version,
-    planned: samples.length,
+    planned: manifest.planned,
+    coverage: coverageOf(manifest, returned),
+    ...(manifest.pairs ? { pairs: manifest.pairs } : {}),
     summary: summarizeVerdicts(results.map((result) => result.verdict)),
     groups: {
       answered: summarizeVerdicts(groupVerdicts.answered),
@@ -432,6 +491,10 @@ function printReport(report: AnyPromptfooReport, reportPath: string, callEntries
       `失败 ${report.summary.failed}，执行错误 ${report.summary.executionErrors}，` +
       `待复核 ${report.summary.needsReview}，未执行 ${report.summary.notExecuted}\n`
   );
+  if (report.identity.profile && report.coverage) {
+    const { planned, executed, required, diagnosis, notExecuted } = report.coverage;
+    process.stdout.write(`覆盖：执行 ${executed}/${planned}，必测 ${required}，诊断 ${diagnosis}，缺测 ${notExecuted}\n`);
+  }
   for (const result of report.results) {
     process.stdout.write(
       `${result.sampleId}\t${JSON.stringify(result.expected)}\t实际 ${result.actual}\t${result.verdict}` +
@@ -496,12 +559,14 @@ export interface SummaryProjection {
   suite: 'all';
   mode: 'fixture' | 'real';
   runId: string;
+  coverage?: Omit<SuiteCoverage, 'groups'>;
   reports: Array<{
     suite: PromptfooSuite;
     path: string;
     resultRef: string;
     identity: AnyPromptfooReport['identity'];
     summary: AnyPromptfooReport['summary'];
+    coverage?: SuiteCoverage;
     groups?: PolicyPromptfooReport['groups'];
   }>;
 }
@@ -510,16 +575,26 @@ export function projectSummaryForDisk(
   combined: CombinedPromptfooReport,
   runId: string
 ): SummaryProjection {
+  const coverage = combined.reports.flatMap((report) => report.coverage ? [report.coverage] : []);
+  const totalCoverage = coverage.reduce((total, suite) => ({
+    planned: total.planned + suite.planned,
+    executed: total.executed + suite.executed,
+    notExecuted: total.notExecuted + suite.notExecuted,
+    required: total.required + suite.required,
+    diagnosis: total.diagnosis + suite.diagnosis
+  }), { planned: 0, executed: 0, notExecuted: 0, required: 0, diagnosis: 0 });
   return {
     suite: 'all',
     mode: combined.mode,
     runId,
+    ...(coverage.length === combined.reports.length ? { coverage: totalCoverage } : {}),
     reports: combined.reports.map((report) => ({
       suite: report.suite,
       path: `${report.suite}/report.json`,
       resultRef: 'promptfoo-results.json',
       identity: report.identity,
       summary: report.summary,
+      ...(report.coverage ? { coverage: report.coverage } : {}),
       ...('groups' in report ? { groups: report.groups } : {})
     }))
   };
@@ -568,31 +643,197 @@ function realInfoOf(request: RealModeRequest, budget: RealModeBudget, report: An
 }
 
 function reportIdentityOf(
-  suite: PromptfooSuite,
+  manifest: FrozenManifest,
   request: RealModeRequest | undefined,
   runId: string,
-  fixtures: { base: unknown; applied: unknown }
+  fixtures: IntentFixtureSet | PolicyFixtureSet,
+  profile: PromptfooCliOptions['profile']
 ): ReportIdentity {
-  const manifest = frozenManifestOf(suite);
-  const isIntent = suite === 'intent';
+  const isIntent = manifest.suite === 'intent';
   return {
-    suite,
+    suite: manifest.suite,
+    ...(profile ? { profile } : {}),
     suiteVersion: manifest.version,
-    fixtureVersion: isIntent ? 'intent-fixtures-v1' : 'policy-fixtures-v1',
+    fixtureVersion: fixtures.version,
     toolVersion: PROMPTFOO_VERSION,
     scoringVersion: SCORING_VERSION,
     codeCommit: codeCommit(),
     corpusVersion: FAQ_CORPUS_VERSION,
     datasetDigest: manifest.datasetDigest,
-    fixturesDigest: contentDigest(fixtures.base),
+    fixturesDigest: contentDigest(fixtures),
     variantsDigest: NO_VARIANT_DIGEST,
-    appliedDigest: contentDigest(fixtures.applied),
+    appliedDigest: contentDigest(fixtures),
     groups: { ...manifest.groups },
     mode: request ? 'real' : 'fixture',
     model: request?.model ?? 'fixture-transport',
     step: request?.step ?? (isIntent ? 'classify' : 'generate'),
     runId
   };
+}
+
+type LoadedSuite = {
+  suite: 'intent';
+  samples: readonly IntentSample[];
+  fixtures: IntentFixtureSet;
+  manifest: FrozenManifest;
+} | {
+  suite: 'policy';
+  samples: readonly FrozenPolicySample[];
+  fixtures: PolicyFixtureSet;
+  manifest: FrozenManifest;
+};
+
+/** 用加载器已校验的样本标识与来源组建立门禁清单，固定计划数来自版本配额。 */
+async function loadSuite(suite: PromptfooSuite, expanded?: typeof import('./expanded-data.js')): Promise<LoadedSuite> {
+  if (expanded) {
+    const { total: planned, ...groups } = expanded.expandedCounts[suite];
+    if (suite === 'intent') {
+      const data = expanded.loadExpandedIntent();
+      const manifest = manifestOf(data.samples.map((sample) => ({
+        sampleId: sample.id,
+        group: sample.group,
+        digest: contentDigest(sample)
+      })), suite, `intent-dev-${EXPANDED_PROFILE}`, data.pairs);
+      return { suite, ...data, manifest: { ...manifest, planned, groups } };
+    }
+    const data = expanded.loadExpandedPolicy();
+    const manifest = manifestOf(data.samples.map((sample) => ({
+      sampleId: sample.sampleId,
+      group: sample.group,
+      digest: contentDigest(sample)
+    })), suite, `policy-groups-${EXPANDED_PROFILE}`, data.pairs);
+    return { suite, ...data, manifest: { ...manifest, planned, groups } };
+  }
+
+  const manifest = frozenManifestOf(suite);
+  if (suite === 'intent') {
+    const [dataset, fixtures] = await Promise.all([readIntentDataset(), readIntentFixtures()]);
+    return { suite, samples: dataset.samples, fixtures, manifest };
+  }
+  const [samples, fixtures] = await Promise.all([readFrozenPolicySamples(), readPolicyFixtures()]);
+  return { suite, samples, fixtures, manifest };
+}
+
+// 门禁使用同一次预检的清单，避免数据文件在执行中途变更后改写该运行的分母。
+const runManifests = new WeakMap<AnyPromptfooReport, FrozenManifest>();
+
+const digestSchema = z.string().regex(/^[0-9a-f]{12}$/);
+const countSchema = z.number().int().nonnegative();
+const comparisonReportSchema = z.object({
+  resultRef: z.literal('promptfoo-results.json'),
+  resultCount: countSchema,
+  summary: z.object({ planned: z.number().int().positive(), notExecuted: countSchema }),
+  real: z.object({ maxCalls: z.number().int().positive(), remaining: z.array(z.string()) }).optional(),
+  identity: z.object({
+    suite: z.enum(PROMPTFOO_SUITES),
+    profile: z.literal(EXPANDED_PROFILE).optional(),
+    suiteVersion: z.string().min(1),
+    fixtureVersion: z.string().min(1),
+    toolVersion: z.string().min(1),
+    scoringVersion: z.string().min(1),
+    corpusVersion: z.string().min(1),
+    codeCommit: z.string().regex(/^[0-9a-f]{7,40}$/),
+    datasetDigest: digestSchema,
+    fixturesDigest: digestSchema,
+    appliedDigest: digestSchema,
+    variantsDigest: z.literal(NO_VARIANT_DIGEST),
+    groups: z.record(z.string(), countSchema),
+    mode: z.enum(['fixture', 'real']),
+    model: z.string().min(1),
+    step: z.enum(['classify', 'generate'])
+  })
+});
+
+const nativeRowsSchema = z.object({ results: z.object({ results: z.array(z.object({
+  vars: z.object({ sampleId: z.string() }),
+  testCase: z.object({ metadata: z.object({ group: z.string().optional() }) }),
+  response: z.object({ output: z.string() }).optional()
+})) }) });
+
+type ComparisonReport = z.infer<typeof comparisonReportSchema>;
+
+function comparisonCoverage(report: ComparisonReport) {
+  const { planned, notExecuted } = report.summary;
+  return { planned, executed: planned - notExecuted, diagnosis: report.identity.groups.diagnosis ?? 0, notExecuted };
+}
+
+function readComparisonReport(path: string, side: 'baseline' | 'candidate') {
+  try {
+    return comparisonReportSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+  } catch {
+    throw new Error(`对照报告无效：${side}`);
+  }
+}
+
+async function comparisonNativeIssues(path: string, report: ComparisonReport): Promise<string[]> {
+  const { identity } = report;
+  try {
+    const expanded = identity.profile ? await import('./expanded-data.js') : undefined;
+    const { manifest, fixtures } = await loadSuite(identity.suite, expanded);
+    const fixturesDigest = contentDigest(fixtures);
+    if (identity.suiteVersion !== manifest.version || identity.datasetDigest !== manifest.datasetDigest ||
+        identity.fixtureVersion !== fixtures.version || identity.fixturesDigest !== fixturesDigest ||
+        identity.appliedDigest !== fixturesDigest || report.summary.planned !== manifest.planned ||
+        contentDigest(Object.entries(identity.groups).sort()) !== contentDigest(Object.entries(manifest.groups).sort())) {
+      return ['identity_unverified'];
+    }
+    const native = nativeRowsSchema.parse(JSON.parse(readFileSync(resolve(dirname(path), report.resultRef), 'utf8')));
+    const groups = Object.fromEntries(manifest.samples.map((sample) => [sample.sampleId, sample.group]));
+    // 复用门禁的分母、ID、分组、模式核对。对照保留有业务失败的完整运行。
+    const gate = evaluateNativeGate({
+      suite: identity.suite,
+      mode: identity.mode,
+      planned: manifest.planned,
+      expectedIds: manifest.samples.map((sample) => sample.sampleId),
+      expectedGroups: groups,
+      diagnosisIds: [],
+      results: native.results.results.map((row) => {
+        const { sampleId } = row.vars;
+        const observed = row.response?.output && identity.suite === 'policy'
+          ? readObservation(row.response.output)?.runMode : undefined;
+        const group = row.testCase.metadata.group ?? (identity.profile ? '' : groups[sampleId]);
+        return { sampleId, group, mode: observed, verdict: 'passed' };
+      })
+    });
+    return gate.reasons;
+  } catch {
+    return ['native_coverage_unverified'];
+  }
+}
+
+/** 对照门禁只核对公开报告的身份和原生覆盖，具体逐题差异仍由 Promptfoo 查看器呈现。 */
+export async function comparePublicReports(baselinePath: string, candidatePath: string) {
+  const baseline = readComparisonReport(baselinePath, 'baseline');
+  const candidate = readComparisonReport(candidatePath, 'candidate');
+  const base = baseline.identity;
+  const other = candidate.identity;
+  const reasons: string[] = [];
+  if (base.profile !== other.profile) reasons.push('profile_mismatch');
+  if (base.suite !== other.suite || base.suiteVersion !== other.suiteVersion) reasons.push('suite_version_mismatch');
+  if (base.datasetDigest !== other.datasetDigest) reasons.push('dataset_digest_mismatch');
+  if (base.fixtureVersion !== other.fixtureVersion || base.fixturesDigest !== other.fixturesDigest ||
+      base.appliedDigest !== other.appliedDigest) reasons.push('response_digest_mismatch');
+  if (contentDigest(Object.entries(base.groups).sort()) !== contentDigest(Object.entries(other.groups).sort())) {
+    reasons.push('groups_mismatch');
+  }
+  if (base.mode !== other.mode || base.model !== other.model || base.step !== other.step ||
+      base.scoringVersion !== other.scoringVersion || base.corpusVersion !== other.corpusVersion ||
+      base.toolVersion !== other.toolVersion || baseline.real?.maxCalls !== candidate.real?.maxCalls) {
+    reasons.push('configuration_mismatch');
+  }
+  for (const [side, report] of [['baseline', baseline], ['candidate', candidate]] as const) {
+    if (report.summary.notExecuted > 0 || report.resultCount !== report.summary.planned ||
+        (report.identity.mode === 'real' && (!report.real || report.real.remaining.length > 0))) {
+      reasons.push(`${side}_coverage_incomplete`);
+    }
+  }
+  if (reasons.length === 0) {
+    const [left, right] = await Promise.all([
+      comparisonNativeIssues(baselinePath, baseline), comparisonNativeIssues(candidatePath, candidate)
+    ]);
+    reasons.push(...left.map((reason) => `baseline_${reason}`), ...right.map((reason) => `candidate_${reason}`));
+  }
+  return { comparable: reasons.length === 0, reasons, baseline: comparisonCoverage(baseline), candidate: comparisonCoverage(candidate) };
 }
 
 /** 真机模式下把当前样本 ID 绑到 provider 的异步链，预算守卫据此按题计数。 */
@@ -614,44 +855,66 @@ export async function runPromptfooEval(
   deps: PromptfooRunDeps = {}
 ): Promise<PromptfooRunResult> {
   const options = parsePromptfooArgs(argv);
+  const selected = options.suite === 'all' ? PROMPTFOO_SUITES : [options.suite];
+  if (options.mode === 'real' && (!options.suiteExplicit || options.suite === 'all')) {
+    throw new Error('真实模式必须显式指定单个 --suite intent 或 --suite policy，禁止缺省或 all');
+  }
+  // all 的两套数据与固定响应先整体校验。即使某套失败，仍收集另一套的文件定位。
+  const expanded = options.profile ? await import('./expanded-data.js') : undefined;
+  const checked = await Promise.allSettled(selected.map((suite) => loadSuite(suite, expanded)));
+  const suites: LoadedSuite[] = [];
+  const issues: string[] = [];
+  for (const check of checked) {
+    if (check.status === 'fulfilled') {
+      suites.push(check.value);
+    } else if (!options.profile) {
+      throw check.reason;
+    } else {
+      issues.push(check.reason instanceof Error ? check.reason.message : '扩展批次读取失败');
+    }
+  }
+  if (issues.length) throw new Error(`评测数据校验失败：${issues.join('；')}`);
+
   const runId = options.runId ?? `run-${Date.now()}-${randomUUID().slice(0, 8)}`;
   const outputDir = resolve(options.outDir, runId);
+  // 严禁复用带正文的目录，避免旧复核结果被误认作当前报告。
+  const reviewPath = resolve(outputDir, 'policy', 'review-answers.json');
+  if ((options.reviewAnswers && existsSync(outputDir)) || existsSync(reviewPath)) {
+    throw new Error('运行 ID 与复核目录冲突，请更换运行 ID');
+  }
+  let realRequest: RealModeRequest | undefined;
+  let realBudget: RealModeBudget | undefined;
+  let realFetch: typeof fetch | undefined;
+  const reviewEvidence = new Map<string, string | undefined>();
+  if (options.mode === 'real') {
+    const { manifest } = suites[0]!;
+    realRequest = resolveRealMode({ ...options.realArgs, suite: manifest.suite }, manifest.planned, deps.env ?? process.env);
+    // 一次运行共用一个预算对象，不能每个套件各分配一份额度。
+    realBudget = newBudget(realRequest.maxCalls);
+    realFetch = createGuardedFetch(realRequest, realBudget, deps.fetchImpl,
+      options.reviewAnswers ? (id, body) => {
+        // 同题多次外呼时无法证明最终答复对应哪一次，保留正文供人工查看。
+        reviewEvidence.set(id, reviewEvidence.has(id) ? undefined : sentEvidenceDigest(body));
+      } : undefined);
+  }
+
   mkdirSync(outputDir, { recursive: true });
   // 必须在动态导入 Promptfoo 之前：0.120 的禁用遥测路径仍会发一条统计事件。
   installOfflineFetchGuard(options.mode);
   configureOffline(options.outDir, outputDir);
-
-  // 4.1：真实模式的套件选择必须在展开套件和导入框架之前确认；缺省或 all 一律零调用退出。
-  let realRequest: RealModeRequest | undefined;
-  let realBudget: RealModeBudget | undefined;
-  let realFetch: typeof fetch | undefined;
-  if (options.mode === 'real') {
-    if (!options.suiteExplicit || options.suite === 'all') {
-      throw new Error('真实模式必须显式指定单个 --suite intent 或 --suite policy，禁止缺省或 all');
-    }
-    const planned = options.suite === 'intent'
-      ? (await readIntentDataset()).samples.length
-      : (await readFrozenPolicySamples()).length;
-    realRequest = resolveRealMode({ ...options.realArgs, suite: options.suite }, planned, deps.env ?? process.env);
-    // 一次运行共用一个预算对象，不能每个套件各分配一份额度。
-    realBudget = newBudget(realRequest.maxCalls);
-    realFetch = createGuardedFetch(realRequest, realBudget, deps.fetchImpl);
-  }
-
   const { default: promptfoo } = await import('promptfoo');
-  const suites: PromptfooSuite[] = options.suite === 'all' ? [...PROMPTFOO_SUITES] : [options.suite];
   const reports: AnyPromptfooReport[] = [];
 
-  for (const suite of suites) {
+  for (const data of suites) {
+    const { suite, fixtures, manifest } = data;
     const suiteDir = resolve(outputDir, suite);
     mkdirSync(suiteDir, { recursive: true });
+    const identity = reportIdentityOf(manifest, realRequest, runId, fixtures, options.profile);
 
-    if (suite === 'intent') {
-      const dataset = await readIntentDataset();
-      const fixtures = await readIntentFixtures();
+    if (data.suite === 'intent') {
       const request = realRequest;
       const budget = realBudget;
-      const { testSuite, provider } = buildIntentTestSuite(dataset, fixtures, {
+      const { testSuite, provider } = buildIntentTestSuite(data, data.fixtures, {
         outputPath: resolve(suiteDir, 'promptfoo-results.json'),
         // 11.1：写入共用原生库供查看器回读；JSON 导出仍按 runId 隔离。
         writeLatestResults: true,
@@ -669,14 +932,11 @@ export async function runPromptfooEval(
           : {})
       });
       // 原生视图也要能区分真机与替身，以及不同运行 ID。
-      testSuite.description = `${testSuite.description ?? ''}｜模式=${options.mode}｜运行=${runId}`;
+      testSuite.description = `${testSuite.description ?? ''}｜版本=${identity.suiteVersion}｜模式=${options.mode}｜运行=${runId}`;
       if (request) bindSampleScope(testSuite);
       const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 4 });
-      const identity = reportIdentityOf('intent', request, runId, {
-        base: fixtures,
-        applied: fixtures
-      });
-      const report = buildReport(await record.toEvaluateSummary(), dataset.samples, identity);
+      const report = buildReport(await record.toEvaluateSummary(), data.samples, identity, manifest);
+      runManifests.set(report, manifest);
       report.mode = identity.mode;
       if (request && budget) report.real = realInfoOf(request, budget, report);
       const reportPath = resolve(suiteDir, 'report.json');
@@ -686,11 +946,13 @@ export async function runPromptfooEval(
       continue;
     }
 
-    const samples = await readFrozenPolicySamples();
-    const fixtures = await readPolicyFixtures();
     const request = realRequest;
     const budget = realBudget;
-    const { testSuite, provider } = buildPolicyTestSuite(samples, fixtures, {
+    const answers = new Map<string, string>();
+    const { testSuite, provider } = buildPolicyTestSuite(data.samples, data.fixtures, {
+      ...(options.reviewAnswers ? {
+        onReviewAnswer: (sampleId: string, text: string) => { answers.set(sampleId, text); }
+      } : {}),
       outputPath: resolve(suiteDir, 'promptfoo-results.json'),
       // 11.1：写入共用原生库供查看器回读；JSON 导出仍按 runId 隔离。
       writeLatestResults: true,
@@ -706,14 +968,23 @@ export async function runPromptfooEval(
           }
         : {})
     });
-    testSuite.description = `${testSuite.description ?? ''}｜模式=${options.mode}｜运行=${runId}`;
+    testSuite.description = `${testSuite.description ?? ''}｜版本=${identity.suiteVersion}｜模式=${options.mode}｜运行=${runId}`;
     if (request) bindSampleScope(testSuite);
     const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 1 });
-    const identity = reportIdentityOf('policy', request, runId, {
-      base: fixtures,
-      applied: fixtures
-    });
-    const report = buildPolicyReport(await record.toEvaluateSummary(), samples, identity);
+    const report = buildPolicyReport(await record.toEvaluateSummary(), data.samples, identity, manifest);
+    if (options.reviewAnswers) {
+      const rows = data.samples.map(({ sampleId }) => {
+        const text = answers.get(sampleId) ?? null;
+        const evidenceDigest = reviewEvidence.get(sampleId);
+        if (!evidenceDigest || !text) return { sampleId, text };
+        const rowDigest = createHash('sha256')
+          .update(JSON.stringify([runId, identity.datasetDigest, sampleId, text, evidenceDigest])).digest('hex');
+        return { sampleId, text, evidenceDigest, rowDigest };
+      });
+      writeFileSync(reviewPath, JSON.stringify({ runId, datasetDigest: identity.datasetDigest, rows }, null, 2) + '\n',
+        { flag: 'wx', mode: 0o600 });
+    }
+    runManifests.set(report, manifest);
     report.mode = report.identity.mode;
     if (request && budget) report.real = realInfoOf(request, budget, report);
     const reportPath = resolve(suiteDir, 'report.json');
@@ -755,7 +1026,7 @@ export function gateRunResult(result: PromptfooRunResult): NativeGateOutcome {
   const report = result;
   // 10.4：门禁的期望 ID、分组与模式来自运行前冻结清单，不从被校验的报告结果反推，
   // 否则未知样本、把必测题改标诊断、混入外来模式都无法被发现。
-  const manifest = frozenManifestOf(report.identity.suite);
+  const manifest = runManifests.get(report) ?? frozenManifestOf(report.identity.suite);
   const expectedIds = manifest.samples.map((item) => item.sampleId);
   const diagnosisIds = manifest.samples
     .filter((item) => item.group === 'diagnosis')

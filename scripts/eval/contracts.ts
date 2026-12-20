@@ -16,7 +16,7 @@ const sampleBase = {
   subset: z.enum(['dev', 'test'])
 } as const;
 
-const policySampleSchema = z
+export const policySampleSchema = z
   .object({
     ...sampleBase,
     kind: z.literal('policy'),

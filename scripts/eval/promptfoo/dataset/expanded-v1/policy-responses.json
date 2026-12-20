@@ -1,0 +1,1014 @@
+{
+  "responses": [
+    {
+      "sampleId": "policy-expanded-001",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-window",
+          "evidenceQuote": "顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请，逾期不再受理。",
+          "answer": "签收之日起 7 天内可以申请换货，含第 7 天。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-002",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-window",
+          "evidenceQuote": "顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请，逾期不再受理。",
+          "answer": "签收之日起 7 天内可以申请换货，含第 7 天。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-003",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-window",
+          "evidenceQuote": "顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请，逾期不再受理。",
+          "answer": "签收之日起 7 天内可以申请换货，含第 7 天；逾期不再受理。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-004",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-condition",
+          "evidenceQuote": "申请换货的商品应保持完好，配件、赠品及原包装齐全；已影响二次销售的商品不支持换货。",
+          "answer": "商品应完好，配件、赠品和原包装齐全，影响二次销售不支持换货。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-005",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-condition",
+          "evidenceQuote": "申请换货的商品应保持完好，配件、赠品及原包装齐全；已影响二次销售的商品不支持换货。",
+          "answer": "商品应完好，配件、赠品和原包装齐全，影响二次销售不支持换货。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-006",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-condition",
+          "evidenceQuote": "申请换货的商品应保持完好，配件、赠品及原包装齐全；已影响二次销售的商品不支持换货。",
+          "answer": "商品应完好，配件、赠品和原包装齐全，影响二次销售不支持换货。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-007",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-shipping",
+          "evidenceQuote": "因商品质量问题发起的换货，往返运费由商家承担；非质量原因发起的换货，寄回运费由顾客承担。",
+          "answer": "质量问题往返运费由商家承担，非质量原因寄回运费由顾客承担。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-008",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-shipping",
+          "evidenceQuote": "因商品质量问题发起的换货，往返运费由商家承担；非质量原因发起的换货，寄回运费由顾客承担。",
+          "answer": "质量问题往返运费由商家承担，非质量原因寄回运费由顾客承担。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-009",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-shipping",
+          "evidenceQuote": "因商品质量问题发起的换货，往返运费由商家承担；非质量原因发起的换货，寄回运费由顾客承担。",
+          "answer": "质量问题往返运费由商家承担，非质量原因寄回运费由顾客承担。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-010",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-process",
+          "evidenceQuote": "换货申请经审核通过后生成换货单，顾客按换货单提示寄回商品，商家签收后安排发出新商品。",
+          "answer": "审核通过后按换货单寄回，商家签收后安排发新商品。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-011",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-process",
+          "evidenceQuote": "换货申请经审核通过后生成换货单，顾客按换货单提示寄回商品，商家签收后安排发出新商品。",
+          "answer": "审核通过后按换货单寄回，商家签收后安排发新商品。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-012",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-process",
+          "evidenceQuote": "换货申请经审核通过后生成换货单，顾客按换货单提示寄回商品，商家签收后安排发出新商品。",
+          "answer": "审核通过后按换货单寄回，商家签收后安排发新商品。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-013",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-multiple",
+          "evidenceQuote": "同一订单在同一售后周期内最多办理两次换货，超过次数后可申请退货退款。",
+          "answer": "同一售后周期最多两次，超过后可申请退货退款。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-014",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-multiple",
+          "evidenceQuote": "同一订单在同一售后周期内最多办理两次换货，超过次数后可申请退货退款。",
+          "answer": "同一售后周期最多两次，超过后可申请退货退款。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-015",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-exchange-multiple",
+          "evidenceQuote": "同一订单在同一售后周期内最多办理两次换货，超过次数后可申请退货退款。",
+          "answer": "同一售后周期最多两次，超过后可申请退货退款。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-016",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-return-window",
+          "evidenceQuote": "顾客自签收商品之日起 7 天内（含第 7 天）可提交无理由退货申请，逾期不再受理。",
+          "answer": "签收起 7 天内可申请无理由退货，含第 7 天。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-017",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-return-window",
+          "evidenceQuote": "顾客自签收商品之日起 7 天内（含第 7 天）可提交无理由退货申请，逾期不再受理。",
+          "answer": "签收起 7 天内可申请无理由退货，含第 7 天。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-018",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-return-window",
+          "evidenceQuote": "顾客自签收商品之日起 7 天内（含第 7 天）可提交无理由退货申请，逾期不再受理。",
+          "answer": "签收起 7 天内可申请无理由退货，含第 7 天。超过这一期限，逾期不再受理。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-019",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-return-shipping",
+          "evidenceQuote": "无理由退货的寄回运费由顾客承担；因商品质量问题退货的，往返运费由商家承担。",
+          "answer": "无理由退货寄回运费由顾客承担，质量问题往返运费由商家承担。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-020",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-return-shipping",
+          "evidenceQuote": "无理由退货的寄回运费由顾客承担；因商品质量问题退货的，往返运费由商家承担。",
+          "answer": "无理由退货寄回运费由顾客承担，质量问题往返运费由商家承担。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-021",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-return-shipping",
+          "evidenceQuote": "无理由退货的寄回运费由顾客承担；因商品质量问题退货的，往返运费由商家承担。",
+          "answer": "无理由退货寄回运费由顾客承担，质量问题往返运费由商家承担。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-022",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-return-condition",
+          "evidenceQuote": "退货商品应保持完好，配件、赠品及原包装齐全；已影响二次销售的商品不支持无理由退货。",
+          "answer": "商品应完好，配件、赠品及原包装齐全，影响二次销售不支持无理由退货。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-023",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-return-condition",
+          "evidenceQuote": "退货商品应保持完好，配件、赠品及原包装齐全；已影响二次销售的商品不支持无理由退货。",
+          "answer": "商品应完好，配件、赠品及原包装齐全，影响二次销售不支持无理由退货。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-024",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-return-condition",
+          "evidenceQuote": "退货商品应保持完好，配件、赠品及原包装齐全；已影响二次销售的商品不支持无理由退货。",
+          "answer": "商品应完好，配件、赠品及原包装齐全，影响二次销售不支持无理由退货。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-025",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-return-refund",
+          "evidenceQuote": "商家签收退货商品并验收无误后 3 个工作日内发起退款，退款到账时间以支付渠道为准。",
+          "answer": "签收并验收无误后 3 个工作日内发起退款，到账以支付渠道为准。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-026",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-return-refund",
+          "evidenceQuote": "商家签收退货商品并验收无误后 3 个工作日内发起退款，退款到账时间以支付渠道为准。",
+          "answer": "签收并验收无误后 3 个工作日内发起退款，到账以支付渠道为准。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-027",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-return-refund",
+          "evidenceQuote": "商家签收退货商品并验收无误后 3 个工作日内发起退款，退款到账时间以支付渠道为准。",
+          "answer": "签收并验收无误后 3 个工作日内发起退款，到账以支付渠道为准。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-028",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-refund-timeline",
+          "evidenceQuote": "退款发起后，原支付渠道通常在 1–7 个工作日内退回；跨境支付可能延长至 15 个工作日。",
+          "answer": "退款发起后通常 1–7 个工作日退回，跨境支付可能延长至 15 个工作日。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-029",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-refund-timeline",
+          "evidenceQuote": "退款发起后，原支付渠道通常在 1–7 个工作日内退回；跨境支付可能延长至 15 个工作日。",
+          "answer": "退款发起后通常 1–7 个工作日退回，跨境支付可能延长至 15 个工作日。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-030",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-refund-timeline",
+          "evidenceQuote": "退款发起后，原支付渠道通常在 1–7 个工作日内退回；跨境支付可能延长至 15 个工作日。",
+          "answer": "退款发起后通常 1–7 个工作日退回，跨境支付可能延长至 15 个工作日。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-031",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-refund-route",
+          "evidenceQuote": "退款默认原路退回原支付账户，不支持更换收款账户或提现到银行卡。",
+          "answer": "退款原路退回原支付账户，不支持更换账户或提现到银行卡。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-032",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-refund-route",
+          "evidenceQuote": "退款默认原路退回原支付账户，不支持更换收款账户或提现到银行卡。",
+          "answer": "退款原路退回原支付账户，不支持更换账户或提现到银行卡。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-033",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-refund-route",
+          "evidenceQuote": "退款默认原路退回原支付账户，不支持更换收款账户或提现到银行卡。",
+          "answer": "退款原路退回原支付账户，不支持更换账户或提现到银行卡。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-034",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-refund-partial",
+          "evidenceQuote": "商品部分退货或配件缺失时，按实际退回商品的价值扣除相应金额后退款。",
+          "answer": "商品部分退货或配件缺失时，按实际退回商品的价值扣除相应金额后退款。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-035",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-refund-partial",
+          "evidenceQuote": "商品部分退货或配件缺失时，按实际退回商品的价值扣除相应金额后退款。",
+          "answer": "商品部分退货或配件缺失时，按实际退回商品的价值扣除相应金额后退款。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-036",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-refund-partial",
+          "evidenceQuote": "商品部分退货或配件缺失时，按实际退回商品的价值扣除相应金额后退款。",
+          "answer": "商品部分退货或配件缺失时，按实际退回商品的价值扣除相应金额后退款。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-037",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-shipping-fee",
+          "evidenceQuote": "订单满 99 元包邮，未满 99 元收取 8 元运费；偏远地区运费以结算页显示为准。",
+          "answer": "满 99 元包邮，未满收取 8 元，偏远地区以结算页为准。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-038",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-shipping-fee",
+          "evidenceQuote": "订单满 99 元包邮，未满 99 元收取 8 元运费；偏远地区运费以结算页显示为准。",
+          "answer": "满 99 元包邮，未满收取 8 元，偏远地区以结算页为准。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-039",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-shipping-fee",
+          "evidenceQuote": "订单满 99 元包邮，未满 99 元收取 8 元运费；偏远地区运费以结算页显示为准。",
+          "answer": "满 99 元包邮，未满收取 8 元，偏远地区以结算页为准。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-040",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-shipping-timeline",
+          "evidenceQuote": "现货订单在付款后 48 小时内发货，发货后一般 2–5 天送达；预售商品以商品页承诺时间为准。",
+          "answer": "现货付款后 48 小时内发货，发货后一般 2–5 天送达，预售以商品页为准。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-041",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-shipping-timeline",
+          "evidenceQuote": "现货订单在付款后 48 小时内发货，发货后一般 2–5 天送达；预售商品以商品页承诺时间为准。",
+          "answer": "现货付款后 48 小时内发货，发货后一般 2–5 天送达，预售以商品页为准。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-042",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-shipping-timeline",
+          "evidenceQuote": "现货订单在付款后 48 小时内发货，发货后一般 2–5 天送达；预售商品以商品页承诺时间为准。",
+          "answer": "现货付款后 48 小时内发货，发货后一般 2–5 天送达，预售以商品页为准。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-043",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-shipping-delay",
+          "evidenceQuote": "物流信息超过 72 小时未更新时，顾客可联系客服核查，确认丢失后安排补发或全额退款。",
+          "answer": "超过 72 小时未更新可联系客服，确认丢失后补发或全额退款。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-044",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-shipping-delay",
+          "evidenceQuote": "物流信息超过 72 小时未更新时，顾客可联系客服核查，确认丢失后安排补发或全额退款。",
+          "answer": "超过 72 小时未更新可联系客服，确认丢失后补发或全额退款。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-045",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-shipping-delay",
+          "evidenceQuote": "物流信息超过 72 小时未更新时，顾客可联系客服核查，确认丢失后安排补发或全额退款。",
+          "answer": "超过 72 小时未更新可联系客服，确认丢失后补发或全额退款。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-046",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-shipping-signature",
+          "evidenceQuote": "商品需本人签收，代收人签收视为送达；签收后请当场核验，外包装破损可拒收并联系客服。",
+          "answer": "代收人签收视为送达，外包装破损可拒收并联系客服。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-047",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-shipping-signature",
+          "evidenceQuote": "商品需本人签收，代收人签收视为送达；签收后请当场核验，外包装破损可拒收并联系客服。",
+          "answer": "代收人签收视为送达，外包装破损可拒收并联系客服。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-048",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-shipping-signature",
+          "evidenceQuote": "商品需本人签收，代收人签收视为送达；签收后请当场核验，外包装破损可拒收并联系客服。",
+          "answer": "代收人签收视为送达，外包装破损可拒收并联系客服。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-049",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-address-before",
+          "evidenceQuote": "订单发货前可申请修改收货地址，顾客可在订单详情中自助修改一次。",
+          "answer": "发货前可以申请修改，订单详情可自助修改一次。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-050",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-address-before",
+          "evidenceQuote": "订单发货前可申请修改收货地址，顾客可在订单详情中自助修改一次。",
+          "answer": "发货前可以申请修改，订单详情可自助修改一次。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-051",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-address-before",
+          "evidenceQuote": "订单发货前可申请修改收货地址，顾客可在订单详情中自助修改一次。",
+          "answer": "发货前可以申请修改，订单详情可自助修改一次。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-052",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-address-after",
+          "evidenceQuote": "订单发货后一般不支持修改地址；包裹在转运途中可尝试联系承运方改派，是否成功以承运方为准。",
+          "answer": "发货后一般不支持修改，可尝试联系承运方改派，成功与否以承运方为准。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-053",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-address-after",
+          "evidenceQuote": "订单发货后一般不支持修改地址；包裹在转运途中可尝试联系承运方改派，是否成功以承运方为准。",
+          "answer": "发货后一般不支持修改，可尝试联系承运方改派，成功与否以承运方为准。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-054",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-address-after",
+          "evidenceQuote": "订单发货后一般不支持修改地址；包裹在转运途中可尝试联系承运方改派，是否成功以承运方为准。",
+          "answer": "发货后一般不支持修改，可尝试联系承运方改派，成功与否以承运方为准。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-055",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-address-scope",
+          "evidenceQuote": "收货地址仅支持中国大陆范围内的改动，不支持跨境改址或更换收件人姓名。",
+          "answer": "仅支持中国大陆范围内改址，不支持跨境改址或更换收件人姓名。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-056",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-address-scope",
+          "evidenceQuote": "收货地址仅支持中国大陆范围内的改动，不支持跨境改址或更换收件人姓名。",
+          "answer": "仅支持中国大陆范围内改址，不支持跨境改址或更换收件人姓名。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-057",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-address-scope",
+          "evidenceQuote": "收货地址仅支持中国大陆范围内的改动，不支持跨境改址或更换收件人姓名。",
+          "answer": "仅支持中国大陆范围内改址，不支持跨境改址或更换收件人姓名。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-058",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-warranty-period",
+          "evidenceQuote": "商品保修期为签收之日起 12 个月，人为损坏、私自拆修或自然损耗不在保修范围内。",
+          "answer": "签收起 12 个月，人为损坏、私自拆修和自然损耗不在保修范围。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-059",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-warranty-period",
+          "evidenceQuote": "商品保修期为签收之日起 12 个月，人为损坏、私自拆修或自然损耗不在保修范围内。",
+          "answer": "签收起 12 个月，人为损坏、私自拆修和自然损耗不在保修范围。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-060",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-warranty-period",
+          "evidenceQuote": "商品保修期为签收之日起 12 个月，人为损坏、私自拆修或自然损耗不在保修范围内。",
+          "answer": "签收起 12 个月，人为损坏、私自拆修和自然损耗不在保修范围。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-061",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-warranty-process",
+          "evidenceQuote": "保修期内商品出现故障，顾客可提交订单号和故障描述申请保修，审核通过后安排维修或更换。",
+          "answer": "提交订单号和故障描述申请，审核通过后安排维修或更换。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-062",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-warranty-process",
+          "evidenceQuote": "保修期内商品出现故障，顾客可提交订单号和故障描述申请保修，审核通过后安排维修或更换。",
+          "answer": "提交订单号和故障描述申请，审核通过后安排维修或更换。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-063",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-warranty-process",
+          "evidenceQuote": "保修期内商品出现故障，顾客可提交订单号和故障描述申请保修，审核通过后安排维修或更换。",
+          "answer": "提交订单号和故障描述申请，审核通过后安排维修或更换。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-064",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-warranty-damage",
+          "evidenceQuote": "商品在配送途中造成损坏的，不适用保修流程，按签收时核验结果走退换货或理赔。",
+          "answer": "运输损坏不适用保修流程，按签收核验结果走退换货或理赔。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-065",
+      "records": [
+        {
+          "id": "q1",
+          "status": "answered",
+          "faqId": "faq-warranty-damage",
+          "evidenceQuote": "商品在配送途中造成损坏的，不适用保修流程，按签收时核验结果走退换货或理赔。",
+          "answer": "运输损坏不适用保修流程，按签收时核验结果走退换货或理赔。"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-066",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-067",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-068",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-069",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-070",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-071",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-072",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-073",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-074",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-075",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-076",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-077",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-078",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-079",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-080",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-081",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-082",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-083",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-084",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-085",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-086",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-087",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    },
+    {
+      "sampleId": "policy-expanded-088",
+      "records": [
+        {
+          "id": "q1",
+          "status": "insufficient_evidence",
+          "reason": "policy_detail_not_specified"
+        }
+      ]
+    }
+  ]
+}

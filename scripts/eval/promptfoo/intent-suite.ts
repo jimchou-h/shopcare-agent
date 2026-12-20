@@ -1,6 +1,6 @@
 import type { EvaluateTestSuite } from 'promptfoo';
-import type { IntentDataset } from './contracts.js';
-import type { IntentFixtures } from './intent-fixtures.js';
+import type { IntentSample } from './contracts.js';
+import type { IntentFixtureSet } from './intent-fixtures.js';
 import { createIntentProvider, type IntentProvider, type IntentProviderOptions } from './intent-provider.js';
 
 export interface IntentSuite {
@@ -13,8 +13,8 @@ export interface IntentSuite {
  * 缓存、分享、最新结果写入分别关闭，结果只落到本地显式目录。
  */
 export function buildIntentTestSuite(
-  dataset: IntentDataset,
-  fixtures: IntentFixtures,
+  dataset: { samples: readonly IntentSample[] },
+  fixtures: IntentFixtureSet,
   options: Omit<IntentProviderOptions, 'fixtures'> & { outputPath?: string; writeLatestResults?: boolean } = {}
 ): IntentSuite {
   const provider = createIntentProvider({ ...options, fixtures });

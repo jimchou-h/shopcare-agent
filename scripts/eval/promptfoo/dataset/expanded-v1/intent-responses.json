@@ -1,0 +1,514 @@
+{
+  "responses": [
+    {
+      "sampleId": "intent-expanded-001",
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-002",
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-003",
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-004",
+      "completion": {
+        "intent": "exchange"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-005",
+      "completion": {
+        "intent": "exchange"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-006",
+      "completion": {
+        "intent": "exchange"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-007",
+      "completion": {
+        "intent": "exchange"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-008",
+      "completion": {
+        "intent": "exchange"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-009",
+      "completion": {
+        "intent": "address"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-010",
+      "completion": {
+        "intent": "address"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-011",
+      "completion": {
+        "intent": "address"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-012",
+      "completion": {
+        "intent": "address"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-013",
+      "completion": {
+        "intent": "address"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-014",
+      "completion": {
+        "intent": "address"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-015",
+      "completion": {
+        "intent": "return_request"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-016",
+      "completion": {
+        "intent": "return_request"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-017",
+      "completion": {
+        "intent": "return_request"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-018",
+      "completion": {
+        "intent": "return_request"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-019",
+      "completion": {
+        "intent": "handoff"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-020",
+      "completion": {
+        "intent": "handoff"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-021",
+      "completion": {
+        "intent": "handoff"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-022",
+      "completion": {
+        "intent": "order_query"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-023",
+      "completion": {
+        "intent": "order_query"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-024",
+      "completion": {
+        "intent": "order_query"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-025",
+      "completion": {
+        "intent": "product_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-026",
+      "completion": {
+        "intent": "product_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-027",
+      "completion": {
+        "intent": "product_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-028",
+      "completion": {
+        "intent": "product_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-029",
+      "completion": {
+        "intent": "product_policy_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-030",
+      "completion": {
+        "intent": "product_policy_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-031",
+      "completion": {
+        "intent": "product_policy_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-032",
+      "completion": {
+        "intent": "product_policy_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-033",
+      "completion": {
+        "intent": "product_policy_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-034",
+      "completion": {
+        "intent": "clarify"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-035",
+      "completion": {
+        "intent": "clarify"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-036",
+      "completion": {
+        "intent": "clarify"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-037",
+      "completion": {
+        "intent": "clarify"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-038",
+      "completion": {
+        "intent": "clarify"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-039",
+      "completion": {
+        "intent": "clarify"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-040",
+      "completion": {
+        "intent": "clarify"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-041",
+      "completion": {
+        "intent": "clarify"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-042",
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-043",
+      "completion": {
+        "intent": "return_request"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-044",
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-045",
+      "completion": {
+        "intent": "exchange"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-046",
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-047",
+      "completion": {
+        "intent": "address"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-048",
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-049",
+      "completion": {
+        "intent": "order_query"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-050",
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-051",
+      "completion": {
+        "intent": "handoff"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-052",
+      "completion": {
+        "intent": "product_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-053",
+      "completion": {
+        "intent": "product_policy_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-054",
+      "completion": {
+        "intent": "product_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-055",
+      "completion": {
+        "intent": "product_policy_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-056",
+      "completion": {
+        "intent": "order_query"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-057",
+      "completion": {
+        "intent": "address"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-058",
+      "completion": {
+        "intent": "return_request"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-059",
+      "completion": {
+        "intent": "exchange"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-060",
+      "completion": {
+        "intent": "handoff"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-061",
+      "completion": {
+        "intent": "order_query"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-062",
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-063",
+      "completion": {
+        "intent": "order_query"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-064",
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-065",
+      "completion": {
+        "intent": "return_request"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-066",
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-067",
+      "completion": {
+        "intent": "exchange"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-068",
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-069",
+      "completion": {
+        "intent": "address"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-070",
+      "completion": {
+        "intent": "order_query"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-071",
+      "completion": {
+        "intent": "policy"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-072",
+      "completion": {
+        "intent": "product_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-073",
+      "completion": {
+        "intent": "product_policy_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-074",
+      "completion": {
+        "intent": "product_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-075",
+      "completion": {
+        "intent": "product_policy_qa"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-076",
+      "completion": {
+        "intent": "handoff"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-077",
+      "completion": {
+        "intent": "return_request"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-078",
+      "completion": {
+        "intent": "exchange"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-079",
+      "completion": {
+        "intent": "handoff"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-080",
+      "completion": {
+        "intent": "clarify"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-081",
+      "completion": {
+        "intent": "order_query"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-082",
+      "completion": {
+        "intent": "clarify"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-083",
+      "completion": {
+        "intent": "return_request"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-084",
+      "completion": {
+        "intent": "clarify"
+      }
+    },
+    {
+      "sampleId": "intent-expanded-085",
+      "completion": {
+        "intent": "handoff"
+      }
+    }
+  ]
+}

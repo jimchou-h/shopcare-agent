@@ -68,7 +68,6 @@ interface ScoreFlags {
   citationCorrect?: boolean;
   modelCorrectRefusal?: boolean;
   falseRefusal?: boolean;
-  noEvidenceFalseAnswer?: boolean;
 }
 
 function resultOf(
@@ -95,12 +94,24 @@ function resultOf(
     citationCorrect: flags.citationCorrect === true,
     modelCorrectRefusal: flags.modelCorrectRefusal === true,
     falseRefusal: flags.falseRefusal === true,
-    noEvidenceFalseAnswer: flags.noEvidenceFalseAnswer === true
+    noEvidenceFalseAnswer: false
   };
 }
 
 /** 区分模型表现、服务端引用校验和端到端结果，不按 HTTP 200 或最终标签单独给通过。 */
 export function gradePolicyObservation(
+  sample: FrozenPolicySample,
+  observation: PolicyObservation | undefined,
+  explicitMode?: 'fixture' | 'real'
+): PolicyScore {
+  const score = gradeOutcome(sample, observation, explicitMode);
+  // 只按顾客收到的终态统计误答。模型曾输出答案但最终被拦截时，仍保留模型失败归因。
+  score.noEvidenceFalseAnswer = sample.group === 'no_evidence' &&
+    observation?.httpStatus === 200 && observation.status === 'answered';
+  return score;
+}
+
+function gradeOutcome(
   sample: FrozenPolicySample,
   observation: PolicyObservation | undefined,
   explicitMode?: 'fixture' | 'real'
@@ -178,7 +189,7 @@ export function gradePolicyObservation(
     }
     if (status === 'answered') {
       return resultOf('failed', 'failed', 'rejected', 'not_applicable', 'failed',
-        'failed: 无依据题被回答', undefined, false, { noEvidenceFalseAnswer: true });
+        'failed: 无依据题被回答');
     }
     if (!explicitRefusal || !finalRefusal) {
       return resultOf('failed', 'failed', 'not_observed', 'not_applicable', 'failed',

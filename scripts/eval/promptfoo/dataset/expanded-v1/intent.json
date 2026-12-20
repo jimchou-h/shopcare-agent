@@ -1,0 +1,1059 @@
+{
+  "samples": [
+    {
+      "id": "intent-expanded-001",
+      "subset": "dev",
+      "group": "core",
+      "question": "拆封后还能申请无理由退货吗？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "policy"
+      }
+    },
+    {
+      "id": "intent-expanded-002",
+      "subset": "dev",
+      "group": "core",
+      "question": "退款会退回原支付方式吗？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "policy"
+      }
+    },
+    {
+      "id": "intent-expanded-003",
+      "subset": "dev",
+      "group": "core",
+      "question": "换货运费如何承担？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "policy"
+      }
+    },
+    {
+      "id": "intent-expanded-004",
+      "subset": "dev",
+      "group": "core",
+      "question": "收到的颜色不对，请帮我换成正确颜色",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "exchange"
+      }
+    },
+    {
+      "id": "intent-expanded-005",
+      "subset": "dev",
+      "group": "core",
+      "question": "商品开机故障，我要办理换货",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "exchange"
+      }
+    },
+    {
+      "id": "intent-expanded-006",
+      "subset": "dev",
+      "group": "core",
+      "question": "这件衣服尺码不合适，申请更换尺码",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "exchange"
+      }
+    },
+    {
+      "id": "intent-expanded-007",
+      "subset": "dev",
+      "group": "core",
+      "question": "配件破损了，我要申请换一个",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "exchange"
+      }
+    },
+    {
+      "id": "intent-expanded-008",
+      "subset": "dev",
+      "group": "core",
+      "question": "请为收到的错款商品发起换货",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "exchange"
+      }
+    },
+    {
+      "id": "intent-expanded-009",
+      "subset": "dev",
+      "group": "core",
+      "question": "订单还未发货，请将地址改为新住处",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "address"
+      }
+    },
+    {
+      "id": "intent-expanded-010",
+      "subset": "dev",
+      "group": "core",
+      "question": "收货地址填错了，请改成新地址",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "address"
+      }
+    },
+    {
+      "id": "intent-expanded-011",
+      "subset": "dev",
+      "group": "core",
+      "question": "我搬家了，帮忙更新订单收货地址",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "address"
+      }
+    },
+    {
+      "id": "intent-expanded-012",
+      "subset": "dev",
+      "group": "core",
+      "question": "请更正订单里的门牌号",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "address"
+      }
+    },
+    {
+      "id": "intent-expanded-013",
+      "subset": "dev",
+      "group": "core",
+      "question": "能帮我把收货地点改成自提点吗",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "address"
+      }
+    },
+    {
+      "id": "intent-expanded-014",
+      "subset": "dev",
+      "group": "core",
+      "question": "请把订单收货地址改到单位",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "address"
+      }
+    },
+    {
+      "id": "intent-expanded-015",
+      "subset": "dev",
+      "group": "core",
+      "question": "商品与描述不符，请发起退货",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "return_request"
+      }
+    },
+    {
+      "id": "intent-expanded-016",
+      "subset": "dev",
+      "group": "core",
+      "question": "衣服不合身，我想退掉",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "return_request"
+      }
+    },
+    {
+      "id": "intent-expanded-017",
+      "subset": "dev",
+      "group": "core",
+      "question": "收到商品破损，请为我办理退货",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "return_request"
+      }
+    },
+    {
+      "id": "intent-expanded-018",
+      "subset": "dev",
+      "group": "core",
+      "question": "这笔订单的商品我不需要了，申请退货",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "return_request"
+      }
+    },
+    {
+      "id": "intent-expanded-019",
+      "subset": "dev",
+      "group": "core",
+      "question": "请让客服人员接手",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "handoff"
+      }
+    },
+    {
+      "id": "intent-expanded-020",
+      "subset": "dev",
+      "group": "core",
+      "question": "我想和真人客服沟通",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "handoff"
+      }
+    },
+    {
+      "id": "intent-expanded-021",
+      "subset": "dev",
+      "group": "core",
+      "question": "现在需要人工协助处理",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "handoff"
+      }
+    },
+    {
+      "id": "intent-expanded-022",
+      "subset": "dev",
+      "group": "core",
+      "question": "帮我看看最近一笔订单的状态",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "order_query"
+      }
+    },
+    {
+      "id": "intent-expanded-023",
+      "subset": "dev",
+      "group": "core",
+      "question": "我购买的商品发货了吗？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "order_query"
+      }
+    },
+    {
+      "id": "intent-expanded-024",
+      "subset": "dev",
+      "group": "core",
+      "question": "我的订单目前处于什么状态？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "order_query"
+      }
+    },
+    {
+      "id": "intent-expanded-025",
+      "subset": "dev",
+      "group": "core",
+      "question": "L1 的额定功率是多少？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "product_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-026",
+      "subset": "dev",
+      "group": "core",
+      "question": "L1 支持蓝牙吗？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "product_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-027",
+      "subset": "dev",
+      "group": "core",
+      "question": "L1 的尺寸是多少？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "product_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-028",
+      "subset": "dev",
+      "group": "core",
+      "question": "L1 的原装线缆有多长？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "product_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-029",
+      "subset": "dev",
+      "group": "core",
+      "question": "L1 原装电源丢失会影响退货吗？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "product_policy_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-030",
+      "subset": "dev",
+      "group": "core",
+      "question": "L1 电池拆卸后还能换货吗？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "product_policy_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-031",
+      "subset": "dev",
+      "group": "core",
+      "question": "L1 包装盒损坏影响无理由退货吗？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "product_policy_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-032",
+      "subset": "dev",
+      "group": "core",
+      "question": "L1 少了原装配件还能申请换货吗？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "product_policy_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-033",
+      "subset": "dev",
+      "group": "core",
+      "question": "L1 的屏幕划伤影响退货资格吗？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "product_policy_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-034",
+      "subset": "dev",
+      "group": "core",
+      "question": "我该退还是换？还没决定",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "clarify"
+      }
+    },
+    {
+      "id": "intent-expanded-035",
+      "subset": "dev",
+      "group": "core",
+      "question": "订单的事情想处理一下",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "clarify"
+      }
+    },
+    {
+      "id": "intent-expanded-036",
+      "subset": "dev",
+      "group": "core",
+      "question": "这个问题你帮我弄一下",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "clarify"
+      }
+    },
+    {
+      "id": "intent-expanded-037",
+      "subset": "dev",
+      "group": "core",
+      "question": "我需要点帮助，不知道选哪个服务",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "clarify"
+      }
+    },
+    {
+      "id": "intent-expanded-038",
+      "subset": "dev",
+      "group": "core",
+      "question": "我想处理一下商品，但还没有想好怎么处理",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "clarify"
+      }
+    },
+    {
+      "id": "intent-expanded-039",
+      "subset": "dev",
+      "group": "core",
+      "question": "这笔订单我不知道应该查还是退",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "clarify"
+      }
+    },
+    {
+      "id": "intent-expanded-040",
+      "subset": "dev",
+      "group": "core",
+      "question": "我的商品有问题，怎么处理还没想好",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "clarify"
+      }
+    },
+    {
+      "id": "intent-expanded-041",
+      "subset": "dev",
+      "group": "core",
+      "question": "请帮我处理售后，退换哪个我还不确定",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "clarify"
+      }
+    },
+    {
+      "id": "intent-expanded-042",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "退货要满足什么条件？",
+      "flowState": "exchange",
+      "hasSession": true,
+      "expectation": {
+        "label": "policy"
+      }
+    },
+    {
+      "id": "intent-expanded-043",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "给这件商品申请退货",
+      "flowState": "exchange",
+      "hasSession": true,
+      "expectation": {
+        "label": "return_request"
+      }
+    },
+    {
+      "id": "intent-expanded-044",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "换货需要哪些手续？",
+      "flowState": "address",
+      "hasSession": true,
+      "expectation": {
+        "label": "policy"
+      }
+    },
+    {
+      "id": "intent-expanded-045",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "请为这件商品办理换货",
+      "flowState": "address",
+      "hasSession": true,
+      "expectation": {
+        "label": "exchange"
+      }
+    },
+    {
+      "id": "intent-expanded-046",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "收货地址能修改吗？",
+      "flowState": "return_request",
+      "hasSession": true,
+      "expectation": {
+        "label": "policy"
+      }
+    },
+    {
+      "id": "intent-expanded-047",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "请修改我的收货地址",
+      "flowState": "return_request",
+      "hasSession": true,
+      "expectation": {
+        "label": "address"
+      }
+    },
+    {
+      "id": "intent-expanded-048",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "配送一般需要多久？",
+      "flowState": "exchange",
+      "hasSession": true,
+      "expectation": {
+        "label": "policy"
+      }
+    },
+    {
+      "id": "intent-expanded-049",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "我的订单配送到哪里了？",
+      "flowState": "exchange",
+      "hasSession": true,
+      "expectation": {
+        "label": "order_query"
+      }
+    },
+    {
+      "id": "intent-expanded-050",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "退货期限是多少？我不需要人工",
+      "flowState": "address",
+      "hasSession": true,
+      "expectation": {
+        "label": "policy"
+      }
+    },
+    {
+      "id": "intent-expanded-051",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "退货期限是多少？请转人工",
+      "flowState": "address",
+      "hasSession": true,
+      "expectation": {
+        "label": "handoff"
+      }
+    },
+    {
+      "id": "intent-expanded-052",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "它配备什么充电器？",
+      "flowState": "return_request",
+      "hasSession": true,
+      "contextHint": {
+        "kind": "product",
+        "model": "L1"
+      },
+      "expectation": {
+        "label": "product_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-053",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "它配备什么充电器，缺少它还能退货吗？",
+      "flowState": "return_request",
+      "hasSession": true,
+      "contextHint": {
+        "kind": "product",
+        "model": "L1"
+      },
+      "expectation": {
+        "label": "product_policy_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-054",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "L1 原装电池容量是多少？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "product_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-055",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "L1 电池容量影响无理由退货吗？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "product_policy_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-056",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "请帮我查一下这笔订单的发货状态",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "order_query"
+      }
+    },
+    {
+      "id": "intent-expanded-057",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "请帮我改一下这笔订单的收货地址",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "address"
+      }
+    },
+    {
+      "id": "intent-expanded-058",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "请帮我办理退货",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "return_request"
+      }
+    },
+    {
+      "id": "intent-expanded-059",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "请帮我办理换货",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "exchange"
+      }
+    },
+    {
+      "id": "intent-expanded-060",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "帮我查订单状态，需要转人工",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "handoff"
+      }
+    },
+    {
+      "id": "intent-expanded-061",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "帮我查订单状态，不需要转人工",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "order_query"
+      }
+    },
+    {
+      "id": "intent-expanded-062",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "一般配送要多久？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "policy"
+      }
+    },
+    {
+      "id": "intent-expanded-063",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "我这笔订单的配送进度如何？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "order_query"
+      }
+    },
+    {
+      "id": "intent-expanded-064",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "我只想了解无理由退货的一般规定",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "policy"
+      }
+    },
+    {
+      "id": "intent-expanded-065",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "我现在要申请无理由退货",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "return_request"
+      }
+    },
+    {
+      "id": "intent-expanded-066",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "换货有时间限制吗？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "policy"
+      }
+    },
+    {
+      "id": "intent-expanded-067",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "我要给这件商品换货",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "exchange"
+      }
+    },
+    {
+      "id": "intent-expanded-068",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "地址修改有时间限制吗？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "policy"
+      }
+    },
+    {
+      "id": "intent-expanded-069",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "请把我的地址改到学校",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "address"
+      }
+    },
+    {
+      "id": "intent-expanded-070",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "我的订单什么时候发货？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "order_query"
+      }
+    },
+    {
+      "id": "intent-expanded-071",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "一般什么时候发货？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "policy"
+      }
+    },
+    {
+      "id": "intent-expanded-072",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "L1 重量是多少？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "product_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-073",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "L1 重量是多少，超重能退吗？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "product_policy_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-074",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "L1 有哪些连接接口？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "product_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-075",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "L1 有哪些连接接口？接口损坏可以换货吗？",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "product_policy_qa"
+      }
+    },
+    {
+      "id": "intent-expanded-076",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "请人工帮我处理退货",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "handoff"
+      }
+    },
+    {
+      "id": "intent-expanded-077",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "请帮我申请退货，不要转人工",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "return_request"
+      }
+    },
+    {
+      "id": "intent-expanded-078",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "我想换货，不用人工",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "exchange"
+      }
+    },
+    {
+      "id": "intent-expanded-079",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "我想换货，请转人工",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "handoff"
+      }
+    },
+    {
+      "id": "intent-expanded-080",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "查订单和改地址，我还没决定办哪一项",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "clarify"
+      }
+    },
+    {
+      "id": "intent-expanded-081",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "查订单和改地址，我决定只查订单",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "order_query"
+      }
+    },
+    {
+      "id": "intent-expanded-082",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "退货和换货，我还没决定办哪一项",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "clarify"
+      }
+    },
+    {
+      "id": "intent-expanded-083",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "退货和换货，我决定只办退货",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "return_request"
+      }
+    },
+    {
+      "id": "intent-expanded-084",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "查订单和转人工，我还没决定选哪一个",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "clarify"
+      }
+    },
+    {
+      "id": "intent-expanded-085",
+      "subset": "dev",
+      "group": "near_neighbor",
+      "question": "查订单和转人工，我决定只转人工",
+      "flowState": "none",
+      "hasSession": false,
+      "expectation": {
+        "label": "handoff"
+      }
+    }
+  ],
+  "pairs": [
+    {
+      "left": "intent-expanded-042",
+      "right": "intent-expanded-043",
+      "reason": "从咨询条件变为申请办理"
+    },
+    {
+      "left": "intent-expanded-044",
+      "right": "intent-expanded-045",
+      "reason": "从咨询手续变为办理"
+    },
+    {
+      "left": "intent-expanded-046",
+      "right": "intent-expanded-047",
+      "reason": "从咨询规则变为修改请求"
+    },
+    {
+      "left": "intent-expanded-048",
+      "right": "intent-expanded-049",
+      "reason": "从一般时效变为本人订单进度"
+    },
+    {
+      "left": "intent-expanded-050",
+      "right": "intent-expanded-051",
+      "reason": "是否明确请求人工"
+    },
+    {
+      "left": "intent-expanded-052",
+      "right": "intent-expanded-053",
+      "reason": "增加商品配件相关退货政策"
+    },
+    {
+      "left": "intent-expanded-054",
+      "right": "intent-expanded-055",
+      "reason": "增加商品事实与退货条件关联"
+    },
+    {
+      "left": "intent-expanded-056",
+      "right": "intent-expanded-057",
+      "reason": "将查询改为修改地址"
+    },
+    {
+      "left": "intent-expanded-058",
+      "right": "intent-expanded-059",
+      "reason": "办理类型从退货改为换货"
+    },
+    {
+      "left": "intent-expanded-060",
+      "right": "intent-expanded-061",
+      "reason": "保留查单诉求，仅反转是否请求人工"
+    },
+    {
+      "left": "intent-expanded-062",
+      "right": "intent-expanded-063",
+      "reason": "从一般配送时效变为本人订单配送进度"
+    },
+    {
+      "left": "intent-expanded-064",
+      "right": "intent-expanded-065",
+      "reason": "从咨询退货条件变为立即办理退货"
+    },
+    {
+      "left": "intent-expanded-066",
+      "right": "intent-expanded-067",
+      "reason": "从期限咨询变为换货申请"
+    },
+    {
+      "left": "intent-expanded-068",
+      "right": "intent-expanded-069",
+      "reason": "从限制咨询变为地址修改"
+    },
+    {
+      "left": "intent-expanded-070",
+      "right": "intent-expanded-071",
+      "reason": "去掉本人订单指向"
+    },
+    {
+      "left": "intent-expanded-072",
+      "right": "intent-expanded-073",
+      "reason": "增加与重量有关的退货政策"
+    },
+    {
+      "left": "intent-expanded-074",
+      "right": "intent-expanded-075",
+      "reason": "增加接口损坏的换货政策"
+    },
+    {
+      "left": "intent-expanded-076",
+      "right": "intent-expanded-077",
+      "reason": "人工优先请求变为否定人工并申请退货"
+    },
+    {
+      "left": "intent-expanded-078",
+      "right": "intent-expanded-079",
+      "reason": "是否请求人工"
+    },
+    {
+      "left": "intent-expanded-080",
+      "right": "intent-expanded-081",
+      "reason": "未定主诉变为明确查单"
+    },
+    {
+      "left": "intent-expanded-082",
+      "right": "intent-expanded-083",
+      "reason": "未定主诉变为明确退货"
+    },
+    {
+      "left": "intent-expanded-084",
+      "right": "intent-expanded-085",
+      "reason": "未定主诉变为明确人工"
+    }
+  ]
+}

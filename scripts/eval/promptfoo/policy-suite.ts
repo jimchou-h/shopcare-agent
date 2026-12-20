@@ -1,6 +1,6 @@
 import type { EvaluateTestSuite } from 'promptfoo';
 import type { FrozenPolicySample } from './dataset.js';
-import type { PolicyFixtures } from './policy-fixtures.js';
+import type { PolicyFixtureSet } from './policy-fixtures.js';
 import { createPolicyProvider, policyAssertion, type PolicyProvider } from './policy-provider.js';
 
 export interface PolicySuite {
@@ -14,10 +14,11 @@ export interface PolicySuite {
  */
 export function buildPolicyTestSuite(
   samples: readonly FrozenPolicySample[],
-  fixtures: PolicyFixtures,
+  fixtures: PolicyFixtureSet,
   options: {
     outputPath?: string;
     writeLatestResults?: boolean;
+    onReviewAnswer?: Parameters<typeof createPolicyProvider>[0]['onReviewAnswer'];
     apiKey?: string;
     timeoutMs?: number;
     embeddingClient?: Parameters<typeof createPolicyProvider>[0]['embeddingClient'];
@@ -36,6 +37,7 @@ export function buildPolicyTestSuite(
     tests: samples.map((sample) => ({
       description: sample.sampleId,
       vars: { sampleId: sample.sampleId, question: sample.question },
+      metadata: { sampleId: sample.sampleId, group: sample.group },
       assert: [{ type: 'javascript', value: policyAssertion(sample, options.mode) }]
     })),
     sharing: false,

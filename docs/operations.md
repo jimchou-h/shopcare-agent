@@ -339,13 +339,78 @@ Linux 和 macOS 首次安装依赖后，在仓库根目录执行下列命令。P
 维护者用一条命令复跑已登记的公开开发套件，默认离线、无需模型 Key，也不访问外部网络：
 
 ```bash
+pnpm eval --list                # 只列公开开发集和数量
 pnpm eval                       # intent + rag 两个套件
 pnpm eval --suite=intent        # 只测分类器
 pnpm eval --suite=rag           # 只测政策回答与引用
 pnpm eval:view reports/eval/promptfoo  # 仅在 127.0.0.1 打开原生结果视图
 ```
 
-原生运行历史写入共用的 `reports/eval/promptfoo` 项目库，`eval:view` 用同一路径可读回多次运行并按样本 ID 对照；逐题 JSON 导出仍按 `--run-id` 隔离在 `reports/eval/promptfoo/<run-id>/<suite>/`。其中 `promptfoo-results.json` 是唯一逐题明细，`report.json` 只投影冻结分母下的分组、指标、代码提交版本与结果引用，`summary.json` 只留运行引用，三处不再重复保存逐题数据。必测缺题、失败、执行错误、模式或身份冲突会让命令非零退出；历史歧义诊断与未授权的两项语义分只记说明（含预定/有效/未评数量），不阻断。
+公开运行历史写入共用的 `reports/eval/promptfoo` 项目库，`eval:view` 用同一路径可读回多次运行并按样本 ID 对照。逐题 JSON 导出仍按 `--run-id` 隔离在 `reports/eval/promptfoo/<run-id>/<suite>/`。其中 `promptfoo-results.json` 是唯一逐题明细，`report.json` 只投影冻结分母下的分组、指标、代码提交版本与结果引用，`summary.json` 只留运行引用。必测缺题、失败、执行错误、模式或身份冲突会让命令非零退出。历史歧义诊断与未授权的两项语义分只记说明（含预定/有效/未评数量），不阻断。
+
+### 公开扩展开发集
+
+快速检查沿用 `pnpm eval` 的 27 题。改分类或政策回答时，可选用包含原题的扩展集。以下命令都使用本地替身。
+
+```bash
+pnpm eval --profile=expanded-v1                 # 200 题，含 1 道诊断
+pnpm eval --profile=expanded-v1 --suite=intent  # 分类 100 题
+pnpm eval --profile=expanded-v1 --suite=rag     # 政策 100 题，policy 同义
+```
+
+先读运行目录的 `summary.json`。全量预期有 199 道必测和 1 道历史诊断。再看各套件 `report.json` 的分组、配对和缺测，按 ID 去原生结果核对。分类含 50 道核心题和 50 道近邻题。政策引用按 75 道有据题统计，无依据误答按 24 道统计。固定响应能验证传输、证据约束和判分，不能据此推断真实模型准确率。真机仍须单独批准且显式选一个套件，每套预算至少 100 次。
+
+比较前先执行 `pnpm eval:view --baseline=<旧运行的套件报告路径> --candidate=<新运行的套件报告路径>`，两个路径都指向 `report.json`，旁边保留原生结果。退出非零时检查原因。跨版本、缺题或配置不一致时不要比较总分。回退快速集只需去掉 `--profile`。
+
+**维护题目**　在[扩展数据目录](../scripts/eval/promptfoo/dataset/expanded-v1/)分别维护题目、配对理由和独立响应，复用旧题 ID，勿复制盲题。出题后让另一人先只看输入做标注，再核对标签和完整政策命题。评审前的草稿可在独立目录用 [expandedFingerprint](../scripts/eval/promptfoo/expanded-data.ts) 传入套件名及目录 URL 做校验。复核后把摘要登记到新版本清单，冻结后的版本不再改写。新增版本需同步登记版本名和配额，复用现有执行器与判分。当前禁止混用私有集合参数。
+
+### 真机政策回答复核
+
+先按下方真机流程确认预算。公开政策套件使用 `--mode=real --suite=rag` 时可额外传 `--review-answers`。默认关闭。开启后用全新运行 ID，在本机受控目录运行，勿将输出目录同步到公共位置。分类、离线及私有集合均不支持此开关。
+
+在本次运行的 `policy/review-answers.json` 中按 `sampleId` 查看脱敏后的顾客可见答复或拒答提示。未取得可复核文本时为 `null`。附件不存模型草稿、被拦内容和鉴权信息，不能还原旧轮次。复核时以同次运行的 `datasetDigest` 和题号关联原生判分，结合政策逐项检查条件、数值和结论，独立记录复核意见，不改写自动评分。复核完成后按需清理本机附件。
+
+自 `scoring-v4` 起，预定无依据题中，最终以 HTTP 200 返回 `answered` 的题计入自动误答。上游尝试作答但终态拒答时，不计顾客侧误答，也不计模型正确拒答。单纯说明政策边界的回答可能仍被协议标为 `answered`，应核对正文后再判断是否编造细节。旧版报告保留原标记，不比较跨版本总分。
+
+### 政策语义复核
+
+适用于本机 `reports/eval/promptfoo/<运行ID>/policy` 中已开启 `--review-answers` 的公开 expanded-v1 真机结果。仅使用自己生成、核对过的报告，摘要用于发现混批和变化，不能验证文件提供者的身份。新附件还记录实际发送的有序政策摘要与答复绑定摘要。没有证据摘要的旧批次默认缺测，首轮试点单独核实并标注为 `reconstructed`。
+
+**先预览**。将以下 ID 换成本机公开批次。无需凭证，确认来源、选中题号、排除数、摘要与最大调用次数。更换模型后须重新预览。
+
+```sh
+pnpm eval:judge --run-id=expanded-review-20261220-2035-policy --set=calibration-v1 --judge-model=deepseek-v4-pro
+```
+
+**再定标**。从附件核对 14 条原答、同题实际政策和[14 条故意改错的回答](../scripts/eval/promptfoo/judge-review.ts)。逐条确认预览的拟议标签。缺题、原答有误、证据不明时停止。标签不能在看过裁判结果后调整。只有预览完整且用户另行批准费用才可继续。若进程未配置 `DEEPSEEK_API_KEY`，通过本机密钥管理方式注入，不要把密钥写入命令。
+
+**执行会产生费用**。在原预览命令后追加 `--approve-digest=<预览的完整摘要> --confirm-labels --max-calls=28 --confirm-judge-budget`。每项最多一次，不重试，失败也占额度。外发仅含公开题干、脱敏答复和当次公开政策内容。无客服生成、向量和重排。费用按[实际用量和模型计价](https://api-docs.deepseek.com/quick_start/pricing/)，缺少可验证价格时报告金额为 null，调用上限不等于金额上限。
+
+**看结果**。本地 `reports/eval/promptfoo-judge/<模型>/` 保留独立摘要。逐项查看 automatic、pass、human、reason、耗时和 token。pass 为 null 表示未有效评分，human 为 null 表示待人工复核。校准报告中有效 28/28、正例至少 13/14（两条有限说明必须通过）、错放 0/14 才可辅助使用。模型或评分版本改变需重做校准。清理 latest-calibration.json 后该模型回到未校准状态。
+
+**日常使用**。把预览中的集合换成 `--set=review`，选择新运行 ID。检查 ready 和 planned，再按这次的摘要和题量批准预算，省略 `--confirm-labels`。日常只复核需要读正文的答复和无依据组的 answered，关注裁判与自动结果分歧。人工结论另行记录。任何判定都不改原报告、CI 或发布线。
+
+### 政策固定回归（独立评测方）
+
+日常开发仍用上面的公开命令。政策 v002 曾复核修订，只用于同题回归。独立盲测仍按原流程管理，禁止把这组题放入盲测总分。
+
+1. 在独立账户的受限仓外目录准备只读副本，把 `SHOPCARE_EVAL_ROOT` 设为该目录的绝对路径。沿用 `registry.json` 的组和版本登记，复制对应 dataset、rubric、suiteManifest 引用的 JSON，保持相对路径与字节不变。勿复制密钥或历史作答。
+2. 由独立方在该目录放置 `promptfoo-access.json`。它只限定允许执行的版本，实际访问权限由操作系统控制。程序不读取未选择的题库。示例见下。
+3. 在项目根目录运行下方命令。只把最终汇总交给开发者。不要把题库、错误行号或单题裁决写入仓库。
+
+```json
+{"collection":"regression","group":"daily-policy-holdout","version":"daily-policy-holdout-v002","manifestSha256":"0bbc07542f0662df8a98d73c29837b569683a92012bfc94b5036eee57c89d396"}
+```
+
+```sh
+pnpm eval --collection=regression --group=daily-policy-holdout --version=daily-policy-holdout-v002
+```
+
+每题走独立内存应用的 `POST /api/chat`。本地预置回答和检索替身不会调用真实模型。结果只输出聚合 JSON，不写公开查看器。先核对 `total.counts` 的计划数、执行错误和未执行，再看通过、失败与待复核。必测未通过会非零退出。指标分母为零时显示 null。中断后暂停该组，核对登记后重跑完整版本，不拼接部分结果。
+
+新增同类题时复制出新版本，保留原 ID 和顺序，追加唯一 ID。用途固定为 `reviewed_same_question_regression`，只支持现有四组和应答、缺证、空会话改址。按合成样例的精简清单同步更新覆盖数量、摘要、登记与授权，新版授权还要写入 rubricSha256。新增时间、会话或工具条件须先扩展适配器。旧版保持只读。字段和公开合成样例见 [数据校验](../scripts/eval/promptfoo/policy-regression-plan.ts) 与 [登记测试](../tests/promptfoo-registered.test.ts)。
+
+独立方保存汇总与运行版本。新旧运行要先核对题库、判据、代码、语料、执行模式和判分实现。旧真机报告缺可复放的逐题作答，`comparison=not_comparable` 表示不可与历史分数直接相减。离线结果不替代发布验收。
 
 护栏、换货、脱敏和改地址的确定性回归由 `pnpm test` 承接。以下专项只读取仓库的公开题集，使用本地替身，可选 `--subset=dev`（默认）、`test` 或 `all`。
 

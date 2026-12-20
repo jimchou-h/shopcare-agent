@@ -11,7 +11,7 @@ import {
   type IntentLabel,
   type IntentModelInput
 } from './contracts.js';
-import { createFixtureTransport, type IntentFixtures } from './intent-fixtures.js';
+import { createFixtureTransport, type IntentFixtureSet } from './intent-fixtures.js';
 import { scoreIntent, type IntentScore } from './rubric.js';
 
 /** Promptfoo 会把布尔变量转成字符串，这里按字面量还原，避免 "false" 变成 true。 */
@@ -33,7 +33,7 @@ const providerVarsSchema = z
   .strict();
 
 export interface IntentProviderOptions {
-  fixtures: IntentFixtures;
+  fixtures: IntentFixtureSet;
   apiKey?: string;
   timeoutMs?: number;
   model?: string;

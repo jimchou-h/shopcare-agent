@@ -147,7 +147,8 @@ export function resolveRealMode(
 export function createGuardedFetch(
   request: RealModeRequest,
   budget: RealModeBudget,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  onSend?: (sampleId: string, body: unknown) => void
 ): typeof fetch {
   // 事件只记稳定原因、样本 ID 与序号；不记 Key、请求体或响应正文。
   const record = (kind: RealModeBudgetEvent['kind']): void => {
@@ -178,6 +179,7 @@ export function createGuardedFetch(
     if (sampleId) budget.callsBySample.set(sampleId, (budget.callsBySample.get(sampleId) ?? 0) + 1);
     // 只有越过所有守卫、真正交给底层 fetch 的事件才算已发出；失败仍占一次调用。
     record('request');
+    if (sampleId) onSend?.(sampleId, body);
     try {
       const response = await fetchImpl(input, init);
       if (!response.ok) record(httpStatusTransportReason(response.status));

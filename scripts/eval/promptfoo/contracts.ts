@@ -35,7 +35,7 @@ export const intentContextHintSchema = z
   .strict();
 export type IntentContextHint = z.infer<typeof intentContextHintSchema>;
 
-const intentSampleSchema = z
+export const intentSampleSchema = z
   .object({
     id: z.string().regex(/^intent-[a-z0-9][a-z0-9-]*$/),
     subset: z.literal('dev'),

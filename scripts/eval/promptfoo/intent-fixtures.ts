@@ -59,6 +59,7 @@ export const intentFixturesSchema = z
   });
 
 export type IntentFixtures = z.infer<typeof intentFixturesSchema>;
+export type IntentFixtureSet = Omit<IntentFixtures, 'version'> & { version: string };
 export type IntentFixtureEntry = z.infer<typeof fixtureEntrySchema>;
 
 export const INTENT_FIXTURES_PATH = new URL('./dataset/intent-fixtures-v1.json', import.meta.url);
@@ -152,7 +153,7 @@ function wait(milliseconds: number, signal?: AbortSignal): Promise<void> {
  * state 只记录调用计数和原因，不保存原始问句或响应正文。
  */
 export function createFixtureTransport(
-  fixtures: IntentFixtures,
+  fixtures: IntentFixtureSet,
   options: { endpoint?: string; apiKey?: string } = {}
 ): FixtureTransport {
   const endpoint = options.endpoint ?? DEEPSEEK_ENDPOINT;

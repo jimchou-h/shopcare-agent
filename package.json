@@ -23,6 +23,7 @@
     "test": "vitest run",
     "check:structure": "node scripts/check-structure.mjs",
     "eval": "tsx scripts/eval/promptfoo/entry.ts",
+    "eval:judge": "tsx scripts/eval/promptfoo/judge-cli.ts",
     "eval:tasks": "tsx scripts/eval/tasks/run.ts",
     "eval:view": "tsx scripts/eval/promptfoo/view.ts",
     "eval:strategies": "tsx scripts/eval/specialized.ts --kind=strategies",

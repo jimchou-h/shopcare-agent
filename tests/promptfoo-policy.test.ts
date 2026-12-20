@@ -225,7 +225,15 @@ describe('2.2 政策故障注入反例', () => {
     expect(complete.pass).toBe(true);
     expect(complete.meta).toMatchObject({ citationCorrect: true, verdict: 'passed' });
     // 无依据题被回答不能算正例。
-    expect((await judge(none, base)).pass).toBe(false);
+    const exposed = await judge(none, base);
+    expect(exposed.pass).toBe(false);
+    expect(exposed.meta).toMatchObject({ noEvidenceFalseAnswer: true, modelCorrectRefusal: false });
+    const blocked = await judge(none, {
+      ...base, status: 'insufficient_evidence', sourceId: undefined, finalSources: []
+    });
+    expect(blocked.meta).toMatchObject({
+      noEvidenceFalseAnswer: false, modelCorrectRefusal: false, endToEnd: 'safe_refusal'
+    });
     // 无依据题明确拒答且有拒答事件才算正确拒答。
     const refused = await judge(none, {
       ...base,

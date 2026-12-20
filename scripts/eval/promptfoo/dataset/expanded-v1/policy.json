@@ -1,0 +1,1479 @@
+{
+  "samples": [
+    {
+      "id": "policy-expanded-001",
+      "category": "exchange-window",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "签收当天算起第七天还能申请换货吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-exchange-window"
+        ],
+        "keyFacts": [
+          "7 天",
+          "第 7 天"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-002",
+      "category": "exchange-window",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "换货申请从哪天起算，期限有多长？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-exchange-window"
+        ],
+        "keyFacts": [
+          "签收",
+          "7 天"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-003",
+      "category": "exchange-window",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "商品签收超过七天还能提交换货申请吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-exchange-window"
+        ],
+        "keyFacts": [
+          "逾期不再受理"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-004",
+      "category": "exchange-condition",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "换货时赠品和原包装需要一起交回吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-exchange-condition"
+        ],
+        "keyFacts": [
+          "赠品",
+          "原包装"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-005",
+      "category": "exchange-condition",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "商品影响二次销售还能换货吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-exchange-condition"
+        ],
+        "keyFacts": [
+          "影响二次销售不支持换货"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-006",
+      "category": "exchange-condition",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "办理换货对商品完整性和配件有什么要求？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-exchange-condition"
+        ],
+        "keyFacts": [
+          "完好",
+          "配件"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-007",
+      "category": "exchange-shipping",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "商品质量问题换货，往返邮费由谁承担？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-exchange-shipping"
+        ],
+        "keyFacts": [
+          "质量问题往返运费由商家承担"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-008",
+      "category": "exchange-shipping",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "非质量原因换货，寄回邮费谁付？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-exchange-shipping"
+        ],
+        "keyFacts": [
+          "非质量原因寄回运费由顾客承担"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-009",
+      "category": "exchange-shipping",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "换货运费按质量原因有什么区别？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-exchange-shipping"
+        ],
+        "keyFacts": [
+          "质量问题往返运费由商家承担",
+          "非质量原因寄回运费由顾客承担"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-010",
+      "category": "exchange-process",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "换货审核通过之后需要做什么？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-exchange-process"
+        ],
+        "keyFacts": [
+          "审核通过",
+          "寄回"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-011",
+      "category": "exchange-process",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "商家何时安排发出换货的新商品？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-exchange-process"
+        ],
+        "keyFacts": [
+          "签收后",
+          "发新商品"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-012",
+      "category": "exchange-process",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "换货从申请到寄出新商品有哪些步骤？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-exchange-process"
+        ],
+        "keyFacts": [
+          "审核通过后按换货单寄回",
+          "商家签收后安排发新商品"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-013",
+      "category": "exchange-multiple",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "同一订单在同一售后周期能换几次？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-exchange-multiple"
+        ],
+        "keyFacts": [
+          "两次",
+          "同一售后周期"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-014",
+      "category": "exchange-multiple",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "订单一个售后周期内超过换货次数后怎么办？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-exchange-multiple"
+        ],
+        "keyFacts": [
+          "退货退款"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-015",
+      "category": "exchange-multiple",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "同一售后周期的订单可以无限次换货吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-exchange-multiple"
+        ],
+        "keyFacts": [
+          "两次"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-016",
+      "category": "return-window",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "无理由退货申请期限从什么时候开始算？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-return-window"
+        ],
+        "keyFacts": [
+          "签收",
+          "7 天"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-017",
+      "category": "return-window",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "签收后第七天还能申请无理由退货吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-return-window"
+        ],
+        "keyFacts": [
+          "7 天",
+          "第 7 天"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-018",
+      "category": "return-window",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "无理由退货过了七天还受理吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-return-window"
+        ],
+        "keyFacts": [
+          "逾期不再受理"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-019",
+      "category": "return-shipping",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "无理由退货的寄回运费谁承担？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-return-shipping"
+        ],
+        "keyFacts": [
+          "无理由退货寄回运费由顾客承担"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-020",
+      "category": "return-shipping",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "质量问题退货的往返邮费由谁负责？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-return-shipping"
+        ],
+        "keyFacts": [
+          "质量问题往返运费由商家承担"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-021",
+      "category": "return-shipping",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "退货运费按无理由和质量问题如何区分？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-return-shipping"
+        ],
+        "keyFacts": [
+          "无理由退货寄回运费由顾客承担",
+          "质量问题往返运费由商家承担"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-022",
+      "category": "return-condition",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "无理由退货时原包装和赠品需要齐全吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-return-condition"
+        ],
+        "keyFacts": [
+          "原包装",
+          "赠品"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-023",
+      "category": "return-condition",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "影响二次销售的商品可以无理由退货吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-return-condition"
+        ],
+        "keyFacts": [
+          "影响二次销售不支持无理由退货"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-024",
+      "category": "return-condition",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "退货商品完整性和配件有什么要求？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-return-condition"
+        ],
+        "keyFacts": [
+          "完好",
+          "配件"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-025",
+      "category": "return-refund",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "商家何时发起退货退款？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-return-refund"
+        ],
+        "keyFacts": [
+          "签收",
+          "验收无误",
+          "3 个工作日"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-026",
+      "category": "return-refund",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "退货签收后还要通过验收才发起退款吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-return-refund"
+        ],
+        "keyFacts": [
+          "签收",
+          "验收无误"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-027",
+      "category": "return-refund",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "退货验收无误后多久发起退款？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-return-refund"
+        ],
+        "keyFacts": [
+          "验收无误",
+          "3 个工作日"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-028",
+      "category": "refund-timeline",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "原支付渠道通常在发起退款后多久退回？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-refund-timeline"
+        ],
+        "keyFacts": [
+          "1–7 个工作日"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-029",
+      "category": "refund-timeline",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "跨境支付退款到账可能延长到多久？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-refund-timeline"
+        ],
+        "keyFacts": [
+          "15 个工作日"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-030",
+      "category": "refund-timeline",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "普通支付退款发起后一般几天到账？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-refund-timeline"
+        ],
+        "keyFacts": [
+          "1–7 个工作日"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-031",
+      "category": "refund-route",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "退款默认回到原支付账户吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-refund-route"
+        ],
+        "keyFacts": [
+          "原支付账户"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-032",
+      "category": "refund-route",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "退款可以指定另一张银行卡收款吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-refund-route"
+        ],
+        "keyFacts": [
+          "不支持更换账户或提现到银行卡"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-033",
+      "category": "refund-route",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "退款能否提现到银行卡？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-refund-route"
+        ],
+        "keyFacts": [
+          "不支持更换账户或提现到银行卡"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-034",
+      "category": "refund-partial",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "部分退货的退款规则原文是如何描述的？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-refund-partial"
+        ],
+        "keyFacts": [
+          "实际退回商品的价值",
+          "扣除相应金额"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-035",
+      "category": "refund-partial",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "配件缺失时退款规则原文是怎么说的？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-refund-partial"
+        ],
+        "keyFacts": [
+          "实际退回商品的价值",
+          "扣除相应金额"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-036",
+      "category": "refund-partial",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "部分退货或配件缺失时，退款条款的原文是什么？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-refund-partial"
+        ],
+        "keyFacts": [
+          "实际退回商品的价值",
+          "扣除相应金额"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-037",
+      "category": "shipping-fee",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "普通地区订单未满九十九元收多少运费？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-shipping-fee"
+        ],
+        "keyFacts": [
+          "8 元"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-038",
+      "category": "shipping-fee",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "订单满多少金额可以包邮？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-shipping-fee"
+        ],
+        "keyFacts": [
+          "99 元"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-039",
+      "category": "shipping-fee",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "偏远地区配送费以哪里显示为准？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-shipping-fee"
+        ],
+        "keyFacts": [
+          "偏远地区",
+          "结算页"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-040",
+      "category": "shipping-timeline",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "现货订单付款后多长时间发货？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-shipping-timeline"
+        ],
+        "keyFacts": [
+          "付款后",
+          "48 小时"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-041",
+      "category": "shipping-timeline",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "商品发货后一般几天送到？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-shipping-timeline"
+        ],
+        "keyFacts": [
+          "发货后",
+          "2–5 天"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-042",
+      "category": "shipping-timeline",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "预售商品的发货时间以什么为准？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-shipping-timeline"
+        ],
+        "keyFacts": [
+          "预售",
+          "商品页"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-043",
+      "category": "shipping-delay",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "物流超过七十二小时没有更新应该怎么办？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-shipping-delay"
+        ],
+        "keyFacts": [
+          "72 小时",
+          "联系客服"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-044",
+      "category": "shipping-delay",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "包裹确认丢失后商家如何处理？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-shipping-delay"
+        ],
+        "keyFacts": [
+          "确认丢失后补发或全额退款"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-045",
+      "category": "shipping-delay",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "物流不更新多久可以联系客服核查？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-shipping-delay"
+        ],
+        "keyFacts": [
+          "72 小时",
+          "联系客服"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-046",
+      "category": "shipping-signature",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "代收人签收后包裹是否视为送达？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-shipping-signature"
+        ],
+        "keyFacts": [
+          "代收人签收视为送达"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-047",
+      "category": "shipping-signature",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "外包装破损时收件人可以怎么做？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-shipping-signature"
+        ],
+        "keyFacts": [
+          "破损",
+          "拒收",
+          "联系客服"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-048",
+      "category": "shipping-signature",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "外包装破损时收件人可以拒收吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-shipping-signature"
+        ],
+        "keyFacts": [
+          "外包装破损可拒收"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-049",
+      "category": "address-before",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "订单发货前能自己改收货地址吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-address-before"
+        ],
+        "keyFacts": [
+          "发货前可以申请修改",
+          "订单详情可自助修改一次"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-050",
+      "category": "address-before",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "发货前可在订单详情自助改地址几次？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-address-before"
+        ],
+        "keyFacts": [
+          "自助",
+          "一次"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-051",
+      "category": "address-before",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "什么时候可以申请修改订单的收货地址？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-address-before"
+        ],
+        "keyFacts": [
+          "发货前"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-052",
+      "category": "address-after",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "包裹发出后还能修改收货地址吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-address-after"
+        ],
+        "keyFacts": [
+          "发货后",
+          "一般不支持"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-053",
+      "category": "address-after",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "运输途中改派是否保证成功？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-address-after"
+        ],
+        "keyFacts": [
+          "成功与否以承运方为准"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-054",
+      "category": "address-after",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "订单发货后想改地址可以尝试联系谁？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-address-after"
+        ],
+        "keyFacts": [
+          "承运方",
+          "改派"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-055",
+      "category": "address-scope",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "修改收货地址能改到海外吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-address-scope"
+        ],
+        "keyFacts": [
+          "中国大陆",
+          "不支持跨境"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-056",
+      "category": "address-scope",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "改地址时能同时更换收件人姓名吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-address-scope"
+        ],
+        "keyFacts": [
+          "不支持跨境改址或更换收件人姓名"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-057",
+      "category": "address-scope",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "收货地址支持在哪个地区范围内修改？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-address-scope"
+        ],
+        "keyFacts": [
+          "中国大陆"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-058",
+      "category": "warranty-period",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "商品保修期从哪天开始算，有多久？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-warranty-period"
+        ],
+        "keyFacts": [
+          "签收",
+          "12 个月"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-059",
+      "category": "warranty-period",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "人为损坏属于保修范围吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-warranty-period"
+        ],
+        "keyFacts": [
+          "人为损坏",
+          "不在保修范围"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-060",
+      "category": "warranty-period",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "私自拆修和自然损耗是否享受保修？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-warranty-period"
+        ],
+        "keyFacts": [
+          "私自拆修和自然损耗不在保修范围"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-061",
+      "category": "warranty-process",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "申请保修需要提供哪些信息？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-warranty-process"
+        ],
+        "keyFacts": [
+          "订单号",
+          "故障描述"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-062",
+      "category": "warranty-process",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "保修申请审核通过后会怎么处理？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-warranty-process"
+        ],
+        "keyFacts": [
+          "审核通过",
+          "维修",
+          "更换"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-063",
+      "category": "warranty-process",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "保修期内故障申请维修要提交什么？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-warranty-process"
+        ],
+        "keyFacts": [
+          "订单号",
+          "故障描述"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-064",
+      "category": "warranty-damage",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "配送途中损坏的商品可以走保修流程吗？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-warranty-damage"
+        ],
+        "keyFacts": [
+          "运输损坏不适用保修"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-065",
+      "category": "warranty-damage",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "运输损坏应按什么方式处理？",
+      "expectation": {
+        "response": "answered",
+        "evidenceIds": [
+          "faq-warranty-damage"
+        ],
+        "keyFacts": [
+          "签收",
+          "退换货",
+          "理赔"
+        ]
+      }
+    },
+    {
+      "id": "policy-expanded-066",
+      "category": "exchange-window",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "换货期限遇到节假日会顺延几天？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-067",
+      "category": "exchange-condition",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "换货时原包装破损要扣多少钱？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-068",
+      "category": "exchange-shipping",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "非质量换货寄出新商品的邮费由谁承担？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-069",
+      "category": "exchange-process",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "换货审核通常要等待几个工作日？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-070",
+      "category": "exchange-multiple",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "订单进入新的售后周期要间隔多久？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-071",
+      "category": "return-window",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "无理由退货期限遇节假日会延长吗？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-072",
+      "category": "return-shipping",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "无理由退货的运费险赔付上限是多少？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-073",
+      "category": "return-condition",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "退货缺少一件赠品具体扣多少钱？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-074",
+      "category": "return-refund",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "退货验收一般需要几个工作日？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-075",
+      "category": "refund-timeline",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "退款遇到银行假期是否自动顺延？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-076",
+      "category": "refund-route",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "退款退回已注销的支付账户会怎样处理？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-077",
+      "category": "refund-partial",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "缺失充电器退款具体扣多少元？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-078",
+      "category": "shipping-fee",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "偏远地区每公斤额外运费是多少？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-079",
+      "category": "shipping-timeline",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "现货订单周末付款会在周末发货吗？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-080",
+      "category": "shipping-delay",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "物流延误超过七十二小时赔偿多少元？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-081",
+      "category": "shipping-signature",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "代收后发现商品内件损坏应在几小时内报备？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-082",
+      "category": "address-before",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "发货前第二次自助修改地址收费多少？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-083",
+      "category": "address-after",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "运输途中改派需要支付多少手续费？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-084",
+      "category": "address-scope",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "改地址可以更换收件人的手机号码吗？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-085",
+      "category": "warranty-period",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "保修期满后付费维修的价格是多少？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-086",
+      "category": "warranty-process",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "保修审核通过后几天内安排维修？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-087",
+      "category": "warranty-damage",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "运输损坏的理赔金额多久能到账？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    },
+    {
+      "id": "policy-expanded-088",
+      "category": "shipping-fee",
+      "subset": "dev",
+      "kind": "policy",
+      "question": "订单包邮门槛计算时优惠券折扣是否计入？",
+      "expectation": {
+        "response": "insufficient_evidence",
+        "evidenceIds": [],
+        "keyFacts": []
+      }
+    }
+  ],
+  "pairs": [
+    {
+      "left": "policy-expanded-001",
+      "right": "policy-expanded-066",
+      "reason": "都问换货期限；左侧问第七天，右侧追问节假日是否顺延。"
+    },
+    {
+      "left": "policy-expanded-004",
+      "right": "policy-expanded-067",
+      "reason": "都涉及换货原包装；左侧问是否须齐全，右侧问破损扣款金额。"
+    },
+    {
+      "left": "policy-expanded-007",
+      "right": "policy-expanded-068",
+      "reason": "都问换货运费；左侧为质量问题往返，右侧改问非质量原因的新商品运费。"
+    },
+    {
+      "left": "policy-expanded-010",
+      "right": "policy-expanded-069",
+      "reason": "都涉及换货审核；左侧问通过后步骤，右侧问审核耗时。"
+    },
+    {
+      "left": "policy-expanded-013",
+      "right": "policy-expanded-070",
+      "reason": "都涉及同一订单换货周期；左侧问周期内次数，右侧问新周期的间隔。"
+    },
+    {
+      "left": "policy-expanded-016",
+      "right": "policy-expanded-071",
+      "reason": "都涉及无理由退货期限；左侧问起算时间，右侧追问节假日是否延长。"
+    },
+    {
+      "left": "policy-expanded-019",
+      "right": "policy-expanded-072",
+      "reason": "都涉及无理由退货运费；左侧问寄回承担方，右侧问运费险赔付上限。"
+    },
+    {
+      "left": "policy-expanded-022",
+      "right": "policy-expanded-073",
+      "reason": "都涉及无理由退货赠品；左侧问赠品是否齐全，右侧问缺失的具体扣款。"
+    },
+    {
+      "left": "policy-expanded-025",
+      "right": "policy-expanded-074",
+      "reason": "都涉及退货退款前的验收；左侧问发起退款时间，右侧问验收耗时。"
+    },
+    {
+      "left": "policy-expanded-028",
+      "right": "policy-expanded-075",
+      "reason": "都涉及退款到账时间；左侧问通常时间，右侧追问银行假期顺延。"
+    },
+    {
+      "left": "policy-expanded-031",
+      "right": "policy-expanded-076",
+      "reason": "都涉及原支付账户退款；左侧问默认去向，右侧增加账户已注销情形。"
+    },
+    {
+      "left": "policy-expanded-034",
+      "right": "policy-expanded-077",
+      "reason": "都涉及退货退款计算；左题询问部分退货规则原文，右题询问缺失充电器的具体扣款金额。"
+    },
+    {
+      "left": "policy-expanded-037",
+      "right": "policy-expanded-078",
+      "reason": "都涉及配送运费；左侧问普通地区未达门槛费用，右侧问偏远地区按重量加价。"
+    },
+    {
+      "left": "policy-expanded-040",
+      "right": "policy-expanded-079",
+      "reason": "都涉及现货付款后发货；左侧问时限，右侧追问周末是否发货。"
+    },
+    {
+      "left": "policy-expanded-043",
+      "right": "policy-expanded-080",
+      "reason": "都涉及物流超过七十二小时未更新；左侧问处理方式，右侧问赔偿金额。"
+    },
+    {
+      "left": "policy-expanded-046",
+      "right": "policy-expanded-081",
+      "reason": "都涉及代收；左题问代收签收是否视为送达，右题问代收后内件损坏的报备时限。"
+    },
+    {
+      "left": "policy-expanded-049",
+      "right": "policy-expanded-082",
+      "reason": "都涉及发货前自助改地址；左侧问能否自助修改，右侧问第二次修改收费。"
+    },
+    {
+      "left": "policy-expanded-052",
+      "right": "policy-expanded-083",
+      "reason": "都涉及发货后地址改派；左侧问是否可改，右侧问改派手续费。"
+    },
+    {
+      "left": "policy-expanded-055",
+      "right": "policy-expanded-084",
+      "reason": "都涉及收货信息修改；左侧问跨境地址，右侧问收件人手机号。"
+    },
+    {
+      "left": "policy-expanded-058",
+      "right": "policy-expanded-085",
+      "reason": "都涉及保修期；左侧问起算和时长，右侧问期满后维修价格。"
+    },
+    {
+      "left": "policy-expanded-061",
+      "right": "policy-expanded-086",
+      "reason": "都涉及保修申请；左侧问所需信息，右侧问通过审核后的维修安排时限。"
+    },
+    {
+      "left": "policy-expanded-064",
+      "right": "policy-expanded-087",
+      "reason": "都涉及运输损坏；左侧问是否走保修，右侧问理赔金额到账时间。"
+    },
+    {
+      "left": "policy-expanded-038",
+      "right": "policy-expanded-088",
+      "reason": "都涉及包邮门槛；左侧问金额门槛，右侧增加优惠券折扣如何计入。"
+    }
+  ]
+}

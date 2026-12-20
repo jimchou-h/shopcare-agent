@@ -72,6 +72,7 @@ export const policyFixturesSchema = z
   });
 
 export type PolicyFixtures = z.infer<typeof policyFixturesSchema>;
+export type PolicyFixtureSet = Omit<PolicyFixtures, 'version'> & { version: string };
 export type PolicyFixtureEntry = z.infer<typeof fixtureEntrySchema>;
 
 export const POLICY_FIXTURES_PATH = new URL('./dataset/policy-fixtures-v1.json', import.meta.url);
@@ -134,6 +135,20 @@ const streamItemSchema = z
   .strict();
 
 const streamUserContentSchema = z.object({ items: z.array(streamItemSchema).min(1) }).strict();
+
+/** 仅给显式公开复核附件留存实际发出的单问证据摘要。协议变化时缺测，不影响生成。 */
+export function sentEvidenceDigest(body: unknown): string | undefined {
+  const request = upstreamRequestSchema.safeParse(body);
+  const message = request.success ? request.data.messages[1] : undefined;
+  if (message?.role !== 'user') return;
+  try {
+    const content = streamUserContentSchema.parse(JSON.parse(message.content));
+    if (content.items.length !== 1) return;
+    return createHash('sha256').update(JSON.stringify(content.items[0]!.candidates)).digest('hex');
+  } catch {
+    return;
+  }
+}
 
 /** 传输层实际交给客户端的模型输出事件，只保留事件类型与证据 ID，不含正文。 */
 export interface PolicyOutputEvent {
@@ -200,7 +215,7 @@ function sseResponse(lines: readonly string[], dropTerminal: boolean): Response 
  * 未匹配、结构异常或非预期目的地直接失败，绝不回退到网络。
  */
 export function createPolicyTransport(
-  fixtures: PolicyFixtures,
+  fixtures: PolicyFixtureSet,
   options: { endpoint?: string; apiKey?: string } = {}
 ): PolicyTransport {
   const endpoint = options.endpoint ?? DEEPSEEK_ENDPOINT;

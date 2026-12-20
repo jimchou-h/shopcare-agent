@@ -25,6 +25,12 @@ export interface FrozenSampleEntry {
   digest: string;
 }
 
+export interface SamplePair {
+  left: string;
+  right: string;
+  reason: string;
+}
+
 export interface FrozenManifest {
   suite: PromptfooSuite;
   version: string;
@@ -32,6 +38,7 @@ export interface FrozenManifest {
   groups: Record<string, number>;
   samples: FrozenSampleEntry[];
   datasetDigest: string;
+  pairs?: readonly SamplePair[];
 }
 
 function readSchemaSync<T>(path: string | URL, schema: { parse: (value: unknown) => T }): T {
@@ -39,7 +46,12 @@ function readSchemaSync<T>(path: string | URL, schema: { parse: (value: unknown)
   return schema.parse(raw);
 }
 
-function manifestOf(samples: FrozenSampleEntry[], suite: PromptfooSuite, version: string): FrozenManifest {
+export function manifestOf(
+  samples: FrozenSampleEntry[],
+  suite: PromptfooSuite,
+  version: string,
+  pairs?: readonly SamplePair[]
+): FrozenManifest {
   const groups: Record<string, number> = {};
   for (const sample of samples) groups[sample.group] = (groups[sample.group] ?? 0) + 1;
   const stable = samples.map(({ sampleId, group, digest }) => ({ sampleId, group, digest }));
@@ -49,7 +61,8 @@ function manifestOf(samples: FrozenSampleEntry[], suite: PromptfooSuite, version
     planned: samples.length,
     groups,
     samples: stable,
-    datasetDigest: contentDigest(stable)
+    datasetDigest: contentDigest(pairs ? { samples: stable, pairs } : stable),
+    ...(pairs ? { pairs } : {})
   };
 }
 

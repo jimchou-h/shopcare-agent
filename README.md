@@ -42,11 +42,13 @@ DEEPSEEK_API_KEY=替换为你的密钥
 ## 继续了解
 
 - **完整售后任务** · `pnpm eval:tasks` 离线检查退换货和转人工，见[评测说明](docs/agent-task-baseline.md)和[运行入口](scripts/eval/tasks/run.ts)。
+- **分类和政策问答** · `pnpm eval` 快速检查 27 题，`pnpm eval --profile=expanded-v1` 离线复跑 200 题。见[开发集使用说明](docs/operations.md#公开扩展开发集)。
+- **复核政策答复** · `pnpm eval:judge` 配合运行 ID 预览[语义复核清单](docs/operations.md#政策语义复核)，默认不调用裁判。
 
 - **读源码** · [跟着一次请求看 React、Fastify 和订单工具如何协作](docs/operations.md#项目结构与导航)
 - **部署与排障** · [配置对照](docs/runtime-configuration.md) · [修改本地端口](docs/operations.md#开发模式热更新) · [Docker 部署](docs/operations.md#docker-部署) · [请求追踪](docs/operations.md#请求追踪排障)
 - **验证效果** · [测试与构建](docs/operations.md#检查) · [Promptfoo 评测](docs/operations.md#客服评测基线) · [产品验收标准](openspec/product-scope.md)
-- **学习原理** · [AI Agent 工程知识地图](docs/ai-agent/README.md) · [XMind 思维导图](docs/ai-agent/shopcare-agent.xmind)
+- **学习原理** · [ShopCare 项目知识手册](docs/shopcare-knowledge.md) · [AI Agent 工程知识地图](docs/ai-agent/README.md) · [XMind 思维导图](docs/ai-agent/shopcare-agent.xmind)
 
 ## 文件职责索引
 
@@ -522,11 +524,16 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | --- | --- |
 | [contracts.ts](scripts/eval/promptfoo/contracts.ts) | promptfoo 评测样本契约与意图标签 |
 | [dataset.ts](scripts/eval/promptfoo/dataset.ts) | promptfoo 意图与政策题集加载 |
+| [expanded-data.ts](scripts/eval/promptfoo/expanded-data.ts) | 校验公开扩展集的配额、原题引用、对照关系与冻结摘要，按 ID 关联固定响应 |
 | [manifest.ts](scripts/eval/promptfoo/manifest.ts) | promptfoo 套件版本、分组与题量清单 |
 | [rubric.ts](scripts/eval/promptfoo/rubric.ts) | promptfoo 判分口径与失败分类 |
 | [metrics.ts](scripts/eval/promptfoo/metrics.ts) | 从同次原生结果派生 Accuracy 与九类 Macro F1 |
 | [policy-metrics.ts](scripts/eval/promptfoo/policy-metrics.ts) | 从一次判定的布尔结论与冻结分母计数检索与业务六项指标 |
 | [semantic-judge.ts](scripts/eval/promptfoo/semantic-judge.ts) | 原生语义评分门控：默认关闭、独立授权、输入白名单与硬预算 |
+| [judge-cli.ts](scripts/eval/promptfoo/judge-cli.ts) | 公开答复复核的预览、预算确认、校准凭据与本地报告 |
+| [judge-replay.ts](scripts/eval/promptfoo/judge-replay.ts) | 核对公开运行身份、答复摘要及实际入模顺序，排除不可核实样本 |
+| [judge-review.ts](scripts/eval/promptfoo/judge-review.ts) | 冻结正反例配对，统计漏评、误判与辅助采用条件 |
+| [judge-rubric.ts](scripts/eval/promptfoo/judge-rubric.ts) | 隔离运行 Promptfoo 原生文本断言，约束 DeepSeek 出站请求与失败计数 |
 | [native-gate.ts](scripts/eval/promptfoo/native-gate.ts) | 原生结果 CI 门禁：必测异常非零退出，诊断与语义缺测放行 |
 | [native-verdict.ts](scripts/eval/promptfoo/native-verdict.ts) | 意图逐题只取原生 equals，零调用等完整性检查单独把关；政策回读见 policy-verdict.ts |
 | [intent-fixtures.ts](scripts/eval/promptfoo/intent-fixtures.ts) | 意图套件固定上游响应夹具加载 |
@@ -544,6 +551,12 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [metrics.ts](scripts/eval/tasks/metrics.ts) | 冻结分母、逐题核对、按组汇总和重复稳定性 |
 | [run.ts](scripts/eval/promptfoo/run.ts) | 意图与政策评测运行入口、预算与数据边界、报告落盘与统一门禁退出码 |
 | [entry.ts](scripts/eval/promptfoo/entry.ts) | 默认评测入口：先过覆盖门禁再走 Promptfoo，旧参数与对照参数给出明确迁移提示 |
+| [regression-cli.ts](scripts/eval/promptfoo/regression-cli.ts) | 校验固定回归选择，隔离运行并发布脱敏汇总 |
+| [regression-source.ts](scripts/eval/promptfoo/regression-source.ts) | 核对仓外授权清单、用途、文件路径和冻结摘要 |
+| [regression-worker.ts](scripts/eval/promptfoo/regression-worker.ts) | 在一次性子进程中装载政策数据并回传汇总 |
+| [policy-regression-plan.ts](scripts/eval/promptfoo/policy-regression-plan.ts) | 只读转换原始场景，校验原序、修订、分组和计划总数 |
+| [policy-regression.ts](scripts/eval/promptfoo/policy-regression.ts) | 调用隔离聊天入口，核对回答、出处、事实与空会话改址 |
+| [private-engine.ts](scripts/eval/promptfoo/private-engine.ts) | 用随机句柄调度 Promptfoo，核对原生结果并按冻结分母计分 |
 | [migration.ts](scripts/eval/promptfoo/migration.ts) | 旧题到新入口的覆盖映射与切换前置门禁 |
 | [storage.ts](scripts/eval/promptfoo/storage.ts) | 评测与查看器共用的原生项目库路径解析 |
 | [code-version.ts](scripts/eval/promptfoo/code-version.ts) | 只读本地 git 提交版本，失败脱敏，写入评测身份 |
@@ -551,7 +564,12 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [scoring.ts](scripts/eval/promptfoo/scoring.ts) | 模型表现、引用校验与端到端结果共用的三层判分 |
 | [policy-trace.ts](scripts/eval/promptfoo/policy-trace.ts) | 采集生成阶段的入模证据与引用校验观测 |
 | [offline-guard.ts](scripts/eval/promptfoo/offline-guard.ts) | 框架导入前阻断非必要外发的离线闸门 |
-| [view.ts](scripts/eval/promptfoo/view.ts) | 仅在回环地址启动 Promptfoo 本地查看器 |
+| [view.ts](scripts/eval/promptfoo/view.ts) | 仅在回环地址启动 Promptfoo 本地查看器，或预检两份公开报告能否对照 |
+| [manifest.json](scripts/eval/promptfoo/dataset/expanded-v1/manifest.json) | 记录公开扩展集两套独立的冻结摘要 |
+| [intent.json](scripts/eval/promptfoo/dataset/expanded-v1/intent.json) | 新增分类样本、标签及近邻对照关系 |
+| [intent-responses.json](scripts/eval/promptfoo/dataset/expanded-v1/intent-responses.json) | 按样本 ID 提供独立的分类固定响应 |
+| [policy.json](scripts/eval/promptfoo/dataset/expanded-v1/policy.json) | 新增政策样本、证据与无依据对照关系 |
+| [policy-responses.json](scripts/eval/promptfoo/dataset/expanded-v1/policy-responses.json) | 政策生成的固定流式记录与引用 |
 | [intent-dev-v1.json](scripts/eval/promptfoo/dataset/intent-dev-v1.json) | 意图判分开发题集 |
 | [intent-fixtures-v1.json](scripts/eval/promptfoo/dataset/intent-fixtures-v1.json) | 意图套件固定上游响应题集 |
 | [policy-fixtures-v1.json](scripts/eval/promptfoo/dataset/policy-fixtures-v1.json) | 政策套件固定上游流式响应题集 |

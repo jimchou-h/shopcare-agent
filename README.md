@@ -67,9 +67,12 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [Dockerfile](Dockerfile) | 应用镜像构建步骤与运行入口 |
 | [docker-compose.yml](docker-compose.yml) | app、orders-mcp 与可选 redis 的服务编排 |
 | [package.json](package.json) | 包命令、依赖与引擎版本清单 |
+| [eslint.config.cjs](eslint.config.cjs) | 按执行环境配置 JS、TS 和 React 检查，见[检查说明](docs/operations.md#检查) |
+| [.stylelintrc.cjs](.stylelintrc.cjs) | 接入共享 CSS 规则并保留非法色值检查 |
 | [pnpm-lock.yaml](pnpm-lock.yaml) | pnpm 依赖锁定文件 |
 | [tsconfig.base.json](tsconfig.base.json) | TypeScript 严格编译公共配置 |
 | [tsconfig.json](tsconfig.json) | 前端、测试与脚本的类型检查配置 |
+| [tsconfig.scripts.json](tsconfig.scripts.json) | 单独检查直接导入 TS 的顶层 Node 脚本，不生成构建产物 |
 | [tsconfig.server.json](tsconfig.server.json) | 服务端编译输出配置 |
 | [vite.config.ts](vite.config.ts) | Vite 前端构建与 /api 代理配置 |
 | [vitest.config.ts](vitest.config.ts) | Vitest 测试环境配置 |
@@ -490,6 +493,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [smoke.mjs](scripts/smoke.mjs) | 容器就绪与问答冒烟检查 |
 | [verify-local.mjs](scripts/verify-local.mjs) | 本机 MCP 链路端到端检查 |
 | [check-structure.mjs](scripts/check-structure.mjs) | 只读核对 README 文件索引与工作树是否一致 |
+| [lint.mjs](scripts/lint.mjs) | 按目录选择源码并输出规则检查报告，保留 lib 下的样式文件 |
 
 </details>
 

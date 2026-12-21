@@ -19,9 +19,12 @@
     "build:policy-vectors": "tsx src/server/faq/policy-vectors/cli.ts",
     "start": "node dist/server/index.js",
     "smoke": "node scripts/smoke.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.scripts.json --noEmit",
     "test": "vitest run",
     "check:structure": "node scripts/check-structure.mjs",
+    "lint:src": "node scripts/lint.mjs src",
+    "lint:tests": "node scripts/lint.mjs tests",
+    "lint:scripts": "node scripts/lint.mjs scripts",
     "eval": "tsx scripts/eval/promptfoo/entry.ts",
     "eval:judge": "tsx scripts/eval/promptfoo/judge-cli.ts",
     "eval:tasks": "tsx scripts/eval/tasks/run.ts",
@@ -40,7 +43,8 @@
   },
   "pnpm": {
     "overrides": {
-      "cross-spawn@7": "7.1.1"
+      "cross-spawn@7": "7.1.1",
+      "eslint-plugin-react-hooks@7.1.1>zod-validation-error": "4.0.2"
     },
     "onlyBuiltDependencies": [
       "better-sqlite3",
@@ -70,9 +74,15 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^4.4.1",
+    "code-lint-fs": "3.0.0",
     "concurrently": "^9.1.2",
+    "eslint": "^9.39.0",
+    "eslint-config-format-scaffolding": "^2.0.0",
+    "globals": "^17.12.0",
     "jsdom": "^26.1.0",
     "promptfoo": "0.120.0",
+    "stylelint": "^17.15.0",
+    "stylelint-config-format-scaffolding": "^2.0.0",
     "tsx": "^4.20.3",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",

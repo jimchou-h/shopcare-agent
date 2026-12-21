@@ -42,7 +42,7 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 | 1 | [consolidate-project-documentation](changes/archive/2026-12-21-consolidate-project-documentation/workflow.md) | 已归档。统一文档职责，清理重复与过期描述，个人材料留在本机。 |
 | 2 | [simplify-production-agent-pipeline](changes/archive/2026-12-21-simplify-production-agent-pipeline/workflow.md) | 已归档。隔离历史影子实验和拆问回放，拆分核心编排职责。用相同输入证明生产 C、兼容入口与离线对照各自行为保持。 |
 | 3 | [streamline-evaluation-tooling](changes/archive/2026-12-21-streamline-evaluation-tooling/workflow.md) | 已归档。统一公开题集读取、原生结果核对与报告写入，保留独立冻结分母、专用回放和私有隔离。 |
-| 4 | [add-production-feedback-loop](changes/add-production-feedback-loop/proposal.md) | 本地技术验收通过，待交付。顾客评价关联脱敏 Trace，人工复核失败原因，构造合成回归题并对照发布。明确采集范围和保留期限，已用于修复的题退出盲测。沿用原线上反馈目标，不重复立项。 |
+| 4 | [add-production-feedback-loop](changes/archive/2026-12-21-add-production-feedback-loop/workflow.md) | 已归档。顾客评价关联脱敏 Trace，人工复核失败原因，构造合成回归题并对照发布。明确采集范围和保留期限，已用于修复的题退出盲测。沿用原线上反馈目标，不重复立项。 |
 
 ## 交付顺序
 

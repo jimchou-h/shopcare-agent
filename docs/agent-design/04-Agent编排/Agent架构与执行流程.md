@@ -43,7 +43,7 @@ flowchart TD
 
 ### 按决定权读代码
 
-1. **入口决定能否继续。** [共用处理器](../../../src/server/chat/handle-chat-request.ts#L387)先识别明确注入。普通跑题暂缓处理，有活动工单时优先返回人工接待状态。不要把人工接管理解成生成回答后的必经步骤。
+1. **入口决定能否继续。** [共用处理器](../../../src/server/chat/handle-chat-request.ts)先识别明确注入。普通跑题暂缓处理，有活动工单时优先返回人工接待状态。不要把人工接管理解成生成回答后的必经步骤。
 2. **路由决定找谁。** [意图解析](../../../src/server/chat/resolve-intent.ts)接收需要判断主诉的输入。结构化动作、已审核的快捷问法、当前步骤的明确补答都有机会省掉分类。分类至多一次，后续生成、向量查询和精排另计。
 3. **业务模块决定能做什么。** [退货流程](../../../src/server/returns/flow.ts)检查还缺什么，向顾客展示下一步。分类得到 `return_request` 时还没有写授权。
 4. **写入方决定是否落单。** 确认另走 `POST /api/returns/confirm`。沿 [MCP 服务](../../../src/server/orders-mcp/server.ts)追到[写事务](../../../src/server/returns/submission-store.ts#L178)，核对新的申请或已有回执。

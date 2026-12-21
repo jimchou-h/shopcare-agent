@@ -4,7 +4,7 @@ import { answerChatQuestion } from '../src/server/policy/answer-question';
 import { buildApp } from '../src/server/app';
 import { DeepSeekError } from '../src/server/deepseek/client';
 import { FAQ_CORPUS, type FaqEntry } from '../src/server/faq/corpus';
-import { runShadowIntent } from '../src/server/policy-intent/shadow';
+import { createShadowIntentObserver, runShadowIntent } from '../scripts/eval/policy-intent-shadow';
 
 const HOST = 'fallback.shopcare.test';
 const QUESTION = '退货时原包装和赠品需要保持什么状态？';
@@ -91,7 +91,7 @@ describe('#43 完整回退文案', () => {
         '退货商品需保持完好，配件、赠品及原包装齐全。'
       ),
       generate,
-      shadowIntent: { enabled: true, profile: 'simplified' }
+      observePolicyCandidates: createShadowIntentObserver({ enabled: true, profile: 'simplified' })
     });
 
     expect(generate.generate).toHaveBeenCalledTimes(1);
@@ -116,7 +116,7 @@ describe('#43 完整回退文案', () => {
         '退货商品需保持完好，原包装齐全。'
       ),
       generate: refusingGenerator(),
-      shadowIntent: { enabled: true, profile: 'simplified' }
+      observePolicyCandidates: createShadowIntentObserver({ enabled: true, profile: 'simplified' })
     });
 
     expect(answer.status).toBe('insufficient_evidence');
@@ -136,7 +136,7 @@ describe('#43 完整回退文案', () => {
           throw new DeepSeekError('timeout');
         }
       },
-      shadowIntent: { enabled: true, profile: 'simplified' },
+      observePolicyCandidates: createShadowIntentObserver({ enabled: true, profile: 'simplified' }),
       tracer: {
         mode: 'local',
         start: () => ({

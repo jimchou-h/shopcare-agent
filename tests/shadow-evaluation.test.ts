@@ -17,7 +17,7 @@ import {
 import { buildApp } from '../src/server/app';
 import { ChatUpstreamError } from '../src/server/policy/answer-question';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
-import type { ShadowVerdict } from '../src/server/policy-intent/shadow';
+import { createShadowIntentObserver, type ShadowVerdict } from '../scripts/eval/policy-intent-shadow';
 
 const QUESTION_MARKER = '影子复评专用问法XYZ';
 
@@ -454,10 +454,10 @@ describe('影子对照评测', () => {
     const app = buildApp({
       config: SHADOW_EVAL_CONFIG,
       generate: createEvaluationGenerator((ids) => calls.push([...ids])),
-      shadowIntent: {
+      observePolicyCandidates: createShadowIntentObserver({
         enabled: true,
         propose: { propose: async () => proposal }
-      },
+      }),
       rateLimit: { limit: 100_000, windowMs: 60_000 }
     });
     try {
@@ -622,7 +622,7 @@ describe('影子对照评测', () => {
           throw new ChatUpstreamError('timeout');
         }
       },
-      shadowIntent: { enabled: true, observe: (verdict) => verdicts.push(verdict) },
+      observePolicyCandidates: createShadowIntentObserver({ enabled: true, observe: (verdict) => verdicts.push(verdict) }),
       rateLimit: { limit: 100_000, windowMs: 60_000 }
     });
     try {

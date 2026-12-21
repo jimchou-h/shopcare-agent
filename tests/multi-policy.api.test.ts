@@ -148,6 +148,38 @@ describe('POST /api/chat 历史双诉求政策问答回放（#57）', () => {
   const standardPlan = { intent: 'policy', policyPlan: { kind: 'multiple', items: [
     '退货验收无误后，多久发起退款？', '退款发起后多久到账？'
   ] } };
+  it('生产装配忽略误传的回放开关，既不请求计划也不解析分类器附带的计划', async () => {
+    const readPlan = vi.fn(() => standardPlan.policyPlan);
+    const classify = vi.fn<IntentClassifier['classify']>(async () => ({
+      intent: 'policy' as const, get policyPlan() { return readPlan(); }
+    }));
+    const generate = vi.fn(async () => ({ status: 'insufficient_evidence' as const }));
+    const generateMulti = vi.fn(async () => ({ items }));
+    const app = buildApp({
+      production: true,
+      config: { ...config, databasePath: ':memory:' },
+      orderToolClient: { getStatus: async () => ({ status: 'not_found' }), close: async () => undefined },
+      policyPlanReplay: { enabled: true },
+      handoffClassifier: { classify },
+      generate: { generate, generateMulti }
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST', url: '/api/chat',
+        headers: { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test' },
+        payload: { question: QUESTION, policyResponseVersion: 2 }
+      });
+      expect(response.statusCode).toBe(200);
+      expect(classify).toHaveBeenCalledTimes(1);
+      expect(classify.mock.calls[0]![0]).not.toHaveProperty('policyPlanning');
+      expect(readPlan).not.toHaveBeenCalled();
+      expect(generateMulti).not.toHaveBeenCalled();
+      expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ question: QUESTION }));
+    } finally {
+      await app.close();
+    }
+  });
+
   it('协商 v2 后按原顺序返回两项带出处的答复，只分类一次', async () => {
     const result = await ask(QUESTION, 2, true, standardPlan);
     expect(result.statusCode).toBe(200);

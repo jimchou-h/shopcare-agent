@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
+import { DeepSeekError } from '../src/server/deepseek/client';
+import { CHAT_ANSWER_STREAM_HEADER } from '../src/shared/chat-stream';
 import { answerFingerprint, cacheKey, type AnswerCacheStore } from '../src/server/chat/answer-cache';
 import type { AnswerCacheConfig } from '../src/server/config';
 import type {
@@ -100,6 +102,73 @@ function recording() {
 }
 
 describe('缓存隔离与自动失效（#55）', () => {
+  it.each(['timeout', 'invalid-citation'] as const)('生成%s不写缓存', async (failure) => {
+    const { store } = memoryStore();
+    const generate = { generate: vi.fn(async () => {
+      if (failure === 'timeout') throw new DeepSeekError('timeout');
+      return { status: 'answered' as const, faqId: 'not-in-corpus', evidenceQuote: '无效', answer: '无效' };
+    }) };
+    const app = appWith({ store, generate });
+    try {
+      const response = await app.inject({ method: 'POST', url: '/api/chat', payload: { question: '退货期限是多久？' } });
+      expect(response.json().status).toBe(failure === 'timeout' ? 'upstream_error' : 'insufficient_evidence');
+      expect(generate.generate).toHaveBeenCalledTimes(1);
+      expect(store.set).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+  it.each(['timeout', 'invalid-citation'] as const)('SSE 生成%s终态且不写缓存', async (failure) => {
+    const { store } = memoryStore();
+    const generate = { generate: vi.fn(async () => {
+      if (failure === 'timeout') throw new DeepSeekError('timeout');
+      return { status: 'answered' as const, faqId: 'not-in-corpus', evidenceQuote: '无效', answer: '无效' };
+    }) };
+    const app = appWith({ store, generate });
+    try {
+      const response = await app.inject({ method: 'POST', url: '/api/chat/stream', headers: { accept: 'text/event-stream', [CHAT_ANSWER_STREAM_HEADER]: '1' }, payload: { question: '退货期限是多久？' } });
+      const events = response.body.split('\n').filter((line) => line.startsWith('data:')).map((line) => JSON.parse(line.slice(5)));
+      expect(events.filter((event) => event.type === 'final' || event.type === 'error')).toHaveLength(1);
+      expect(events.at(-1)).toMatchObject(failure === 'timeout'
+        ? { type: 'error', error: { status: 'upstream_error' } }
+        : { type: 'final', response: { status: 'insufficient_evidence' } });
+      expect(events.map((event) => event.type === 'stage' ? `${event.stage}:${event.status}` : event.type)).toEqual([
+        'chat.guardrail:running', 'chat.guardrail:completed', 'cache.lookup:running', 'cache.lookup:completed',
+        'chat.intent_route:running', 'chat.intent_route:completed', 'chat.route:running',
+        'retrieval.candidates:running', 'retrieval.rerank:running', 'evidence.selection:running',
+        'retrieval.candidates:completed', 'retrieval.rerank:completed', 'evidence.selection:completed',
+        'shadow.decision:running', 'shadow.decision:completed', 'generation.answer:running',
+        ...(failure === 'timeout'
+          ? ['generation.answer:failed']
+          : ['generation.answer:completed', 'evidence.decision:completed', 'cache.lookup:completed']),
+        'chat.route:completed', failure === 'timeout' ? 'error' : 'final'
+      ]);
+      expect(events.find((event) => event.stage === 'generation.answer' && event.status !== 'running')?.attributes.generationReasonCode)
+        .toBe(failure === 'timeout' ? 'upstream_error' : 'citation_validation_failed');
+      expect(store.get).toHaveBeenCalledTimes(1);
+      expect(generate.generate).toHaveBeenCalledTimes(1);
+      expect(store.set).not.toHaveBeenCalled();
+    } finally { await app.close(); }
+  });
+  it('SSE 预算拒绝时无生成及缓存写入并只发一次错误终态', async () => {
+    const { store } = memoryStore();
+    const provider = vi.fn<typeof fetch>(async () => Response.json({ choices: [{ message: { content: JSON.stringify({ intent: 'clarify' }) } }] }));
+    vi.stubGlobal('fetch', provider);
+    const app = buildApp({
+      config: { chatMode: 'deepseek', deepseekApiKey: 'test-key', demoAccess: 'restricted', databasePath: ':memory:', modelBudget: { maxConcurrent: 1, dailyCalls: 1 }, answerCache: config },
+      answerCacheStore: store
+    });
+    try {
+      const payload = { question: '签收后几天内可以申请换货？' };
+      expect((await app.inject({ method: 'POST', url: '/api/chat', payload })).statusCode).toBe(200);
+      const response = await app.inject({ method: 'POST', url: '/api/chat/stream', headers: { accept: 'text/event-stream', [CHAT_ANSWER_STREAM_HEADER]: '1' }, payload });
+      const events = response.body.split('\n').filter((line) => line.startsWith('data:')).map((line) => JSON.parse(line.slice(5)));
+      expect(events.filter((event) => event.type === 'final' || event.type === 'error')).toHaveLength(1);
+      expect(events.at(-1)).toMatchObject({ type: 'error', error: { status: 'rate_limited' } });
+      expect(events.some((event) => event.stage === 'generation.answer')).toBe(false);
+      expect(provider).toHaveBeenCalledTimes(1);
+      expect(store.get).not.toHaveBeenCalled();
+      expect(store.set).not.toHaveBeenCalled();
+    } finally { await app.close(); vi.unstubAllGlobals(); }
+  });
   it('旧缓存的正文仍按当前政策脱敏契约核对', async () => {
     const question = '退货期限是多久？';
     const cachedAddress = '示例路88号';

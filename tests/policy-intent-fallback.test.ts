@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import {
+  createShadowIntentObserver,
   runShadowIntent,
   type ShadowVerdict
-} from '../src/server/policy-intent/shadow';
+} from '../scripts/eval/policy-intent-shadow';
 import type { FaqEntry } from '../src/server/faq/corpus';
 
 const HOST = 'shadow-fallback.shopcare.test';
@@ -15,7 +16,7 @@ async function ask(
 ) {
   const app = buildApp({
     config: { chatMode: 'preset', retrievalStrategy: strategy, databasePath: ':memory:' },
-    shadowIntent: { enabled: true, observe: onShadow },
+    observePolicyCandidates: createShadowIntentObserver({ enabled: true, observe: onShadow }),
     rateLimit: { limit: 100_000, windowMs: 60_000 }
   });
   try {
@@ -106,7 +107,7 @@ describe('单诉求能力缺失与回退资格', () => {
     const question = '退款多久到账？';
     const app = buildApp({
       config: { chatMode: 'preset', databasePath: ':memory:' },
-      shadowIntent: {
+      observePolicyCandidates: createShadowIntentObserver({
         enabled: true,
         propose: {
           propose: vi.fn(async () =>
@@ -116,7 +117,7 @@ describe('单诉求能力缺失与回退资格', () => {
           )
         },
         observe: (verdict) => verdicts.push(verdict)
-      },
+      }),
       rateLimit: { limit: 100_000, windowMs: 60_000 }
     });
     try {

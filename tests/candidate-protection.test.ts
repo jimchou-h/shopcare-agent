@@ -5,11 +5,8 @@ import {
   selectCandidateEvidence
 } from '../src/server/chat/candidate-evidence';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../src/server/faq/corpus';
-import {
-  inferRuleIntent,
-  runShadowIntent,
-  type ShadowVerdict
-} from '../src/server/policy-intent/shadow';
+import { runShadowIntent, type ShadowVerdict } from '../scripts/eval/policy-intent-shadow';
+import { inferRuleIntent } from '../src/server/policy-intent/rule-intent';
 import {
   runShadowSideAnswer
 } from '../scripts/eval/shadow';

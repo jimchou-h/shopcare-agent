@@ -87,7 +87,7 @@ function bigrams(text: string): Set<string> {
  * 或与标题、示例问法、原文有两处以上共同汉字组。判据只用于筛候选，
  * 具体政策事实仍由模型引文与 `validateGeneration` 复核。
  */
-function hasMinimalSupport(question: string, entry: FaqEntry): boolean {
+export function hasMinimalSupport(question: string, entry: FaqEntry): boolean {
   const normalizedQuestion = normalizeQuestion(question);
   const distinctiveKeyword = entry.keywords.some((keyword) => {
     if (keyword.length < 3 || GENERIC_KEYWORDS.has(keyword)) {
@@ -113,7 +113,7 @@ function hasMinimalSupport(question: string, entry: FaqEntry): boolean {
 }
 
 /** 分句里明确否定某主题、又不是在问资格时，该条款不能作为答案。 */
-function negatesTopic(question: string, topic: string): boolean {
+export function negatesTopic(question: string, topic: string): boolean {
   const normalizedTopic = normalizeQuestion(topic);
   return splitQuestionClauses(question).some((clause) => {
     const index = clause.indexOf(normalizedTopic);
@@ -126,33 +126,6 @@ function negatesTopic(question: string, topic: string): boolean {
       /(?:吗|呢|吧|么)$/u.test(clause);
     return negated && !asks;
   });
-}
-
-/**
- * 从原问里保守推断业务主题。
- *
- * 只识别明确的售后动作说法，用来补足「换的货」这类没有连续写成「换货」的同义表达；
- * 推断不到就保持空集，绝不根据检索候选反推主题给无区分条件的问题背书。
- */
-const TOPIC_PHRASES: ReadonlyArray<{ topic: string; pattern: RegExp }> = [
-  { topic: '换货', pattern: /换的货|换了货|换货|换一件|换一个/u },
-  { topic: '退货', pattern: /退货|退了货|退回|退掉|还能退|能退|退吗|可以退/u },
-  { topic: '退款', pattern: /退款|退钱/u },
-  // 改地址优先于配送：包裹已在途的问题仍可能是在问改派，动作比运输状态更具体。
-  { topic: '改地址', pattern: /改地址|收件地址|改派/u },
-  { topic: '配送', pattern: /发货|发出|配送|物流|包裹|快递|代收|拒收|送达|路上|途中|签收/u },
-  { topic: '保修', pattern: /保修|维修|故障/u }
-];
-
-export function inferTopic(question: string, corpus: readonly FaqEntry[]): string | undefined {
-  const normalized = normalizeQuestion(question);
-  const known = new Set(corpus.map((entry) => entry.topic));
-  for (const { topic, pattern } of TOPIC_PHRASES) {
-    if (known.has(topic) && pattern.test(normalized)) {
-      return topic;
-    }
-  }
-  return undefined;
 }
 
 /**
@@ -247,7 +220,7 @@ function entryIntentText(entry: FaqEntry): string {
   return normalizeQuestion([entry.title, ...entry.keywords].join(' '));
 }
 
-function isRefundQuestion(question: string): boolean {
+export function isRefundQuestion(question: string): boolean {
   // 只有退款动作或明确的发起诉求才进入退款事项判断；
   // 「到账」「原路」「验收」单独出现时只是运费、配送或签收的背景词。
   const asked = stripNegatedRefundCues(question);
@@ -266,7 +239,7 @@ function activeMatters(question: string): readonly RefundMatter[] {
  * 多个事项同时出现时取问句里最后出现的一个：那是顾客最终落到的诉求，
  * 而「到账」「验收」等前置成分通常只是背景。
  */
-function focusedMatters(question: string): readonly RefundMatter[] | undefined {
+export function focusedMatters(question: string): readonly RefundMatter[] | undefined {
   const asked = stripNegatedRefundCues(question);
   let chosen: RefundMatter | undefined;
   let position = -1;
@@ -281,7 +254,7 @@ function focusedMatters(question: string): readonly RefundMatter[] | undefined {
 }
 
 /** 条款诉求与用户原问在事项上的重合度；0 表示条款回答不了本题事项。 */
-function refundMatterScore(question: string, entry: FaqEntry): number {
+export function refundMatterScore(question: string, entry: FaqEntry): number {
   const asked = stripNegatedRefundCues(question);
   const supported = entryIntentText(entry);
   const matters = focusedMatters(question) ?? activeMatters(question);
@@ -295,7 +268,7 @@ function refundMatterScore(question: string, entry: FaqEntry): number {
 }
 
 /** 问到了语料没有的事项（如手续费）时，任何条款都不能充当证据。 */
-function hasUnsupportedRefundMatter(question: string, corpus: readonly FaqEntry[]): boolean {
+export function hasUnsupportedRefundMatter(question: string, corpus: readonly FaqEntry[]): boolean {
   const asked = stripNegatedRefundCues(question);
   const matters = focusedMatters(question) ?? activeMatters(question);
   return matters.some(
@@ -460,92 +433,6 @@ export function selectCandidateEvidence(
     filterReasons,
     ...(entries.length === 0 ? { reason: 'no_candidate' as const } : {})
   };
-}
-
-/**
- * 冻结提交 `5827e44` 的候选筛选行为，仅供 A/B/C 对照里的旧影子路线使用。
- *
- * 这里保留当时的主题、事项、分差和字面支撑门禁；新链路不得调用它。
- */
-export function selectCandidateEvidenceFrozen(
-  question: string,
-  ranked: readonly { id: string }[],
-  corpus: readonly FaqEntry[]
-): CandidateEvidenceSelection {
-  const entries = ranked
-    .slice(0, CANDIDATE_BUDGET)
-    .map((candidate) => corpus.find((entry) => entry.id === candidate.id))
-    .filter((entry): entry is FaqEntry => !!entry);
-  const frozenResult = (
-    reason: EvidenceReasonCode | undefined,
-    selected: FaqEntry[] = []
-  ): CandidateEvidenceSelection => ({
-    entries: selected,
-    allowedEntryIds: selected.map((entry) => entry.id),
-    protectedEntryIds: selected.map((entry) => entry.id),
-    supplementalEntryIds: [],
-    // 冻结影子不做可核验字段过滤；名单即原问重排前五，供旧对照沿用。
-    hardFilteredEntryIds: selected.map((entry) => entry.id),
-    filterReasons: {},
-    ...(reason ? { reason } : {})
-  });
-  if (entries.length === 0) {
-    return frozenResult('no_candidate');
-  }
-
-  const explicitTopics = findQuestionTopics(question, corpus);
-  if (explicitTopics.length > 1) {
-    return frozenResult('ambiguous_request');
-  }
-  const topic = explicitTopics[0] ?? inferTopic(question, corpus);
-  const hasExplicitTopic = explicitTopics.length === 1;
-  const focus = focusedMatters(question);
-  const refundQuestion = isRefundQuestion(question);
-  if ((focus || refundQuestion) && hasUnsupportedRefundMatter(question, corpus)) {
-    return frozenResult('insufficient_support');
-  }
-  const byMatter = !!focus || refundQuestion;
-  const matterScores = byMatter
-    ? new Map(entries.map((entry) => [entry.id, refundMatterScore(question, entry)]))
-    : undefined;
-  const bestMatterScore = matterScores ? Math.max(...matterScores.values()) : 0;
-
-  const eligible = entries.filter((entry) => {
-    if (byMatter) {
-      if (!entryAppliesToQuestion(question, entry, corpus)) {
-        return false;
-      }
-      if (matterScores!.get(entry.id)! < bestMatterScore) {
-        return false;
-      }
-      if (topic && entry.topic !== topic && !(refundQuestion && entry.topic === '退货')) {
-        return false;
-      }
-      if (!topic && focus?.[0]?.name === 'shippingFee') {
-        const genericFee = /包邮|多少钱|收取|收|怎么算/u.test(normalizeQuestion(question));
-        if (!genericFee || entry.topic !== '配送') {
-          return false;
-        }
-      }
-    } else if (topic && entry.topic !== topic) {
-      return false;
-    }
-    if (!hasExplicitTopic && negatesTopic(question, entry.topic)) {
-      return false;
-    }
-    return hasMinimalSupport(question, entry) || (!!focus && matterScores!.get(entry.id)! > 0);
-  });
-  if (eligible.length === 0) {
-    return frozenResult('insufficient_support');
-  }
-  if (
-    !topic &&
-    focus?.[0]?.name !== 'condition' &&
-    new Set(eligible.map((entry) => entry.topic)).size > 1
-  ) {
-    return frozenResult('ambiguous_request');
-  }
-  return frozenResult(undefined, eligible);
 }
 
 /**

@@ -7,7 +7,7 @@ import type {
 import { policyDetailNotSpecified } from '../faq/answer.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
 import { redactPolicyText } from '../guardrails/redact.js';
-import type { ShadowVerdict } from '../policy-intent/shadow.js';
+import type { VerifiedIntent } from '../policy-intent/types.js';
 import type { GenerationReasonCode } from '../tracing/index.js';
 import { confirmedConditionsAllow } from '../chat/candidate-evidence.js';
 import { validateGeneration, type GenerationProblem } from './validate-generation.js';
@@ -19,7 +19,7 @@ export interface SimplifiedAnswerInput {
   /** 原问经可核验字段硬过滤后的候选；空数组表示没有可交证据。 */
   protectedCandidateIds: readonly string[];
   /** 本轮意图判定，仅用于核对条款适用条件，不参与答复回退。 */
-  verdict?: ShadowVerdict;
+  verifiedIntent?: VerifiedIntent;
   generate: DeepSeekGenerator;
   policyReply?: PolicyReplyOutput;
   corpus?: readonly FaqEntry[];
@@ -104,7 +104,7 @@ export async function answerWithSimplifiedChain(
   }));
   input.onCall?.(generationCandidates.map((entry) => entry.faqId));
   const allowedEntryIds = candidates
-    .filter((entry) => confirmedConditionsAllow(entry, input.verdict?.plan?.verified))
+    .filter((entry) => confirmedConditionsAllow(entry, input.verifiedIntent))
     .map((entry) => entry.id);
   const question = redactPolicyText(input.question);
   let generation: DeepSeekGeneration;

@@ -11,13 +11,6 @@ import {
   CHAT_CONTEXT_STATE_HEADER,
   CHAT_CONTEXT_STATE_RESET
 } from '../../shared/context.js';
-import type {
-  DeploymentMode,
-  DirectAnswerConfig,
-  PolicyAnswerChain,
-  RetrievalStrategy
-} from '../config.js';
-import type { DeepSeekGenerator } from '../deepseek/client.js';
 import type { DemoRepository } from '../demo-session/repository.js';
 import { hashSessionToken } from '../demo-session/token.js';
 import { DEMO_SESSION_COOKIE, readCookie } from '../http/cookies.js';
@@ -40,17 +33,15 @@ import {
   isStepAnswer as isExchangeStepAnswer
 } from '../exchange/flow.js';
 import { containsOrderToken, handleOrderQuestion, isExplicitOrderRequest } from '../orders/query.js';
-import { ChatUpstreamError, answerChatQuestion, decideDirectAnswer } from '../policy/answer-question.js';
+import { ChatUpstreamError, decideDirectAnswer, type AnswerChatDeps } from '../policy/answer-question.js';
 import {
   cachedResponse,
   isCacheEligible,
   isStandalonePublicQuestion,
-  readCachedAnswer,
-  writeCachedAnswer
+  readCachedAnswer
 } from './answer-cache.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
 import { isAuditedPolicyRoute } from '../faq/policy-route-audit.js';
-import type { PolicyVectorIndexLoad } from '../faq/policy-vectors/runtime.js';
 import { classifyInputGuardrail } from './input-guardrail.js';
 import {
   CLASSIFY_RETRY_MESSAGE,
@@ -71,19 +62,16 @@ import {
   policyFocusOf,
   productFocusOf
 } from './conversation-focus.js';
+import { PUBLIC_POLICY_CORPUS, respondToPolicy } from './policy-response.js';
 import { resolveIntent } from './resolve-intent.js';
 import type { HandoffStore } from '../handoff/handoff-store.js';
 import { currentHandoff, handoffPausedResponse, isHandoffBlocked } from '../handoff/handoff-pause.js';
-import type { EmbeddingClient } from '../faq/vector.js';
-import type { RerankClient } from '../faq/hybrid.js';
-import type { RouteObserver } from './retrieval-route.js';
 import { answerProductQuestion } from '../products/answer.js';
 import { answerProductPolicyQuestion } from '../products/joint-answer.js';
 import { productCatalog } from '../products/corpus.js';
 import type { ChatContextStore } from './context-store.js';
 import { resolveRequestContext } from './request-context.js';
-import type { ShadowIntentOptions } from '../policy-intent/shadow.js';
-import { runMultiPolicy, type MultiPolicyRuntime } from '../policy/multi-policy.js';
+import type { ReplayResolver } from '../policy/replay-intent.js';
 import type { PolicyReplyOutput } from '../policy/policy-reply-stream.js';
 import { containsSensitiveInfo, redactPolicyText } from '../guardrails/redact.js';
 import {
@@ -97,8 +85,6 @@ import {
 } from '../../shared/exchange.js';
 import type { RequestTrace, SupportTracer } from '../tracing/index.js';
 
-const PUBLIC_POLICY_CORPUS = FAQ_CORPUS.filter((entry) => entry.access !== 'restricted');
-
 /** 缓存运行时配置：由装配层按服务端配置构造，HTTP 与 SSE 共用同一份。 */
 export interface AnswerCacheRuntime {
   config: import('./answer-cache.js').AnswerCacheConfig;
@@ -109,34 +95,17 @@ export interface AnswerCacheRuntime {
 }
 
 export interface ChatRouteDeps {
-  mode: DeploymentMode;
-  /** 政策检索策略；缺省按规则基线，与公开演示默认一致。 */
-  strategy?: RetrievalStrategy;
-  /** 政策回答链路；缺省沿用旧门禁，服务端配置决定。 */
-  answerChain?: PolicyAnswerChain;
-  /** 向量适配器；没有时向量策略降级到 BM25。 */
-  embeddingClient?: EmbeddingClient;
-  /** 重排是否启用；缺省关闭。 */
-  rerankEnabled?: boolean;
-  rerankClient?: RerankClient;
-  rerankCandidatePool?: 5 | 10;
-  /** 已审核问法直答开关；缺省关闭，HTTP 与 SSE 共用同一份配置。 */
-  directAnswer?: DirectAnswerConfig;
+  /** 仅装配一次的问答能力。后续检索和生成不接触访客仓储、订单客户端及办理状态。 */
+  policy: Omit<AnswerChatDeps, 'trace' | 'policyReply' | 'candidateEvidenceContext'>;
   policyPreclassificationEnabled?: boolean;
   /** 答案缓存运行时；缺省关闭，开启后 HTTP 与 SSE 共用同一份存储。 */
   answerCache?: AnswerCacheRuntime;
   /** 仅历史评测注入原文拆分回放；线上客户端协商字段沿用整句 C。 */
-  policyPlanReplay?: MultiPolicyRuntime;
-  observeRoute?: RouteObserver;
-  /** 受控评测开关；默认关闭，普通请求不调用影子模型。 */
-  shadowIntent?: ShadowIntentOptions;
-  /** 受控评测的候选筛选版本；只影响入模名单，不影响影子与 HTTP 隔离。 */
-  candidateSelectionProfile?: 'current' | 'frozen';
+  resolveReplay?: ReplayResolver;
   /** 请求级追踪；缺省关闭，不影响响应契约。 */
   tracer?: SupportTracer;
   /** 否定或转述场景的模型分类器；缺省时按分类不可用处理。 */
   handoffClassifier?: HandoffClassifier;
-  generate?: DeepSeekGenerator;
   /** 版本化商品目录；缺省用仓库 SQLite 快照，测试可注入临时目录。 */
   productCatalog?: import('../products/catalog.js').ProductCatalog;
   /** 同页咨询记忆；缺省不启用，缺省时带句柄的请求按无记忆处理。 */
@@ -153,8 +122,6 @@ export interface ChatRouteDeps {
   returnSubmissionStore?: Pick<ReturnSubmissionStore, 'recover'>;
   addressDemoOnly?: boolean;
   now?: () => number;
-  /** 实例级预计算索引加载结果；JSON 与 SSE 共用同一份，随 deps 显式透传到问答用例。 */
-  policyVectorIndex?: PolicyVectorIndexLoad;
 }
 
 /**
@@ -496,14 +463,6 @@ async function runChatRequest(
     const response = runReturn({ action: parsed.data.action }, flowState);
     if (response) return response;
   }
-  // 只有离线评测的分类替身可以提供旧版计划，正式配置下始终按整句处理。
-  const replayPlan = Boolean(
-    deps.policyPlanReplay?.enabled &&
-      deps.mode === 'deepseek' &&
-      parsed.data.policyResponseVersion === 2 &&
-      parsed.data.question &&
-      parsed.data.action === undefined
-  );
   const policyText = parsed.data.question ? redactPolicyText(parsed.data.question) : '';
 
   // 缓存只在服务端显式启用时进入本轮：未命中或资格不足都沿用原分流。
@@ -514,7 +473,7 @@ async function runChatRequest(
   const publicContext = {
     flowState,
     pendingOrderQuery: Boolean(session?.pendingOrderQuery),
-    directAnswerEnabled: Boolean(!deps.policyPreclassificationEnabled && deps.directAnswer?.enabled),
+    directAnswerEnabled: Boolean(!deps.policyPreclassificationEnabled && deps.policy.directAnswer?.enabled),
     now: cacheNow
   };
   const standaloneQuestion = parsed.data.action === undefined && cacheQuestion;
@@ -522,15 +481,15 @@ async function runChatRequest(
   // 依赖焦点的追问从起点绕过直答与缓存：聚焦后的「它的充电线丢了能退吗」既不是
   // 已登记问法，也不能靠拼接出的字符串二次命中。
   const publicPreclassification =
-    deps.mode === 'deepseek' &&
+    deps.policy.mode === 'deepseek' &&
     deps.policyPreclassificationEnabled &&
     !focusNeedsContext &&
     standaloneQuestion &&
     isCacheEligible(standaloneQuestion, { ...publicContext, corpus: PUBLIC_POLICY_CORPUS });
 
-  if (publicPreclassification && cacheQuestion && deps.directAnswer?.enabled) {
+  if (publicPreclassification && cacheQuestion && deps.policy.directAnswer?.enabled) {
     const directStarted = performance.now();
-    const direct = decideDirectAnswer(cacheQuestion, FAQ_CORPUS, deps.directAnswer, undefined, {
+    const direct = decideDirectAnswer(cacheQuestion, FAQ_CORPUS, deps.policy.directAnswer, undefined, {
       corpusVersion: FAQ_CORPUS_VERSION,
       now: cacheNow
     });
@@ -624,55 +583,18 @@ async function runChatRequest(
   const runPolicy = async (): Promise<unknown> => {
     startRoute('policy');
     try {
-      const answer = await answerChatQuestion(policyText, {
-        ...deps,
+      return await respondToPolicy(deps, {
+        text: policyText,
+        cacheQuestion: cacheAllowed ? cacheQuestion : undefined,
+        cacheNow,
+        now,
+        chatContext,
         trace,
         policyReply,
-        ...(deps.policyPreclassificationEnabled
-          ? { candidateEvidenceContext: { corpusVersion: FAQ_CORPUS_VERSION, now: cacheNow } }
-          : {})
+        reply,
+        onResult,
+        sendModelLimit
       });
-      if (deps.modelBudget?.denied()) return sendModelLimit();
-      // 只有本轮通过了缓存资格、且答复是 C 校验通过的生成结果时才写入。
-      // 写失败不改变已生成的答复，原因由缓存阶段单独记录。
-      if (cacheRuntime && cacheAllowed && cacheQuestion) {
-        const writeStarted = performance.now();
-        const written = await writeCachedAnswer(
-          cacheQuestion,
-          answer,
-          cacheRuntime.store,
-          cacheRuntime.config,
-          cacheRuntime.corpusVersion,
-          cacheRuntime.fingerprint,
-          cacheRuntime.corpus,
-          cacheNow
-        );
-        trace.addSpan(
-          'cache.lookup',
-          { decision: written.status === 'stored' ? 'write' : 'skip', reason: written.reason },
-          performance.now() - writeStarted
-        );
-      }
-      // 已确认成功的纯政策答复一律切换话题并清除 SKU：缓存与直答的资格限制只决定
-      // 是否读写公共资源，不决定记忆是否更新。商品联合分支由自己的提交边界保留 SKU；
-      // 证据不足与上游故障不提交、也不续期。
-      if (!clientGone()) {
-        const focus = policyFocusOf(answer, PUBLIC_POLICY_CORPUS);
-        if (focus.commit) commitChatFocus(deps, chatContext, focus.focus, now());
-      }
-      onResult?.(reply.statusCode, answer);
-      return answer;
-    } catch (error) {
-      if (deps.modelBudget?.denied()) return sendModelLimit();
-      if (error instanceof ChatUpstreamError) {
-        const body: ChatErrorResponse = {
-          status: 'upstream_error',
-          message: '生成服务暂时不可用，请稍后重试。'
-        };
-        onResult?.(502, body);
-        return reply.code(502).send(body);
-      }
-      throw error;
     } finally {
       routed('policy');
     }
@@ -695,7 +617,7 @@ async function runChatRequest(
       now: currentTime,
       orderTool: deps.orderToolClient,
       selectedByModel,
-      promptForMixed: deps.mode === 'preset',
+      promptForMixed: deps.policy.mode === 'preset',
       ...(trace.enabled ? { traceId: trace.traceId } : {}),
       onStart: () => trace.startSpan('business.order_query', {})
     });
@@ -713,7 +635,7 @@ async function runChatRequest(
     return response;
   };
 
-  if (deps.mode === 'preset' && standaloneQuestion &&
+  if (deps.policy.mode === 'preset' && standaloneQuestion &&
       containsOrderToken(standaloneQuestion) && !isExplicitOrderRequest(standaloneQuestion)) {
     return await runOrder(standaloneQuestion);
   }
@@ -736,12 +658,20 @@ async function runChatRequest(
     !isExplicitOrderRequest(parsed.data.question) &&
     !containsOrderToken(parsed.data.question);
 
-  // 统一分流：明确请求零分类；其余自由文本一次模型分流，分类失败只澄清。
+  // 统一分流：明确请求零分类；其余自由文本一次模型分流，分类故障提示重试，明确歧义才澄清。
   if (parsed.data.question && parsed.data.action === undefined && !inFlowStepAnswer) {
-    const decision = await resolveIntent(parsed.data.question, deps, trace, {
+    // 此处已限定为纯文本、非步骤输入。旧版本号本身不能开启回放。
+    const resolve: ReplayResolver = parsed.data.policyResponseVersion === 2 && deps.resolveReplay
+      ? deps.resolveReplay
+      : resolveIntent;
+    const decision = await resolve(parsed.data.question, {
+      mode: deps.policy.mode,
+      directAnswer: deps.policy.directAnswer,
+      handoffClassifier: deps.handoffClassifier,
+      policyPreclassificationEnabled: deps.policyPreclassificationEnabled
+    }, trace, {
       flowState,
       hasSession: Boolean(session),
-      replayPlan,
       policyText,
       ...(contextHint ? { contextHint } : {})
     });
@@ -853,7 +783,7 @@ async function runChatRequest(
         const answer = await answerProductPolicyQuestion(
           policyText,
           catalog,
-          { ...deps, trace, policyReply },
+          { ...deps.policy, trace, policyReply },
           { ...(chatContext.snapshot?.focus ? { focus: chatContext.snapshot.focus } : {}) }
         );
         // 句柄不可用时以「重置」为准：本轮的无记忆结果是失效造成的，不是沿用判断。
@@ -885,17 +815,12 @@ async function runChatRequest(
         throw error;
       }
     }
-    if (decision.multiPlan && deps.policyPlanReplay) {
+    if (decision.replay) {
       trace.setAttribute('intent', 'policy');
       trace.setAttribute('capability', 'multi_policy');
       startRoute('policy', { outcome: 'multi_policy' });
       try {
-        const response = await runMultiPolicy(
-          decision.multiPlan,
-          { ...deps, trace, policyReply },
-          trace,
-          deps.policyPlanReplay
-        );
+        const response = await decision.replay({ ...deps.policy, trace, policyReply });
         onResult?.(reply.statusCode, response);
         return response;
       } finally {

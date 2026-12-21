@@ -98,7 +98,8 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [route.ts](src/server/chat/route.ts) | 注册 JSON 问答入口，负责 HTTP 状态与请求 Trace |
 | [stream-route.ts](src/server/chat/stream-route.ts) | 注册 SSE 问答入口，负责响应头、阶段帧与终态 |
 | [handle-chat-request.ts](src/server/chat/handle-chat-request.ts) | JSON 与 SSE 共用的分流、状态重读与业务处理协调 |
-| [resolve-intent.ts](src/server/chat/resolve-intent.ts) | 单轮意图分流：快路径、模型分类与计划校验 |
+| [resolve-intent.ts](src/server/chat/resolve-intent.ts) | 单轮业务分流，处理快路径、模型分类、歧义和分类失败 |
+| [policy-response.ts](src/server/chat/policy-response.ts) | 统一政策响应，按本轮预算和资格写缓存、提交咨询焦点并映射上游错误 |
 | [conversation-focus.ts](src/server/chat/conversation-focus.ts) | 咨询焦点推导、按代次提交与按访客作废 |
 | [request-context.ts](src/server/chat/request-context.ts) | 请求级咨询上下文档案，避免同轮重复读取 |
 | [context-route.ts](src/server/chat/context-route.ts) | 咨询上下文句柄签发与清除的 HTTP 路由 |
@@ -120,10 +121,13 @@ DEEPSEEK_API_KEY=替换为你的密钥
 
 | 文件 | 职责 |
 | --- | --- |
-| [answer-question.ts](src/server/policy/answer-question.ts) | 问答编排层：预置、生成、直答与降级 |
+| [answer-question.ts](src/server/policy/answer-question.ts) | 协调预置与直答、候选收集、正式 C 和兼容问答 |
+| [generation-result.ts](src/server/policy/generation-result.ts) | 正式 C 的生成追踪、可重试异常与各链路共用的证据结算 |
+| [compatibility-answer.ts](src/server/policy/compatibility-answer.ts) | 保留 legacy、rewrite、candidate 生成后的校验与兼容回退 |
 | [collect-candidates.ts](src/server/policy/collect-candidates.ts) | 候选收集、召回融合、重排与证据门禁 |
 | [simplified-answer.ts](src/server/policy/simplified-answer.ts) | 简化版 C 回答链路 |
-| [multi-policy.ts](src/server/policy/multi-policy.ts) | 多事项回放编排 |
+| [multi-policy.ts](src/server/policy/multi-policy.ts) | 离线多事项回放，逐项检索并共享生成 |
+| [replay-intent.ts](src/server/policy/replay-intent.ts) | 非生产显式回放的分类适配与计划校验，延后执行至预算和办理状态核对后 |
 | [policy-reply-stream.ts](src/server/policy/policy-reply-stream.ts) | 已核验正文的分段推送输出 |
 | [query-rewrite.ts](src/server/policy/query-rewrite.ts) | 检索问法改写，仅用于召回 |
 | [validate-generation.ts](src/server/policy/validate-generation.ts) | 生成正文的引用、事实与脱敏校验 |
@@ -131,12 +135,12 @@ DEEPSEEK_API_KEY=替换为你的密钥
 </details>
 
 <details>
-<summary>src/server/policy-intent · 意图提案</summary>
+<summary>src/server/policy-intent · 政策条件与回放契约</summary>
 
 | 文件 | 职责 |
 | --- | --- |
 | [multi-plan.ts](src/server/policy-intent/multi-plan.ts) | 模型多事项计划的校验 |
-| [shadow.ts](src/server/policy-intent/shadow.ts) | 影子意图提案与确定性回退 |
+| [rule-intent.ts](src/server/policy-intent/rule-intent.ts) | 核对政策条件，复用可验证的条件判定与兼容回退依据 |
 | [types.ts](src/server/policy-intent/types.ts) | 意图提案的公共类型 |
 
 </details>
@@ -492,6 +496,8 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [after-sales-routing.ts](scripts/eval/after-sales-routing.ts) | 售后路由评测 |
 | [multi-policy.ts](scripts/eval/multi-policy.ts) | 多事项回放评测 |
 | [shadow.ts](scripts/eval/shadow.ts) | 影子意图评测入口 |
+| [policy-intent-shadow.ts](scripts/eval/policy-intent-shadow.ts) | 受控评测的意图提案、影子判定与候选观察 |
+| [frozen-policy-candidates.ts](scripts/eval/frozen-policy-candidates.ts) | 历史 B 对照的精排范围和冻结筛选实现 |
 | [shadow-contracts.ts](scripts/eval/shadow-contracts.ts) | 影子评测输入契约 |
 | [shadow-runner.ts](scripts/eval/shadow-runner.ts) | 影子评测运行器 |
 | [strategy-compare.ts](scripts/eval/strategy-compare.ts) | 检索策略对照 |

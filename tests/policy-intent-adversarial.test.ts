@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
-import { runShadowIntent } from '../src/server/policy-intent/shadow';
+import { createShadowIntentObserver, runShadowIntent } from '../scripts/eval/policy-intent-shadow';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
 
 const HOST = 'shadow-adversarial.shopcare.test';
@@ -28,12 +28,12 @@ describe('影子链路对抗反例', () => {
   it('观察器或轨迹回调抛错不影响 HTTP 答复', async () => {
     const app = buildApp({
       config: { chatMode: 'preset', databasePath: ':memory:' },
-      shadowIntent: {
+      observePolicyCandidates: createShadowIntentObserver({
         enabled: true,
         observe: () => {
           throw new Error('observer boom');
         }
-      },
+      }),
       rateLimit: { limit: 100_000, windowMs: 60_000 }
     });
     try {

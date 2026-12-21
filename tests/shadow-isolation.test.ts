@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
-import { selectCandidateEvidenceFrozen } from '../src/server/chat/candidate-evidence';
+import { FROZEN_POLICY_CANDIDATE_SELECTION } from '../scripts/eval/frozen-policy-candidates';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
-import type { ShadowVerdict } from '../src/server/policy-intent/shadow';
+import { createShadowIntentObserver, type ShadowVerdict } from '../scripts/eval/policy-intent-shadow';
+import { createRecordingTracer, type TraceRecord } from '../src/server/tracing';
 import type { ChatResponse } from '../src/shared/chat';
 import { runShadowSideAnswer } from '../scripts/eval/shadow';
 import { runThreeWayComparison } from '../scripts/eval/three-way-runner';
@@ -37,7 +38,7 @@ async function ask(question: string, enabled: boolean) {
       databasePath: ':memory:'
     },
     generate,
-    ...(enabled ? { shadowIntent: { enabled: true, profile: 'simplified' as const } } : {}),
+    ...(enabled ? { observePolicyCandidates: createShadowIntentObserver({ enabled: true, profile: 'simplified' as const }) } : {}),
     rateLimit: { limit: 100_000, windowMs: 60_000 }
   });
   try {
@@ -87,13 +88,109 @@ describe('影子隔离阻塞项', () => {
     expect(shadowed.calls).toBe(1);
   });
 
+  it.each(['candidate', 'simplified'] as const)(
+    '生产装配跳过影子提案并保留 %s 应有的条件追踪',
+    async (policyAnswerChain) => {
+      const records: TraceRecord[] = [];
+      const propose = vi.fn(async () => ({}));
+      const observe = vi.fn();
+      const entry = FAQ_CORPUS.find(({ id }) => id === 'faq-return-refund')!;
+      const generate = vi.fn(async () => ({
+        status: 'answered' as const,
+        faqId: entry.id,
+        evidenceQuote: entry.excerpt,
+        answer: entry.answer
+      }));
+      const app = buildApp({
+        production: true,
+        config: { chatMode: 'deepseek', retrievalStrategy: 'rrf', policyAnswerChain, databasePath: ':memory:' },
+        generate: { generate },
+        orderToolClient: { getStatus: async () => ({ status: 'not_found' }), close: async () => undefined },
+        tracer: createRecordingTracer({ sink: { record: (record) => records.push(record) } }),
+        observePolicyCandidates: createShadowIntentObserver({ enabled: true, propose: { propose }, observe })
+      });
+      try {
+        const response = await app.inject({
+          method: 'POST',
+          url: '/api/chat',
+          headers: { host: HOST, origin: `http://${HOST}` },
+          payload: { question: '退货后多久发起退款？' }
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toMatchObject({ status: 'answered', mode: 'generated', source: { id: entry.id } });
+        expect(generate).toHaveBeenCalledTimes(1);
+        expect(propose).not.toHaveBeenCalled();
+        expect(observe).not.toHaveBeenCalled();
+        const spans = records[0]!.spans;
+        const decision = spans.findIndex(({ name }) => name === 'shadow.decision');
+        if (policyAnswerChain === 'simplified') {
+          expect(decision).toBeGreaterThan(-1);
+          expect(decision).toBeLessThan(spans.findIndex(({ name }) => name === 'generation.answer'));
+          expect(spans[decision]?.attributes).toMatchObject({
+            shadowStatus: 'evaluated',
+            shadowReason: 'missing_conditions',
+            shadowBasis: 'rule_verified',
+            shadowMatter: 'refund_initiation'
+          });
+        } else {
+          expect(decision).toBe(-1);
+        }
+      } finally {
+        await app.close();
+      }
+    }
+  );
+
   it('冻结旧影子保留 5827e44 的候选筛选行为', () => {
     const ranked = [
       { id: 'faq-refund-route' },
       ...FAQ_CORPUS.filter((entry) => entry.id !== 'faq-refund-route').map((entry) => ({ id: entry.id }))
     ];
-    const frozen = selectCandidateEvidenceFrozen('退款原路退到哪里？', ranked, FAQ_CORPUS);
+    const frozen = FROZEN_POLICY_CANDIDATE_SELECTION.select('退款原路退到哪里？', ranked, FAQ_CORPUS);
     expect(frozen.allowedEntryIds).toEqual(['faq-refund-route']);
+  });
+
+  it.each([false, true])('冻结精排和筛选只在非生产装配中同时生效（production=%s）', async (production) => {
+    const select = vi.fn(FROZEN_POLICY_CANDIDATE_SELECTION.select);
+    const generate = stubGenerator();
+    const rank = vi.fn(async (_query: string, documents: readonly string[]) =>
+      documents.map((_document, index) => ({ index, relevance: 1 - index / 10 }))
+    );
+    const app = buildApp({
+      production,
+      config: {
+        chatMode: 'deepseek',
+        retrievalStrategy: 'rrf-rerank',
+        policyAnswerChain: 'simplified',
+        databasePath: ':memory:'
+      },
+      generate,
+      candidateSelection: { ...FROZEN_POLICY_CANDIDATE_SELECTION, select },
+      orderToolClient: { getStatus: async () => ({ status: 'not_found' }), close: async () => undefined },
+      embeddingClient: { model: 'pool-size-fixture', dimensions: 2, embed: async (texts) => texts.map(() => [1, 0]) },
+      rerankClient: { model: 'pool-size-fixture', rank }
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { host: HOST, origin: `http://${HOST}` },
+        payload: { question: '退款原路退到哪里？' }
+      });
+      expect(response.statusCode).toBe(200);
+      expect(rank).toHaveBeenCalledTimes(1);
+      expect(rank.mock.calls[0]![1]).toHaveLength(production ? 10 : 5);
+      expect(select).toHaveBeenCalledTimes(production ? 0 : 1);
+      const inputs = generate.generate.mock.calls[0]![0].candidates.map(({ faqId }) => faqId);
+      if (production) {
+        expect(inputs).toHaveLength(5);
+        expect(inputs).toContain('faq-refund-route');
+      } else {
+        expect(inputs).toEqual(['faq-refund-route']);
+      }
+    } finally {
+      await app.close();
+    }
   });
 
   it('旧影子不调用生成器时，影子侧入模名单为空', async () => {

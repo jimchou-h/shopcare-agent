@@ -6,7 +6,7 @@ import {
   topicSchema
 } from '../../src/server/policy-intent/types.js';
 import type { RouteObserver } from '../../src/server/chat/retrieval-route.js';
-import type { ShadowVerdict } from '../../src/server/policy-intent/shadow.js';
+import type { ShadowVerdict } from './policy-intent-shadow.js';
 import type { ChatResponse } from '../../src/shared/chat.js';
 
 /**

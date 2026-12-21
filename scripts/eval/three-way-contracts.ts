@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { RetrievalObservation } from '../../src/server/chat/retrieval-route.js';
-import type { ShadowVerdict } from '../../src/server/policy-intent/shadow.js';
+import type { ShadowVerdict } from './policy-intent-shadow.js';
 import {
   shadowSampleSchema,
   type MetricCount,

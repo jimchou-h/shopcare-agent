@@ -13,10 +13,8 @@ import {
   confirmedConditionsAllow,
   entryAppliesToQuestion
 } from '../../src/server/chat/candidate-evidence.js';
-import {
-  buildVerifiedFallbackAnswer,
-  type ShadowVerdict
-} from '../../src/server/policy-intent/shadow.js';
+import { createShadowIntentObserver, type ShadowVerdict } from './policy-intent-shadow.js';
+import { buildVerifiedFallbackAnswer } from '../../src/server/policy-intent/rule-intent.js';
 import { redactAddressInfo, redactPii } from '../../src/server/guardrails/redact.js';
 import { chatErrorResponseSchema, type ChatResponse } from '../../src/shared/chat.js';
 import type { QuestionIntent } from '../../src/server/policy-intent/types.js';
@@ -333,10 +331,10 @@ async function main(): Promise<void> {
         retrievalMs: observation.retrievalMs
       });
     },
-    shadowIntent: {
+    observePolicyCandidates: createShadowIntentObserver({
       enabled: true,
       observe: (verdict) => verdicts.push(verdict)
-    },
+    }),
     rateLimit: { limit: 100_000, windowMs: 60_000 }
   });
 

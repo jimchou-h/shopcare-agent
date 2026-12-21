@@ -1,167 +1,30 @@
 import { chatResponseSchema, type ChatResponse } from '../../shared/chat.js';
-import type {
-  DeploymentMode,
-  DirectAnswerConfig,
-  PolicyAnswerChain,
-  RetrievalStrategy
-} from '../config.js';
-import {
-  DeepSeekError,
-  type DeepSeekFailureReason,
-  type DeepSeekGeneration,
-  type DeepSeekGenerator,
-  type EvidenceCandidate
-} from '../deepseek/client.js';
-import {
-  answerQuestion as answerFromFaq,
-  policyDetailNotSpecified,
-  type FaqAnswer
-} from '../faq/answer.js';
-import { findEvidenceCandidates, findQuestionTopics } from '../faq/candidates.js';
+import type { DirectAnswerConfig } from '../config.js';
+import { answerQuestion as answerFromFaq } from '../faq/answer.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
-import { bm25Retrieve } from '../faq/bm25.js';
-import {
-  EmbeddingError,
-  vectorIndex,
-  vectorRetrieve,
-  type EmbeddingClient,
-  type VectorIndex
-} from '../faq/vector.js';
-import {
-  corpusSignatureOf,
-  type PolicyVectorIndexLoad
-} from '../faq/policy-vectors/runtime.js';
-import {
-  POLICY_RERANK_POOL,
-  reciprocalRankFusion,
-  rerankCandidates,
-  type RerankClient
-} from '../faq/hybrid.js';
-import { entryAnswersQuestion, retrieveFaq } from '../faq/retrieve.js';
-import {
-  DIRECT_ANSWER_SET,
-  matchDirectAnswer,
-  type DirectAnswerSet
-} from '../faq/direct-answers.js';
-import { validateGeneration, type GenerationProblem } from './validate-generation.js';
-import {
-  answerWithSimplifiedChain,
-  SimplifiedUpstreamError
-} from './simplified-answer.js';
-import { rewritePolicyQuery } from './query-rewrite.js';
-import {
-  entryAppliesToQuestion,
-  selectCandidateEvidence,
-  selectCandidateEvidenceFrozen,
-  type CandidateEvidenceContext
-} from '../chat/candidate-evidence.js';
+import { retrieveFaq } from '../faq/retrieve.js';
+import { DIRECT_ANSWER_SET, matchDirectAnswer, type DirectAnswerSet } from '../faq/direct-answers.js';
+import type { CandidateEvidenceContext } from '../chat/candidate-evidence.js';
 import { redactPolicyText } from '../guardrails/redact.js';
-import type { RetrievalRoute, RouteObserver } from '../chat/retrieval-route.js';
-import type {
-  EvidenceReasonCode,
-  GenerationReasonCode,
-  RequestTrace
-} from '../tracing/index.js';
 import { recordIndexSource } from '../tracing/timing.js';
-import {
-  buildVerifiedFallbackAnswer,
-  inferRuleIntent,
-  runShadowIntent,
-  type ShadowIntentOptions
-} from '../policy-intent/shadow.js';
-import type { VerifiedIntent } from '../policy-intent/types.js';
-import type { PolicyReplyOutput } from './policy-reply-stream.js';
-
-/** 上游不可用且无法降级时，由路由转换为受控的错误响应。 */
-export class ChatUpstreamError extends Error {
-  constructor(readonly reason: DeepSeekFailureReason) {
-    super('生成服务暂时不可用。');
-    this.name = 'ChatUpstreamError';
-  }
-}
-
-/* 候选收集、召回与证据筛选已归位到 policy/collect-candidates；此处保留公开导出以维持既有调用入口。 */
-export type { AnswerChatDeps } from './collect-candidates.js';
-export {
-  collectGenerationCandidates,
-  hasUniqueKeywordFocus
-} from './collect-candidates.js';
+import { checkPolicyConditions } from '../policy-intent/rule-intent.js';
+import { answerCompatibilityQuestion } from './compatibility-answer.js';
+import { conclude, generateSimplified } from './generation-result.js';
 import {
   answerFromBm25,
   answerFromHybrid,
   answerFromVector,
   collectGenerationCandidates,
-  insufficientForEvidence,
   reportRoute,
-  toEvidenceCandidate,
   type AnswerChatDeps,
   type CandidateTimings,
   type RouteState
 } from './collect-candidates.js';
 
-interface FallbackContext {
-  /** 简化影子须由已核验意图授予回退；未授予时不能生成确定性答复。 */
-  allowed?: boolean;
-  verified?: VerifiedIntent;
-  capabilityId?: string;
-}
+export { ChatUpstreamError } from './generation-result.js';
+export type { AnswerChatDeps } from './collect-candidates.js';
+export { collectGenerationCandidates, hasUniqueKeywordFocus } from './collect-candidates.js';
 
-/**
- * 模型拒答或校验失败时的确定性回退。
- *
- * 只在本轮证据里找唯一适用条款，并检查真正要发送的文案是否覆盖所问对象。
- * 结论遗漏时改用包含全部对象的已核验原文；没有完整摘录就澄清，不臆造政策。
- */
-function fallbackOrClarify(
-  question: string,
-  matched: boolean,
-  corpus: readonly FaqEntry[],
-  evidence: readonly FaqEntry[],
-  strict: boolean,
-  context: FallbackContext = {}
-): ChatResponse {
-  const ruleIntent = inferRuleIntent(question);
-  const verified: VerifiedIntent | undefined =
-    context.verified ??
-    (ruleIntent ? { intent: ruleIntent, basis: 'rule_verified' } : undefined);
-
-  if (context.allowed !== false) {
-    const applicable = evidence.filter((entry) =>
-      entryAppliesToQuestion(question, entry, corpus)
-    );
-    const scoped =
-      context.verified?.basis === 'rule_verified' && context.capabilityId
-        ? applicable.filter((entry) => entry.id === context.capabilityId)
-        : applicable;
-    if (scoped.length === 1) {
-      const built = buildVerifiedFallbackAnswer(scoped[0]!, verified);
-      if (built) {
-        return { status: 'answered', ...built, mode: 'fallback' };
-      }
-    }
-  }
-
-  // 候选链路只接受本轮可核验证据；规则检索的结论不能越权复用。
-  if (strict) {
-    return insufficientForEvidence();
-  }
-  const preset = answerFromFaq(question, corpus);
-  // 只有模型这条线此前唯一命中过同一政策、且预置回答确实给出结论时，
-  // 才以 fallback 模式复用该结论；否则保留澄清文案，不臆造政策。
-  if (matched && preset.status === 'answered') {
-    return { ...preset, mode: 'fallback' };
-  }
-  return preset;
-}
-
-/**
- * 编排一轮同源问答。
- *
- * 预置模式只走确定性检索。真实模式先用检索圈定有限证据：
- * 唯一命中时允许模型改写该条目的结论，主题明确的未命中问法才交给模型在主题候选内选择；
- * 歧义或主题不明直接澄清，不发起模型请求。生成结果必须通过引用和政策事实校验，
- * 上游失败或校验不通过时，能独立确认政策就降级，否则澄清或交给路由返回可重试错误。
- */
 export type DirectAnswerReason =
   | 'direct_disabled'
   | 'direct_not_matched'
@@ -212,6 +75,7 @@ export function decideDirectAnswer(
   return { direct: true, reason: 'direct_selected', response: parsed.data };
 }
 
+/** 从配置选择预置或生成链路。正式 C 和兼容模式只共享候选收集及证据结算。 */
 export async function answerChatQuestion(
   question: string,
   deps: AnswerChatDeps
@@ -263,13 +127,10 @@ export async function answerChatQuestion(
           ? await answerFromHybrid(question, corpus, deps, routeState, strategy === 'rrf-rerank')
           : answerFromFaq(question, corpus);
     reportRoute(deps, strategy, routeState);
-    // 影子链路只在受控评测启用时运行；脱敏文本是位置范围的唯一坐标。
-    // 结论交给观测器与 Trace，不参与本轮任何答复分支。
-    await runShadowIntent({
+    await deps.observePolicyCandidates?.({
       question: redactPolicyText(question),
-      candidates: routeState.candidates,
+      retrievedCandidateIds: routeState.candidates,
       corpus,
-      options: deps.shadowIntent,
       trace: deps.trace
     });
     // 证据判定单独成段：拒答原因与最终引用都在这里，排障不必再猜是哪条分支。
@@ -336,7 +197,6 @@ export async function answerChatQuestion(
   const timings: CandidateTimings = { retrievalMs: 0, retrievalEndedAt: 0, gateMs: 0 };
   deps.trace?.startSpan('retrieval.candidates', {});
   const collected = await collectGenerationCandidates(question, corpus, deps, timings);
-  const { entries: evidence, matched, allowedEntryIds, reason } = collected;
 
   // 生成模式同样向观测器上报真实路线与候选：降级、空候选都要能解释。
   // 之前这里只写轨迹不写观测器，导致生成评测拿不到候选名次。
@@ -392,310 +252,32 @@ export async function answerChatQuestion(
     );
   }
 
-  // 影子只看脱敏后的判定输入；即便开启也绝不参与本轮 HTTP 答复的校验或回退。
-  const simplified = deps.answerChain === 'simplified';
-  const shadowCandidates =
-    deps.shadowIntent?.profile === 'simplified' || simplified
-      ? modelInputCandidateIds
-      : collected.route.candidates;
-  const verdict = await runShadowIntent({
+  if (deps.answerChain === 'simplified') {
+    const verifiedIntent = await checkPolicyConditions(
+      redactPolicyText(question), modelInputCandidateIds, corpus, deps.trace
+    );
+    // 硬过滤的空名单是有效结果，只有字段缺省才能沿用既有保护名单。
+    const answer = await generateSimplified({
+      question,
+      protectedCandidateIds: collected.hardFilteredCandidateIds ?? collected.protectedCandidateIds ?? modelInputCandidateIds,
+      verifiedIntent,
+      generate: deps.generate,
+      policyReply: deps.policyReply,
+      corpus
+    }, deps.trace);
+    return conclude(deps.trace, answer, answer.status === 'answered' ? undefined : 'insufficient_support', timings.gateMs);
+  }
+
+  await deps.observePolicyCandidates?.({
     question: redactPolicyText(question),
-    candidates: shadowCandidates,
+    retrievedCandidateIds: collected.route.candidates,
+    selectedCandidateIds: modelInputCandidateIds,
     corpus,
-    // 正式链路 C 自己需要判定结果核对条件；评测开关仍互不干扰。
-    options: simplified ? { enabled: true, profile: 'simplified' } : deps.shadowIntent,
     trace: deps.trace
   });
-
-  /**
-   * 结算证据判定：以最终响应为准，而不是分支入口的预期。
-   *
-   * 只有真正返回 answered 才算采纳；否则记录实际澄清原因。
-   */
-  const conclude = (
-    answer: ChatResponse,
-    reasonCode: EvidenceReasonCode | undefined,
-    /** 本轮证据判定耗时；只含门禁与校验，不含生成。 */
-    evidenceDurationMs: number
-  ): ChatResponse => {
-    const answered = answer.status === 'answered';
-    deps.trace?.addSpan(
-      'evidence.decision',
-      {
-        decision: answered ? 'accepted' : 'clarify',
-        ...(answered ? { evidenceId: answer.source.id } : {}),
-      ...(answered && answer.sources ? { evidenceIds: answer.sources.map(({ id }) => id) } : {}),
-        ...(answered ? {} : { status: answer.status }),
-        ...(!answered && reasonCode ? { reasonCode } : {})
-      },
-      evidenceDurationMs
-    );
-    // 本轮最终采用的回答来源：generated / fallback / preset。
-    if ('mode' in answer && answer.mode) {
-      deps.trace?.setAttribute('mode', answer.mode);
-    }
-    return answer;
-  };
-
-  // 简化版 C 正式链路：用硬过滤候选和判定结果走共享入口，一次生成、不跑 A/B 对照。
-  if (simplified) {
-    const protectedIds =
-      collected.hardFilteredCandidateIds ?? collected.protectedCandidateIds ?? modelInputCandidateIds;
-    const simplifiedStarted = performance.now();
-    // 只记录调用当帧实际入模的名单；没有发起模型调用时保持 undefined，不写占位数组。
-    let actualModelInputCandidateIds: string[] | undefined;
-    let generationReasonCode: GenerationReasonCode | undefined;
-    let validationProblem: GenerationProblem | undefined;
-    let validationDiagnostics: GenerationProblem[] | undefined;
-    let telemetryAttributes: Record<string, string | number> = {};
-    deps.trace?.startSpan('generation.answer', {});
-    try {
-      const answer = await answerWithSimplifiedChain({
-        question,
-        protectedCandidateIds: protectedIds,
-        verdict,
-        generate: deps.generate,
-        policyReply: deps.policyReply,
-        corpus,
-        onCall: (candidateIds) => {
-          actualModelInputCandidateIds = [...candidateIds];
-        },
-        onTelemetry: (telemetry) => {
-          // 与旧链路同名字段：经属性白名单校验后由 Langfuse 映射成原生用量。
-          telemetryAttributes = {
-            ...(telemetry.model ? { model: telemetry.model } : {}),
-            ...(telemetry.inputTokens !== undefined ? { inputTokens: telemetry.inputTokens } : {}),
-            ...(telemetry.outputTokens !== undefined ? { outputTokens: telemetry.outputTokens } : {})
-          };
-        },
-        onGenerationOutcome: (reasonCode) => {
-          generationReasonCode = reasonCode;
-        },
-        onValidationProblem: (problem) => {
-          validationProblem = problem;
-        },
-        onValidationDiagnostics: (problems) => {
-          validationDiagnostics = [...problems];
-        }
-      });
-      const usedFallback = answer.status === 'answered' && answer.mode === 'fallback';
-      deps.trace?.addSpan(
-        'generation.answer',
-        {
-          status: answer.status === 'answered' ? 'accepted' : 'clarify',
-          ...(answer.status === 'answered' ? { mode: answer.mode, evidenceId: answer.source.id } : {}),
-          ...(actualModelInputCandidateIds ? { modelInputCandidateIds: actualModelInputCandidateIds } : {}),
-          ...(generationReasonCode ? { generationReasonCode } : {}),
-          ...(validationProblem ? { validationProblem } : {}),
-          ...(validationDiagnostics ? { validationDiagnostics } : {}),
-          ...(usedFallback ? { fallback: true } : {}),
-          ...telemetryAttributes
-        },
-        performance.now() - simplifiedStarted,
-        undefined,
-        usedFallback ? 'failed' : 'completed'
-      );
-      if (answer.status === 'answered' && answer.mode) {
-        deps.trace?.setAttribute('mode', answer.mode);
-      }
-      return conclude(
-        answer,
-        answer.status === 'answered' ? undefined : 'insufficient_support',
-        timings.gateMs
-      );
-    } catch (error) {
-      if (error instanceof SimplifiedUpstreamError) {
-        deps.trace?.addSpan(
-          'generation.answer',
-          {
-            status: 'error',
-            ...(actualModelInputCandidateIds ? { modelInputCandidateIds: actualModelInputCandidateIds } : {}),
-            generationReasonCode: 'upstream_error',
-            ...telemetryAttributes
-          },
-          performance.now() - simplifiedStarted,
-          undefined,
-          'failed'
-        );
-        // 生成故障必须返回可重试错误；候选排名不再触发第二次直答或回退。
-        throw new ChatUpstreamError('timeout');
-      }
-      throw error;
-    }
-  }
-
-  // 没有任何证据就不发模型请求，直接澄清（或由确定性检索给出结论）。
-  if (evidence.length === 0) {
-    return conclude(
-      deps.answerChain === 'candidate' ? insufficientForEvidence() : answerFromFaq(question, corpus),
-      reason ?? 'no_candidate',
-      timings.gateMs
-    );
-  }
-
-  try {
-    // 检索与证据判断用原始问题；只有构造模型请求时才脱敏个人信息与地址原文。
-    // 地址属于顾客业务数据，不能发给第三方模型；generate 只拿到脱敏问题和有限候选。
-    const generationStarted = performance.now();
-    deps.trace?.startSpan('generation.answer', {});
-    // 与简化链路一致：遥测里的入模名单直接来自本次模型调用的 candidates。
-    const generationCandidates = evidence.map(toEvidenceCandidate);
-    const actualModelInputCandidateIds = generationCandidates.map((entry) => entry.faqId);
-    let generationReasonCode: GenerationReasonCode | undefined;
-    let validationProblem: GenerationProblem | undefined;
-    let validationDiagnostics: GenerationProblem[] | undefined;
-    let generation: DeepSeekGeneration;
-    let telemetryAttributes: Record<string, string | number> = {};
-    try {
-      generation = await deps.generate.generate({
-        question: redactPolicyText(question),
-        candidates: generationCandidates
-      });
-      // 遥测来自同一次调用：模型名与用量随结果返回，接受/拒绝/回退都记录同一份，
-      // 避免在不同分支重复计数或漏记。
-      const telemetry = generation.telemetry;
-      telemetryAttributes = {
-        ...(telemetry?.model ? { model: telemetry.model } : {}),
-        ...(telemetry?.inputTokens !== undefined ? { inputTokens: telemetry.inputTokens } : {}),
-        ...(telemetry?.outputTokens !== undefined ? { outputTokens: telemetry.outputTokens } : {})
-      };
-    } catch (error) {
-      // 上游失败也要留下阶段与稳定原因，否则只看到 502 却不知道卡在模型。
-      deps.trace?.addSpan(
-        'generation.answer',
-        {
-          status: 'error',
-          modelInputCandidateIds: actualModelInputCandidateIds,
-          generationReasonCode: 'upstream_error',
-          ...(error instanceof DeepSeekError ? { reason: error.reason } : {}),
-          ...(matched ? { fallback: true } : {})
-        },
-        performance.now() - generationStarted,
-        undefined,
-        'failed'
-      );
-      throw error;
-    }
-    const generationMs = performance.now() - generationStarted;
-
-    // 政策缺少所问细节时，通用条款无法补齐该信息，直接返回固定说明。
-    if (generation.status === 'insufficient_evidence') {
-      const detailNotSpecified = generation.reason === 'policy_detail_not_specified';
-      generationReasonCode = detailNotSpecified
-        ? 'policy_detail_not_specified'
-        : 'model_insufficient_evidence';
-      const usedFallback = matched && !detailNotSpecified;
-      deps.trace?.addSpan(
-        'generation.answer',
-        {
-          status: 'insufficient_evidence',
-          modelInputCandidateIds: actualModelInputCandidateIds,
-          generationReasonCode,
-          ...(usedFallback ? { fallback: true } : {}),
-          ...telemetryAttributes
-        },
-        generationMs,
-        undefined,
-        usedFallback ? 'failed' : 'completed'
-      );
-      if (detailNotSpecified) {
-        return conclude(policyDetailNotSpecified(), 'insufficient_support', timings.gateMs);
-      }
-      return conclude(
-        fallbackOrClarify(
-          question,
-          matched,
-          corpus,
-          evidence,
-          deps.answerChain === 'candidate'
-        ),
-        'insufficient_support',
-        timings.gateMs
-      );
-    }
-
-    // validateGeneration 核对候选身份、结构、引文、原文事实与出站范围，未通过不得展示。
-    // 只有校验通过的条款 ID 才能作为 evidenceId 导出，模型自报的 faqId 一律不采信。
-    const validationStarted = performance.now();
-    const validation = validateGeneration(generation, evidence, allowedEntryIds);
-    if (!validation.ok) {
-      validationProblem = validation.problem;
-    } else if (validation.diagnostics?.length) {
-      validationDiagnostics = [...validation.diagnostics];
-    }
-    // HTTP 答复路径与影子完全解耦：这里只做线上既有校验，不读影子判定。
-    const applicable =
-      deps.answerChain !== 'candidate' ||
-      !validation.ok ||
-      entryAppliesToQuestion(question, validation.entry, corpus);
-    const validationMs = Number((performance.now() - validationStarted).toFixed(3));
-    const usedFallback = !validation.ok || !applicable;
-    if (usedFallback && !generationReasonCode) {
-      generationReasonCode = 'citation_validation_failed';
-    }
-    deps.trace?.addSpan(
-      'generation.answer',
-      {
-        status: validation.ok && applicable ? 'accepted' : 'rejected',
-        modelInputCandidateIds: actualModelInputCandidateIds,
-        ...(generationReasonCode ? { generationReasonCode } : {}),
-        ...(validationProblem ? { validationProblem } : {}),
-        ...(validationDiagnostics ? { validationDiagnostics } : {}),
-        ...(validation.ok && applicable
-          ? { evidenceId: validation.source.id }
-          : { ...(matched ? { fallback: true } : {}) }),
-        ...telemetryAttributes
-      },
-      generationMs,
-      undefined,
-      usedFallback ? 'failed' : 'completed'
-    );
-    // 校验或适用性失败同样降级：唯一命中时复用预置结论，否则澄清。
-    if (!validation.ok || !applicable) {
-      return conclude(
-        fallbackOrClarify(
-          question,
-          matched,
-          corpus,
-          evidence,
-          deps.answerChain === 'candidate'
-        ),
-        'insufficient_support',
-        timings.gateMs + validationMs
-      );
-    }
-
-    return conclude(
-      {
-        status: 'answered',
-        // 结构、引用与政策事实校验通过后才遮盖正文；出处是固定语料字段，不受影响。
-        answer: redactPolicyText(validation.answer),
-        source: validation.source,
-        mode: 'generated'
-      },
-      undefined,
-      timings.gateMs + validationMs
-    );
-  } catch (error) {
-    // 只有上游 DeepSeek 故障才走降级；其它异常原样抛出交框架处理。
-    if (error instanceof DeepSeekError) {
-      // 此前唯一命中过政策、或候选链路已有本轮可核验证据时，上游故障仍能安全回退。
-      if (matched || deps.answerChain === 'candidate') {
-        return conclude(
-          fallbackOrClarify(
-            question,
-            true,
-            corpus,
-            evidence,
-            deps.answerChain === 'candidate'
-          ),
-          'insufficient_support',
-          timings.gateMs
-        );
-      }
-      // 没有可独立确认的政策，转成受控上游错误由路由返回可重试提示。
-      throw new ChatUpstreamError(error.reason);
-    }
-    throw error;
-  }
+  return answerCompatibilityQuestion(question, corpus, collected, timings.gateMs, {
+    answerChain: deps.answerChain,
+    trace: deps.trace,
+    generate: deps.generate
+  });
 }

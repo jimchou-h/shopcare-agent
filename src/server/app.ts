@@ -51,7 +51,7 @@ import {
   type RerankClient
 } from './faq/hybrid.js';
 import type { RouteObserver } from './chat/retrieval-route.js';
-import type { ShadowIntentOptions } from './policy-intent/shadow.js';
+import type { ObservePolicyCandidates, PolicyCandidateSelection } from './policy/collect-candidates.js';
 import { findCorpusProblems } from './faq/validate.js';
 import { buildContentSecurityPolicy, createCspNonce } from './http/csp.js';
 import { DEFAULT_RATE_LIMIT, createRateLimiter } from './http/rate-limit.js';
@@ -77,10 +77,10 @@ export interface BuildAppOptions {
   rerankCandidatePool?: 5 | 10;
   /** 实际检索路线观测器；评测注入，生产不设置。 */
   observeRoute?: RouteObserver;
-  /** 受控评测开关；默认关闭，普通请求不创建意图提案或影子 Span。 */
-  shadowIntent?: ShadowIntentOptions;
-  /** 受控评测的候选筛选版本；frozen 只用于复现旧影子对照。 */
-  candidateSelectionProfile?: 'current' | 'frozen';
+  /** 受控评测使用的候选观测回调，仅在非生产装配中接入。 */
+  observePolicyCandidates?: ObservePolicyCandidates;
+  /** 受控评测使用的候选选择与精排范围，仅在非生产装配中接入。 */
+  candidateSelection?: PolicyCandidateSelection;
   /** 测试可注入持久化替身；未提供时按配置打开 SQLite。 */
   repository?: DemoRepository;
   /** 测试可注入版本化商品目录；未提供时用仓库 SQLite 快照。 */
@@ -419,21 +419,31 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   });
   // 注册问答入口：查单、对话换货与政策问答统一由 /api/chat 分发。
   // 预计算索引已显式纳入 ChatRouteDeps，JSON 与 SSE 两个入口共用同一份依赖对象。
+  // 仅显式注入的非生产分类器可启用历史回放，正式服务不加载计划校验和多问执行模块。
+  const replay = !options.production && options.handoffClassifier && config.chatMode === 'deepseek'
+    && options.policyPlanReplay?.enabled ? options.policyPlanReplay : undefined;
   const chatRouteDeps: import('./chat/route.js').ChatRouteDeps = {
-    mode: config.chatMode,
-    strategy: config.retrievalStrategy,
-    answerChain: config.policyAnswerChain,
-    embeddingClient,
-    rerankEnabled: config.rerankEnabled,
-    rerankClient,
-    rerankCandidatePool,
-    directAnswer: config.directAnswer,
+    policy: {
+      mode: config.chatMode,
+      strategy: config.retrievalStrategy,
+      answerChain: config.policyAnswerChain,
+      embeddingClient,
+      rerankEnabled: config.rerankEnabled,
+      rerankClient,
+      rerankCandidatePool,
+      directAnswer: config.directAnswer,
+      observeRoute: options.observeRoute,
+      observePolicyCandidates: options.production ? undefined : options.observePolicyCandidates,
+      candidateSelection: options.production ? undefined : options.candidateSelection,
+      generate,
+      policyVectorIndex
+    },
     policyPreclassificationEnabled: config.policyPreclassificationEnabled,
     answerCache: answerCacheRuntime,
-    policyPlanReplay: options.handoffClassifier && !options.production ? options.policyPlanReplay : undefined,
-    observeRoute: options.observeRoute,
-    shadowIntent: options.shadowIntent,
-    candidateSelectionProfile: options.candidateSelectionProfile,
+    resolveReplay: replay ? async (...args) => {
+      const { resolveReplayIntent } = await import('./policy/replay-intent.js');
+      return resolveReplayIntent(replay, ...args);
+    } : undefined,
     tracer: tracing.tracer,
     handoffClassifier:
       options.handoffClassifier ??
@@ -455,7 +465,6 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         : config.chatMode === 'deepseek' && config.deepseekApiKey
           ? createHandoffClassifier({ apiKey: config.deepseekApiKey, fetchImpl: budgetedFetch })
           : undefined),
-    generate,
     productCatalog: options.productCatalog,
     chatContext: chatContextStore,
     repository,
@@ -467,8 +476,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     returnStore,
     returnSubmissionStore,
     addressDemoOnly: serverDemo,
-    now: options.now,
-    policyVectorIndex
+    now: options.now
   };
   // 两个入口在应用装配处并列注册：普通入口只管 HTTP 状态与 Trace，
   // 流式入口只管响应头、断开信号与阶段帧，业务处理统一走 handle-chat-request。

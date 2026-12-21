@@ -13,19 +13,41 @@ import { EmbeddingError, vectorIndex, vectorRetrieve, type EmbeddingClient, type
 import { corpusSignatureOf, type PolicyVectorIndexLoad } from '../faq/policy-vectors/runtime.js';
 import { POLICY_RERANK_POOL, reciprocalRankFusion, rerankCandidates, type RerankClient } from '../faq/hybrid.js';
 import { entryAnswersQuestion, retrieveFaq } from '../faq/retrieve.js';
-import { entryAppliesToQuestion, selectCandidateEvidence, selectCandidateEvidenceFrozen, type CandidateEvidenceContext } from '../chat/candidate-evidence.js';
+import {
+  entryAppliesToQuestion,
+  selectCandidateEvidence,
+  type CandidateEvidenceContext,
+  type CandidateEvidenceSelection
+} from '../chat/candidate-evidence.js';
 import { rewritePolicyQuery } from './query-rewrite.js';
 import type { RetrievalRoute, RouteObserver } from '../chat/retrieval-route.js';
 import type { EvidenceReasonCode, RequestTrace } from '../tracing/index.js';
 import { recordIndexSource } from '../tracing/timing.js';
-import {
-  buildVerifiedFallbackAnswer,
-  inferRuleIntent,
-  runShadowIntent,
-  type ShadowIntentOptions
-} from '../policy-intent/shadow.js';
-import type { VerifiedIntent } from '../policy-intent/types.js';
 import type { PolicyReplyOutput } from './policy-reply-stream.js';
+
+/** 脱敏原问以及召回和筛选后的名单，供调用方记录，观测结果不参与答复。 */
+export type ObservePolicyCandidates = (input: {
+  question: string;
+  retrievedCandidateIds: readonly string[];
+  selectedCandidateIds?: readonly string[];
+  corpus: readonly FaqEntry[];
+  trace?: RequestTrace;
+}) => Promise<void>;
+
+type SelectedEvidence =
+  Pick<CandidateEvidenceSelection, 'entries' | 'allowedEntryIds' | 'reason'> &
+  Partial<Pick<CandidateEvidenceSelection,
+    'protectedEntryIds' | 'supplementalEntryIds' | 'hardFilteredEntryIds' | 'filterReasons'>>;
+
+/** 受控对照可提供普通政策的候选选择函数，与该选择器使用的精排范围一起传入。 */
+export interface PolicyCandidateSelection {
+  rerankPool: 5 | 10;
+  select(
+    question: string,
+    ranked: readonly { id: string }[],
+    corpus: readonly FaqEntry[]
+  ): SelectedEvidence;
+}
 
 export interface AnswerChatDeps {
   mode: DeploymentMode;
@@ -55,10 +77,8 @@ export interface AnswerChatDeps {
   observeRoute?: RouteObserver;
   /** 请求级追踪；缺省不记录。 */
   trace?: RequestTrace;
-  /** 受控评测开关；只写观测器与 Trace，绝不改写本轮 HTTP 答复。 */
-  shadowIntent?: ShadowIntentOptions;
-  /** 受控评测注入的候选筛选版本；frozen 复现 5827e44 的旧 candidate 行为。 */
-  candidateSelectionProfile?: 'current' | 'frozen';
+  observePolicyCandidates?: ObservePolicyCandidates;
+  candidateSelection?: PolicyCandidateSelection;
   /** 受控评测注入的硬过滤上下文；普通请求使用当前版本与当前日期。 */
   candidateEvidenceContext?: Partial<CandidateEvidenceContext>;
 }
@@ -834,9 +854,8 @@ export async function collectGenerationCandidates(
       const rerankStarted = performance.now();
       // 多政策问题的必要依据可能排在融合第 6–10 名。商品联合问答未观察到收益，保留五条。
       const defaultPool = orderMode === 'policy' ? POLICY_RERANK_POOL : 5;
-      const poolSize = chain === 'simplified' && deps.candidateSelectionProfile !== 'frozen'
-        ? deps.rerankCandidatePool ?? defaultPool
-        : 5;
+      const poolSize = deps.candidateSelection?.rerankPool ??
+        (chain === 'simplified' ? deps.rerankCandidatePool ?? defaultPool : 5);
       const outcome = await rerankCandidates(retrievalQuestion, ranked, deps.rerankClient, poolSize);
       rerankMs = Number((performance.now() - rerankStarted).toFixed(3));
       ranked = [...outcome.candidates];
@@ -891,20 +910,10 @@ export async function collectGenerationCandidates(
   // 这里刻意不调用旧前置门禁，避免规则判歧义或分差不足否决已召回的适用条款。
   if (deps.answerChain === 'candidate' || deps.answerChain === 'simplified') {
     const candidateStarted = performance.now();
-    if (orderMode === 'policy' && deps.candidateSelectionProfile === 'frozen') {
-      deps.trace?.startSpan('evidence.selection', {});
-      const frozen = selectCandidateEvidenceFrozen(question, ranked, corpus);
-      timings.gateMs = Number((performance.now() - candidateStarted).toFixed(3));
-      return withMeta({
-        entries: frozen.entries,
-        matched: retrieveFaq(question, corpus).status === 'matched',
-        allowedEntryIds: frozen.allowedEntryIds,
-        modelInputCandidateIds: frozen.allowedEntryIds,
-        ...(frozen.reason ? { reason: frozen.reason } : {})
-      });
-    }
     deps.trace?.startSpan('evidence.selection', {});
-    const selected = selectCandidateEvidence(question, ranked, corpus, {
+    const selected: SelectedEvidence = (orderMode === 'policy'
+      ? deps.candidateSelection?.select(question, ranked, corpus)
+      : undefined) ?? selectCandidateEvidence(question, ranked, corpus, {
       corpusVersion: FAQ_CORPUS_VERSION,
       now: new Date(),
       ...deps.candidateEvidenceContext
@@ -916,10 +925,10 @@ export async function collectGenerationCandidates(
       matched: retrieveFaq(question, corpus).status === 'matched',
       allowedEntryIds: selected.allowedEntryIds,
       modelInputCandidateIds: selected.allowedEntryIds,
-      protectedCandidateIds: selected.protectedEntryIds,
-      supplementalCandidateIds: selected.supplementalEntryIds,
-      hardFilteredCandidateIds: selected.hardFilteredEntryIds,
-      hardFilterReasons: selected.filterReasons,
+      ...(selected.protectedEntryIds ? { protectedCandidateIds: selected.protectedEntryIds } : {}),
+      ...(selected.supplementalEntryIds ? { supplementalCandidateIds: selected.supplementalEntryIds } : {}),
+      ...(selected.hardFilteredEntryIds ? { hardFilteredCandidateIds: selected.hardFilteredEntryIds } : {}),
+      ...(selected.filterReasons ? { hardFilterReasons: selected.filterReasons } : {}),
       ...(selected.reason ? { reason: selected.reason } : {})
     });
   }

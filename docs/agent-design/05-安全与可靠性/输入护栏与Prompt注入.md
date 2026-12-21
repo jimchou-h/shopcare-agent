@@ -43,7 +43,7 @@ flowchart TD
 
 ### 分清规则结论和接口响应
 
-沿[真实入口](../../../src/server/chat/handle-chat-request.ts#L383)看 `deferredOffTopic`。它用于把普通跑题的最终决定延后。
+沿[真实入口](../../../src/server/chat/handle-chat-request.ts)看 `deferredOffTopic`。它用于把普通跑题的最终决定延后。
 
 | 规则结果 | 无活动工单 | 有活动工单 |
 | --- | --- | --- |

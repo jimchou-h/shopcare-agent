@@ -1,29 +1,17 @@
 import {
-  questionIntentSchema,
-  singlePolicyPlanSchema,
+  verifiedIntentSchema,
   type Capability,
   type Matter,
   type PolicyObject,
   type QuestionIntent,
-  type SinglePolicyPlan,
   type SourceSpan,
   type Topic,
   type VerifiedIntent
 } from './types.js';
 import { FAQ_CORPUS_VERSION, POLICY_CAPABILITIES, type FaqEntry } from '../faq/corpus.js';
-import { findQuestionTopics } from '../faq/candidates.js';
 import type { RequestTrace } from '../tracing/index.js';
 
-/**
- * 单诉求影子链路。
- *
- * 这里只产出评测侧结论：原问重排保留、意图置信来源、事项适用性与回退资格。
- * 任何结果都不改写 HTTP 答复；生成与回退在 2.2 复用同一份适用性判据。
- */
-
-export type ShadowStatus = 'skipped' | 'evaluated' | 'rejected';
-
-export type ShadowReasonCode =
+export type PolicyIntentReason =
   | 'out_of_scope'
   | 'invalid_schema'
   | 'invalid_span'
@@ -33,53 +21,6 @@ export type ShadowReasonCode =
   | 'missing_objects'
   | 'missing_conditions'
   | 'shadow_error';
-
-export interface ShadowVerdict {
-  status: ShadowStatus;
-  durationMs: number;
-  retainedCandidateIds: string[];
-  fallbackEligible: boolean;
-  plan?: SinglePolicyPlan;
-  reasonCode?: ShadowReasonCode;
-  /** 简化影子丢弃无效提案时保留原因；不影响本次是否继续生成。 */
-  proposalReason?: ShadowReasonCode;
-  /**
-   * 字面规则主题判定的诊断记录；不影响本轮是否继续生成。
-   * 简化影子在规则未命中主题词时仍让模型结合原问与证据判断，仅记录该标记。
-   */
-  scopeByRule?: 'in_scope' | 'no_literal_topic';
-  /** 只用于聚合报告；不进入 Trace。 */
-  capabilityId?: string;
-}
-
-export interface IntentProposalInput {
-  /** 脱敏后的实际问题文本；所有位置范围只按这份文本校验。 */
-  question: string;
-  candidates: readonly { faqId: string; title: string; excerpt: string }[];
-}
-
-/** 模型提案器由受控评测入口注入；输出必须先经严格 schema 与位置校验。 */
-export interface IntentProposer {
-  propose(input: IntentProposalInput): Promise<unknown>;
-}
-
-export interface ShadowIntentOptions {
-  /** 默认关闭；普通生产路径不读取该开关。 */
-  enabled: boolean;
-  /** frozen 保持 5827e44 的旧影子；simplified 丢弃无效提案并继续按原问作答。 */
-  profile?: 'frozen' | 'simplified';
-  propose?: IntentProposer;
-  observe?: (verdict: ShadowVerdict) => void;
-}
-
-export interface ShadowRunInput {
-  question: string;
-  candidates: readonly string[];
-  corpus: readonly FaqEntry[];
-  options?: ShadowIntentOptions;
-  trace?: RequestTrace;
-  now?: () => number;
-}
 
 const MATTER_TOPIC: Readonly<Record<Matter, Topic>> = {
   return_condition: 'return',
@@ -119,52 +60,7 @@ function spanOf(text: string, quote: string): SourceSpan | undefined {
   return { start, end: start + quote.length, quote };
 }
 
-/** 校验 UTF-16 半开区间确实落在给定文本上；供同轮多诉求计划复用。 */
-export function validSpan(span: SourceSpan, text: string): boolean {
-  if (!Number.isSafeInteger(span.start) || !Number.isSafeInteger(span.end)) {
-    return false;
-  }
-  if (span.start < 0 || span.start >= span.end || span.end > text.length) {
-    return false;
-  }
-  if (text.slice(span.start, span.end) !== span.quote) {
-    return false;
-  }
-  // UTF-16 半开区间不能切断代理对；否则模型可以把半个码点伪装成引文。
-  const first = text.charCodeAt(span.start);
-  const before = span.start > 0 ? text.charCodeAt(span.start - 1) : 0;
-  const last = text.charCodeAt(span.end - 1);
-  const after = span.end < text.length ? text.charCodeAt(span.end) : 0;
-  const isHigh = (code: number) => code >= 0xd800 && code <= 0xdbff;
-  const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff;
-  return !(isHigh(before) && isLow(first)) && !(isHigh(last) && isLow(after));
-}
-
-function validateIntentSpans(intent: QuestionIntent, text: string): ShadowReasonCode | undefined {
-  const spans: SourceSpan[] = [intent.question, ...intent.background];
-  if (intent.state === 'resolved') {
-    spans.push(intent.topic.source, intent.matter.source, ...intent.objects.map((item) => item.source));
-  }
-  spans.push(...intent.conditions.map((item) => item.source));
-  spans.push(...intent.negatedMatters.map((item) => item.source));
-  if (!validSpan(intent.question, text) || intent.question.quote !== text) {
-    return 'invalid_span';
-  }
-  return spans.every((span) => validSpan(span, text)) ? undefined : 'invalid_span';
-}
-
-/**
- * 问句明确属于退货或退款才进入影子；其余主题直接跳过。
- *
- * 「退货后多久发起退款」同时含退货与退款背景词，两者都属于同一售后链路，
- * 不能因为出现两个词就当成跨主题；换货、配送等主题与它们混在一起时才跳过。
- */
-function inScope(question: string, corpus: readonly FaqEntry[]): boolean {
-  const topics = findQuestionTopics(question, corpus);
-  return topics.length > 0 && topics.every((topic) => topic === '退货' || topic === '退款');
-}
-
-function ruleIntent(question: string): QuestionIntent | undefined {
+export function inferRuleIntent(question: string): QuestionIntent | undefined {
   // 先把被否定的事项从原问里剥离，再定位真正所问的事项。
   // 「不是问退款到账，问的是验收无误后多久发起退款」不能被「到账」抢占。
   const negatedMatters: QuestionIntent['negatedMatters'] = [];
@@ -263,16 +159,11 @@ function ruleIntent(question: string): QuestionIntent | undefined {
   };
 }
 
-/** 供确定性回退复用的规则意图；外部结果仍须经服务端核验。 */
-export function inferRuleIntent(question: string): QuestionIntent | undefined {
-  return ruleIntent(question);
-}
-
 /** 条款能力是否覆盖问句的全部对象与条件。 */
 function capabilityCovers(
   capability: Capability,
   intent: Extract<QuestionIntent, { state: 'resolved' }>
-): ShadowReasonCode | undefined {
+): PolicyIntentReason | undefined {
   if (capability.topic !== intent.topic.value || capability.matter !== intent.matter.value) {
     return 'insufficient_support';
   }
@@ -288,13 +179,13 @@ function capabilityCovers(
   return missing ? 'missing_conditions' : undefined;
 }
 
-function fallbackCheck(
-  intent: QuestionIntent,
-  plan: SinglePolicyPlan,
+export function checkFallbackEligibility(
+  verified: VerifiedIntent,
   candidates: readonly string[],
   corpus: readonly FaqEntry[]
-): { eligible: boolean; reason?: ShadowReasonCode; capabilityId?: string } {
-  if (intent.state !== 'resolved' || plan.verified.basis !== 'rule_verified') {
+): { eligible: boolean; reason?: PolicyIntentReason; capabilityId?: string } {
+  const { intent, basis } = verified;
+  if (intent.state !== 'resolved' || basis !== 'rule_verified') {
     // 模型提案与拒答、条款数量、排序名次都不能单独授权回退。
     return { eligible: false };
   }
@@ -314,7 +205,7 @@ function fallbackCheck(
   // 笼统的「证据不足」吞掉，否则影子报告无法区分该补条件还是补语料。
   const blockers = declared
     .map((capability) => capabilityCovers(capability, intent))
-    .filter((reason): reason is ShadowReasonCode => reason !== undefined);
+    .filter((reason): reason is PolicyIntentReason => reason !== undefined);
   const matches = declared.filter((capability) => !capabilityCovers(capability, intent));
   if (matches.length !== 1 || !candidates.includes(matches[0]!.clauseId)) {
     return {
@@ -453,136 +344,76 @@ export function buildVerifiedFallbackAnswer(
   };
 }
 
-function traceVerdict(trace: RequestTrace | undefined, verdict: ShadowVerdict, durationMs: number): void {
+/** 沿用条件核对和历史影子共用的事件名与属性，供现有追踪面板读取。 */
+export function recordConditionDecision(
+  trace: RequestTrace | undefined,
+  verdict: {
+    status: 'skipped' | 'evaluated' | 'rejected';
+    reasonCode?: PolicyIntentReason;
+    verified?: VerifiedIntent;
+    capabilityId?: string;
+  },
+  durationMs: number
+): void {
   if (!trace?.enabled) {
     return;
   }
-  const resolved = verdict.plan?.verified.intent;
-  trace.addSpan(
-    'shadow.decision',
-    {
-      shadowStatus: verdict.status,
-      ...(verdict.reasonCode ? { shadowReason: verdict.reasonCode } : {}),
-      ...(verdict.plan ? { shadowBasis: verdict.plan.verified.basis } : {}),
-      ...(resolved?.state === 'resolved'
-        ? { shadowMatter: resolved.matter.value, shadowTopic: resolved.topic.value }
-        : {}),
-      ...(verdict.capabilityId ? { shadowClauseId: verdict.capabilityId } : {}),
-      shadowDurationMs: Number(durationMs.toFixed(3))
-    },
-    durationMs
-  );
+  const resolved = verdict.verified?.intent;
+  try {
+    trace.addSpan(
+      'shadow.decision',
+      {
+        shadowStatus: verdict.status,
+        ...(verdict.reasonCode ? { shadowReason: verdict.reasonCode } : {}),
+        ...(verdict.verified ? { shadowBasis: verdict.verified.basis } : {}),
+        ...(resolved?.state === 'resolved'
+          ? { shadowMatter: resolved.matter.value, shadowTopic: resolved.topic.value }
+          : {}),
+        ...(verdict.capabilityId ? { shadowClauseId: verdict.capabilityId } : {}),
+        shadowDurationMs: Number(durationMs.toFixed(3))
+      },
+      durationMs
+    );
+  } catch {
+    // 追踪出口故障只丢诊断，不能改变答复或评测判定。
+  }
 }
 
-/** 执行一次影子判断；所有异常都收敛为 rejected，不影响调用方的 HTTP 答复。 */
-export async function runShadowIntent(input: ShadowRunInput): Promise<ShadowVerdict | undefined> {
-  const options = input.options;
-  if (!options?.enabled) {
-    return undefined;
-  }
-  const started = input.now?.() ?? performance.now();
-  input.trace?.startSpan('shadow.decision', {});
-  const duration = () => (input.now?.() ?? performance.now()) - started;
-  const retainedCandidateIds = input.candidates.slice(0, 5);
-  const literalTopicHit = inScope(input.question, input.corpus);
-  const scopeByRule = literalTopicHit
-    ? ('in_scope' as const)
-    : ('no_literal_topic' as const);
-  const finish = (verdict: Omit<ShadowVerdict, 'durationMs' | 'retainedCandidateIds'>): ShadowVerdict => {
-    const result: ShadowVerdict = {
-      ...verdict,
-      durationMs: duration(),
-      retainedCandidateIds: [...retainedCandidateIds],
-      // 只给简化影子记录字面主题诊断；冻结影子保持原输出，避免改动旧对照。
-      ...(input.options?.profile === 'simplified' ? { scopeByRule } : {})
-    };
-    // 观测器与追踪出口属于诊断侧，任何异常都不能改变业务答复或让影子判断失败。
-    try {
-      traceVerdict(input.trace, result, result.durationMs);
-    } catch {
-      // 轨迹出口故障只丢诊断，不向上抛。
-    }
-    try {
-      options.observe?.(result);
-    } catch {
-      // 评测观测器故障同理；HTTP 答复仍按现有链路返回。
-    }
-    return result;
-  };
-
-  const simplified = options.profile === 'simplified';
-  // 冻结影子仍按字面主题词判定范围；简化影子把「规则没命中」当诊断信号：
-  // 只要有原问重排保留的候选，就交给模型结合原问与证据判断，不在这里判范围外。
-  if (!literalTopicHit && !simplified) {
-    return finish({ status: 'skipped', reasonCode: 'out_of_scope', fallbackEligible: false });
-  }
-
+/**
+ * 用脱敏原问核对本轮已确认的政策条件。能力检查用于既有轨迹字段。
+ * 规则没有判定或遇到异常时返回 undefined，候选仍按原问和引文核验。
+ */
+export function checkPolicyConditions(
+  question: string,
+  candidates: readonly string[],
+  corpus: readonly FaqEntry[],
+  trace?: RequestTrace
+): VerifiedIntent | undefined {
+  const started = performance.now();
+  trace?.startSpan('shadow.decision', {});
+  const elapsed = () => performance.now() - started;
   try {
-    const rule = ruleIntent(input.question);
-    let intent: QuestionIntent | undefined = rule;
-    let basis: 'rule_verified' | 'model_proposed' = 'rule_verified';
-    let proposalReason: ShadowReasonCode | undefined;
-    if (options.propose) {
-      const proposal = await options.propose.propose({
-        question: input.question,
-        candidates: input.candidates
-          .slice(0, 5)
-          .map((id) => input.corpus.find((entry) => entry.id === id))
-          .filter((entry): entry is FaqEntry => !!entry)
-          .map((entry) => ({ faqId: entry.id, title: entry.title, excerpt: entry.excerpt }))
-      });
-      const parsed = questionIntentSchema.safeParse(proposal);
-      const invalid = parsed.success ? validateIntentSpans(parsed.data, input.question) : 'invalid_schema';
-      if (invalid) {
-        // 旧影子冻结原行为；简化影子把无效提案当提示丢弃，继续用原问和保留候选。
-        if (!simplified) {
-          return finish({ status: 'rejected', reasonCode: invalid, fallbackEligible: false });
-        }
-        proposalReason = invalid;
-      } else if (parsed.success) {
-        intent = parsed.data;
-        basis = 'model_proposed';
-      }
-    }
+    const intent = inferRuleIntent(question);
     if (!intent) {
-      return finish({
-        status: 'evaluated',
-        fallbackEligible: false,
-        ...(proposalReason ? { proposalReason } : {})
-      });
+      recordConditionDecision(trace, { status: 'evaluated' }, elapsed());
+      return undefined;
     }
-
-    // 结构合法但事项错误的提案不能淘汰原问召回的证据：回退必须再经规则核对。
-    const planParsed = singlePolicyPlanSchema.safeParse({ id: 'q1', verified: { intent, basis } });
-    if (!planParsed.success) {
-      return finish({
-        status: simplified ? 'evaluated' : 'rejected',
-        reasonCode: simplified ? undefined : 'invalid_schema',
-        fallbackEligible: false,
-        ...(simplified ? { proposalReason: 'invalid_schema' as const } : {})
-      });
+    const verified = verifiedIntentSchema.safeParse({ intent, basis: 'rule_verified' });
+    if (!verified.success) {
+      recordConditionDecision(trace, { status: 'evaluated' }, elapsed());
+      return undefined;
     }
-    const plan = planParsed.data;
-    const ruleMatter = rule?.state === 'resolved' ? rule.matter.value : undefined;
-    const proposedMatter = intent.state === 'resolved' ? intent.matter.value : undefined;
-    if (ruleMatter && proposedMatter && ruleMatter !== proposedMatter) {
-      return finish({
-        status: 'evaluated',
-        plan,
-        fallbackEligible: false,
-        ...(proposalReason ? { proposalReason } : {})
-      });
-    }
-    const check = fallbackCheck(intent, plan, retainedCandidateIds, input.corpus);
-    return finish({
-      status: 'evaluated',
-      plan,
-      fallbackEligible: check.eligible,
-      ...(check.reason ? { reasonCode: check.reason } : {}),
-      ...(check.capabilityId ? { capabilityId: check.capabilityId } : {}),
-      ...(proposalReason ? { proposalReason } : {})
-    });
+    const { reason, capabilityId } = checkFallbackEligibility(
+      verified.data, candidates.slice(0, 5), corpus
+    );
+    recordConditionDecision(
+      trace,
+      { status: 'evaluated', verified: verified.data, reasonCode: reason, capabilityId },
+      elapsed()
+    );
+    return verified.data;
   } catch {
-    return finish({ status: 'rejected', reasonCode: 'shadow_error', fallbackEligible: false });
+    recordConditionDecision(trace, { status: 'rejected', reasonCode: 'shadow_error' }, elapsed());
+    return undefined;
   }
 }

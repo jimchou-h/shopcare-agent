@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
-import type { IntentProposer, ShadowVerdict } from '../src/server/policy-intent/shadow';
+import {
+  createShadowIntentObserver,
+  type IntentProposer,
+  type ShadowVerdict
+} from '../scripts/eval/policy-intent-shadow';
 import type { TraceRecord } from '../src/server/tracing/index';
 
 const HOST = 'shadow.shopcare.test';
@@ -18,12 +22,12 @@ async function ask(options: AskOptions) {
   const app = buildApp({
     config: { chatMode: 'preset', databasePath: ':memory:', traceMode: 'local' },
     tracer: undefined,
-    shadowIntent: options.enabled
-      ? {
+    observePolicyCandidates: options.enabled
+      ? createShadowIntentObserver({
           enabled: true,
           ...(options.propose ? { propose: options.propose } : {}),
           observe: options.onShadow
-        }
+        })
       : undefined,
     rateLimit: { limit: 100_000, windowMs: 60_000 }
   });
@@ -166,10 +170,10 @@ describe('单诉求影子链路', () => {
         }),
         shutdown: async () => undefined
       },
-      shadowIntent: {
+      observePolicyCandidates: createShadowIntentObserver({
         enabled: true,
         propose: { propose: vi.fn(async () => validProposal('退款原路退到哪里？')) }
-      },
+      }),
       rateLimit: { limit: 100_000, windowMs: 60_000 }
     });
     try {

@@ -307,6 +307,8 @@ RETRIEVAL_STRATEGY=rrf-rerank POLICY_ANSWER_CHAIN=simplified pnpm start
 
 自由文本需要模型分类时只取得一个业务标签。单问和同轮多项政策问题都把完整原问交给 C。一次生成逐段核验出处，同一条回复可以包含多条政策出处和缺证提示。`source` 保留首条有效出处，采用多条时 `sources` 列出整组出处。旧客户端仍可发送 `policyResponseVersion: 2`，响应沿用整句 C。部署配置可移除历史拆分试验的 `MULTI_POLICY_ENABLED` 和 `MULTI_POLICY_RETRIEVAL_TIMEOUT_MS`。
 
+正式政策回答通过 [respondToPolicy](../src/server/chat/policy-response.ts) 结算；[兼容回答](../src/server/policy/compatibility-answer.ts)保留既有回退链路。正式 C 的条件核对在 [rule-intent](../src/server/policy-intent/rule-intent.ts)，影子观察和冻结候选选择分别由离线评测的 [policy-intent-shadow](../scripts/eval/policy-intent-shadow.ts) 与 [frozen-policy-candidates](../scripts/eval/frozen-policy-candidates.ts) 显式装配。可对照 [条件核对测试](../tests/scope-and-condition.test.ts)、[影子隔离测试](../tests/shadow-isolation.test.ts) 和 [候选保护测试](../tests/candidate-protection.test.ts)。
+
 用 `pnpm eval:multi-policy` 可以回放历史拆分的固定样例和模型替身，输出 `reports/eval/multi-policy/` 的 JSON 与中文报告。`--subset=holdout` 可运行配置的留出子集，`--dataset=` 可指定同 schema 的数据集。整句多事项答复的独立复评按当前 OpenSpec Change 记录题集、运行配置和判分口径。
 
 已审核问法直答由服务端配置，默认关闭：`DIRECT_ANSWER_ENABLED=true` 开启后，按 `content/direct-answers.json` 中冻结的完整问法精确匹配（只容忍首尾空白、大小写与句末标点差异），并复核绑定条款的语料版本、权限和有效期。业务路由默认让自由文本走一次模型分类；模型确认本轮明确转人工时创建模拟交接工单，并优先于同句办理请求。规则只给整句已审核肯定短指令省掉这次调用：整句明确的查单指令或单号（带单号的复合句也由模型按实际诉求分类，模型只看到遮盖后的原问）、「帮我转人工」、「我要改收货地址」以及换货的六条审核指令（我要换货、我想换货、申请换货、办理换货、开始换货、帮我申请换货，允许已审核礼貌前缀与句末标点）。办理话术含分隔标点、否定或问号时，交给模型判断整轮，例如「换货期限是多久？帮我转人工」、「不用转人工，我要改地址」和「先帮我换货，办完再转人工」。模型无法判定或没有分类器时给出澄清，分类服务失败时提示重试。办理流程中只有当前步骤能明确解析的答案（如「齐全」、结构化地址）才由原流程接住；「质量问题可以换货吗？」这类政策插问即使含步骤词也走一次分类，原进度与已收集信息保留，确认与写操作仍按原有契约执行。命中的单问直接返回冻结答复与出处，检索、精排和生成调用均为零；其余问法继续走检索与生成，精排分数只用于排序。HTTP 与 SSE 共用同一分流，Trace 中 `direct.answer` 记录直答或生成及原因。`98/40` 与单候选 `98` 只是离线试算记录，不是直答条件。

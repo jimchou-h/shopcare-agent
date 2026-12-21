@@ -42,13 +42,15 @@ src/
     handoff/ 模拟坐席、人工消息、历史和工单订阅
     returns/ 对话中的退货选择、资格摘要与提交反馈
   server/    Fastify 启动、路由装配、业务用例和外部服务接入
-    chat/    站内问答入口、共用处理、意图选择与咨询记忆
-    policy/  政策问答编排、候选收集、检索、生成验证与多事项回放
+    chat/    站内问答入口、共用分流、政策响应与咨询记忆
+    policy/  政策候选收集、正式生成与证据结算、兼容回答及受控回放
+    policy-intent/ 政策条件核对和历史拆问计划校验
     handoff/ 人工工单、消息、订阅、历史与暂停接续
     exchange/ 换货资格、确认提交与幂等申请
     returns/ 退货资格、办理进度与幂等提交
     faq/     政策语料、检索与引用证据
   shared/    网页和本站 API 共同使用的请求、响应类型与校验
+scripts/eval/  评测装配、历史影子判定及冻结候选选择
 scripts/eval/tasks/  合成售后任务、供应商计量与 Promptfoo 报告
 tests/       通过 HTTP 或界面行为验证业务路径
 openspec/    进行中的 Change 和归档后的行为规格
@@ -56,7 +58,7 @@ openspec/    进行中的 Change 和归档后的行为规格
 
 - `src/web/` 经同源 HTTP 使用服务端。`src/shared/` 收录双方实际使用的站内契约。供应商协议和凭证配置属于服务端。
 - `src/server/index.ts` 负责启动，`src/server/app.ts` 负责应用装配。复杂问答、查单、换货和转人工按业务能力就近组织，路由负责把 HTTP 请求交给对应业务入口。
-- 改问答时，从 `src/web/App.tsx` 或 `POST /api/chat` 开始，沿站内契约找到服务端用例，再看 FAQ 或模型接入，最后对照对应测试。改换货时，从 `src/web/exchange/exchange-panel.tsx` 或 `POST /api/exchange/preview` 开始，沿 `src/shared/exchange.ts` 找到 `src/server/exchange/` 的资格与幂等用例，最后对照换货测试。新增业务目录时同步更新这里的实际导航。
+- 改问答时，从 `src/web/App.tsx` 或 `POST /api/chat` 开始，经 `src/server/chat/handle-chat-request.ts` 查分流。普通政策看 `chat/policy-response.ts` 和 `policy/answer-question.ts`，正式 C 不依赖评测侧的影子与冻结选择。回放装配单查 `src/server/app.ts` 和 `policy/replay-intent.ts`。改换货时，从 `src/web/exchange/exchange-panel.tsx` 或 `POST /api/exchange/preview` 开始，沿 `src/shared/exchange.ts` 找到 `src/server/exchange/` 的资格与幂等用例，最后对照换货测试。新增业务目录时同步更新这里的实际导航。
 - 改退货时，从 `src/web/App.tsx` 的退货入口或 `POST /api/chat` 开始，沿 `src/shared/returns.ts` 找到 `src/server/returns/` 的办理步骤和资格判断。确认由 `POST /api/returns/confirm` 接收，按编号回读走 `GET /api/returns/receipts/:applicationId`，退货工具在 `src/server/orders-mcp/` 注册。用 `tests/return-flow.api.test.ts` 核对办理过程。
 - 改人工接待时，从 `src/web/handoff/agent-page.tsx` 或 `GET /api/handoff/conversation` 开始。沿 `src/shared/handoff.ts` 找到 `src/server/handoff/handoff-conversation-route.ts` 和工单存储；通用意图规则仍在 `src/server/chat/handoff.ts`。用 `tests/handoff-chat.api.test.ts` 验证消息和状态，用 `tests/handoff-intent.api.test.ts` 验证原办理接续。
 

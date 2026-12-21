@@ -11,7 +11,8 @@ import {
   type DeepSeekGenerator
 } from '../../src/server/deepseek/client.js';
 import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
-import type { ShadowVerdict } from '../../src/server/policy-intent/shadow.js';
+import { createShadowIntentObserver, type ShadowVerdict } from './policy-intent-shadow.js';
+import { FROZEN_POLICY_CANDIDATE_SELECTION } from './frozen-policy-candidates.js';
 import {
   createEvaluationGenerator,
   runShadowSideAnswer,
@@ -84,17 +85,17 @@ function createApp(
     observeRoute: (observation) => {
       state().observation = observation;
     },
-    ...(route === 'B' ? { candidateSelectionProfile: 'frozen' as const } : {}),
+    ...(route === 'B' ? { candidateSelection: FROZEN_POLICY_CANDIDATE_SELECTION } : {}),
     ...(route === 'A'
       ? {}
       : {
-          shadowIntent: {
+          observePolicyCandidates: createShadowIntentObserver({
             enabled: true,
             profile: route === 'B' ? ('frozen' as const) : ('simplified' as const),
             observe: (verdict) => {
               state().verdict = verdict;
             }
-          }
+          })
         }),
     rateLimit: { limit: 100_000, windowMs: 60_000 }
   });

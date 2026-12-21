@@ -1,5 +1,4 @@
 import type { DeploymentMode, DirectAnswerConfig } from '../config.js';
-import { verifyModelPolicyPlan, type VerifiedMultiPlan } from '../policy-intent/multi-plan.js';
 import type { RequestTrace } from '../tracing/index.js';
 import {
   classifyIntentByRule,
@@ -34,14 +33,11 @@ export interface IntentResolution {
   message?: string;
   /** 分类服务超时或不可用时只提示重试，不臆造澄清结论。 */
   error?: boolean;
-  /** 已核验的双诉求计划；只有它存在时才进入多诉求编排。 */
-  multiPlan?: VerifiedMultiPlan;
 }
 
 export interface IntentContext {
   flowState: FlowState;
   hasSession: boolean;
-  replayPlan: boolean;
   policyText: string;
   /** 已核实的咨询类型与公开标识；只作提示，不替顾客确认型号。 */
   contextHint?: IntentContextHint;
@@ -118,8 +114,6 @@ export async function resolveIntent(
   let intent: IntentName = 'clarify';
   let reason = 'intent_unavailable';
   let failed = false;
-  let rawPlan: unknown;
-  let rawConfidence: unknown;
   if (deps.mode === 'deepseek' && deps.handoffClassifier) {
     try {
       const classification = await deps.handoffClassifier.classify({
@@ -127,18 +121,13 @@ export async function resolveIntent(
         flowState: context.flowState,
         hasSession: context.hasSession,
         // 提示走独立字段：分类器输入不掺入历史消息、候选或上一轮答复。
-        ...(context.contextHint ? { contextHint: context.contextHint } : {}),
-        ...(context.replayPlan ? { policyPlanning: true } : {})
+        ...(context.contextHint ? { contextHint: context.contextHint } : {})
       });
       const result = normalizeIntent(typeof classification === 'object' && classification
         ? classification.intent : classification);
       if (result) {
         intent = result;
         reason = 'intent_model';
-        if (context.replayPlan && result === 'policy' && typeof classification === 'object' && classification) {
-          rawPlan = classification.policyPlan;
-          rawConfidence = classification.splitConfidence;
-        }
       } else {
         failed = true;
       }
@@ -157,26 +146,12 @@ export async function resolveIntent(
     },
     performance.now() - started
   );
-  let multiPlan: IntentResolution['multiPlan'];
-  if (intent === 'policy' && context.replayPlan) {
-    const planStarted = performance.now();
-    trace.startSpan('chat.policy_plan', {});
-    const verified = verifyModelPolicyPlan(context.policyText, rawPlan, rawConfidence);
-    multiPlan = verified.plan;
-    trace.addSpan(
-      'chat.policy_plan',
-      verified.diagnostic,
-      performance.now() - planStarted
-    );
-  }
-
   return {
     intent,
     source: reason === 'intent_model' ? 'model' : 'none',
     reason,
     ...(multiIntent ? { message: MULTI_INTENT_CLARIFY_MESSAGE } : {}),
     ...(failed ? { error: true } : {}),
-    ...(intent === 'exchange' || intent === 'address' || intent === 'return_request' ? { forcedFlow: intent } : {}),
-    ...(multiPlan ? { multiPlan } : {})
+    ...(intent === 'exchange' || intent === 'address' || intent === 'return_request' ? { forcedFlow: intent } : {})
   };
 }

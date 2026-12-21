@@ -26,7 +26,7 @@
 
 [精排适配器](../../../src/server/faq/hybrid.ts#L85)默认用 `BAAI/bge-reranker-v2-m3`。一次请求包含一个查询和多段 `excerpt`。服务端按返回的 `index` 还原条款对应关系，按相关分降序排列，同分保持原顺序。
 
-[候选预算](../../../src/server/policy/collect-candidates.ts#L835)中，普通简化政策链路默认最多送 10 条精排，商品联合问答默认 5 条。这个数约束精排输入，生成另有预算。
+[候选预算](../../../src/server/policy/collect-candidates.ts)中，普通简化政策链路默认最多送 10 条精排，商品联合问答默认 5 条。这个数约束精排输入，生成另有预算。
 
 ## 执行流程
 

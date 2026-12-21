@@ -1,11 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { confirmedConditionsAllow } from '../src/server/chat/candidate-evidence';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
-import {
-  inferRuleIntent,
-  runShadowIntent,
-  type ShadowVerdict
-} from '../src/server/policy-intent/shadow';
+import { runShadowIntent, type ShadowVerdict } from '../scripts/eval/policy-intent-shadow';
+import { inferRuleIntent } from '../src/server/policy-intent/rule-intent';
 import { runShadowSideAnswer } from '../scripts/eval/shadow';
 import { selectCSourceCandidates } from '../scripts/eval/three-way';
 import type { RetrievalObservation } from '../src/server/chat/retrieval-route';

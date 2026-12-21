@@ -556,6 +556,8 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [meter.ts](scripts/eval/tasks/meter.ts) | 外呼限额、分服务用量和耗时 |
 | [metrics.ts](scripts/eval/tasks/metrics.ts) | 冻结分母、逐题核对、按组汇总和重复稳定性 |
 | [run.ts](scripts/eval/promptfoo/run.ts) | 意图与政策评测运行入口、预算与数据边界、报告落盘与统一门禁退出码 |
+| [public-data.ts](scripts/eval/promptfoo/public-data.ts) | 公开套件数据加载及冻结清单映射 |
+| [comparison.ts](scripts/eval/promptfoo/comparison.ts) | 只读公开历史报告与原生结果完整性对照 |
 | [entry.ts](scripts/eval/promptfoo/entry.ts) | 默认评测入口：先过覆盖门禁再走 Promptfoo，旧参数与对照参数给出明确迁移提示 |
 | [regression-cli.ts](scripts/eval/promptfoo/regression-cli.ts) | 校验固定回归选择，隔离运行并发布脱敏汇总 |
 | [regression-source.ts](scripts/eval/promptfoo/regression-source.ts) | 核对仓外授权清单、用途、文件路径和冻结摘要 |

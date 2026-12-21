@@ -26,6 +26,9 @@ describe('公开扩展集执行前检查', () => {
   it('清单保留快速集，只有两套数据均冻结才公开扩展版本', async () => {
     const print = vi.spyOn(console, 'log').mockImplementation(() => {});
     const modern = vi.fn(async () => undefined);
+    const actual = await vi.importActual<typeof import('../scripts/eval/promptfoo/expanded-data')>('../scripts/eval/promptfoo/expanded-data');
+    intentLoader.mockImplementation(actual.loadExpandedIntent);
+    policyLoader.mockImplementation(actual.loadExpandedPolicy);
     policyLoader.mockImplementationOnce(() => {
       throw new Error('manifest.json 尚未冻结');
     });

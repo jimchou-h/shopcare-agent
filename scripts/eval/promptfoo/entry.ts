@@ -42,16 +42,16 @@ export async function runEvalEntry(
       [INTENT_SUITE_VERSION]: INTENT_PLANNED_COUNTS,
       [POLICY_SUITE_VERSION]: POLICY_PLANNED_COUNTS
     };
-    const { expandedCounts, loadExpandedIntent, loadExpandedPolicy } = await import('./expanded-data.js');
+    const expanded = await import('./expanded-data.js');
+    const { loadSuite } = await import('./public-data.js');
     try {
-      loadExpandedIntent();
-      loadExpandedPolicy();
+      await Promise.all([loadSuite('intent', expanded), loadSuite('policy', expanded)]);
     } catch {
       // 两套均通过冻结校验后，列表才把可用于 all 的版本公开为可运行。
       console.log(JSON.stringify({ development }));
       return;
     }
-    console.log(JSON.stringify({ development: { ...development, [EXPANDED_PROFILE]: expandedCounts } }));
+    console.log(JSON.stringify({ development: { ...development, [EXPANDED_PROFILE]: expanded.expandedCounts } }));
     return;
   }
   if (argv.some(arg => /^--(list|collection|version|group)(=|$)/.test(arg))) {

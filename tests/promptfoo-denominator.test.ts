@@ -21,7 +21,7 @@ describe('5.3 冻结分母', () => {
     return { dir, cleanup: () => removeTempDir(dir) };
   }
 
-  async function withMissingFirst<T>(run: () => Promise<T>): Promise<T> {
+  async function withMutatedResults<T>(run: () => Promise<T>, mutation: 'missing' | 'diagnosis' | 'reverse' | 'duplicate' | 'unknown' = 'missing'): Promise<T> {
     const { default: promptfoo } = await import('promptfoo');
     const original = promptfoo.evaluate;
     promptfoo.evaluate = (async (suite: { tests: unknown[] } & Record<string, unknown>) => {
@@ -31,9 +31,13 @@ describe('5.3 冻结分母', () => {
         prompt: string,
         context: { vars?: unknown }
       ) => Promise<unknown>;
-      for (const test of suite.tests.slice(1) as Array<{ vars?: unknown }>) {
+      const tests = suite.tests as Array<{ vars?: { sampleId?: string } }>;
+      for (const test of mutation === 'missing' ? tests.slice(1) : mutation === 'diagnosis' ? tests.filter(test => test.vars?.sampleId !== 'policy-ambiguous-01') : tests) {
         results.push({ vars: test.vars, response: await provider('', { vars: test.vars }) });
       }
+      if (mutation === 'reverse') results.reverse();
+      if (mutation === 'duplicate') results.push(results[0]!);
+      if (mutation === 'unknown') results.push({ vars: { sampleId: 'private-sentinel' }, response: {} });
       return { toEvaluateSummary: async () => ({ results }) };
     }) as unknown as typeof promptfoo.evaluate;
     try {
@@ -46,7 +50,7 @@ describe('5.3 冻结分母', () => {
   it('意图漏首题仍是 15 题，首题补为未执行', async () => {
     const out = isolatedOut();
     try {
-      const report = await withMissingFirst(() =>
+      const report = await withMutatedResults(() =>
         runPromptfooEval(['--suite=intent', '--run-id=missing-intent', `--out=${out.dir}`])
       ) as PromptfooReport;
       expect(report.planned).toBe(15);
@@ -63,7 +67,7 @@ describe('5.3 冻结分母', () => {
   it('政策漏首题仍是 12 题，组别与未执行保留', async () => {
     const out = isolatedOut();
     try {
-      const report = await withMissingFirst(() =>
+      const report = await withMutatedResults(() =>
         runPromptfooEval(['--suite=policy', '--run-id=missing-policy', `--out=${out.dir}`])
       ) as PolicyPromptfooReport;
       expect(report.planned).toBe(12);
@@ -78,4 +82,45 @@ describe('5.3 冻结分母', () => {
       out.cleanup();
     }
   }, 180_000);
+  it('缺诊断题仍保留计划数及诊断分组', async () => {
+    const out = isolatedOut();
+    try {
+      const report = await withMutatedResults(() => runPromptfooEval([
+        '--suite=policy', '--run-id=missing-diagnosis', `--out=${out.dir}`
+      ]), 'diagnosis') as PolicyPromptfooReport;
+      expect(report.planned).toBe(12);
+      expect(report.groups.diagnosis.planned).toBe(1);
+      expect(report.summary.notExecuted).toBe(1);
+      expect(report.results.find(row => row.sampleId === 'policy-ambiguous-01')?.verdict).toBe('not_executed');
+    } finally { out.cleanup(); }
+  }, 180_000);
+
+  for (const suite of ['intent', 'policy'] as const) {
+    it(`${suite} 扩展集乱序恢复清单顺序，缺题仍保留 100 分母`, async () => {
+      const out = isolatedOut();
+      try {
+        const args = [`--suite=${suite}`, '--profile=expanded-v1', `--out=${out.dir}`];
+        const ordered = await withMutatedResults(() => runPromptfooEval([...args, '--run-id=reverse']), 'reverse') as PromptfooReport | PolicyPromptfooReport;
+        const missing = await withMutatedResults(() => runPromptfooEval([...args, '--run-id=missing'])) as PromptfooReport | PolicyPromptfooReport;
+        expect(ordered.planned).toBe(100);
+        expect(ordered.results.map(row => row.sampleId)).toEqual(missing.results.map(row => row.sampleId));
+        expect(missing.summary.notExecuted).toBe(1);
+        expect(missing.results[0]?.verdict).toBe('not_executed');
+      } finally { out.cleanup(); }
+    }, 180_000);
+
+    for (const mutation of ['duplicate', 'unknown'] as const) {
+      it(`${suite} 拒绝${mutation}结果且不泄露 ID`, async () => {
+        const out = isolatedOut();
+        try {
+          const error = await withMutatedResults(() => runPromptfooEval([
+            `--suite=${suite}`, '--profile=expanded-v1', '--run-id=invalid', `--out=${out.dir}`
+          ]), mutation).then(() => undefined, (reason: unknown) => reason);
+          expect(error).toBeInstanceOf(Error);
+          expect((error as Error).message).toContain('已脱敏');
+          expect((error as Error).message).not.toContain('private-sentinel');
+        } finally { out.cleanup(); }
+      }, 180_000);
+    }
+  }
 });

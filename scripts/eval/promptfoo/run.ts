@@ -1,16 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { EvaluateResult, EvaluateSummaryV2, EvaluateSummaryV3, EvaluateTestSuite } from 'promptfoo';
-import { z } from 'zod';
+import { loadSuite, type LoadedSuite } from './public-data.js';
+export { comparePublicReports } from './comparison.js';
 import { createHandoffClassifier } from '../../../src/server/chat/handoff-classifier.js';
 import { codeCommit } from './code-version.js';
 import { FAQ_CORPUS_VERSION } from '../../../src/server/faq/corpus.js';
-import type { IntentFailureKind, IntentLabel, IntentSample, PolicyGroup, Verdict } from './contracts.js';
-import { readFrozenPolicySamples, readIntentDataset, type FrozenPolicySample } from './dataset.js';
-import { frozenManifestOf, manifestOf, type FrozenManifest, type SamplePair } from './frozen-manifest.js';
-import { readIntentFixtures, type IntentFixtureSet } from './intent-fixtures.js';
+import type { IntentFailureKind, IntentLabel, PolicyGroup, Verdict } from './contracts.js';
+import type { FrozenPolicySample } from './dataset.js';
+import { frozenManifestOf, type FrozenManifest, type SamplePair } from './frozen-manifest.js';
+import { type IntentFixtureSet } from './intent-fixtures.js';
 import type { IntentProviderMetadata } from './intent-provider.js';
 import { buildIntentTestSuite } from './intent-suite.js';
 import { installOfflineFetchGuard } from './offline-guard.js';
@@ -24,7 +25,7 @@ import {
   SCORING_VERSION,
   type PromptfooSuite
 } from './manifest.js';
-import { readPolicyFixtures, sentEvidenceDigest, type PolicyFixtureSet } from './policy-fixtures.js';
+import { sentEvidenceDigest, type PolicyFixtureSet } from './policy-fixtures.js';
 import {
   readObservation,
   type PolicyFailureKind,
@@ -284,20 +285,40 @@ function coverageOf(
   };
 }
 
+function indexNativeResults(summary: EvaluateSummaryV3 | EvaluateSummaryV2, ids: readonly string[], suite: PromptfooSuite) {
+  const expected = new Set(ids);
+  const returned = new Map<string, EvaluateResult>();
+  for (const result of summary.results as EvaluateResult[]) {
+    const sampleId = String(result.vars?.sampleId ?? '');
+    if (!expected.has(sampleId)) throw new Error(`结果出现未冻结的${suite === 'intent' ? '意图' : '政策'}样本 ID（已脱敏）`);
+    if (returned.has(sampleId)) throw new Error('同一冻结样本出现重复结果（已脱敏）');
+    returned.set(sampleId, result);
+  }
+  return returned;
+}
+
+function reportSummary(identity: ReportIdentity, manifest: FrozenManifest, returned: Map<string, EvaluateResult>, verdicts: Verdict[]) {
+  return {
+    identity,
+    suiteVersion: identity.suiteVersion,
+    fixtureVersion: identity.fixtureVersion,
+    toolVersion: PROMPTFOO_VERSION,
+    mode: identity.mode,
+    node: process.version,
+    planned: manifest.planned,
+    coverage: coverageOf(manifest, returned),
+    ...(manifest.pairs ? { pairs: manifest.pairs } : {}),
+    summary: summarizeVerdicts(verdicts)
+  };
+}
+
 function buildReport(
   summary: EvaluateSummaryV3 | EvaluateSummaryV2,
   samples: readonly { id: string; expectation: { label: IntentLabel } }[],
   identity: ReportIdentity,
   manifest: FrozenManifest
 ): PromptfooReport {
-  const expectedById = new Map(samples.map((sample) => [sample.id, sample.expectation.label]));
-  const returned = new Map<string, EvaluateResult>();
-  for (const result of summary.results as EvaluateResult[]) {
-    const sampleId = String(result.vars?.sampleId ?? '');
-    if (!expectedById.has(sampleId)) throw new Error('结果出现未冻结的意图样本 ID（已脱敏）');
-    if (returned.has(sampleId)) throw new Error('同一冻结样本出现重复结果（已脱敏）');
-    returned.set(sampleId, result);
-  }
+  const returned = indexNativeResults(summary, samples.map((sample) => sample.id), 'intent');
   // 冻结清单是唯一分母：框架漏题补为未执行，绝不按返回题数缩分母。
   const results = samples.map((sample) => {
     const result = returned.get(sample.id);
@@ -336,16 +357,7 @@ function buildReport(
   );
   return attachSemanticSection({
     suite: 'intent' as const,
-    identity,
-    suiteVersion: identity.suiteVersion,
-    fixtureVersion: identity.fixtureVersion,
-    toolVersion: PROMPTFOO_VERSION,
-    mode: identity.mode,
-    node: process.version,
-    planned: manifest.planned,
-    coverage: coverageOf(manifest, returned),
-    ...(manifest.pairs ? { pairs: manifest.pairs } : {}),
-    summary: summarizeVerdicts(results.map((result) => result.verdict)),
+    ...reportSummary(identity, manifest, returned, results.map((result) => result.verdict)),
     metrics,
     results
   });
@@ -377,14 +389,7 @@ function buildPolicyReport(
   manifest: FrozenManifest
 ): PolicyPromptfooReport {
   const mode = identity.mode;
-  const byId = new Map(samples.map((sample) => [sample.sampleId, sample]));
-  const returned = new Map<string, EvaluateResult>();
-  for (const result of summary.results as EvaluateResult[]) {
-    const sampleId = String(result.vars?.sampleId ?? '');
-    if (!byId.has(sampleId)) throw new Error('结果出现未冻结的政策样本 ID（已脱敏）');
-    if (returned.has(sampleId)) throw new Error('同一冻结样本出现重复结果（已脱敏）');
-    returned.set(sampleId, result);
-  }
+  const returned = indexNativeResults(summary, samples.map((sample) => sample.sampleId), 'policy');
   const groupVerdicts: Record<PolicyGroup, Verdict[]> = {
     answered: [],
     no_evidence: [],
@@ -460,16 +465,7 @@ function buildPolicyReport(
   });
   return attachSemanticSection({
     suite: 'policy' as const,
-    identity,
-    suiteVersion: identity.suiteVersion,
-    fixtureVersion: identity.fixtureVersion,
-    toolVersion: PROMPTFOO_VERSION,
-    mode,
-    node: process.version,
-    planned: manifest.planned,
-    coverage: coverageOf(manifest, returned),
-    ...(manifest.pairs ? { pairs: manifest.pairs } : {}),
-    summary: summarizeVerdicts(results.map((result) => result.verdict)),
+    ...reportSummary(identity, manifest, returned, results.map((result) => result.verdict)),
     groups: {
       answered: summarizeVerdicts(groupVerdicts.answered),
       no_evidence: summarizeVerdicts(groupVerdicts.no_evidence),
@@ -671,170 +667,8 @@ function reportIdentityOf(
   };
 }
 
-type LoadedSuite = {
-  suite: 'intent';
-  samples: readonly IntentSample[];
-  fixtures: IntentFixtureSet;
-  manifest: FrozenManifest;
-} | {
-  suite: 'policy';
-  samples: readonly FrozenPolicySample[];
-  fixtures: PolicyFixtureSet;
-  manifest: FrozenManifest;
-};
-
-/** 用加载器已校验的样本标识与来源组建立门禁清单，固定计划数来自版本配额。 */
-async function loadSuite(suite: PromptfooSuite, expanded?: typeof import('./expanded-data.js')): Promise<LoadedSuite> {
-  if (expanded) {
-    const { total: planned, ...groups } = expanded.expandedCounts[suite];
-    if (suite === 'intent') {
-      const data = expanded.loadExpandedIntent();
-      const manifest = manifestOf(data.samples.map((sample) => ({
-        sampleId: sample.id,
-        group: sample.group,
-        digest: contentDigest(sample)
-      })), suite, `intent-dev-${EXPANDED_PROFILE}`, data.pairs);
-      return { suite, ...data, manifest: { ...manifest, planned, groups } };
-    }
-    const data = expanded.loadExpandedPolicy();
-    const manifest = manifestOf(data.samples.map((sample) => ({
-      sampleId: sample.sampleId,
-      group: sample.group,
-      digest: contentDigest(sample)
-    })), suite, `policy-groups-${EXPANDED_PROFILE}`, data.pairs);
-    return { suite, ...data, manifest: { ...manifest, planned, groups } };
-  }
-
-  const manifest = frozenManifestOf(suite);
-  if (suite === 'intent') {
-    const [dataset, fixtures] = await Promise.all([readIntentDataset(), readIntentFixtures()]);
-    return { suite, samples: dataset.samples, fixtures, manifest };
-  }
-  const [samples, fixtures] = await Promise.all([readFrozenPolicySamples(), readPolicyFixtures()]);
-  return { suite, samples, fixtures, manifest };
-}
-
 // 门禁使用同一次预检的清单，避免数据文件在执行中途变更后改写该运行的分母。
 const runManifests = new WeakMap<AnyPromptfooReport, FrozenManifest>();
-
-const digestSchema = z.string().regex(/^[0-9a-f]{12}$/);
-const countSchema = z.number().int().nonnegative();
-const comparisonReportSchema = z.object({
-  resultRef: z.literal('promptfoo-results.json'),
-  resultCount: countSchema,
-  summary: z.object({ planned: z.number().int().positive(), notExecuted: countSchema }),
-  real: z.object({ maxCalls: z.number().int().positive(), remaining: z.array(z.string()) }).optional(),
-  identity: z.object({
-    suite: z.enum(PROMPTFOO_SUITES),
-    profile: z.literal(EXPANDED_PROFILE).optional(),
-    suiteVersion: z.string().min(1),
-    fixtureVersion: z.string().min(1),
-    toolVersion: z.string().min(1),
-    scoringVersion: z.string().min(1),
-    corpusVersion: z.string().min(1),
-    codeCommit: z.string().regex(/^[0-9a-f]{7,40}$/),
-    datasetDigest: digestSchema,
-    fixturesDigest: digestSchema,
-    appliedDigest: digestSchema,
-    variantsDigest: z.literal(NO_VARIANT_DIGEST),
-    groups: z.record(z.string(), countSchema),
-    mode: z.enum(['fixture', 'real']),
-    model: z.string().min(1),
-    step: z.enum(['classify', 'generate'])
-  })
-});
-
-const nativeRowsSchema = z.object({ results: z.object({ results: z.array(z.object({
-  vars: z.object({ sampleId: z.string() }),
-  testCase: z.object({ metadata: z.object({ group: z.string().optional() }) }),
-  response: z.object({ output: z.string() }).optional()
-})) }) });
-
-type ComparisonReport = z.infer<typeof comparisonReportSchema>;
-
-function comparisonCoverage(report: ComparisonReport) {
-  const { planned, notExecuted } = report.summary;
-  return { planned, executed: planned - notExecuted, diagnosis: report.identity.groups.diagnosis ?? 0, notExecuted };
-}
-
-function readComparisonReport(path: string, side: 'baseline' | 'candidate') {
-  try {
-    return comparisonReportSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
-  } catch {
-    throw new Error(`对照报告无效：${side}`);
-  }
-}
-
-async function comparisonNativeIssues(path: string, report: ComparisonReport): Promise<string[]> {
-  const { identity } = report;
-  try {
-    const expanded = identity.profile ? await import('./expanded-data.js') : undefined;
-    const { manifest, fixtures } = await loadSuite(identity.suite, expanded);
-    const fixturesDigest = contentDigest(fixtures);
-    if (identity.suiteVersion !== manifest.version || identity.datasetDigest !== manifest.datasetDigest ||
-        identity.fixtureVersion !== fixtures.version || identity.fixturesDigest !== fixturesDigest ||
-        identity.appliedDigest !== fixturesDigest || report.summary.planned !== manifest.planned ||
-        contentDigest(Object.entries(identity.groups).sort()) !== contentDigest(Object.entries(manifest.groups).sort())) {
-      return ['identity_unverified'];
-    }
-    const native = nativeRowsSchema.parse(JSON.parse(readFileSync(resolve(dirname(path), report.resultRef), 'utf8')));
-    const groups = Object.fromEntries(manifest.samples.map((sample) => [sample.sampleId, sample.group]));
-    // 复用门禁的分母、ID、分组、模式核对。对照保留有业务失败的完整运行。
-    const gate = evaluateNativeGate({
-      suite: identity.suite,
-      mode: identity.mode,
-      planned: manifest.planned,
-      expectedIds: manifest.samples.map((sample) => sample.sampleId),
-      expectedGroups: groups,
-      diagnosisIds: [],
-      results: native.results.results.map((row) => {
-        const { sampleId } = row.vars;
-        const observed = row.response?.output && identity.suite === 'policy'
-          ? readObservation(row.response.output)?.runMode : undefined;
-        const group = row.testCase.metadata.group ?? (identity.profile ? '' : groups[sampleId]);
-        return { sampleId, group, mode: observed, verdict: 'passed' };
-      })
-    });
-    return gate.reasons;
-  } catch {
-    return ['native_coverage_unverified'];
-  }
-}
-
-/** 对照门禁只核对公开报告的身份和原生覆盖，具体逐题差异仍由 Promptfoo 查看器呈现。 */
-export async function comparePublicReports(baselinePath: string, candidatePath: string) {
-  const baseline = readComparisonReport(baselinePath, 'baseline');
-  const candidate = readComparisonReport(candidatePath, 'candidate');
-  const base = baseline.identity;
-  const other = candidate.identity;
-  const reasons: string[] = [];
-  if (base.profile !== other.profile) reasons.push('profile_mismatch');
-  if (base.suite !== other.suite || base.suiteVersion !== other.suiteVersion) reasons.push('suite_version_mismatch');
-  if (base.datasetDigest !== other.datasetDigest) reasons.push('dataset_digest_mismatch');
-  if (base.fixtureVersion !== other.fixtureVersion || base.fixturesDigest !== other.fixturesDigest ||
-      base.appliedDigest !== other.appliedDigest) reasons.push('response_digest_mismatch');
-  if (contentDigest(Object.entries(base.groups).sort()) !== contentDigest(Object.entries(other.groups).sort())) {
-    reasons.push('groups_mismatch');
-  }
-  if (base.mode !== other.mode || base.model !== other.model || base.step !== other.step ||
-      base.scoringVersion !== other.scoringVersion || base.corpusVersion !== other.corpusVersion ||
-      base.toolVersion !== other.toolVersion || baseline.real?.maxCalls !== candidate.real?.maxCalls) {
-    reasons.push('configuration_mismatch');
-  }
-  for (const [side, report] of [['baseline', baseline], ['candidate', candidate]] as const) {
-    if (report.summary.notExecuted > 0 || report.resultCount !== report.summary.planned ||
-        (report.identity.mode === 'real' && (!report.real || report.real.remaining.length > 0))) {
-      reasons.push(`${side}_coverage_incomplete`);
-    }
-  }
-  if (reasons.length === 0) {
-    const [left, right] = await Promise.all([
-      comparisonNativeIssues(baselinePath, baseline), comparisonNativeIssues(candidatePath, candidate)
-    ]);
-    reasons.push(...left.map((reason) => `baseline_${reason}`), ...right.map((reason) => `candidate_${reason}`));
-  }
-  return { comparable: reasons.length === 0, reasons, baseline: comparisonCoverage(baseline), candidate: comparisonCoverage(candidate) };
-}
 
 /** 真机模式下把当前样本 ID 绑到 provider 的异步链，预算守卫据此按题计数。 */
 function bindSampleScope(testSuite: EvaluateTestSuite): void {
@@ -911,6 +745,21 @@ export async function runPromptfooEval(
     mkdirSync(suiteDir, { recursive: true });
     const identity = reportIdentityOf(manifest, realRequest, runId, fixtures, options.profile);
 
+    const evaluate = async (testSuite: EvaluateTestSuite) => {
+      testSuite.description = `${testSuite.description ?? ''}｜版本=${identity.suiteVersion}｜模式=${options.mode}｜运行=${runId}`;
+      if (realRequest) bindSampleScope(testSuite);
+      return (await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: suite === 'intent' ? 4 : 1 })).toEvaluateSummary();
+    };
+    const save = (report: AnyPromptfooReport, calls: number) => {
+      runManifests.set(report, manifest);
+      report.mode = identity.mode;
+      if (realRequest && realBudget) report.real = realInfoOf(realRequest, realBudget, report);
+      const reportPath = resolve(suiteDir, 'report.json');
+      writeFileSync(reportPath, `${JSON.stringify(projectReportForDisk(report), null, 2)}\n`, 'utf8');
+      printReport(report, reportPath, calls);
+      reports.push(report);
+    };
+
     if (data.suite === 'intent') {
       const request = realRequest;
       const budget = realBudget;
@@ -931,18 +780,8 @@ export async function runPromptfooEval(
             }
           : {})
       });
-      // 原生视图也要能区分真机与替身，以及不同运行 ID。
-      testSuite.description = `${testSuite.description ?? ''}｜版本=${identity.suiteVersion}｜模式=${options.mode}｜运行=${runId}`;
-      if (request) bindSampleScope(testSuite);
-      const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 4 });
-      const report = buildReport(await record.toEvaluateSummary(), data.samples, identity, manifest);
-      runManifests.set(report, manifest);
-      report.mode = identity.mode;
-      if (request && budget) report.real = realInfoOf(request, budget, report);
-      const reportPath = resolve(suiteDir, 'report.json');
-      writeFileSync(reportPath, `${JSON.stringify(projectReportForDisk(report), null, 2)}\n`, 'utf8');
-      printReport(report, reportPath, [...provider.callCounts().values()].reduce((sum, value) => sum + value, 0));
-      reports.push(report);
+      const report = buildReport(await evaluate(testSuite), data.samples, identity, manifest);
+      save(report, [...provider.callCounts().values()].reduce((sum, value) => sum + value, 0));
       continue;
     }
 
@@ -968,10 +807,7 @@ export async function runPromptfooEval(
           }
         : {})
     });
-    testSuite.description = `${testSuite.description ?? ''}｜版本=${identity.suiteVersion}｜模式=${options.mode}｜运行=${runId}`;
-    if (request) bindSampleScope(testSuite);
-    const record = await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: 1 });
-    const report = buildPolicyReport(await record.toEvaluateSummary(), data.samples, identity, manifest);
+    const report = buildPolicyReport(await evaluate(testSuite), data.samples, identity, manifest);
     if (options.reviewAnswers) {
       const rows = data.samples.map(({ sampleId }) => {
         const text = answers.get(sampleId) ?? null;
@@ -984,13 +820,7 @@ export async function runPromptfooEval(
       writeFileSync(reviewPath, JSON.stringify({ runId, datasetDigest: identity.datasetDigest, rows }, null, 2) + '\n',
         { flag: 'wx', mode: 0o600 });
     }
-    runManifests.set(report, manifest);
-    report.mode = report.identity.mode;
-    if (request && budget) report.real = realInfoOf(request, budget, report);
-    const reportPath = resolve(suiteDir, 'report.json');
-    writeFileSync(reportPath, `${JSON.stringify(projectReportForDisk(report), null, 2)}\n`, 'utf8');
-    printReport(report, reportPath, [...provider.callCounts().values()].reduce((sum, value) => sum + value, 0));
-    reports.push(report);
+    save(report, [...provider.callCounts().values()].reduce((sum, value) => sum + value, 0));
   }
 
   if (options.suite === 'all') {

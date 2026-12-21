@@ -42,7 +42,7 @@ if (args.some((arg) => /^--(baseline|candidate)(=|$)/.test(arg))) {
     const baseline = args.find((arg) => arg.startsWith('--baseline='))?.slice('--baseline='.length);
     const candidate = args.find((arg) => arg.startsWith('--candidate='))?.slice('--candidate='.length);
     if (args.length !== 2 || !baseline || !candidate) throw new Error('对照需要基线和候选的 report.json');
-    const { comparePublicReports } = await import('./run.js');
+    const { comparePublicReports } = await import('./comparison.js');
     const result = await comparePublicReports(baseline, candidate);
     console.log(JSON.stringify(result));
     if (!result.comparable) process.exitCode = 1;

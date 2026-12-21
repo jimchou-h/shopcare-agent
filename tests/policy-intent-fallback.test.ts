@@ -52,7 +52,7 @@ describe('单诉求能力缺失与回退资格', () => {
     const verdicts: ShadowVerdict[] = [];
     await ask('退款手续费怎么算？', (verdict) => verdicts.push(verdict));
     expect(verdicts[0]?.plan?.verified.intent.state).toBe('resolved');
-    const intent = verdicts[0]!.plan!.verified.intent;
+    const { intent } = verdicts[0]!.plan!.verified;
     if (intent.state !== 'resolved') {
       return;
     }
@@ -64,7 +64,7 @@ describe('单诉求能力缺失与回退资格', () => {
   it('多对象问句只有部分对象被能力覆盖时不授予回退', async () => {
     const verdicts: ShadowVerdict[] = [];
     await ask('退货时原包装和赠品需要保持什么状态？', (verdict) => verdicts.push(verdict));
-    const intent = verdicts[0]!.plan!.verified.intent;
+    const { intent } = verdicts[0]!.plan!.verified;
     if (intent.state !== 'resolved') {
       throw new Error('期望解析为 resolved');
     }
@@ -113,8 +113,7 @@ describe('单诉求能力缺失与回退资格', () => {
           propose: vi.fn(async () =>
             proposal(question, {
               matter: { value: 'refund_fee', source: { start: 0, end: question.length, quote: question } }
-            })
-          )
+            }))
         },
         observe: (verdict) => verdicts.push(verdict)
       }),

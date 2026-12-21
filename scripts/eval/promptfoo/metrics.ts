@@ -116,7 +116,6 @@ export function intentClassificationMetrics(outcomes: readonly ClassificationOut
       perClass
     },
     confusion: [...cells.values()].sort((a, b) =>
-      a.expected.localeCompare(b.expected) || a.predicted.localeCompare(b.predicted)
-    )
+      a.expected.localeCompare(b.expected) || a.predicted.localeCompare(b.predicted))
   };
 }

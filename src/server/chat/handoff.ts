@@ -73,7 +73,7 @@ export type IntentClassification = IntentName | HandoffClassification | {
 
 /** 整轮业务意图分类入口。 */
 export interface IntentClassifier {
-  classify(input: IntentClassifierInput | string): Promise<IntentClassification>;
+  classify: (input: IntentClassifierInput | string) => Promise<IntentClassification>;
 }
 
 /** 兼容 1.4 的注入名称。 */

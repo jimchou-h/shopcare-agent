@@ -16,9 +16,9 @@ const completionChunkSchema = z.object({
 /** 流式消费的可选观测点：首个非空模型内容与连接终止原因各自独立。 */
 export interface StreamConsumptionObserver {
   /** 第一次读到非空模型内容增量时调用一次；只报发生时刻，不携带文本。 */
-  onFirstContent?(): void;
+  onFirstContent?: () => void;
   /** 正文读完时回报终态；空增量、仅终态各自可分，不含上游正文。 */
-  onStatus?(status: 'completed' | 'empty' | 'terminal_only'): void;
+  onStatus?: (status: 'completed' | 'empty' | 'terminal_only') => void;
 }
 
 /** 只把已到齐的 JSON 行交给上层。SSE 帧与模型记录都可能跨网络分块。 */

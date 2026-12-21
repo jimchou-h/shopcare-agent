@@ -8,8 +8,8 @@ import type { AnswerCacheStore } from './answer-cache.js';
  * 不进入日志、响应或轨迹。进程退出时由应用关闭钩子释放连接。
  */
 export function createRedisAnswerCacheStore(url: string): AnswerCacheStore & {
-  ready(): Promise<boolean>;
-  close(): Promise<void>;
+  ready: () => Promise<boolean>;
+  close: () => Promise<void>;
 } {
   const client = createClient({ url });
   client.on('error', () => {

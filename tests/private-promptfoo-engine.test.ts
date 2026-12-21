@@ -66,7 +66,8 @@ describe('隔离政策评测的 Promptfoo 调度入口', () => {
     expect(result.output).not.toContain(marker);
     expect(result.frameworkFiles.sort()).toEqual(['evalLastWritten', 'promptfoo.yaml']);
     expect(JSON.stringify(result.messages)).not.toContain(marker);
-    expect(result.messages).toEqual([expect.objectContaining({ calls: 17, report: expect.objectContaining({
+    expect(result.messages).toEqual([expect.objectContaining({ calls: 17,
+report: expect.objectContaining({
       ok: false,
       total: expect.objectContaining({
         counts: { planned: 17, passed: 16, failed: 1, execution_error: 0, needs_review: 0, not_executed: 0 },

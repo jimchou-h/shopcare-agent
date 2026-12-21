@@ -34,7 +34,8 @@ function completion(body: object, usage: object, model: unknown) {
 }
 
 function providerResponse(body: unknown, status = 200): Response {
-  return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
+  const response = { ok: status >= 200 && status < 300, status, json: async () => body };
+  return response as Response;
 }
 
 function telemetryOf(result: DeepSeekGeneration) {
@@ -71,7 +72,8 @@ describe('验收反馈 P1：真机模型名 deepseek-flash 进入遥测', () => 
   it('真机响应形状经完整问答在本地 Trace 落模型与用量', async () => {
     const records: TraceRecord[] = [];
     const tracer = createRecordingTracer({ sink: { record: (record) => records.push(record) } });
-    const generate: DeepSeekGenerator = { generate: async () => ({ ...validGeneration, telemetry: telemetryOf(
+    const generate: DeepSeekGenerator = { generate: async () => ({ ...validGeneration,
+telemetry: telemetryOf(
       await createDeepSeekClient({
         apiKey: 'sk-server-secret',
         fetchImpl: vi.fn(async () => providerResponse(REAL_RESPONSE)) as unknown as typeof fetch,
@@ -103,18 +105,19 @@ describe('验收反馈 P1：真机模型名 deepseek-flash 进入遥测', () => 
 
   it('真机模型名与用量写入 Langfuse 原生 Generation 字段', async () => {
     const spans: Array<{ name: string; attributes: Record<string, unknown> }> = [];
+    const exporterStub = {
+      export(items: typeof spans, done: (result: { code: number }) => void) {
+        spans.push(...items);
+        done({ code: 0 });
+      },
+      shutdown: async () => {},
+      forceFlush: async () => {}
+    };
     const langfuse = createLangfuseExporter({
       publicKey: 'pk-lf-test',
       secretKey: 'sk-lf-test',
       baseUrl: 'http://127.0.0.1:9',
-      exporter: {
-        export(items: typeof spans, done: (result: { code: number }) => void) {
-          spans.push(...items);
-          done({ code: 0 });
-        },
-        shutdown: async () => {},
-        forceFlush: async () => {}
-      } as never
+      exporter: exporterStub as never
     });
     const startedAt = Date.UTC(2026, 11, 3, 10, 0, 0);
     langfuse.sink.record({
@@ -179,18 +182,19 @@ describe('验收反馈闭环：真机响应贯通到本地与 Langfuse', () => {
 
     // 同一份记录再经真实导出映射，核对 Langfuse 原生字段（真机 Trace 里原本为空的那一项）。
     const spans: Array<{ name: string; attributes: Record<string, unknown> }> = [];
+    const exporterStub = {
+      export(items: typeof spans, done: (result: { code: number }) => void) {
+        spans.push(...items);
+        done({ code: 0 });
+      },
+      shutdown: async () => {},
+      forceFlush: async () => {}
+    };
     const langfuse = createLangfuseExporter({
       publicKey: 'pk-lf-test',
       secretKey: 'sk-lf-test',
       baseUrl: 'http://127.0.0.1:9',
-      exporter: {
-        export(items: typeof spans, done: (result: { code: number }) => void) {
-          spans.push(...items);
-          done({ code: 0 });
-        },
-        shutdown: async () => {},
-        forceFlush: async () => {}
-      } as never
+      exporter: exporterStub as never
     });
     for (const record of records) {
       langfuse.sink.record(record);
@@ -212,8 +216,7 @@ describe('验收反馈 P2：非法模型元数据不降级有效回答', () => {
     const client = createDeepSeekClient({
       apiKey: 'sk-server-secret',
       fetchImpl: vi.fn(async () =>
-        providerResponse(completion(validGeneration, { prompt_tokens: 257, completion_tokens: 74 }, 12345))
-      ) as unknown as typeof fetch,
+        providerResponse(completion(validGeneration, { prompt_tokens: 257, completion_tokens: 74 }, 12345))) as unknown as typeof fetch,
       timeoutMs: 50
     });
     const result = await client.generate({ question: '换货期限？', candidates: [candidate] });
@@ -228,8 +231,7 @@ describe('验收反馈 P2：非法模型元数据不降级有效回答', () => {
     const generate = createDeepSeekClient({
       apiKey: 'sk-server-secret',
       fetchImpl: vi.fn(async () =>
-        providerResponse(completion(validGeneration, { prompt_tokens: 257, completion_tokens: 74 }, 12345))
-      ) as unknown as typeof fetch,
+        providerResponse(completion(validGeneration, { prompt_tokens: 257, completion_tokens: 74 }, 12345))) as unknown as typeof fetch,
       timeoutMs: 50
     });
     const app = buildApp({
@@ -266,8 +268,7 @@ describe('验收反馈 P2：非法模型元数据不降级有效回答', () => {
     const client = createDeepSeekClient({
       apiKey: 'sk-server-secret',
       fetchImpl: vi.fn(async () =>
-        providerResponse(completion(validGeneration, { prompt_tokens: 257, completion_tokens: 74 }, model))
-      ) as unknown as typeof fetch,
+        providerResponse(completion(validGeneration, { prompt_tokens: 257, completion_tokens: 74 }, model))) as unknown as typeof fetch,
       timeoutMs: 50
     });
     expect(await client.generate({ question: '换货期限？', candidates: [candidate] })).toMatchObject(validGeneration);

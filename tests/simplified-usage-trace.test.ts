@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/server/app';
+import type { ServerConfig } from '../src/server/config';
 import type { DeepSeekGeneration } from '../src/server/deepseek/client';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
 import { createRecordingTracer, type TraceRecord } from '../src/server/tracing';
@@ -16,14 +17,15 @@ const accepted: DeepSeekGeneration = {
 async function run(generation: DeepSeekGeneration) {
   const records: TraceRecord[] = [];
   const tracer = createRecordingTracer({ sink: { record: (record) => records.push(record) } });
+  const appConfig: ServerConfig = {
+    chatMode: 'deepseek',
+    deepseekApiKey: 'sk-test',
+    retrievalStrategy: 'rule',
+    policyAnswerChain: 'simplified',
+    databasePath: ':memory:'
+  };
   const app = buildApp({
-    config: {
-      chatMode: 'deepseek',
-      deepseekApiKey: 'sk-test',
-      retrievalStrategy: 'rule',
-      policyAnswerChain: 'simplified',
-      databasePath: ':memory:'
-    } as never,
+    config: appConfig,
     generate: { generate: async () => generation },
     tracer
   });

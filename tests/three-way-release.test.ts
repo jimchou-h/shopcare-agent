@@ -11,7 +11,7 @@ function count(numerator: number, denominator: number) {
 }
 
 function report(overrides: Record<string, unknown> = {}): ThreeWayReleaseReport {
-  return {
+  const base: ThreeWayReleaseReport = {
     schemaVersion: '1.0',
     reportId: 'independent-2026-12-06',
     run: {
@@ -57,7 +57,8 @@ function report(overrides: Record<string, unknown> = {}): ThreeWayReleaseReport 
     keyRegressions: { total: 8, passed: 8, failures: [] },
     newKeyErrors: 0,
     ...overrides
-  } as ThreeWayReleaseReport;
+  };
+  return base;
 }
 
 describe('#45 独立真机发布决策', () => {

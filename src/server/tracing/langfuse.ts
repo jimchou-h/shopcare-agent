@@ -26,7 +26,7 @@ export interface LangfuseExportOptions {
 
 export interface ExportedTracer {
   sink: TraceSink;
-  shutdown(): Promise<void>;
+  shutdown: () => Promise<void>;
 }
 
 const SPAN_PREFIX = 'shopcare.';
@@ -52,7 +52,7 @@ function statusMessage(value: unknown): string | undefined {
  * 的约定不标 Error，避免把正常的拒绝刷成故障。
  */
 function requestStatus(attributes: TraceAttributes): SpanStatus {
-  const httpStatus = attributes.httpStatus;
+  const { httpStatus } = attributes;
   if (typeof httpStatus === 'number' && httpStatus >= 500) {
     return { code: SpanStatusCode.ERROR, message: `http_${httpStatus}` };
   }
@@ -68,8 +68,8 @@ function requestStatus(attributes: TraceAttributes): SpanStatus {
  * 子 Span 失败、请求 Span 成功，正好符合排障时的预期。
  */
 function stageStatus(attributes: TraceAttributes): SpanStatus {
-  const status = attributes.status;
-  const outcome = attributes.outcome;
+  const { status } = attributes;
+  const { outcome } = attributes;
   const failed =
     status === 'error' || status === 'rejected' || outcome === 'unavailable';
   if (!failed) {
@@ -142,7 +142,7 @@ function generationOtelAttributes(attributes: TraceAttributes): Record<string, s
   const native: Record<string, string> = {
     'langfuse.observation.type': LANGFUSE_OBSERVATION_TYPE_GENERATION
   };
-  const model = attributes.model;
+  const { model } = attributes;
   if (typeof model === 'string') {
     native['langfuse.observation.model.name'] = model;
   }
@@ -173,9 +173,9 @@ const EXPORT_SUCCESS = 0;
  * 它只是 Langfuse SDK 的传递依赖，显式引用会让本模块与 SDK 内部版本绑死。
  */
 interface SpanExporterLike {
-  export(spans: unknown[], done: (result: { code: number; error?: Error }) => void): void;
-  shutdown?(): Promise<void>;
-  forceFlush?(): Promise<void>;
+  export: (spans: unknown[], done: (result: { code: number; error?: Error }) => void) => void;
+  shutdown?: () => Promise<void>;
+  forceFlush?: () => Promise<void>;
 }
 
 /** 从异常里只取 HTTP 状态码，避免把服务端返回的整段文本写进日志。 */

@@ -59,7 +59,8 @@ function observation(overrides: Partial<PolicyObservation> = {}): PolicyObservat
 }
 
 async function judge(sample: FrozenPolicySample, obs: PolicyObservation) {
-  const result = await policyAssertion(sample, 'fixture')(JSON.stringify(obs), {} as never);
+  const context = {};
+  const result = await policyAssertion(sample, 'fixture')(JSON.stringify(obs), context as never);
   const graded = result as { pass: boolean; metadata?: { shopcare?: unknown } };
   return { pass: graded.pass, meta: readShopcareFromGrading(graded) };
 }

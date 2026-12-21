@@ -111,7 +111,9 @@ describe('分段计时白名单校验', () => {
 describe('供应商适配器的响应头与完整耗时分离', () => {
   it('向量编码：headersMs 早于 completeMs，结果只记稳定枚举', async () => {
     const client = createSiliconFlowEmbeddings({
-      apiKey: 'sk-test', model: 'stub', dimensions: 4,
+      apiKey: 'sk-test',
+model: 'stub',
+dimensions: 4,
       fetchImpl: async () => delayedResponse(
         JSON.stringify({ data: [{ index: 0, embedding: [1, 0, 0, 0] }] }), 30, 70
       )
@@ -129,7 +131,8 @@ describe('供应商适配器的响应头与完整耗时分离', () => {
 
   it('精排：headersMs 早于 completeMs', async () => {
     const client = createSiliconFlowRerank({
-      apiKey: 'sk-test', model: 'stub',
+      apiKey: 'sk-test',
+model: 'stub',
       fetchImpl: async () => delayedResponse(
         JSON.stringify({ results: [{ index: 0, relevance_score: 1 }] }), 30, 70
       )
@@ -162,7 +165,8 @@ describe('供应商适配器的响应头与完整耗时分离', () => {
     });
 
     const timeoutClient = createDeepSeekClient({
-      apiKey: 'sk-test', timeoutMs: 60,
+      apiKey: 'sk-test',
+timeoutMs: 60,
       fetchImpl: async (_url, init) => delayedResponse('{}', 10, 500, init?.signal ?? undefined)
     });
     await inTiming(async (log) => {
@@ -193,8 +197,8 @@ describe('流式生成的首段与终态', () => {
 
   it('首段内容单独计时，空增量与仅终态都不产生 firstContentMs', async () => {
     const good = sseClient(
-      sseLine('{"id":"q1","status":"answered","faqId":"faq-x","evidenceQuote":"x","answer":"答"}\n')
-      + sseLine('', 'stop') + 'data: [DONE]\n\n'
+      `${sseLine('{"id":"q1","status":"answered","faqId":"faq-x","evidenceQuote":"x","answer":"答"}\n')
+      + sseLine('', 'stop')}data: [DONE]\n\n`
     );
     await inTiming(async (log) => {
       const items: unknown[] = [];
@@ -208,7 +212,7 @@ describe('流式生成的首段与终态', () => {
 
     // 仅终态：只有 finish_reason，没有任何 content 增量（区别于空字符串增量）。
     const terminalFrame = `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`;
-    const terminalOnly = sseClient(terminalFrame + 'data: [DONE]\n\n');
+    const terminalOnly = sseClient(`${terminalFrame}data: [DONE]\n\n`);
     await inTiming(async (log) => {
       await terminalOnly.client.streamPolicy!({ items: [{ id: 'q1', question: '问', candidates: [] }] }, () => {}, new AbortController().signal);
       const event = log.events[0]!;

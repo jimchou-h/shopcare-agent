@@ -28,8 +28,10 @@ const insufficientRecordSchema = z
 
 const policyFaultSchema = z
   .object({
-    status: z.number().int().min(400).max(599).optional(),
-    delayMs: z.number().int().min(0).max(10_000).optional(),
+    status: z.number().int().min(400).max(599)
+.optional(),
+    delayMs: z.number().int().min(0).max(10_000)
+.optional(),
     rawLines: z.array(z.string()).optional(),
     dropTerminal: z.boolean().optional()
   })
@@ -146,7 +148,7 @@ export function sentEvidenceDigest(body: unknown): string | undefined {
     if (content.items.length !== 1) return;
     return createHash('sha256').update(JSON.stringify(content.items[0]!.candidates)).digest('hex');
   } catch {
-    return;
+    // 请求体不符合已登记的公开复核协议时按缺测处理，调用方据此不写摘要。
   }
 }
 
@@ -201,8 +203,7 @@ function waitAbortable(milliseconds: number, signal?: AbortSignal): Promise<void
 
 function sseResponse(lines: readonly string[], dropTerminal: boolean): Response {
   const frames = lines.map((line) =>
-    `data: ${JSON.stringify({ choices: [{ delta: { content: `${line}\n` }, finish_reason: null }] })}\n\n`
-  );
+    `data: ${JSON.stringify({ choices: [{ delta: { content: `${line}\n` }, finish_reason: null }] })}\n\n`);
   if (!dropTerminal) {
     frames.push(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
     frames.push('data: [DONE]\n\n');
@@ -288,7 +289,7 @@ export function createPolicyTransport(
     }
     state.matches += 1;
 
-    const fault = entry.fault;
+    const { fault } = entry;
     if (fault?.delayMs) {
       try {
         await waitAbortable(fault.delayMs, init.signal ?? undefined);

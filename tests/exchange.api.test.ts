@@ -28,23 +28,23 @@ const ALL_DECLARED = {
 interface Harness {
   app: FastifyInstance;
   databasePath: string;
-  claim(): Promise<{ cookie: string; orderId: string }>;
-  preview(
+  claim: () => Promise<{ cookie: string; orderId: string }>;
+  preview: (
     payload: unknown,
     headers?: Record<string, string | undefined>
-  ): Promise<LightMyRequestResponse>;
-  confirm(
+  ) => Promise<LightMyRequestResponse>;
+  confirm: (
     payload: unknown,
     headers?: Record<string, string | undefined>
-  ): Promise<LightMyRequestResponse>;
-  ask(
+  ) => Promise<LightMyRequestResponse>;
+  ask: (
     question: string,
     headers?: Record<string, string | undefined>
-  ): Promise<LightMyRequestResponse>;
-  setNow(value: number): void;
-  advance(ms: number): void;
-  updateSignedAt(orderId: string, value: number | null): void;
-  readAll<T>(sql: string, ...params: unknown[]): T[];
+  ) => Promise<LightMyRequestResponse>;
+  setNow: (value: number) => void;
+  advance: (ms: number) => void;
+  updateSignedAt: (orderId: string, value: number | null) => void;
+  readAll: <T>(sql: string, ...params: unknown[]) => T[];
 }
 
 function readCookie(response: LightMyRequestResponse): string {

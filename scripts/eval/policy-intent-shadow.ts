@@ -41,12 +41,12 @@ export interface ShadowVerdict {
 export interface IntentProposalInput {
   /** 脱敏后的实际问题文本；所有位置范围只按这份文本校验。 */
   question: string;
-  candidates: readonly { faqId: string; title: string; excerpt: string }[];
+  candidates: ReadonlyArray<{ faqId: string; title: string; excerpt: string }>;
 }
 
 /** 模型提案器由受控评测入口注入；输出必须先经严格 schema 与位置校验。 */
 export interface IntentProposer {
-  propose(input: IntentProposalInput): Promise<unknown>;
+  propose: (input: IntentProposalInput) => Promise<unknown>;
 }
 
 export interface ShadowIntentOptions {
@@ -114,7 +114,7 @@ function inScope(question: string, corpus: readonly FaqEntry[]): boolean {
 
 /** 执行一次影子判断；所有异常都收敛为 rejected，不影响调用方的 HTTP 答复。 */
 export async function runShadowIntent(input: ShadowRunInput): Promise<ShadowVerdict | undefined> {
-  const options = input.options;
+  const { options } = input;
   if (!options?.enabled) {
     return undefined;
   }

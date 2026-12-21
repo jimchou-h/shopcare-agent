@@ -5,8 +5,6 @@ import type { RetrievalObservation } from '../src/server/chat/retrieval-route';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../src/server/faq/corpus';
 import { selectCSourceCandidates } from '../scripts/eval/three-way';
 
-const refundEntry = FAQ_CORPUS.find((entry) => entry.id === 'faq-return-refund')!;
-
 function ranked(extra: Record<string, unknown> = {}) {
   return FAQ_CORPUS.map((entry) => ({
     id: entry.id,
@@ -83,8 +81,7 @@ describe('C 候选来源只消费硬过滤后的名单', () => {
 
   it('权限不足的条款不进入硬过滤名单', () => {
     const corpus: FaqEntry[] = FAQ_CORPUS.map((entry) =>
-      entry.id === 'faq-return-refund' ? { ...entry, access: 'restricted' } : entry
-    );
+      (entry.id === 'faq-return-refund' ? { ...entry, access: 'restricted' } : entry));
     const selected = selectCandidateEvidence(
       '退货后多久发起退款？',
       ranked(),
@@ -97,10 +94,9 @@ describe('C 候选来源只消费硬过滤后的名单', () => {
 
   it('日期不适用的条款不进入硬过滤名单', () => {
     const corpus: FaqEntry[] = FAQ_CORPUS.map((entry) =>
-      entry.id === 'faq-return-refund'
+      (entry.id === 'faq-return-refund'
         ? { ...entry, effectiveFrom: '2025-01-01' }
-        : entry
-    );
+        : entry));
     const selected = selectCandidateEvidence(
       '退货后多久发起退款？',
       ranked(),

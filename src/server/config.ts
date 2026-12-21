@@ -425,7 +425,7 @@ function parsePublicOrigin(value?: string): string | undefined {
 function readModelLimit(value: string | undefined, fallback: number, name: string): number {
   const result = value?.trim() ? Number(value) : fallback;
   if (!Number.isSafeInteger(result) || result < 1) {
-    throw new ConfigError(name + ' 必须是正整数。');
+    throw new ConfigError(`${name} 必须是正整数。`);
   }
   return result;
 }

@@ -88,7 +88,7 @@ describe.each(['exchange', 'address'] as const)('%s 首次确认时间边界', (
       now = deadline + before;
 
       // 执行真实 SQLite 事务，在取得写锁返回给仓储前推进注入时钟，不依赖线程调度或真实睡眠。
-      const exec = DatabaseSync.prototype.exec;
+      const { exec } = DatabaseSync.prototype;
       let locks = 0;
       const spy = vi
         .spyOn(DatabaseSync.prototype, 'exec')

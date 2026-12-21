@@ -41,28 +41,27 @@ function read(file: URL): unknown {
   try {
     return JSON.parse(readFileSync(file, 'utf8'));
   } catch {
-    throw new Error('公开数据无法读取或 JSON 无效：' + file.pathname.split('/').at(-1));
+    throw new Error(`公开数据无法读取或 JSON 无效：${file.pathname.split('/').at(-1)}`);
   }
 }
 
 function parse<T>(schema: z.ZodType<T>, raw: unknown, name: string): T {
   const value = schema.safeParse(raw);
-  if (!value.success)
-    throw new Error(
-      name +
-        ' ' +
+  if (!value.success) { throw new Error(
+      `${name
+        } ${
         value.error.issues
           .map(
             (i) =>
-              i.path.map((p) => (typeof p === 'number' ? '第' + (p + 1) + '行' : p)).join('.') || '结构错误'
+              i.path.map((p) => (typeof p === 'number' ? `第${p + 1}行` : p)).join('.') || '结构错误'
           )
-          .join('、')
-    );
+          .join('、')}`
+    ); }
   return value.data;
 }
 
 const evidence = new Set(FAQ_CORPUS.map((item) => item.id));
-type PublicRow = {
+interface PublicRow {
   id: string;
   subset: string;
   question: string;
@@ -70,7 +69,7 @@ type PublicRow = {
   hasSession?: boolean;
   contextHint?: unknown;
   expectation?: { evidenceIds?: string[]; response?: string; keyFacts?: string[] } | { label: string };
-};
+}
 
 function inputKey(s: PublicRow) {
   const text = s.question.normalize('NFKC').replace(/[\p{P}\s]/gu, '');
@@ -83,12 +82,12 @@ export function validatePublicRows(samples: PublicRow[]): string[] {
   const ids = new Map<string, number>();
   const texts = new Map<string, number>();
   samples.forEach((s, index) => {
-    const row = '第' + (index + 1) + '行 ';
-    if (s.subset !== 'dev') errors.push(row + 'subset');
-    if (ids.has(s.id)) errors.push(row + 'id 重复于第' + ids.get(s.id) + '行');
+    const row = `第${index + 1}行 `;
+    if (s.subset !== 'dev') errors.push(`${row}subset`);
+    if (ids.has(s.id)) errors.push(`${row}id 重复于第${ids.get(s.id)}行`);
     else ids.set(s.id, index + 1);
     const key = inputKey(s);
-    if (!key || texts.has(key)) errors.push(row + 'question 为空或重复于第' + texts.get(key) + '行');
+    if (!key || texts.has(key)) errors.push(`${row}question 为空或重复于第${texts.get(key)}行`);
     else texts.set(key, index + 1);
     if (s.expectation && 'response' in s.expectation) {
       const refs = s.expectation.evidenceIds ?? [];
@@ -96,14 +95,12 @@ export function validatePublicRows(samples: PublicRow[]): string[] {
       if (
         refs.some((id) => !evidence.has(id)) ||
         new Set(refs).size !== refs.length ||
-        answered !== refs.length > 0
-      )
-        errors.push(row + 'expectation.evidenceIds');
+        answered !== (refs.length > 0)
+      ) errors.push(`${row}expectation.evidenceIds`);
       if (
         answered !== Boolean(s.expectation.keyFacts?.length) ||
         s.expectation.keyFacts?.some((f) => !f.trim())
-      )
-        errors.push(row + 'expectation.keyFacts');
+      ) errors.push(`${row}expectation.keyFacts`);
     }
   });
   return errors;
@@ -117,7 +114,7 @@ function readAdded<T extends PublicRow>(
   count: number,
   compatible: (left: T, right: T) => boolean
 ) {
-  const file = suite + '.json';
+  const file = `${suite}.json`;
   const source = parse(rows, read(new URL(file, dir)), file);
   const samples = parse(z.array(schema), source.samples, file);
   const errors = validatePublicRows(samples);
@@ -125,20 +122,18 @@ function readAdded<T extends PublicRow>(
   const oldKeys = new Set(base.map(inputKey));
   const taken = new Set<string>();
   samples.forEach((s, i) => {
-    if (!s.id.startsWith(suite + '-') || base.some((b) => b.id === s.id))
-      errors.push('第' + (i + 1) + '行 id');
-    if (oldKeys.has(inputKey(s))) errors.push('第' + (i + 1) + '行 question 与原集重复');
+    if (!s.id.startsWith(`${suite}-`) || base.some((b) => b.id === s.id)) errors.push(`第${i + 1}行 id`);
+    if (oldKeys.has(inputKey(s))) errors.push(`第${i + 1}行 question 与原集重复`);
   });
   if (source.pairs.length !== count) errors.push('pairs 数量');
   source.pairs.forEach(({ left, right }, i) => {
-    const a = byId.get(left),
-      b = byId.get(right);
-    if (!a || !b || left === right || taken.has(left) || taken.has(right) || !compatible(a, b))
-      errors.push('pairs 第' + (i + 1) + '行 配对无效');
+    const a = byId.get(left);
+      const b = byId.get(right);
+    if (!a || !b || left === right || taken.has(left) || taken.has(right) || !compatible(a, b)) errors.push(`pairs 第${i + 1}行 配对无效`);
     taken.add(left);
     taken.add(right);
   });
-  if (errors.length) throw new Error(file + ' ' + errors.join('、'));
+  if (errors.length) throw new Error(`${file} ${errors.join('、')}`);
   return { samples, pairs: source.pairs };
 }
 
@@ -149,7 +144,7 @@ function link<T extends { sampleId: string }>(
   samples: PublicRow[],
   schema: z.ZodType<T>
 ) {
-  const file = suite + '-responses.json';
+  const file = `${suite}-responses.json`;
   const { responses } = parse(
     z.object({ responses: z.array(schema) }).strict(),
     read(new URL(file, dir)),
@@ -157,13 +152,12 @@ function link<T extends { sampleId: string }>(
   );
   const map = new Map<string, T>();
   for (const [index, r] of responses.entries()) {
-    if (map.has(r.sampleId) || !samples.some((s) => s.id === r.sampleId))
-      throw new Error(file + ' 第' + (index + 1) + '行 sampleId 重复或未知');
+    if (map.has(r.sampleId) || !samples.some((s) => s.id === r.sampleId)) throw new Error(`${file} 第${index + 1}行 sampleId 重复或未知`);
     map.set(r.sampleId, r);
   }
   return samples.map((s, index) => {
     const result = map.get(s.id);
-    if (!result) throw new Error(file + ' 缺少第' + (index + 1) + '行 sampleId 对应的固定响应');
+    if (!result) throw new Error(`${file} 缺少第${index + 1}行 sampleId 对应的固定响应`);
     return result;
   });
 }
@@ -195,8 +189,7 @@ function intentData(dir: URL) {
       (state) => state !== 'none' && samples.filter((s) => s.flowState === state).length < 2
     ) ||
     new Set(samples.map((s) => s.hasSession)).size !== 2
-  )
-    throw new Error('intent.json 分组、标签或上下文配额不符');
+  ) throw new Error('intent.json 分组、标签或上下文配额不符');
   const fixed = parse(intentFixturesSchema, read(INTENT_FIXTURES_PATH), 'intent-fixtures-v1');
   const appended = link(dir, 'intent', added.samples, response).map((r, i) => ({
     match: toIntentModelInput(added.samples[i]!),
@@ -212,8 +205,7 @@ function intentData(dir: URL) {
     samples.some(
       (s) => !parsed.responses.some((r) => JSON.stringify(r.match) === JSON.stringify(toIntentModelInput(s)))
     )
-  )
-    throw new Error('intent-responses.json match 不完整');
+  ) throw new Error('intent-responses.json match 不完整');
   const fixtures: IntentFixtureSet = { ...parsed, version: 'intent-fixtures-expanded-v1' };
   return { samples, fixtures, pairs: added.pairs };
 }
@@ -236,21 +228,19 @@ function policyData(dir: URL) {
     23,
     (a, b) => a.expectation.response === 'answered' && b.expectation.response === 'insufficient_evidence'
   );
-  for (const row of added.samples)
-    samples.push({
+  for (const row of added.samples) { samples.push({
       sampleId: row.id,
       group: row.expectation.response === 'answered' ? 'answered' : 'no_evidence',
       question: row.question,
       expectation: row.expectation
-    });
+    }); }
   const q = expandedCounts.policy;
   if (
     samples.length !== q.total ||
     samples.filter((s) => s.group === 'answered').length !== q.answered ||
     samples.filter((s) => s.group === 'no_evidence').length !== q.no_evidence ||
     samples.find((s) => s.group === 'diagnosis')?.sampleId !== 'policy-ambiguous-01'
-  )
-    throw new Error('policy.json 分组配额不符');
+  ) throw new Error('policy.json 分组配额不符');
   const fixed = parse(policyFixturesSchema, read(POLICY_FIXTURES_PATH), 'policy-fixtures-v1');
   const appended = link(dir, 'policy', added.samples, policyResponse).map((r, i) => ({
     match: { questionDigest: questionDigest(added.samples[i]!.question), wholeQuestion: true, itemId: 'q1' },
@@ -264,8 +254,7 @@ function policyData(dir: URL) {
   if (
     parsed.responses.length !== q.total ||
     samples.some((s) => !parsed.responses.some((r) => r.match.questionDigest === questionDigest(s.question)))
-  )
-    throw new Error('policy-responses.json match 不完整');
+  ) throw new Error('policy-responses.json match 不完整');
   const fixtures: PolicyFixtureSet = { ...parsed, version: 'policy-fixtures-expanded-v1' };
   return { samples, fixtures, pairs: added.pairs };
 }
@@ -277,7 +266,7 @@ export function expandedFingerprint(suite: PromptfooSuite, dir = root) {
 
 function verify<T>(suite: PromptfooSuite, dir: URL, data: T): T {
   const manifest = parse(frozen, read(new URL('manifest.json', dir)), 'manifest.json');
-  if (manifest[suite] !== fingerprint(data)) throw new Error('manifest.json ' + suite + ' 冻结摘要不符');
+  if (manifest[suite] !== fingerprint(data)) throw new Error(`manifest.json ${suite} 冻结摘要不符`);
   return data;
 }
 

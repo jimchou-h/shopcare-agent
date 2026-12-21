@@ -68,10 +68,10 @@ export interface InvalidateChatContextInput {
 }
 
 export interface ChatContextStore {
-  issue(input: IssueChatContextInput): { contextId: string; expiresAt: number };
-  read(input: ReadChatContextInput): ChatContextSnapshot | undefined;
+  issue: (input: IssueChatContextInput) => { contextId: string; expiresAt: number };
+  read: (input: ReadChatContextInput) => ChatContextSnapshot | undefined;
   /** 省略 focus 表示清除可沿用的焦点；代次或归属不符时不写入。 */
-  commit(snapshot: ChatContextSnapshot, change: { focus?: ChatFocus; now: number }): boolean;
+  commit: (snapshot: ChatContextSnapshot, change: { focus?: ChatFocus; now: number }) => boolean;
   /**
    * 按当前归属作废页句柄，供顾客主动清除。
    *
@@ -79,7 +79,7 @@ export interface ChatContextStore {
    * 都返回 false 且不改动任何记录，因此重复清除与跨访客尝试都不会误删。
    * 删除后迟到的请求提交失败，旧结果无法重建已清除的焦点。
    */
-  invalidate(input: InvalidateChatContextInput): boolean;
+  invalidate: (input: InvalidateChatContextInput) => boolean;
   /**
    * 使某个访客的全部页焦点失效，供人工工单创建时切断旧咨询。
    *
@@ -87,9 +87,9 @@ export interface ChatContextStore {
    * 商品与政策主题一并作废，结单后只能重新提问建立新焦点。匿名记录不受影响，
    * 返回实际删除的条目数（只用于测试与诊断）。
    */
-  invalidateVisitor(visitorId: string): number;
+  invalidateVisitor: (visitorId: string) => number;
   /** 当前条目数；只用于测试与容量断言。 */
-  size(): number;
+  size: () => number;
 }
 
 /** 页句柄与 Cookie 令牌都只以摘要形式进入内存；原始令牌不落任何服务端存储。 */

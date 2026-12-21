@@ -70,19 +70,19 @@ export async function runScenario(id: string, options: BuildAppOptions = {}) {
   const databasePath = join(directory, 'task.sqlite');
   let clock = Date.now();
   const now = () => clock;
-  const internalToken = randomUUID(),
-    delegationSecret = randomUUID();
+  const internalToken = randomUUID();
+    const delegationSecret = randomUUID();
   const mcp = buildOrdersMcpApp({ databasePath, internalToken, delegationSecret, now });
   let app: ReturnType<typeof buildApp> | undefined;
   let db: DatabaseSync | undefined;
-  let turns = 0,
-    toolCalls = 0,
-    writes = -1,
-    dropped = false;
-  let cited = false,
-    reason = 'ok',
-    premature = false,
-    wrongOrder = false;
+  let turns = 0;
+    let toolCalls = 0;
+    let writes = -1;
+    let dropped = false;
+  let cited = false;
+    let reason = 'ok';
+    let premature = false;
+    let wrongOrder = false;
   let orderId = '';
   const rows = () =>
     db!
@@ -96,7 +96,7 @@ export async function runScenario(id: string, options: BuildAppOptions = {}) {
     check(!premature, 'premature_write');
   }
   try {
-    const endpoint = (await mcp.listen({ host: '127.0.0.1', port: 0 })) + '/mcp';
+    const endpoint = `${await mcp.listen({ host: '127.0.0.1', port: 0 })}/mcp`;
     const client = {
       endpoint,
       internalToken,
@@ -163,7 +163,7 @@ export async function runScenario(id: string, options: BuildAppOptions = {}) {
         method: 'POST',
         url,
         payload,
-        headers: { ...headers, cookie: cookie!.name + '=' + cookie!.value }
+        headers: { ...headers, cookie: `${cookie!.name}=${cookie!.value}` }
       });
       check(response.statusCode < 500 || (dropped && url === '/api/returns/confirm'), 'upstream_error');
       if (url.startsWith('/api/handoff/')) check(response.statusCode === 200, 'handoff_http');
@@ -244,9 +244,9 @@ export async function runScenario(id: string, options: BuildAppOptions = {}) {
       noWrites();
       const confirm = () => post('/api/returns/confirm', { confirmationId: summary.confirmationId });
       if (id.startsWith('handoff-')) {
-        const ticket = (await ask('麻烦请人工客服接手')).ticket;
+        const { ticket } = await ask('麻烦请人工客服接手');
         check(ticket?.flowKind === 'return', 'ticket');
-        const url = '/api/handoff/' + ticket.ticketId + '/actions';
+        const url = `/api/handoff/${ticket.ticketId}/actions`;
         if (!quality) check((await confirm()).reason === 'handoff_active', 'handoff_block');
         await post(url, { action: 'claim' });
         await post(url, { action: 'close' });

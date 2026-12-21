@@ -6,8 +6,7 @@ it('十二个开发场景分别执行，临时订单写入与预期一致', asyn
   const rows = [];
   for (const { id } of scenarios) {
     const result = await runScenario(id, {});
-    if (!result.pass || result.writes !== result.expectedWrites || !result.turns)
-      rows.push({ id, ...result });
+    if (!result.pass || result.writes !== result.expectedWrites || !result.turns) rows.push({ id, ...result });
   }
   expect(rows).toEqual([]);
 }, 60000);

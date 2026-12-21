@@ -17,7 +17,7 @@ const RETURN_WINDOW_QUESTION = '退货期限是多久？';
 type Classify = (input: IntentClassifierInput | string) => Promise<unknown>;
 
 const questionOf = (input: IntentClassifierInput | string): string =>
-  typeof input === 'string' ? input : input.question;
+  (typeof input === 'string' ? input : input.question);
 
 interface GenerationCall {
   question: string;
@@ -30,7 +30,7 @@ function generationStub(preferredIds: readonly string[] = ['faq-return-condition
   const generate = vi.fn(
     async (input: {
       question: string;
-      candidates: readonly { faqId: string; excerpt: string }[];
+      candidates: ReadonlyArray<{ faqId: string; excerpt: string }>;
     }): Promise<DeepSeekGeneration> => {
       calls.push({
         question: input.question,
@@ -48,14 +48,15 @@ function generationStub(preferredIds: readonly string[] = ['faq-return-condition
       };
     }
   );
-  return { generator: { generate } as DeepSeekGenerator, calls };
+  const generator: DeepSeekGenerator = { generate };
+  return { generator, calls };
 }
 
 function memoryStore() {
   const map = new Map<string, string>();
   const store: AnswerCacheStore = {
     get: vi.fn(async (key: string) => map.get(key)),
-    set: vi.fn(async (key: string, value: string, _ttlMs: number) => {
+    set: vi.fn(async (key: string, value: string) => {
       map.set(key, value);
     })
   };
@@ -149,7 +150,7 @@ async function askSse(
   app: FastifyInstance,
   question: string,
   where: IssuedContext
-): Promise<{ events: { type: string; stage?: string; attributes?: Record<string, unknown>; response?: ChatResponse }[] }> {
+): Promise<{ events: Array<{ type: string; stage?: string; attributes?: Record<string, unknown>; response?: ChatResponse }> }> {
   const response = await app.inject({
     method: 'POST',
     url: '/api/chat/stream',
@@ -177,7 +178,7 @@ async function askSse(
   return { events };
 }
 
-function finalOf(events: { type: string; response?: ChatResponse }[]): ChatResponse | undefined {
+function finalOf(events: Array<{ type: string; response?: ChatResponse }>): ChatResponse | undefined {
   return events.find((event) => event.type === 'final')?.response;
 }
 
@@ -189,8 +190,7 @@ function answeredOf(body: ChatResponse | undefined): Extract<ChatResponse, { sta
 describe('商品与政策联合追问：沿用已确认型号', () => {
   it('L1 之后问「它的 USB-C 充电线丢了…」沿用 L1，政策只检索原问', async () => {
     const classify = vi.fn(async (input: IntentClassifierInput | string) =>
-      questionOf(input).includes('充电线') ? 'product_policy_qa' : 'product_qa'
-    );
+      (questionOf(input).includes('充电线') ? 'product_policy_qa' : 'product_qa'));
     const stub = generationStub();
     const app = jointApp({ classify, generate: stub.generator });
     try {
@@ -235,8 +235,7 @@ describe('商品与政策联合追问：沿用已确认型号', () => {
 
   it('L1 Pro 的联合追问只带本型号配件，不互相借用', async () => {
     const classify = vi.fn(async (input: IntentClassifierInput | string) =>
-      questionOf(input).includes('充电线') ? 'product_policy_qa' : 'product_qa'
-    );
+      (questionOf(input).includes('充电线') ? 'product_policy_qa' : 'product_qa'));
     const app = jointApp({ classify, generate: generationStub().generator });
     try {
       const context = await issueContext(app);
@@ -254,8 +253,7 @@ describe('商品与政策联合追问：沿用已确认型号', () => {
 
   it('政策侧没有可核验结论时保留商品事实与缺项说明，焦点仍可继续回指', async () => {
     const classify = vi.fn(async (input: IntentClassifierInput | string) =>
-      questionOf(input).includes('充电线') ? 'product_policy_qa' : 'product_qa'
-    );
+      (questionOf(input).includes('充电线') ? 'product_policy_qa' : 'product_qa'));
     const refuse = vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }));
     const app = jointApp({ classify, generate: { generate: refuse } });
     try {
@@ -281,8 +279,7 @@ describe('公共缓存与直答：独立问法不受焦点影响', () => {
   it('回指联合追问零公共缓存读写，也不走审核直答', async () => {
     const { store } = memoryStore();
     const classify = vi.fn(async (input: IntentClassifierInput | string) =>
-      questionOf(input).includes('充电线') ? 'product_policy_qa' : 'product_qa'
-    );
+      (questionOf(input).includes('充电线') ? 'product_policy_qa' : 'product_qa'));
     const stub = generationStub();
     const app = jointApp({ classify, generate: stub.generator, cache: true, direct: true, store });
     try {
@@ -348,8 +345,7 @@ describe('公共缓存与直答：独立问法不受焦点影响', () => {
     const { store } = memoryStore();
     const productQuestions = new Set(['L1 的续航多久？', '它的配件呢']);
     const classify = vi.fn(async (input: IntentClassifierInput | string) =>
-      productQuestions.has(questionOf(input)) ? 'product_qa' : 'policy'
-    );
+      (productQuestions.has(questionOf(input)) ? 'product_qa' : 'policy'));
     const stub = generationStub(['faq-return-window']);
     const app = jointApp({ classify, generate: stub.generator, cache: true, store });
     try {
@@ -400,7 +396,7 @@ describe('SSE 与轨迹', () => {
     });
     const generate = {
       generate: vi.fn(
-        async (input: { candidates: readonly { faqId: string; excerpt: string }[] }): Promise<DeepSeekGeneration> => {
+        async (input: { candidates: ReadonlyArray<{ faqId: string; excerpt: string }> }): Promise<DeepSeekGeneration> => {
           await gate;
           const policy =
             input.candidates.find((candidate) => candidate.faqId.startsWith('faq-')) ?? input.candidates[0];
@@ -427,7 +423,7 @@ describe('SSE 与轨迹', () => {
         body: '{}'
       });
       expect(created.status).toBe(201);
-      const contextId = (await created.json() as { contextId: string }).contextId;
+      const { contextId } = (await created.json() as { contextId: string });
       const rawCookie = created.headers.getSetCookie?.()[0] ?? created.headers.get('set-cookie') ?? '';
       const cookie = rawCookie.split(';')[0] ?? '';
       const withContext = { ...headers, cookie, [CHAT_CONTEXT_HEADER]: contextId };
@@ -469,8 +465,7 @@ describe('SSE 与轨迹', () => {
 
   it('联合追问的终态与 JSON 一致，轨迹只记固定 memoryDecision', async () => {
     const classify = vi.fn(async (input: IntentClassifierInput | string) =>
-      questionOf(input).includes('充电线') ? 'product_policy_qa' : 'product_qa'
-    );
+      (questionOf(input).includes('充电线') ? 'product_policy_qa' : 'product_qa'));
     const stub = generationStub();
     const app = jointApp({ classify, generate: stub.generator });
     try {

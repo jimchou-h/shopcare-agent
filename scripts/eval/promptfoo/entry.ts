@@ -54,7 +54,7 @@ export async function runEvalEntry(
     console.log(JSON.stringify({ development: { ...development, [EXPANDED_PROFILE]: expanded.expandedCounts } }));
     return;
   }
-  if (argv.some(arg => /^--(list|collection|version|group)(=|$)/.test(arg))) {
+  if (argv.some((arg) => /^--(list|collection|version|group)(=|$)/.test(arg))) {
     return (await import('./regression-cli.js')).regression(argv);
   }
   const run = deps.modern ?? (await import('./run.js')).runCli;

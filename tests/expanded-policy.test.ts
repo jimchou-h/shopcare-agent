@@ -129,7 +129,8 @@ it('错误引用被判失败，诊断题不计入指标分母', async () => {
     route: 'rrf-rerank',
     degraded: false
   };
-  const result = await policyAssertion(sample, 'fixture')(JSON.stringify(observed), {} as never);
+  const context = {};
+  const result = await policyAssertion(sample, 'fixture')(JSON.stringify(observed), context as never);
   expect((result as { pass: boolean }).pass).toBe(false);
   const metrics = policyQualityMetrics(
     samples.map((row) => ({

@@ -73,8 +73,7 @@ function parseSse(body: string) {
         .filter((line) => line.startsWith('data:'))
         .map((line) => line.slice(5).trimStart())
         .join('\n')
-        .trim()
-    )
+        .trim())
     .filter(Boolean)
     .map((data) => JSON.parse(data));
 }

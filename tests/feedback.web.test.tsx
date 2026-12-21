@@ -98,7 +98,6 @@ it('流回退只采用实际 JSON 响应的凭据', async () => {
 });
 
 
-
 it('SSE 终态凭据绑定到该轮；流中断不显示反馈', async () => {
   const { App } = await import('../src/web/App');
   let count = 0;

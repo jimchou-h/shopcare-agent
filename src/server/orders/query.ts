@@ -3,6 +3,7 @@ import type { OrderToolClient } from '../orders-mcp/client.js';
 import type { DemoRepository, DemoSessionRecord } from '../demo-session/repository.js';
 
 import { extractOrderTokens } from './order-id.js';
+
 export { containsOrderToken } from './order-id.js';
 
 /** 只接受 SC- 加 12 位英文字母或数字；查询前统一转大写。 */

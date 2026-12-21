@@ -24,15 +24,15 @@ export interface FlowProgress {
 /** 办理进度的持久化能力；由业务仓储适配，运行器不接触具体表结构。 */
 export interface FlowProgressStore {
   /** 从当前步骤重新开始，返回新步骤的交互标识。 */
-  start(input: { visitorId: string; orderId: string; now: number }): string;
+  start: (input: { visitorId: string; orderId: string; now: number }) => string;
   /** 读取当前访客的进度；不存在时返回 null。 */
-  find(visitorId: string): FlowProgress | null;
+  find: (visitorId: string) => FlowProgress | null;
   /** 轮换当前步骤的交互标识；没有进度时返回 null。 */
-  rotateInteraction(visitorId: string, now: number): string | null;
+  rotateInteraction: (visitorId: string, now: number) => string | null;
   /** 只删除办理进度，不影响业务摘要或申请。 */
-  clear(visitorId: string): void;
+  clear: (visitorId: string) => void;
   /** 撤销未提交的摘要并删除进度，返回是否存在可取消的办理。 */
-  cancel(visitorId: string, now: number): boolean;
+  cancel: (visitorId: string, now: number) => boolean;
 }
 
 /** 运行器识别的整句命令；confirm 交给业务用例按当前步骤处理。 */
@@ -71,45 +71,45 @@ export interface FlowDefinition {
   /** 每种结构化动作允许出现的步骤；未列出的动作不认领。 */
   readonly actionSteps: Readonly<Record<string, readonly string[]>>;
   /** 整句文本识别为命令；null 表示不是命令。 */
-  detectIntent(question: string): FlowIntent;
+  detectIntent: (question: string) => FlowIntent;
   /** 认领结构化动作并返回交互标识；null 表示不属于本流程。 */
-  claimAction(action: unknown): FlowActionRef | null;
+  claimAction: (action: unknown) => FlowActionRef | null;
   /** 当前步骤是否处于等待外部确认的挂起态。 */
-  isSuspended(step: string): boolean;
+  isSuspended: (step: string) => boolean;
   /**
    * 挂起态是否允许某类动作继续处理；默认全部挡住，只有业务显式声明的
    * 撤销类动作可以穿过挂起检查，运行器仍按下面的动作匹配规则校验标识。
    */
-  allowsActionWhileSuspended?(type: string): boolean;
+  allowsActionWhileSuspended?: (type: string) => boolean;
   /**
    * 自定义动作与当前进度的匹配规则；缺省按允许步骤与交互标识比较。
    * 摘要上的动作以确认标识绑定，由业务定义自行声明，运行器不认识业务字段。
    */
-  matchesAction?(ref: FlowActionRef, progress: FlowProgress): boolean | undefined;
+  matchesAction?: (ref: FlowActionRef, progress: FlowProgress) => boolean | undefined;
   /** 文本应交给查单或政策问答，而不是推进本流程。 */
-  yieldsToOtherCapability(question: string): boolean;
+  yieldsToOtherCapability: (question: string) => boolean;
   /** 办理中的补问与其他补问流程冲突，需要提示先结束当前办理。 */
-  isConflictingQuery(question: string): boolean;
+  isConflictingQuery: (question: string) => boolean;
   /** 已完成的业务回执；有回执时不再推进办理。intent 供业务区分发起、恢复等路径。 */
-  findCompleted(session: FlowSession, intent: FlowIntent): ChatResponse | null;
+  findCompleted: (session: FlowSession, intent: FlowIntent) => ChatResponse | null;
   /** 发起办理后的首步响应。 */
-  onStart(ctx: FlowContext): ChatResponse;
+  onStart: (ctx: FlowContext) => ChatResponse;
   /** 恢复时可重新展示的结果（如摘要）；null 表示按当前步骤重问。 */
-  resumeResponse(ctx: FlowContext): ChatResponse | null;
+  resumeResponse: (ctx: FlowContext) => ChatResponse | null;
   /** 取消办理的响应。 */
-  onCancel(ctx: FlowContext): ChatResponse;
+  onCancel: (ctx: FlowContext) => ChatResponse;
   /** 交互标识或步骤不匹配时重问当前步骤。 */
-  reprompt(ctx: FlowContext): ChatResponse;
+  reprompt: (ctx: FlowContext) => ChatResponse;
   /** 动作匹配后交给业务处理。 */
-  onAction(action: unknown, ctx: FlowContext): ChatResponse;
+  onAction: (action: unknown, ctx: FlowContext) => ChatResponse;
   /** 普通文本按当前步骤处理。 */
-  onText(question: string, ctx: FlowContext): ChatResponse;
+  onText: (question: string, ctx: FlowContext) => ChatResponse;
   /** 各生命周期的统一提示文案。 */
   readonly messages: {
-    sessionRequired(): ChatResponse;
-    noActiveFlow(): ChatResponse;
-    conflict(): ChatResponse;
-    confirmHint(): ChatResponse;
+    sessionRequired: () => ChatResponse;
+    noActiveFlow: () => ChatResponse;
+    conflict: () => ChatResponse;
+    confirmHint: () => ChatResponse;
   };
 }
 
@@ -117,7 +117,7 @@ export interface RunFlowDeps {
   store: FlowProgressStore;
   tokenHash?: string;
   now: number;
-  findSession(): FlowSession | null;
+  findSession: () => FlowSession | null;
 }
 
 export interface RunFlowInput {

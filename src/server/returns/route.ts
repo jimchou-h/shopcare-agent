@@ -72,7 +72,7 @@ export function registerReturnRoute(app: FastifyInstance, deps: ReturnRouteDepen
     }) ?? NOOP_REQUEST_TRACE;
     if (trace.enabled) reply.header(TRACE_HEADER, trace.traceId);
     const started = performance.now();
-    let resultCode: string = 'unavailable';
+    let resultCode = 'unavailable';
 
     const deny = (reason: Rejection) => {
       resultCode = reason;

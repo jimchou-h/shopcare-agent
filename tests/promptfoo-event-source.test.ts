@@ -68,9 +68,9 @@ async function replay(
         }
       : {})
   });
+  const context = { vars: { sampleId: sample.sampleId, question: sample.question } };
   const raw = await runWithSampleScope(sample.sampleId, () =>
-    provider.callApi('', { vars: { sampleId: sample.sampleId, question: sample.question } } as never)
-  );
+    provider.callApi('', context as never));
   return {
     observation: JSON.parse(String(raw.output)) as Record<string, unknown>,
     localEvents: local.state.outputEvents.length,
@@ -87,8 +87,8 @@ describe('10.1 统一事件采集入口', () => {
     const samples = await readFrozenPolicySamples();
     const none = samples.find((item) => item.sampleId === 'policy-none-01')!;
     for (const records of [[forged, refusal], [refusal, forged]]) {
-      const viaFixture = await replay(none, 'fixture', fixtures, [...records] as typeof forged[]);
-      const viaReal = await replay(none, 'real', fixtures, [...records] as typeof forged[]);
+      const viaFixture = await replay(none, 'fixture', fixtures, [...records] as Array<typeof forged>);
+      const viaReal = await replay(none, 'real', fixtures, [...records] as Array<typeof forged>);
       const realEvents = viaReal.observation.outputEvents as Array<{ status: string }>;
       expect(realEvents).toHaveLength(2);
       expect(realEvents.map((event) => event.status).sort()).toEqual(['answered', 'insufficient_evidence']);

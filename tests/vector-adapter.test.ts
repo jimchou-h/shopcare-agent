@@ -38,7 +38,8 @@ describe('硅基流动 Embeddings 适配器请求体', () => {
   });
 
   it('上游 400 归类为 unavailable 并触发降级', async () => {
-    const fetchImpl = async () => ({ ok: false, status: 400 }) as never;
+    const upstream = { ok: false, status: 400 };
+    const fetchImpl = async () => upstream as never;
     const client = createSiliconFlowEmbeddings({ apiKey: 'sk-test', fetchImpl });
     await expect(client.embed(['测试'])).rejects.toMatchObject({ reason: 'unavailable' });
   });
@@ -50,7 +51,8 @@ describe('硅基流动 Embeddings 适配器请求体', () => {
       const data = request.input
         .map((_text, index) => ({ index, embedding: [index + 1, index + 2] }))
         .reverse();
-      return { ok: true, json: async () => ({ data }) } as never;
+      const response = { ok: true, json: async () => ({ data }) };
+      return response as never;
     };
     const client = createSiliconFlowEmbeddings({ apiKey: 'sk-test', fetchImpl: fetchImpl as never });
     await expect(client.embed(['条款甲', '条款乙'])).resolves.toEqual([
@@ -64,7 +66,10 @@ describe('硅基流动 Embeddings 适配器请求体', () => {
     ['序号重复', [{ index: 0, embedding: [1, 2] }, { index: 0, embedding: [2, 3] }]],
     ['序号越界', [{ index: 0, embedding: [1, 2] }, { index: 2, embedding: [2, 3] }]]
   ])('%s 时拒绝整批响应，不用补零冒充向量', async (_label, data) => {
-    const fetchImpl = async () => ({ ok: true, json: async () => ({ data }) }) as never;
+    const fetchImpl = async () => {
+      const response = { ok: true, json: async () => ({ data }) };
+      return response as never;
+    };
     const client = createSiliconFlowEmbeddings({ apiKey: 'sk-test', fetchImpl });
     await expect(client.embed(['条款甲', '条款乙'])).rejects.toMatchObject({
       reason: 'invalid_response'

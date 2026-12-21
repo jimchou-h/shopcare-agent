@@ -9,7 +9,7 @@ const HOST = 'refund.shopcare.test';
 /** 替身按候选 faqId 作答，用来验证模型拿到的是哪个阶段的条款。 */
 function generatorPick(faqId: string) {
   return {
-    generate: vi.fn(async ({ candidates }: { candidates: readonly { faqId: string; excerpt: string }[] }): Promise<DeepSeekGeneration> => {
+    generate: vi.fn(async ({ candidates }: { candidates: ReadonlyArray<{ faqId: string; excerpt: string }> }): Promise<DeepSeekGeneration> => {
       const entry = candidates.find((candidate) => candidate.faqId === faqId);
       if (!entry) {
         return { status: 'insufficient_evidence' };
@@ -27,7 +27,7 @@ function generatorPick(faqId: string) {
 function rejectingGenerator() {
   return {
     generate: vi.fn(
-      async (_input: { candidates: readonly { faqId: string }[] }): Promise<DeepSeekGeneration> => ({
+      async (_input: { candidates: ReadonlyArray<{ faqId: string }> }): Promise<DeepSeekGeneration> => ({
         status: 'insufficient_evidence'
       })
     )
@@ -256,7 +256,7 @@ describe('退款相邻政策：阶段词不得把候选锁到单条 FAQ', () => 
   it('费用问法即使模型引用真实到账条款也不得展示', async () => {
     const citing = {
       generate: vi.fn(
-        async ({ candidates }: { candidates: readonly { faqId: string; excerpt: string }[] }): Promise<DeepSeekGeneration> => {
+        async ({ candidates }: { candidates: ReadonlyArray<{ faqId: string; excerpt: string }> }): Promise<DeepSeekGeneration> => {
           const entry = candidates.find((candidate) => candidate.faqId === 'faq-refund-timeline');
           if (!entry) {
             return { status: 'insufficient_evidence' };

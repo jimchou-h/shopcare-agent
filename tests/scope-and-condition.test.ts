@@ -8,7 +8,6 @@ import { selectCSourceCandidates } from '../scripts/eval/three-way';
 import type { RetrievalObservation } from '../src/server/chat/retrieval-route';
 
 const refundEntry = FAQ_CORPUS.find((entry) => entry.id === 'faq-return-refund')!;
-const conditionEntry = FAQ_CORPUS.find((entry) => entry.id === 'faq-return-condition')!;
 
 function answeringGenerator() {
   return {

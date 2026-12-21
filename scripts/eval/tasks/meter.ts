@@ -38,7 +38,7 @@ const usageSchema = z.object({
 function recordUsage(row: Observation, payload: unknown) {
   const parsed = usageSchema.safeParse(payload);
   if (!parsed.success) return;
-  const usage = parsed.data.usage;
+  const { usage } = parsed.data;
   // 分类与生成沿用 Langfuse 双字段口径。向量与精排没有生成输出，可采用总量。
   const retrieval = row.kind === 'embedding' || row.kind === 'rerank';
   const input = usage.prompt_tokens ?? (retrieval ? usage.total_tokens : undefined);
@@ -102,8 +102,7 @@ export function createMeter(limit: number, environment?: NodeJS.ProcessEnv, upst
         !/^[A-Za-z0-9._-]{1,64}\/[A-Za-z0-9._-]{1,96}$/.test(name) ||
         name.includes(apiKey) ||
         name.includes(siliconKey)
-      )
-        throw new Error('invalid_retrieval_model');
+      ) throw new Error('invalid_retrieval_model');
     }
     return {
       config: {
@@ -133,9 +132,9 @@ export function createMeter(limit: number, environment?: NodeJS.ProcessEnv, upst
   }
 
   function snapshot() {
-    let input = 0,
-      output = 0,
-      covered = 0;
+    let input = 0;
+      let output = 0;
+      let covered = 0;
     for (const row of requests) {
       if (row.input === undefined || row.output === undefined) continue;
       input += row.input;

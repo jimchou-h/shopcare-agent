@@ -73,8 +73,12 @@ async function doubleQuestion(
   };
   const app = buildApp({
     config: {
-      chatMode: 'deepseek', deepseekApiKey: 'sk-server-test', policyAnswerChain: 'simplified',
-      retrievalStrategy: 'vector', databasePath: ':memory:', traceMode: 'local'
+      chatMode: 'deepseek',
+deepseekApiKey: 'sk-server-test',
+policyAnswerChain: 'simplified',
+      retrievalStrategy: 'vector',
+databasePath: ':memory:',
+traceMode: 'local'
     },
     policyPlanReplay: { enabled: true },
     handoffClassifier: classifier,
@@ -85,7 +89,9 @@ async function doubleQuestion(
   });
   try {
     const response = await app.inject({
-      method: 'POST', url: '/api/chat', headers: HEADERS,
+      method: 'POST',
+url: '/api/chat',
+headers: HEADERS,
       payload: { question: DOUBLE_QUESTION, policyResponseVersion: 2 }
     });
     expect(response.statusCode).toBe(200);
@@ -109,7 +115,7 @@ function expectCounts(
 ): void {
   const span = spans.find((s) => s.attributes.itemId === itemId);
   expect(span, `缺少问段 ${itemId} 的 retrieval.candidates`).toBeDefined();
-  const attributes = span!.attributes;
+  const { attributes } = (span!);
   expect(Number(attributes.documentEncodeCalls ?? 0), `${itemId} 文档编码次数`).toBe(document);
   expect(Number(attributes.queryEncodeCalls ?? 0), `${itemId} 问题编码次数`).toBe(query);
 }

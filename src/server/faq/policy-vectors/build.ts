@@ -193,7 +193,7 @@ export async function buildAndPublishPolicyVectors(
   const artifact = await buildPolicyVectorArtifact(options);
   const maxBytes = options.maxBytes ?? POLICY_VECTOR_MAX_BYTES;
   const serialized = JSON.stringify(artifact);
-  const outputPath = options.outputPath;
+  const { outputPath } = options;
   const directory = dirname(outputPath);
   mkdirSync(directory, { recursive: true });
 

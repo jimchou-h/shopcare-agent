@@ -211,7 +211,8 @@ describe('2.2 政策故障注入反例', () => {
     };
     // 判定只经正式 policyAssertion（一次 gradePolicyObservation），元数据随之回读。
     const judge = async (sample: typeof answered, observation: PolicyObservation) => {
-      const result = await policyAssertion(sample, 'fixture')(JSON.stringify(observation), {} as never);
+      const context = {};
+      const result = await policyAssertion(sample, 'fixture')(JSON.stringify(observation), context as never);
       if (typeof result !== 'object' || result === null) {
         return { pass: result === true, meta: undefined };
       }

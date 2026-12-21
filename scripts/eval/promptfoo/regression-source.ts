@@ -43,7 +43,7 @@ function check(ok: boolean): asserts ok {
 
 function inside(parent: string, child: string) {
   const path = relative(parent, child);
-  return !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep);
+  return !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`);
 }
 
 // 根目录由独立方通过操作系统权限控制。选择器和登记文件不能将读取范围扩到仓库或另一数据源。

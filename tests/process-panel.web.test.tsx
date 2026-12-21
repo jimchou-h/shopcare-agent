@@ -56,18 +56,26 @@ function pendingSseResponse(signal?: AbortSignal): Response {
 
 describe('处理流程显示', () => {
   it('宽屏在右栏直接展示本轮阶段，按实际耗时比例绘制', () => {
-    const { container } = render(<ProcessPanel rail process={{ traceId, stages: [
+    const { container } = render(<ProcessPanel
+      rail
+      process={{ traceId,
+stages: [
       { sequence: 0, stage: 'chat.guardrail', status: 'completed', label: '输入检查', durationMs: 2 },
       { sequence: 1, stage: 'generation.answer', status: 'completed', label: '生成答复', durationMs: 8 }
-    ] }} />);
+    ] }}
+    />);
     expect(screen.getByRole('button', { name: '收起处理流程' })).toHaveAttribute('aria-expanded', 'true');
-    expect(Array.from(container.querySelectorAll<HTMLElement>('.stage-time i'), el => el.style.width)).toEqual(['25%', '100%']);
+    expect(Array.from(container.querySelectorAll<HTMLElement>('.stage-time i'), (el) => el.style.width)).toEqual(['25%', '100%']);
   });
 
   it('手机端通过抽屉访问原有订单和模拟坐席入口', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(max-width: 860px)', media: query,
-      addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn()
+      matches: query === '(max-width: 860px)',
+media: query,
+      addEventListener: vi.fn(),
+removeEventListener: vi.fn(),
+addListener: vi.fn(),
+removeListener: vi.fn()
     }));
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 401 })));
     render(<App />);
@@ -79,8 +87,12 @@ describe('处理流程显示', () => {
 
   it('宽屏进行中的请求只在会话上下文展示一次真实阶段', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(min-width: 1181px)', media: query,
-      addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn()
+      matches: query === '(min-width: 1181px)',
+media: query,
+      addEventListener: vi.fn(),
+removeEventListener: vi.fn(),
+addListener: vi.fn(),
+removeListener: vi.fn()
     }));
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => pendingSseResponse(init?.signal ?? undefined)));
     render(<App />);
@@ -117,7 +129,8 @@ describe('处理流程显示', () => {
 
   it.each([true, false])('右栏和消息内使用相同的标题、状态与耗时条（默认展开 %s）', async (rail) => {
     render(
-      <ProcessPanel rail={rail}
+      <ProcessPanel
+        rail={rail}
         process={{
           traceId,
           stages: [
@@ -156,7 +169,8 @@ describe('处理流程显示', () => {
           { sequence: 1, stage: 'chat.route', status: 'completed', label: '能力路由', durationMs: 2000 },
           { sequence: 2, stage: 'generation.answer', status: 'completed', label: '生成答复', durationMs: 1582 }
         ]
-      }} />
+      }}
+      />
     );
     expect(screen.getByText('总耗时 2.00 s')).toBeVisible();
     await userEvent.setup().click(screen.getByRole('button', { name: /查看处理流程/ }));

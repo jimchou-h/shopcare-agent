@@ -68,11 +68,11 @@ export interface ProductCatalog {
   problems: readonly string[];
   products: readonly ProductRecord[];
   aliasOwners: ReadonlyMap<string, readonly string[]>;
-  product(skuId: string): ProductRecord | undefined;
-  specs(skuId: string): readonly ProductSpec[];
-  accessories(skuId: string): readonly ProductAccessory[];
-  sections(skuId: string): readonly ProductSection[];
-  close(): void;
+  product: (skuId: string) => ProductRecord | undefined;
+  specs: (skuId: string) => readonly ProductSpec[];
+  accessories: (skuId: string) => readonly ProductAccessory[];
+  sections: (skuId: string) => readonly ProductSection[];
+  close: () => void;
 }
 
 export type ProductResolution =
@@ -147,7 +147,7 @@ class SqliteProductCatalog implements ProductCatalog {
     version: string,
     fingerprint: string,
     products: readonly ProductRecord[],
-    aliases: readonly { skuId: string; alias: string; normalized: string }[]
+    aliases: ReadonlyArray<{ skuId: string; alias: string; normalized: string }>
   ) {
     this.db = db;
     this.version = version;
@@ -275,18 +275,18 @@ export function openProductCatalog(
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(databasePath, { readOnly: true });
-    const integrity = db.prepare('PRAGMA integrity_check').all() as unknown as {
+    const integrity = db.prepare('PRAGMA integrity_check').all() as unknown as Array<{
       integrity_check: string;
-    }[];
+    }>;
     if (integrity[0]?.integrity_check !== 'ok') {
       db.close();
       return unavailableCatalog('商品目录不可用（完整性检查未通过）');
     }
 
-    const metaRows = db.prepare('SELECT key, value FROM meta').all() as unknown as {
+    const metaRows = db.prepare('SELECT key, value FROM meta').all() as unknown as Array<{
       key: string;
       value: string;
-    }[];
+    }>;
     const meta = new Map(metaRows.map((row) => [row.key, row.value]));
     const version = meta.get('version');
     const fingerprint = meta.get('fingerprint');
@@ -309,7 +309,7 @@ export function openProductCatalog(
       .all() as unknown as ProductRowShape[];
     const aliasRows = db
       .prepare('SELECT sku_id, alias, normalized FROM product_aliases ORDER BY rowid')
-      .all() as unknown as { sku_id: string; alias: string; normalized: string }[];
+      .all() as unknown as Array<{ sku_id: string; alias: string; normalized: string }>;
 
     const aliasesBySku = new Map<string, string[]>();
     for (const row of aliasRows) {

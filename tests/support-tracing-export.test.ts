@@ -25,16 +25,18 @@ describe('追踪模式配置与导出边界', () => {
     expect(message).not.toContain('pk-lf-should-not-leak');
 
     // 环境变量入口同样在启动期失败，而不是等到第一个请求。
-    expect(() =>
-      loadConfig({ CHAT_MODE: 'preset', TRACE_MODE: 'langfuse' } as NodeJS.ProcessEnv)
-    ).toThrow(/LANGFUSE_PUBLIC_KEY/);
+    const langfuseEnv: NodeJS.ProcessEnv = { CHAT_MODE: 'preset', TRACE_MODE: 'langfuse' };
+    expect(() => loadConfig(langfuseEnv)).toThrow(/LANGFUSE_PUBLIC_KEY/);
 
     // 拼错的模式直接报错，避免以为开了追踪却没有任何记录。
-    expect(() => loadConfig({ TRACE_MODE: 'always' } as NodeJS.ProcessEnv)).toThrow(/TRACE_MODE/);
+    const invalidEnv: NodeJS.ProcessEnv = { TRACE_MODE: 'always' };
+    expect(() => loadConfig(invalidEnv)).toThrow(/TRACE_MODE/);
     // 本地模式不需要任何凭证。
-    expect(loadConfig({ TRACE_MODE: 'local' } as NodeJS.ProcessEnv).traceMode).toBe('local');
+    const localEnv: NodeJS.ProcessEnv = { TRACE_MODE: 'local' };
+    expect(loadConfig(localEnv).traceMode).toBe('local');
     // 默认关闭。
-    expect(loadConfig({} as NodeJS.ProcessEnv).traceMode).toBeUndefined();
+    const emptyEnv: NodeJS.ProcessEnv = {};
+    expect(loadConfig(emptyEnv).traceMode).toBeUndefined();
   });
 
   it('langfuse 模式与本地模式产出同一套阶段字段', async () => {
@@ -74,18 +76,19 @@ describe('追踪模式配置与导出边界', () => {
 
   it('分段计时字段登记白名单后随导出透传，且不含问句、向量或凭证', async () => {
     const attributes: Array<Record<string, unknown>> = [];
+    const exporterStub = {
+      export(items: Array<{ attributes: Record<string, unknown> }>, done: (result: { code: number }) => void) {
+        for (const item of items) attributes.push(item.attributes);
+        done({ code: 0 });
+      },
+      shutdown: async () => {},
+      forceFlush: async () => {}
+    };
     const langfuse = createLangfuseExporter({
       publicKey: 'pk-lf-test',
       secretKey: 'sk-lf-test',
       baseUrl: 'http://127.0.0.1:9',
-      exporter: {
-        export(items: Array<{ attributes: Record<string, unknown> }>, done: (result: { code: number }) => void) {
-          for (const item of items) attributes.push(item.attributes);
-          done({ code: 0 });
-        },
-        shutdown: async () => {},
-        forceFlush: async () => {}
-      } as never
+      exporter: exporterStub as never
     });
     const tracer = createRecordingTracer({ sink: langfuse.sink });
     // 直接喂一条含分段字段的记录，验证白名单放行与脱敏边界。
@@ -148,20 +151,21 @@ describe('追踪模式配置与导出边界', () => {
 
   it('导出携带服务名、发布版本与部署环境', async () => {
     const spans: Array<{ resource: { attributes: Record<string, unknown> } }> = [];
+    const exporterStub = {
+      export(items: typeof spans, done: (result: { code: number }) => void) {
+        spans.push(...items);
+        done({ code: 0 });
+      },
+      shutdown: async () => {},
+      forceFlush: async () => {}
+    };
     const langfuse = createLangfuseExporter({
       publicKey: 'pk-lf-test',
       secretKey: 'sk-lf-test',
       baseUrl: 'http://127.0.0.1:9',
       serviceVersion: '2026.12.3+abc1234',
       deploymentEnvironment: 'staging',
-      exporter: {
-        export(items: typeof spans, done: (result: { code: number }) => void) {
-          spans.push(...items);
-          done({ code: 0 });
-        },
-        shutdown: async () => {},
-        forceFlush: async () => {}
-      } as never
+      exporter: exporterStub as never
     });
     const tracer = createRecordingTracer({ sink: langfuse.sink });
     const app = buildApp({
@@ -183,19 +187,20 @@ describe('追踪模式配置与导出边界', () => {
 
   it('导出失败时打一条脱敏告警，不包含凭证', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const exporterStub = {
+      export(_spans: unknown, done: (result: { code: number; error?: Error }) => void) {
+        // 与真实 OTLP 导出器一致：状态码在 error.code 上，message 不含数字。
+        const error = Object.assign(new Error('OTLP export failed'), { code: 401 });
+        done({ code: 1, error });
+      },
+      shutdown: async () => {},
+      forceFlush: async () => {}
+    };
     const langfuse = createLangfuseExporter({
       publicKey: 'pk-lf-should-not-leak',
       secretKey: 'sk-lf-should-not-leak',
       baseUrl: 'http://127.0.0.1:9',
-      exporter: {
-        export(_spans: unknown, done: (result: { code: number; error?: Error }) => void) {
-          // 与真实 OTLP 导出器一致：状态码在 error.code 上，message 不含数字。
-          const error = Object.assign(new Error('OTLP export failed'), { code: 401 });
-          done({ code: 1, error });
-        },
-        shutdown: async () => {},
-        forceFlush: async () => {}
-      } as never
+      exporter: exporterStub as never
     });
 
     const startedAt = Date.now() - 5;

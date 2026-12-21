@@ -15,31 +15,47 @@ const sources = [
 ];
 
 const reasonStep: ExchangeFlow = {
-  status: 'exchange_flow', outcome: 'step', step: 'reason',
-  orderId: ORDER, interactionId: 'i-reason',
-  message: '请选择换货原因', options: ['质量问题', '其他原因']
+  status: 'exchange_flow',
+outcome: 'step',
+step: 'reason',
+  orderId: ORDER,
+interactionId: 'i-reason',
+  message: '请选择换货原因',
+options: ['质量问题', '其他原因']
 } as unknown as ExchangeFlow;
 
 const declarationStep: ExchangeFlow = {
-  ...reasonStep, outcome: 'step', step: 'declaration', interactionId: 'i-declaration',
-  reason: 'other', reasonNote: '帮我申请退货',
-  message: '请选择商品现状', options: ['齐全', '不齐全']
+  ...reasonStep,
+outcome: 'step',
+step: 'declaration',
+interactionId: 'i-declaration',
+  reason: 'other',
+reasonNote: '帮我申请退货',
+  message: '请选择商品现状',
+options: ['齐全', '不齐全']
 } as unknown as ExchangeFlow;
 
 // 有效摘要：截止时间取遥远未来，保证「确认可操作 = 1」的断言检验的是有效卡而非过期卡。
 const summaryPayload = {
-  orderId: ORDER, productName: '轻量通勤双肩包', reason: 'other' as const, reasonLabel: '其他原因',
+  orderId: ORDER,
+productName: '轻量通勤双肩包',
+reason: 'other' as const,
+reasonLabel: '其他原因',
   reasonNote: '帮我申请退货',
-  shipping: { borneBy: 'customer' as const, note: '寄回运费由顾客承担' }, sources
+  shipping: { borneBy: 'customer' as const, note: '寄回运费由顾客承担' },
+sources
 };
 const summary: ExchangeFlow = {
-  status: 'exchange_flow', outcome: 'summary',
-  confirmationId: 'confirm-abcdefghijklmnop', expiresAt: Date.now() + 10 * 60 * 1000,
+  status: 'exchange_flow',
+outcome: 'summary',
+  confirmationId: 'confirm-abcdefghijklmnop',
+expiresAt: Date.now() + 10 * 60 * 1000,
   summary: summaryPayload
 } as unknown as ExchangeFlow;
 
 const submitted: ExchangeFlow = {
-  status: 'exchange_flow', outcome: 'already_submitted',
+  status: 'exchange_flow',
+outcome: 'already_submitted',
   application: { applicationId: 'EX-AB12CD34EF56', status: 'submitted', reasonNote: '帮我申请退货' },
   message: '本次办理已完成'
 } as unknown as ExchangeFlow;
@@ -64,9 +80,15 @@ function actionableCardCount(): number {
 
 function noteInteraction(overrides: Partial<ExchangeNoteInteraction> = {}): ExchangeNoteInteraction {
   return {
-    draft: '', expanded: false, onChange: vi.fn(), onToggle: vi.fn(),
-    submitting: false, actionsLocked: false, current: true,
-    onLocateLatest: vi.fn(), ...overrides
+    draft: '',
+expanded: false,
+onChange: vi.fn(),
+onToggle: vi.fn(),
+    submitting: false,
+actionsLocked: false,
+current: true,
+    onLocateLatest: vi.fn(),
+...overrides
   };
 }
 
@@ -118,7 +140,8 @@ describe('3.1 可操作卡片数跨步骤验收', () => {
   it('expired（摘要过期）状态可操作卡片数 = 0，确认与修改入口只读', () => {
     // 验收 P2：过期摘要不显示可点确认，也不提供返回修改，避免点了才报 expired。
     const expiredSummary: ExchangeFlow = {
-      status: 'exchange_flow', outcome: 'summary',
+      status: 'exchange_flow',
+outcome: 'summary',
       confirmationId: 'confirm-abcdefghijklmnop',
       expiresAt: Date.now() - 1000,
       summary: summaryPayload
@@ -140,14 +163,25 @@ describe('3.1 可操作卡片数跨步骤验收', () => {
     rerender(
       <>
         <ExchangeFlowMessage
-          response={reasonStep} onSend={vi.fn()} onAction={vi.fn()} onClaim={vi.fn()}
-          claimPending={false} traceId={'a'.repeat(32)} onProcess={vi.fn()} stepSuperseded
+          response={reasonStep}
+          onSend={vi.fn()}
+          onAction={vi.fn()}
+          onClaim={vi.fn()}
+          claimPending={false}
+          traceId={'a'.repeat(32)}
+          onProcess={vi.fn()}
+          stepSuperseded
           note={noteInteraction()}
         />
         <ExchangeFlowMessage
           response={{ ...reasonStep, interactionId: 'i-reason-2' } as unknown as ExchangeFlow}
-          onSend={vi.fn()} onAction={vi.fn()} onClaim={vi.fn()} claimPending={false}
-          traceId={'a'.repeat(32)} onProcess={vi.fn()} note={noteInteraction({ current: true })}
+          onSend={vi.fn()}
+          onAction={vi.fn()}
+          onClaim={vi.fn()}
+          claimPending={false}
+          traceId={'a'.repeat(32)}
+          onProcess={vi.fn()}
+          note={noteInteraction({ current: true })}
         />
       </>
     );

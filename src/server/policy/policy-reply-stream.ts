@@ -12,7 +12,7 @@ import { MAX_POLICY_ANSWER_LENGTH, validateGeneration, type GenerationProblem } 
 
 export interface PolicyReplyOutput {
   readonly signal: AbortSignal;
-  onText(text: string): void;
+  onText: (text: string) => void;
 }
 
 type ReplyEvidence = MultiGenerationInput['items'][number] & {

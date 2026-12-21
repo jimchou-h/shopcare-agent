@@ -18,7 +18,6 @@ interface AskOptions {
 }
 
 async function ask(options: AskOptions) {
-  const traces = options.sink ?? [];
   const app = buildApp({
     config: { chatMode: 'preset', databasePath: ':memory:', traceMode: 'local' },
     tracer: undefined,

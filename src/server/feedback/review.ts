@@ -7,13 +7,18 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const idSchema = z.string().regex(/^[a-f0-9]{32}$/);
 const causeSchema = z.enum(['routing', 'product', 'knowledge', 'retrieval', 'generation', 'tool', 'other']);
 const reproducedSchema = z.object({
-  sample: identifier, dataset: digest, criterion: identifier,
-  mode: z.enum(['stub', 'service']), controls: identifier,
-  oldVersion: identifier, oldReport: identifier, oldResult: z.literal('fail')
+  sample: identifier,
+dataset: digest,
+criterion: identifier,
+  mode: z.enum(['stub', 'service']),
+controls: identifier,
+  oldVersion: identifier,
+oldReport: identifier,
+oldResult: z.literal('fail')
 }).strict();
 const verifySchema = reproducedSchema.extend({
   newVersion: identifier, newReport: identifier, newResult: z.literal('pass')
-}).strict().refine(v => v.oldVersion !== v.newVersion && v.oldReport !== v.newReport);
+}).strict().refine((v) => v.oldVersion !== v.newVersion && v.oldReport !== v.newReport);
 const decisionSchema = z.discriminatedUnion('state', [
   z.object({ state: z.literal('inconclusive'), cause: causeSchema }).strict(),
   z.object({ state: z.literal('reproduced'), cause: causeSchema, evidence: reproducedSchema }).strict(),
@@ -39,7 +44,7 @@ export function decide(db: DatabaseSync, id: string, input: unknown, now = Date.
     if (decision.state === 'verified') {
       if (state !== 'reproduced' || row.cause !== decision.cause) throw new Error('state_conflict');
       const previous = reproducedSchema.parse(JSON.parse(String(row.evidence)));
-      for (const key of Object.keys(previous) as (keyof typeof previous)[]) {
+      for (const key of Object.keys(previous) as Array<keyof typeof previous>) {
         if (previous[key] !== decision.evidence[key]) throw new Error('incomparable_evidence');
       }
     } else if (state !== 'pending') throw new Error('state_conflict');
@@ -53,14 +58,14 @@ export function decide(db: DatabaseSync, id: string, input: unknown, now = Date.
 /** 返回未过期反馈，绝不读取凭据摘要。 */
 export function query(db: DatabaseSync, command: string, args: string[], now = Date.now()): unknown {
   const cutoff = now - FEEDBACK_RETENTION_MS;
-  if (command === 'summary' && args.length === 0) return {
+  if (command === 'summary' && args.length === 0) { return {
     reasons: db.prepare('SELECT reason, COUNT(*) AS count FROM production_feedback WHERE created_at>? GROUP BY reason ORDER BY reason').all(cutoff),
     states: db.prepare(`SELECT COALESCE(r.state,'pending') AS state, COUNT(*) AS count
       FROM production_feedback f LEFT JOIN production_feedback_review r ON r.feedback_id=f.id
       WHERE f.created_at>? GROUP BY COALESCE(r.state,'pending') ORDER BY state`).all(cutoff),
     causes: db.prepare(`SELECT r.cause, COUNT(*) AS count FROM production_feedback f JOIN production_feedback_review r ON r.feedback_id=f.id
       WHERE f.created_at>? GROUP BY r.cause ORDER BY r.cause`).all(cutoff)
-  };
+  }; }
   const fields = "f.id, f.created_at, f.reason, f.response_status, f.release_version, f.trace_id, COALESCE(r.state,'pending') AS state, r.cause, r.evidence";
   if (command === 'show' && args.length === 1) {
     idSchema.parse(args[0]);

@@ -60,7 +60,8 @@ describe('重排执行状态可判定', () => {
   });
 
   it('硅基流动适配器上游 5xx 时抛出异常供上层判降级', async () => {
-    const fetchImpl = async () => ({ ok: false, status: 503 }) as never;
+    const upstream = { ok: false, status: 503 };
+    const fetchImpl = async () => upstream as never;
     const client = createSiliconFlowRerank({ apiKey: 'sk-x', fetchImpl });
     await expect(client.rank('问题', ['原文'])).rejects.toThrow();
   });

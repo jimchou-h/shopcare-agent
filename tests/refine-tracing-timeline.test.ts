@@ -23,7 +23,7 @@ interface TimedSpan {
   name: string;
   startTime: [number, number];
   endTime?: [number, number];
-  spanContext(): { traceId: string };
+  spanContext: () => { traceId: string };
 }
 
 function capture() {

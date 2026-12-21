@@ -103,9 +103,9 @@ describe('11.1 原生结果库与查看器共用受控目录', () => {
       child.stdout.resume();
       let stderr = '';
       child.stderr.on('data', (chunk) => { stderr += String(chunk); });
-      child.on('close', (code) => {
-        if (code !== 0) process.stderr.write(stderr);
-        done(code);
+      child.on('close', (status) => {
+        if (status !== 0) process.stderr.write(stderr);
+        done(status);
       });
     });
     expect(exitCode).toBe(0);

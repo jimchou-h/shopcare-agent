@@ -85,9 +85,9 @@ describe('商品资料出处的对话呈现', () => {
       ]
     };
     vi.stubGlobal('fetch', (url: string) =>
-      url === '/api/handoff/conversation'
+      (url === '/api/handoff/conversation'
         ? Promise.resolve(new Response(null, { status: 401 }))
-        : Promise.resolve(productSse(response)));
+        : Promise.resolve(productSse(response))));
 
     render(<App />);
     const user = userEvent.setup();

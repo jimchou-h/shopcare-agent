@@ -31,7 +31,11 @@ async function makeHarness(fault?: { waitAt: 'before' | 'after'; entered: () => 
   }) : undefined;
   const endpoint = mcp ? `${await mcp.listen({ host: '127.0.0.1', port: 0 })}/mcp` : undefined;
   const returnToolClient = endpoint ? createReturnToolClient({
-    endpoint, internalToken: INTERNAL_TOKEN, delegationSecret: DELEGATION_SECRET, now: () => now, timeoutMs: 10000,
+    endpoint,
+internalToken: INTERNAL_TOKEN,
+delegationSecret: DELEGATION_SECRET,
+now: () => now,
+timeoutMs: 10000,
     async fetchImpl(input, init) {
       const request = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
       if (request?.method !== 'tools/call' || request.params?.name !== 'returns_submit') return fetch(input, init);
@@ -50,12 +54,15 @@ async function makeHarness(fault?: { waitAt: 'before' | 'after'; entered: () => 
     }
   }) : undefined;
   const app = buildApp({
-    now: () => now, returnToolClient,
+    now: () => now,
+returnToolClient,
     config: { chatMode: 'preset', databasePath }
   });
   function post(url: string, payload: object, cookie?: string) {
     return app.inject({
-      method: 'POST', url, payload,
+      method: 'POST',
+url,
+payload,
       headers: { host: HOST, origin: ORIGIN, ...(cookie ? { cookie } : {}) }
     });
   }
@@ -92,7 +99,14 @@ async function makeHarness(fault?: { waitAt: 'before' | 'after'; entered: () => 
     return url;
   }
   return {
-    app, post, claim, selectOrder, preview, ticket, closeTicket, operationIds,
+    app,
+post,
+claim,
+selectOrder,
+preview,
+ticket,
+closeTicket,
+operationIds,
     advanceTime(milliseconds: number) { now += milliseconds; },
     applications() {
       const db = new DatabaseSync(databasePath, { readOnly: true });
@@ -147,7 +161,8 @@ it('人工接待期间与结单后旧确认均被冻结，恢复时重新核对�
     const open = await harness.ticket(cookie);
     expect(open).toMatchObject({ flowKind: 'return', flowStep: 'confirmation' });
     const streamed = await harness.app.inject({
-      method: 'POST', url: '/api/chat/stream',
+      method: 'POST',
+url: '/api/chat/stream',
       headers: { host: HOST, origin: ORIGIN, cookie, accept: 'text/event-stream' },
       payload: { action: { type: 'return_cancel', interactionId: summary.interactionId } }
     });
@@ -192,7 +207,8 @@ it('工单先于 MCP 写入时，原授权等待顾客接续后显式重试', as
     const actionUrl = await harness.closeTicket(cookie, open.ticketId);
     expect((await harness.post('/api/returns/confirm', confirmation, cookie)).statusCode).toBe(409);
     const resumed = await harness.post(actionUrl, { action: 'resume' }, cookie);
-    expect(resumed.json()).toMatchObject({ outcome: 'resumed', response: {
+    expect(resumed.json()).toMatchObject({ outcome: 'resumed',
+response: {
       status: 'return_flow', outcome: 'pending', ...confirmation
     } });
     expect(harness.applications()).toEqual([]);
@@ -249,7 +265,8 @@ it('同一退货草稿转人工两次后，仅最近工单可恢复并更换未�
     const secondUrl = await harness.closeTicket(cookie, second.ticketId);
     expect((await harness.post(firstUrl, { action: 'resume' }, cookie)).json()).toMatchObject({ outcome: 'chat_only' });
     const restored = (await harness.post(secondUrl, { action: 'resume' }, cookie)).json();
-    expect(restored).toMatchObject({ outcome: 'resumed', response: {
+    expect(restored).toMatchObject({ outcome: 'resumed',
+response: {
       outcome: 'summary', expiresAt: summary.expiresAt, summary: summary.summary
     } });
     expect(restored.response.interactionId).not.toBe(summary.interactionId);

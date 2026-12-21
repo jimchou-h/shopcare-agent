@@ -85,8 +85,7 @@ export function retrieveFaq(
       }
 
       const matchedKeywords = entry.keywords.filter((keyword) =>
-        clause.includes(normalizeQuestion(keyword))
-      );
+        clause.includes(normalizeQuestion(keyword)));
       // 主题词只定方向，没有命中具体关键词不足以支撑政策结论，跳过。
       if (matchedKeywords.length === 0) {
         continue;

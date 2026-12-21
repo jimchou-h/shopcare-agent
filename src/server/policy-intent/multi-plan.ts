@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import type { SourceSpan } from './types.js';
 
-export type PlannedItem = { id: 'q1' | 'q2'; question: SourceSpan };
+export interface PlannedItem { id: 'q1' | 'q2'; question: SourceSpan }
 
-export type VerifiedMultiPlan = { items: [PlannedItem, PlannedItem]; sharedContext?: SourceSpan };
+export interface VerifiedMultiPlan { items: [PlannedItem, PlannedItem]; sharedContext?: SourceSpan }
 
 const planKindSchema = z.enum(['single', 'multiple', 'too_many', 'uncertain']);
 const proposedKindSchema = z.object({ kind: planKindSchema });

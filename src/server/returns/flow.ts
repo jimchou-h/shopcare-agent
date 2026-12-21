@@ -39,11 +39,15 @@ export function recoverReturnFlow({ submissionStore, tokenHash, now }: ReturnFlo
   if (recovery.status === 'ineligible') return ineligible(recovery.reason);
   return recovery.status === 'submitted'
     ? {
-      status: 'return_flow', outcome: 'receipt', applicationId: recovery.applicationId,
+      status: 'return_flow',
+outcome: 'receipt',
+applicationId: recovery.applicationId,
       message: '退货申请已提交，仍需等待商家审核。'
     }
     : {
-      status: 'return_flow', outcome: 'pending', confirmationId: recovery.confirmationId,
+      status: 'return_flow',
+outcome: 'pending',
+confirmationId: recovery.confirmationId,
       message: '退货提交结果待确认，请用原确认重试。'
     };
 }
@@ -62,7 +66,9 @@ function sources(...ids: string[]): FaqSource[] {
 
 function manualReasonResponse(reason: ManualReturnReason, interactionId: string): ReturnFlowResponse {
   return {
-    status: 'return_flow', outcome: 'manual', interactionId,
+    status: 'return_flow',
+outcome: 'manual',
+interactionId,
     message: reason === 'quality' ? '质量问题可选择转人工处理。' : '这个原因可选择转人工处理。',
     sources: reason === 'quality' ? sources(SHIPPING_POLICY) : []
   };
@@ -75,7 +81,10 @@ function ineligible(reason: ReturnIneligibleReason): ReturnFlowResponse {
       ? WINDOW_POLICY
       : null;
   return {
-    status: 'return_flow', outcome: 'ineligible', reason, message: INELIGIBLE_MESSAGE[reason],
+    status: 'return_flow',
+outcome: 'ineligible',
+reason,
+message: INELIGIBLE_MESSAGE[reason],
     sources: policy ? sources(policy) : []
   };
 }
@@ -95,8 +104,12 @@ function chooseOrder(ctx: FlowContext, repository: DemoRepository): ReturnFlowRe
 
 function reasonStep(progress: ReturnProgress, message = '请选择退货原因。'): ReturnFlowResponse {
   return {
-    status: 'return_flow', outcome: 'step', step: 'reason',
-    orderId: progress.orderId, interactionId: progress.interactionId, message,
+    status: 'return_flow',
+outcome: 'step',
+step: 'reason',
+    orderId: progress.orderId,
+interactionId: progress.interactionId,
+message,
     options: [
       { value: 'no_reason', label: '无理由退货' },
       { value: 'quality', label: '质量问题' },
@@ -107,8 +120,12 @@ function reasonStep(progress: ReturnProgress, message = '请选择退货原因�
 
 function declarationStep(progress: ReturnProgress, message = '请通过下方选项申报商品现状。'): ReturnFlowResponse {
   return {
-    status: 'return_flow', outcome: 'step', step: 'declaration',
-    orderId: progress.orderId, interactionId: progress.interactionId, message,
+    status: 'return_flow',
+outcome: 'step',
+step: 'declaration',
+    orderId: progress.orderId,
+interactionId: progress.interactionId,
+message,
     options: [
       { value: 'complete', label: COMPLETE_CONDITION },
       { value: 'incomplete', label: '有缺损或缺少配件、赠品或原包装' }
@@ -128,7 +145,11 @@ function summary(
   expiresAt: number
 ): ReturnFlowResponse {
   return {
-    status: 'return_flow', outcome: 'summary', interactionId: progress.interactionId, confirmationId, expiresAt,
+    status: 'return_flow',
+outcome: 'summary',
+interactionId: progress.interactionId,
+confirmationId,
+expiresAt,
     summary: {
       orderId: order.orderId,
       productName: order.productName,
@@ -171,7 +192,7 @@ function currentStep(ctx: FlowContext, deps: ReturnFlowDeps, selectionHint?: str
 }
 
 function handleAction(action: ReturnFlowAction, ctx: FlowContext, deps: ReturnFlowDeps): ReturnFlowResponse {
-  const progress = ctx.progress;
+  const { progress } = ctx;
   if (action.type === 'return_cancel') {
     if (!deps.store.cancelCurrent(progress, ctx.now)) return currentStep(ctx, deps);
     return { status: 'return_flow', outcome: 'cancelled', message: '已取消退货办理。' };
@@ -236,13 +257,13 @@ function createReturnDefinition(deps: ReturnFlowDeps): FlowDefinition {
       if (ctx.tokenHash) deps.repository.setPending(ctx.tokenHash, false, ctx.now);
       return chooseOrder(ctx, deps.repository);
     },
-    resumeResponse: (ctx) => ctx.progress.step === 'confirmation' ? currentStep(ctx, deps) : null,
+    resumeResponse: (ctx) => (ctx.progress.step === 'confirmation' ? currentStep(ctx, deps) : null),
     onCancel: () => ({ status: 'return_flow', outcome: 'cancelled', message: '已取消退货办理。' }),
     reprompt: (ctx) => currentStep(ctx, deps),
     onAction: (action, ctx) => handleAction(action as ReturnFlowAction, ctx, deps),
-    onText: (_question, ctx) => ctx.progress.step === 'confirmation'
+    onText: (_question, ctx) => (ctx.progress.step === 'confirmation'
       ? notice(CONFIRM_HINT)
-      : currentStep(ctx, deps, '请使用当前步骤的页面选项确认。'),
+      : currentStep(ctx, deps, '请使用当前步骤的页面选项确认。')),
     messages: {
       sessionRequired: () => ({
         status: 'return_flow', outcome: 'session_required', message: '请先领取示例订单，然后办理退货。'

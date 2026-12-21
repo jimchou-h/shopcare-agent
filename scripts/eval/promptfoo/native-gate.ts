@@ -47,7 +47,7 @@ export function evaluateNativeGate(report: NativeGateReport): NativeGateOutcome 
   const notes: string[] = [];
   const expected = new Set(report.expectedIds);
   const diagnosis = new Set(report.diagnosisIds);
-  const expectedGroups = report.expectedGroups;
+  const { expectedGroups } = report;
   const seen = new Set<string>();
   // 政策题由 Provider 写入观测模式；未执行行允许缺测，其余行缺模式就是身份不完整。
   const modeRequired = report.suite === 'policy';

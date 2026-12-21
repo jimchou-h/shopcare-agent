@@ -130,7 +130,8 @@ export function registerHandoffConversationRoutes(app: FastifyInstance, deps: Ha
         if (result.outcome === 'ok') return { message: result.message };
         if (result.outcome === 'not_found') return sendNotFound(reply);
         return reply.code(409).send({
-          status: 'conflict', reason: result.outcome,
+          status: 'conflict',
+reason: result.outcome,
           message: result.outcome === 'client_message_conflict' ? '该消息标识已用于其他内容。' : '工单当前无法接收消息。'
         });
       } catch {

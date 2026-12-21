@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { planTasks, summarize, reconcile } from '../scripts/eval/tasks/metrics.js';
+
 const suite = [
   { id: 'a', controlled: false },
   { id: 'b', controlled: true }
@@ -47,7 +48,6 @@ it('原生结果缺题、重复或判定反转均禁止出具完整报告', () =
       plan,
       rows,
       native.map((x) => ({ ...x, pass: true }))
-    )
-  ).toThrow();
+    )).toThrow();
   expect(reconcile(plan, rows, native)).toHaveLength(4);
 });

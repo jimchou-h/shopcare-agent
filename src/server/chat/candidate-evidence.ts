@@ -328,12 +328,12 @@ function softOrderScore(question: string, entry: FaqEntry, corpus: readonly FaqE
  */
 export function selectCandidateEvidence(
   _question: string,
-  ranked: readonly {
+  ranked: ReadonlyArray<{
     id: string;
     version?: string;
     topic?: string;
     excerpt?: string;
-  }[],
+  }>,
   corpus: readonly FaqEntry[],
   context: CandidateEvidenceContext,
   orderMode: 'policy' | 'ranked' = 'policy'
@@ -449,7 +449,7 @@ export function confirmedConditionsAllow(
   if (!verified || verified.basis !== 'rule_verified' || verified.intent.state !== 'resolved') {
     return true;
   }
-  const intent = verified.intent;
+  const { intent } = verified;
   // 事项在语料里完全无能力声明（如手续费）是可核对的结构事实；
   // 某个条款漏声明不能否决引用，但整个事项无条款支持时不能硬套相近政策。
   const declared = POLICY_CAPABILITIES.filter(
@@ -467,7 +467,5 @@ export function confirmedConditionsAllow(
     capability.requires.every((required) =>
       !intent.conditions.some(
         (actual) => actual.value.key === required.key && actual.value.value !== required.value
-      )
-    )
-  );
+      )));
 }

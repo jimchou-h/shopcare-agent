@@ -31,7 +31,7 @@ it('公开政策复核只单独保存脱敏终态，原生记录和报告不含�
   const record = fixtures.responses[0]!.records[0]!;
   if (record.status !== 'answered') throw new Error('fixture changed');
   record.answer = '复核哨兵，签收后 7 天内可以申请换货。';
-  const fetchImpl = createPolicyTransport(fixtures, { apiKey: key }).fetchImpl;
+  const { fetchImpl } = createPolicyTransport(fixtures, { apiKey: key });
   const deps = { env: { DEEPSEEK_API_KEY: key }, fetchImpl };
   const args = [
     '--suite=rag',
@@ -39,7 +39,7 @@ it('公开政策复核只单独保存脱敏终态，原生记录和报告不含�
     '--max-calls=12',
     '--confirm-budget',
     '--model=deepseek-chat',
-    '--out=' + dir
+    `--out=${dir}`
   ];
   try {
     await runPromptfooEval([...args, '--run-id=off'], deps);
@@ -53,8 +53,7 @@ it('公开政策复核只单独保存脱敏终态，原生记录和报告不含�
     expect(review).toContain('复核哨兵');
     expect(review).not.toContain(key);
     expect(review).not.toContain('evidenceQuote');
-    for (const name of ['promptfoo-results.json', 'report.json'])
-      expect(file(name)).not.toContain('复核哨兵');
+    for (const name of ['promptfoo-results.json', 'report.json']) expect(file(name)).not.toContain('复核哨兵');
   } finally {
     removeTempDir(dir);
   }

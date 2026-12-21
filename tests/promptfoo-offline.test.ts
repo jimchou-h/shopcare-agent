@@ -96,12 +96,11 @@ describe('4.5 离线与数据边界', () => {
       faqId: 'faq-exchange-window',
       evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请，逾期不再受理。',
       // 标记为合法中文片段，不会被正文脱敏规则误删，用来验证没有落盘。
-      answer: '顾客自签收商品之日起 7 天内可以申请换货。合成标记' + MARKER
+      answer: `顾客自签收商品之日起 7 天内可以申请换货。合成标记${MARKER}`
     };
     const provider = createPolicyProvider({ fixtures, samples: [sample] });
-    const response = await provider.callApi('', {
-      vars: { sampleId: sample.sampleId, question: sample.question }
-    } as never);
+    const context = { vars: { sampleId: sample.sampleId, question: sample.question } };
+    const response = await provider.callApi('', context as never);
     const output = String(response.output);
     expect(output).not.toContain(MARKER);
     const observation = JSON.parse(output) as Record<string, unknown>;
@@ -124,7 +123,7 @@ describe('4.5 离线与数据边界', () => {
         status: 'answered',
         faqId: 'faq-exchange-window',
         evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请，逾期不再受理。',
-        answer: '顾客自签收商品之日起 7 天内可以申请换货。合成标记' + MARKER
+        answer: `顾客自签收商品之日起 7 天内可以申请换货。合成标记${MARKER}`
       };
       const outputPath = join(dir, 'results.json');
       const { testSuite } = buildPolicyTestSuite([sample], fixtures, {

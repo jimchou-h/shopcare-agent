@@ -8,15 +8,25 @@ import { mockHandoffEventSources } from './support/handoff-events-mock';
 import { sseResponse } from './support/sse-mock';
 
 const activeTicket: HandoffTicket = {
-  ticketId: 'HT-exit', state: 'in_progress', createdAt: 1, claimedAt: 2, closedAt: null,
-  closeReason: null, flowKind: null, flowStep: null
+  ticketId: 'HT-exit',
+state: 'in_progress',
+createdAt: 1,
+claimedAt: 2,
+closedAt: null,
+  closeReason: null,
+flowKind: null,
+flowStep: null
 };
 const closedTicket: HandoffTicket = {
   ...activeTicket, state: 'closed', closeReason: 'demo_completed', closedAt: 3
 };
 const existingMessage: HandoffMessage = {
-  ticketId: activeTicket.ticketId, messageId: 'HM-before-end', sender: 'agent',
-  text: '这是已经保存的人工回复。', sequence: 3, sentAt: 3
+  ticketId: activeTicket.ticketId,
+messageId: 'HM-before-end',
+sender: 'agent',
+  text: '这是已经保存的人工回复。',
+sequence: 3,
+sentAt: 3
 };
 
 const snapshot = (ticket: HandoffTicket | null, messages: HandoffMessage[] = [], cursor = 0) =>
@@ -31,7 +41,8 @@ afterEach(() => {
 it('结束后仅主动带入人工草稿，保留原 AI 草稿，且再次发送才提交', async () => {
   const events = mockHandoffEventSources();
   const ask = vi.fn((_options?: RequestInit) => sseResponse({
-    status: 'answered', answer: 'AI 已收到新问题。',
+    status: 'answered',
+answer: 'AI 已收到新问题。',
     source: { id: 'faq-exchange-window', title: '换货申请期限', excerpt: '签收后 7 天内。', version: '1' }
   }));
   vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
@@ -112,9 +123,9 @@ it.each([true, false])('结束后核对不确定的发送结果（已保存=%s�
       : Response.json({ status: 'conflict', reason: 'ticket_not_in_progress' }, { status: 409 });
   });
   const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
-    if (url === '/api/handoff/conversation') return currentTicket.state === 'closed'
+    if (url === '/api/handoff/conversation') { return currentTicket.state === 'closed'
       ? snapshot(currentTicket, accepted ? [savedMessage] : [], 4)
-      : snapshot(currentTicket, [], 2);
+      : snapshot(currentTicket, [], 2); }
     if (url === '/api/handoff/HT-exit/messages') return send(options);
     throw new Error('未知请求');
   });

@@ -4,7 +4,7 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { runEvalEntry } from '../scripts/eval/promptfoo/entry';
 
 vi.mock('node:child_process', async (original) => ({
-  ...await original<typeof import('node:child_process')>(), fork:vi.fn()
+  ...await original<typeof import('node:child_process')>(), fork: vi.fn()
 }));
 
 const selector = [
@@ -23,7 +23,7 @@ describe('评测集入口', () => {
     const log = vi.spyOn(console,'log').mockImplementation(() => {});
     const child = new EventEmitter() as ChildProcess;
     child.send = () => {
-      child.emit('message',{ planned:24 });
+      child.emit('message',{ planned: 24 });
       child.emit('close',1);
       return true;
     };

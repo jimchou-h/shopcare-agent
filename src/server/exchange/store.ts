@@ -116,73 +116,73 @@ export interface ExchangeStore {
    *
    * 旧摘要会被标记为已替换，即使顾客拿到过旧标识也无法继续提交。
    */
-  replacePreview(input: ExchangePreviewInput): ExchangePreviewRecord | null;
+  replacePreview: (input: ExchangePreviewInput) => ExchangePreviewRecord | null;
   /** 当前访客的同一订单已有退货申请时，换货预览和首次提交在写事务内复核。 */
-  hasSubmittedReturn(visitorId: string, orderId: string): boolean;
+  hasSubmittedReturn: (visitorId: string, orderId: string) => boolean;
   /** 按访客与订单共同定位已受理的申请，越界访问与不存在返回相同结果。 */
-  findExchangeApplication(visitorId: string, orderId: string): ExchangeApplicationRecord | null;
+  findExchangeApplication: (visitorId: string, orderId: string) => ExchangeApplicationRecord | null;
   /**
    * 只读统计某订单的申请记录数，不对业务层开放写入。
    *
    * 幂等回执一致不等于只写入一次；评测据此核对实际落库数量。
    * 必需成员确保仓储替身也不会因缺少实现而把"未统计"误当成"零写入"。
    */
-  countApplications(orderId: string): number;
+  countApplications: (orderId: string) => number;
   /**
    * 取得写锁后统一取时，复核会话、摘要、订单归属与当前资格，再写入申请。
    *
    * 确认标识是幂等键：同一确认重复或并发提交返回原申请；同一订单只保留一笔申请。
    * 提交成功后清除该访客的办理进度。
    */
-  confirmExchange(input: ConfirmExchangeInput): ConfirmExchangeResult;
+  confirmExchange: (input: ConfirmExchangeInput) => ConfirmExchangeResult;
   /** 从原因步骤重新开始一段办理；已有进度会被重置，返回新步骤的交互标识。 */
-  startFlow(input: StartExchangeFlowInput): string;
+  startFlow: (input: StartExchangeFlowInput) => string;
   /**
    * 原子退回原因步骤：作废摘要与确认、撤销下游申报、清除原因说明并轮换标识。
    * 重新核对归属、步骤、标识、摘要有效期、人工状态和未提交条件；失败不改状态。
    */
-  editReason(
+  editReason: (
     visitorId: string,
     input: EditExchangeReasonInput,
     now: number
-  ): EditExchangeReasonResult;
+  ) => EditExchangeReasonResult;
   /**
    * 原子恢复过期的确认办理：作废旧摘要并清空说明，把同单进度重置到原因步骤。
    *
    * 只在本人同单进度处于 confirmation、摘要已过期、未提交申请且无人工接管时生效；
    * 成功时轮换交互标识与办理关联标识，供新一轮办理使用。
    */
-  restartExpiredFlow(visitorId: string, now: number): RestartExpiredFlowResult;
+  restartExpiredFlow: (visitorId: string, now: number) => RestartExpiredFlowResult;
   /** 读取当前访客的办理进度；不存在时返回 null。 */
-  findFlow(visitorId: string): ExchangeFlowRecord | null;
+  findFlow: (visitorId: string) => ExchangeFlowRecord | null;
   /**
    * 记录换货原因并进入商品申报步骤，返回申报步骤的新交互标识。
    * 只有「其他原因」可带说明；传入空值会清除上一次的说明。
    */
-  setFlowReason(visitorId: string, reason: ExchangeReason, now: number, reasonNote?: string): string;
+  setFlowReason: (visitorId: string, reason: ExchangeReason, now: number, reasonNote?: string) => string;
   /** 为当前步骤生成新的交互标识；没有进度时返回 null。 */
-  rotateFlowInteraction(visitorId: string, now: number): string | null;
+  rotateFlowInteraction: (visitorId: string, now: number) => string | null;
   /** 保存商品申报；步骤保持为申报，直到生成摘要。 */
-  setFlowDeclaration(
+  setFlowDeclaration: (
     visitorId: string,
     declaration: ExchangeDeclaration,
     now: number
-  ): void;
+  ) => void;
   /** 摘要生成后进入确认步骤，并记录摘要有效期供恢复时展示。 */
-  setFlowConfirmation(
+  setFlowConfirmation: (
     visitorId: string,
     confirmationId: string,
     expiresAt: number,
     now: number
-  ): void;
+  ) => void;
   /** 只删除办理进度，不影响任何摘要；用于已提交后清理遗留状态。 */
-  clearFlow(visitorId: string): void;
+  clearFlow: (visitorId: string) => void;
   /**
    * 取消办理：撤销该访客尚未使用的摘要并删除进度。
    *
    * 返回是否存在可取消的进度，便于接口区分「已取消」与「本就未办理」。
    */
-  cancelFlow(visitorId: string, now: number): boolean;
+  cancelFlow: (visitorId: string, now: number) => boolean;
 }
 
 /** 申请编号的字符集，去掉易混淆的 I、O、0、1。 */
@@ -455,7 +455,8 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
           clearIneligibleNote.run(input.confirmationId);
           db.exec('COMMIT');
           return {
-            outcome: 'ineligible', reason: 'return_exists',
+            outcome: 'ineligible',
+reason: 'return_exists',
             ...(summaryFlowId ? { flowId: summaryFlowId } : {})
           };
         }

@@ -1,6 +1,5 @@
 import type { DeploymentMode, DirectAnswerConfig, PolicyAnswerChain, RetrievalStrategy } from '../config.js';
 import type {
-  DeepSeekFailureReason,
   DeepSeekGenerator,
   EvidenceCandidate
 } from '../deepseek/client.js';
@@ -14,7 +13,6 @@ import { corpusSignatureOf, type PolicyVectorIndexLoad } from '../faq/policy-vec
 import { POLICY_RERANK_POOL, reciprocalRankFusion, rerankCandidates, type RerankClient } from '../faq/hybrid.js';
 import { entryAnswersQuestion, retrieveFaq } from '../faq/retrieve.js';
 import {
-  entryAppliesToQuestion,
   selectCandidateEvidence,
   type CandidateEvidenceContext,
   type CandidateEvidenceSelection
@@ -42,11 +40,11 @@ type SelectedEvidence =
 /** 受控对照可提供普通政策的候选选择函数，与该选择器使用的精排范围一起传入。 */
 export interface PolicyCandidateSelection {
   rerankPool: 5 | 10;
-  select(
+  select: (
     question: string,
-    ranked: readonly { id: string }[],
+    ranked: ReadonlyArray<{ id: string }>,
     corpus: readonly FaqEntry[]
-  ): SelectedEvidence;
+  ) => SelectedEvidence;
 }
 
 export interface AnswerChatDeps {
@@ -300,8 +298,7 @@ export function hasUniqueKeywordFocus(
   const normalized = question.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
   const countOf = (entry: FaqEntry): number =>
     entry.keywords.filter((keyword) =>
-      normalized.includes(keyword.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, ''))
-    ).length;
+      normalized.includes(keyword.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, ''))).length;
   const topCount = countOf(corpus.find((entry) => entry.id === topId)!);
   if (topCount < 1) {
     return false;

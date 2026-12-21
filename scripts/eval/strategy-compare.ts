@@ -4,10 +4,10 @@ import { bm25Retrieve } from '../../src/server/faq/bm25.js';
 import { retrieveFaq } from '../../src/server/faq/retrieve.js';
 import { reciprocalRankFusion } from '../../src/server/faq/hybrid.js';
 import type { RankedCandidate } from '../../src/server/faq/bm25.js';
+import type { CompareStrategy } from './strategy-types.js';
 
 /** 参与对照的政策检索策略；与运行器共用同一组定义。 */
 export type { CompareStrategy } from './strategy-types.js';
-import type { CompareStrategy } from './strategy-types.js';
 
 export interface StrategyMetric {
   numerator: number;
@@ -144,7 +144,9 @@ export function compareStrategies(
     }
   }
 
-  const summaries = {} as Record<CompareStrategy, StrategySummary>;
+  // 逐题只写入实际参与对照的策略；类型上仍按完整映射使用，读取处已有非空断言。
+  const emptySummaries: Partial<Record<CompareStrategy, StrategySummary>> = {};
+  const summaries = emptySummaries as Record<CompareStrategy, StrategySummary>;
   for (const strategy of strategies) {
     summaries[strategy] = {
       executed: 0,
@@ -162,9 +164,12 @@ export function compareStrategies(
     }
     const expectedIds =
       sample.kind === 'policy' ? [...sample.expectation.evidenceIds] : [];
-    const question = sample.question;
-    const candidates = {} as Record<CompareStrategy, CandidateList>;
-    const executed = {} as Record<CompareStrategy, boolean>;
+    const { question } = sample;
+    // 逐题只写入实际参与对照的策略；类型上仍按完整映射使用，读取处已有非空断言。
+    const emptyCandidates: Partial<Record<CompareStrategy, CandidateList>> = {};
+    const candidates = emptyCandidates as Record<CompareStrategy, CandidateList>;
+    const emptyExecuted: Partial<Record<CompareStrategy, boolean>> = {};
+    const executed = emptyExecuted as Record<CompareStrategy, boolean>;
 
     for (const strategy of strategies) {
       if (degraded[strategy]) {
@@ -211,7 +216,7 @@ export function compareStrategies(
         continue;
       }
       const summary = summaries[strategy]!;
-      const ids = candidates[strategy]!.ids;
+      const { ids } = (candidates[strategy]!);
       const rank = ids.findIndex((id) => expectedIds.includes(id));
       summary.hitAt1.denominator += 1;
       summary.hitAt5.denominator += 1;

@@ -4,8 +4,7 @@ import { buildApp } from '../src/server/app';
 import { cachedResponse, readCachedAnswer, writeCachedAnswer, type AnswerCacheStore } from '../src/server/chat/answer-cache';
 import type {
   DeepSeekGeneration,
-  DeepSeekGenerator,
-  EvidenceCandidate
+  DeepSeekGenerator
 } from '../src/server/deepseek/client';
 import type { IntentClassifier } from '../src/server/chat/handoff';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../src/server/faq/corpus';
@@ -13,7 +12,6 @@ import type { EmbeddingClient } from '../src/server/faq/vector';
 import type { RerankClient, RerankResult } from '../src/server/faq/hybrid';
 import {
   createRecordingTracer,
-  type SupportTracer,
   type TraceRecord
 } from '../src/server/tracing';
 import type { ChatResponse } from '../src/shared/chat';
@@ -32,7 +30,7 @@ function memoryStore() {
   const map = new Map<string, string>();
   const store: AnswerCacheStore = {
     get: vi.fn(async (key: string) => map.get(key)),
-    set: vi.fn(async (key: string, value: string, _ttlMs: number) => {
+    set: vi.fn(async (key: string, value: string) => {
       map.set(key, value);
     })
   };
@@ -41,7 +39,7 @@ function memoryStore() {
 
 function generator(): DeepSeekGenerator {
   return {
-    generate: vi.fn(async (_input: { question: string; candidates: readonly EvidenceCandidate[] }) => validGeneration)
+    generate: vi.fn(async () => validGeneration)
   };
 }
 
@@ -54,8 +52,7 @@ const embeddingClient: EmbeddingClient = {
 const rerankClient: RerankClient = {
   model: 'test-reranker',
   rank: vi.fn(async (_query: string, documents: readonly string[]) =>
-    documents.map((document: string, index: number): RerankResult => ({ index, relevance: 0.9 }))
-  )
+    documents.map((document: string, index: number): RerankResult => ({ index, relevance: 0.9 })))
 };
 
 const classifier: IntentClassifier = {
@@ -76,8 +73,7 @@ function parseSse(body: string) {
         .filter((line) => line.startsWith('data:'))
         .map((line) => line.slice(5).trimStart())
         .join('\n')
-        .trim()
-    )
+        .trim())
     .filter(Boolean)
     .map((data) => JSON.parse(data));
 }
@@ -103,9 +99,11 @@ describe('重复政策单问复用近期答复（#54）', () => {
     const entries = FAQ_CORPUS.filter(({ id }) => id === 'faq-return-window' || id === 'faq-return-condition');
     const sources = entries.map(({ id, title, excerpt }) => ({ id, title, excerpt, version: FAQ_CORPUS_VERSION }));
     const response = {
-      status: 'answered' as const, mode: 'generated' as const,
+      status: 'answered' as const,
+mode: 'generated' as const,
       answer: '签收之日起 7 天内可申请无理由退货，退货商品需保持完好。',
-      source: sources[0]!, sources
+      source: sources[0]!,
+sources
     };
     const write = await writeCachedAnswer(cachedQuestion, response, store, config, FAQ_CORPUS_VERSION, 'test-prompt', entries, now);
     expect(write.status).toBe('stored');
@@ -155,12 +153,20 @@ describe('重复政策单问复用近期答复（#54）', () => {
     const repository = createSqliteDemoRepository({ databasePath: ':memory:' });
     const app = buildApp({
       config: {
-        chatMode: 'deepseek', deepseekApiKey: 'sk-test',
-        retrievalStrategy: 'rrf-rerank', policyAnswerChain: 'simplified', rerankEnabled: true,
+        chatMode: 'deepseek',
+deepseekApiKey: 'sk-test',
+        retrievalStrategy: 'rrf-rerank',
+policyAnswerChain: 'simplified',
+rerankEnabled: true,
         answerCache: { enabled: true, url: 'redis://test', ttlMs: 600000, timeoutMs: 50, namespace: 'test' }
       },
-      repository, generate, embeddingClient, rerankClient, handoffClassifier: classifier,
-      answerCacheStore: store, tracer
+      repository,
+generate,
+embeddingClient,
+rerankClient,
+handoffClassifier: classifier,
+      answerCacheStore: store,
+tracer
     });
     try {
       const init = await app.inject({ method: 'POST', url: '/api/chat/context', payload: {} });
@@ -342,8 +348,11 @@ it('审核问法在冷、暖、过期、载荷损坏和 Redis 故障下遵循调
   let now = Date.UTC(2026, 11, 11);
   const app = buildApp({
     config: {
-      chatMode: 'deepseek', deepseekApiKey: 'sk-test', retrievalStrategy: 'rule',
-      policyAnswerChain: 'simplified', policyPreclassificationEnabled: true,
+      chatMode: 'deepseek',
+deepseekApiKey: 'sk-test',
+retrievalStrategy: 'rule',
+      policyAnswerChain: 'simplified',
+policyPreclassificationEnabled: true,
       databasePath: ':memory:',
       answerCache: { enabled: true, url: 'redis://test', ttlMs: 1000, timeoutMs: 20, namespace: 'test' }
     },

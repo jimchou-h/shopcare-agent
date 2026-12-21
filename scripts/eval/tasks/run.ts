@@ -20,7 +20,7 @@ const save = (name: string, data: unknown) =>
   writeFileSync(resolve(dir, name), JSON.stringify(data, null, 2));
 const hash = createHash('sha256');
 for (const file of readdirSync('scripts/eval/tasks').sort()) {
-  if (file.endsWith('.ts')) hash.update(file).update(readFileSync('scripts/eval/tasks/' + file));
+  if (file.endsWith('.ts')) hash.update(file).update(readFileSync(`scripts/eval/tasks/${file}`));
 }
 const identity = {
   suite: 'shopcare-tasks-v1',
@@ -55,8 +55,7 @@ function localTrace() {
       export(items, done) {
         for (const span of items) {
           stages.push(span.name);
-          if (span.name === 'shopcare.request')
-            apiMs.push(Math.round(span.duration[0] * 1000 + span.duration[1] / 1e6));
+          if (span.name === 'shopcare.request') apiMs.push(Math.round(span.duration[0] * 1000 + span.duration[1] / 1e6));
         }
         done({ code: 0 });
       },
@@ -96,7 +95,7 @@ const provider: ApiProvider = {
       row.reason = 'budget_denied';
     }
     rows.push(row);
-    appendFileSync(resolve(dir, 'attempts.jsonl'), JSON.stringify(row) + '\n');
+    appendFileSync(resolve(dir, 'attempts.jsonl'), `${JSON.stringify(row)}\n`);
     console.log(key, row.pass, row.reason, usage.calls, ms);
     return { output: row.pass ? 'PASS' : 'FAIL', metadata: { key, reason: row.reason } };
   }

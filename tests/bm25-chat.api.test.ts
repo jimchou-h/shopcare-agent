@@ -41,7 +41,6 @@ describe('BM25 策略问答入口', () => {
 
   it('非法策略名被配置拒绝，不静默当成默认', async () => {
     expect(() =>
-      buildApp({ config: { chatMode: 'preset', retrievalStrategy: 'magic' as 'rule' } })
-    ).toThrow(/retrievalStrategy|检索策略/);
+      buildApp({ config: { chatMode: 'preset', retrievalStrategy: 'magic' as 'rule' } })).toThrow(/retrievalStrategy|检索策略/);
   });
 });

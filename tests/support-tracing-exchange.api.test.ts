@@ -16,7 +16,7 @@ interface Harness {
   app: FastifyInstance;
   records: TraceRecord[];
   repository: ReturnType<typeof createSqliteDemoRepository>;
-  close(): Promise<void>;
+  close: () => Promise<void>;
 }
 
 async function createHarness(options: { tracing: boolean }): Promise<Harness> {
@@ -118,7 +118,7 @@ describe('查单与换货办理追踪', () => {
     expect(
       startRecord.spans.find((span) => span.name === 'chat.route')?.attributes.step
     ).toBe('reason');
-    const flowId = startRecord.attributes.flowId;
+    const { flowId } = startRecord.attributes;
     expect(flowId).toMatch(/^flow_/);
 
     const reason = await ask(harness.app, '质量问题', cookie);
@@ -127,7 +127,7 @@ describe('查单与换货办理追踪', () => {
     const summary = await ask(harness.app, '齐全', cookie);
     const summaryRecord = recordOf(harness.records, summary);
     expect(summaryRecord.attributes.flowId).toBe(flowId);
-    const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+    const { confirmationId } = summary.json<{ confirmationId: string }>();
 
     // 确认请求单独一条 Trace，但通过关联标识回到同一办理。
     const first = await confirm(harness.app, confirmationId, cookie);
@@ -293,8 +293,8 @@ describe('其他原因说明的隐私边界（2.3）', () => {
     const repository = createSqliteDemoRepository({ databasePath: ':memory:' });
     const faq = FAQ_CORPUS.find((entry) => entry.id === 'faq-exchange-window')!;
     const cacheStore = {
-      get: vi.fn(async (_key: string) => undefined),
-      set: vi.fn(async (_key: string, _value: string, _ttl: number) => undefined)
+      get: vi.fn(async () => undefined),
+      set: vi.fn(async () => undefined)
     };
     const classify = vi.fn(async () => 'policy' as const);
     const generate = vi.fn(async () => ({
@@ -344,11 +344,13 @@ describe('其他原因说明的隐私边界（2.3）', () => {
         url: '/api/chat/context',
         headers: headers(cookie)
       });
-      const contextId = context.json<{ contextId: string }>().contextId;
+      const { contextId } = context.json<{ contextId: string }>();
       const withContext = { ...headers(cookie), [CHAT_CONTEXT_HEADER]: contextId };
       // 先建立一条真实咨询焦点，再确认说明动作没有借它外泄。
       const policy = await app.inject({
-        method: 'POST', url: '/api/chat', headers: withContext,
+        method: 'POST',
+url: '/api/chat',
+headers: withContext,
         payload: { question: '退货期限是多久？' }
       });
       expect(policy.json()).toMatchObject({ status: 'answered' });
@@ -359,12 +361,16 @@ describe('其他原因说明的隐私边界（2.3）', () => {
       const toolBefore = orderTool.getStatus.mock.calls.length;
 
       const start = await app.inject({
-        method: 'POST', url: '/api/chat', headers: headers(cookie),
+        method: 'POST',
+url: '/api/chat',
+headers: headers(cookie),
         payload: { question: '我想换货' }
       });
-      const interactionId = start.json<{ interactionId: string }>().interactionId;
+      const { interactionId } = start.json<{ interactionId: string }>();
       const note = await app.inject({
-        method: 'POST', url: '/api/chat', headers: headers(cookie),
+        method: 'POST',
+url: '/api/chat',
+headers: headers(cookie),
         payload: {
           action: { type: 'exchange_reason', interactionId, value: 'other', reasonNote: marker }
         }
@@ -379,11 +385,15 @@ describe('其他原因说明的隐私边界（2.3）', () => {
 
       // 后续正常问答仍可沿用咨询焦点与本人订单，但不回带说明原文。
       await app.inject({
-        method: 'POST', url: '/api/chat', headers: withContext,
+        method: 'POST',
+url: '/api/chat',
+headers: withContext,
         payload: { question: '它的配件呢？' }
       });
       await app.inject({
-        method: 'POST', url: '/api/chat', headers: headers(cookie),
+        method: 'POST',
+url: '/api/chat',
+headers: headers(cookie),
         payload: { question: `查订单 ${orderId}` }
       });
 

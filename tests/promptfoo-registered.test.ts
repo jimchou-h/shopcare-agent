@@ -76,7 +76,7 @@ function fixture() {
 it('完整性、路径、授权用途在调度前核验', () => {
   const { root, save, item, register } = fixture();
   expect(loadRegression(root, version).success).toBe(true);
-  expect(() => loadRegression(root, group + '-v002')).toThrow();
+  expect(() => loadRegression(root, `${group}-v002`)).toThrow();
   item.dataset.path = '../cases.json';
   register();
   expect(() => loadRegression(root, version)).toThrow();
@@ -98,8 +98,8 @@ it('另一注册版本只改数据，真实 CLI 只提供聚合且不写公共�
       'tsx',
       'scripts/eval/promptfoo/entry.ts',
       '--collection=regression',
-      '--group=' + group,
-      '--version=' + version
+      `--group=${group}`,
+      `--version=${version}`
     ],
     {
       encoding: 'utf8',

@@ -183,7 +183,7 @@ describe('改地址办理的恢复、取消与越界防护', () => {
       const { cookie } = await claim(app);
       await ask(app, '我要改地址', cookie);
       const summary = await ask(app, FULL_ADDRESS, cookie);
-      const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+      const { confirmationId } = summary.json<{ confirmationId: string }>();
 
       const cancelled = await ask(app, '取消改地址', cookie);
       expect(cancelled.json()).toMatchObject({ status: 'address_flow', outcome: 'cancelled' });
@@ -202,7 +202,7 @@ describe('改地址办理的恢复、取消与越界防护', () => {
       const { cookie } = await claim(app);
       await ask(app, '我要改地址', cookie);
       const summary = await ask(app, FULL_ADDRESS, cookie);
-      const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+      const { confirmationId } = summary.json<{ confirmationId: string }>();
 
       // 确认前把未发货订单改成已发货，模拟资格变化。
       db.prepare("UPDATE shipping_orders SET status = '已发货'").run();

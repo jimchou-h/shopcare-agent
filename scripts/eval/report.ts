@@ -69,9 +69,9 @@ export function writeStrategyComparison(
 
 function phaseCells(phase: StrategyPhase): string {
   const ratio = (metric: { numerator: number; denominator: number }): string =>
-    metric.denominator === 0
+    (metric.denominator === 0
       ? `N/A (0/${metric.denominator})`
-      : `${((metric.numerator / metric.denominator) * 100).toFixed(1)}% (${metric.numerator}/${metric.denominator})`;
+      : `${((metric.numerator / metric.denominator) * 100).toFixed(1)}% (${metric.numerator}/${metric.denominator})`);
   return [
     String(phase.executed),
     ratio(phase.responseAccuracy),
@@ -215,8 +215,7 @@ export function formatChainComparison(comparison: ChainComparison, jsonFileName 
         formatRatio(phase.hitAt5.numerator, phase.hitAt5.denominator),
         formatRatio(phase.noAnswerFalseAnswer.numerator, phase.noAnswerFalseAnswer.denominator),
         ...(['recall', 'ranking', 'evidence', 'final'] as const).map((stage) =>
-          formatRatio(phase.failureStages[stage].numerator, phase.failureStages[stage].denominator)
-        ),
+          formatRatio(phase.failureStages[stage].numerator, phase.failureStages[stage].denominator)),
         String(phase.latency.e2eP95Ms),
         String(phase.retrievalP95Ms)
       ];

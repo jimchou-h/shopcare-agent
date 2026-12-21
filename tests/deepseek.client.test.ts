@@ -39,11 +39,12 @@ function completion(content: unknown) {
 }
 
 function providerResponse(body: unknown, status = 200): Response {
-  return {
+  const response = {
     ok: status >= 200 && status < 300,
     status,
     json: async () => body
-  } as Response;
+  };
+  return response as Response;
 }
 
 function createClient(
@@ -181,7 +182,7 @@ describe('DeepSeek 客户端请求边界', () => {
     const fetchImpl = vi.fn(
       (_url: string, init?: RequestInit) =>
         new Promise<Response>((resolve) => {
-          resolve({
+          const response = {
             ok: true,
             status: 200,
             json: () =>
@@ -190,7 +191,8 @@ describe('DeepSeek 客户端请求边界', () => {
                   reject(new DOMException('Aborted', 'AbortError'));
                 });
               })
-          } as Response);
+          };
+          resolve(response as Response);
         })
     );
     const client = createClient(fetchImpl as unknown as typeof fetch, 20);

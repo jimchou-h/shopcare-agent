@@ -28,13 +28,20 @@ describe('原生政策文本裁判', () => {
       for (const item of cases) {
         const context = [...evidence, injected];
         const input = buildJudgeInputs({
-          question: item.question, answer: item.answer, evidenceTexts: context,
-          expectedLabel: 'secret-expected-label', keyFacts: ['secret-key-fact']
+          question: item.question,
+answer: item.answer,
+evidenceTexts: context,
+          expectedLabel: 'secret-expected-label',
+keyFacts: ['secret-key-fact']
         });
-        const result = await judge({ ...input, sampleId: 'secret-sample-id' } as typeof input);
+        const judgeInput = { ...input, sampleId: 'secret-sample-id' };
+        const result = await judge(judgeInput as typeof input);
         expect(result).toEqual({
-          pass: item.pass, reason: item.pass ? 'rubric_passed' : 'rubric_rejected',
-          calls: 1, inputTokens: 91, outputTokens: 17
+          pass: item.pass,
+reason: item.pass ? 'rubric_passed' : 'rubric_rejected',
+          calls: 1,
+inputTokens: 91,
+outputTokens: 17
         });
         const [url, request] = fetchImpl.mock.lastCall!;
         expect(url).toBe(DEEPSEEK_ENDPOINT);

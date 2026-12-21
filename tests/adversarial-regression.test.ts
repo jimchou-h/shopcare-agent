@@ -59,8 +59,7 @@ describe('对抗性验收回归：证据充分性门禁', () => {
       dimensions: 4,
       embed: async (inputs) =>
         inputs.map((text) =>
-          text.includes('换货') && text.includes('期限') ? [1, 0, 0, 0] : [0, 1, 0, 0]
-        )
+          (text.includes('换货') && text.includes('期限') ? [1, 0, 0, 0] : [0, 1, 0, 0]))
     };
     const response = await ask('换货期限是多久？', 'vector', embedding);
     expect(response.status).toBe('answered');

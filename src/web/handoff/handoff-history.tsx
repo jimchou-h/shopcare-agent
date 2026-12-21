@@ -61,10 +61,10 @@ function ClosedTicketHistory({ currentTicketId, onSessionExpired, onReadHistory 
         sessionExpired();
         return;
       }
-      setPage((previous) => before === undefined || !previous ? result.page : {
+      setPage((previous) => (before === undefined || !previous ? result.page : {
         tickets: [...previous.tickets, ...result.page.tickets],
         nextCursor: result.page.nextCursor
-      });
+      }));
     } catch {
       if (!controller.signal.aborted) setFailed(true);
     } finally {
@@ -78,9 +78,9 @@ function ClosedTicketHistory({ currentTicketId, onSessionExpired, onReadHistory 
   }, [load]);
 
   if (expired) return <p role="status">演示会话已失效。</p>;
-  if (!page) return failed ? (
+  if (!page) { return failed ? (
     <div role="alert">暂时无法读取工单历史。 <Button size="small" onClick={() => void load()}>重试</Button></div>
-  ) : <p role="status">正在读取工单历史…</p>;
+  ) : <p role="status">正在读取工单历史…</p>; }
 
   const visibleTickets = page.tickets.filter((ticket) => ticket.ticketId !== currentTicketId);
   const next = page.nextCursor;
@@ -90,10 +90,14 @@ function ClosedTicketHistory({ currentTicketId, onSessionExpired, onReadHistory 
         <ul className="handoff-history__tickets" aria-label="已结束工单">
           {visibleTickets.map((ticket) => (
             <li key={ticket.ticketId}>
-              <Button size="small" aria-pressed={selected?.ticketId === ticket.ticketId} onClick={() => {
+              <Button
+                size="small"
+                aria-pressed={selected?.ticketId === ticket.ticketId}
+                onClick={() => {
                 onReadHistory?.();
                 setSelected(ticket);
-              }}>
+              }}
+              >
                 查看工单 {ticket.ticketId}
               </Button>
             </li>
@@ -101,10 +105,15 @@ function ClosedTicketHistory({ currentTicketId, onSessionExpired, onReadHistory 
         </ul>
       ) : next === null && <p>暂无其他已结束工单。</p>}
       {next !== null && (
-        <Button size="small" loading={loading} onClick={() => {
+        <Button
+          size="small"
+          loading={loading}
+          onClick={() => {
           onReadHistory?.();
           void load(next);
-        }}>更早的工单</Button>
+        }}
+        >更早的工单
+        </Button>
       )}
       {failed && <p role="alert">暂时无法读取更早的工单，请重试。</p>}
       {selected && (

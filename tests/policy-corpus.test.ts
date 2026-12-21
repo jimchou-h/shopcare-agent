@@ -77,7 +77,7 @@ describe('政策语料索引构建', () => {
     expect(verifyCorpusIndex(index, sources())).toEqual([]);
     const drifted = verifyCorpusIndex(
       index,
-      sources({ policies: [{ path: 'exchange.md', content: POLICY_A + '\n补充条款。\n' }] })
+      sources({ policies: [{ path: 'exchange.md', content: `${POLICY_A}\n补充条款。\n` }] })
     );
     expect(drifted.length).toBeGreaterThan(0);
     expect(drifted.some((problem) => problem.includes('指纹'))).toBe(true);

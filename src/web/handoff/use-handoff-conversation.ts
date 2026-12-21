@@ -50,7 +50,7 @@ export function useHandoffConversation() {
         setReconnecting(false);
         if (result.kind === 'session_required') return;
 
-        let cursor = result.conversation.cursor;
+        let { cursor } = result.conversation;
         const subscription = new EventSource(`/api/handoff/events?cursor=${cursor}`);
         source = subscription;
         subscription.addEventListener('open', () => {
@@ -94,7 +94,8 @@ export function useHandoffConversation() {
             const ticket = sameTicket ? latestTicket(previous, event.ticket) : event.ticket;
             const messages = sameTicket ? value.conversation.messages : [];
             return {
-              kind: 'ready', conversation: { ...value.conversation, ticket, messages },
+              kind: 'ready',
+conversation: { ...value.conversation, ticket, messages },
               closeConfirmed: event.ticket.state === 'closed' || (sameTicket && value.closeConfirmed)
             };
           });

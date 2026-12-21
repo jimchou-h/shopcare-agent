@@ -66,7 +66,7 @@ interface FaqBlock {
 }
 
 /** 按 `## 条款ID` 切分 Markdown，返回条款 ID 与块内文本行。 */
-function splitBlocks(content: string, kind: '政策' | 'FAQ'): Map<string, string[]> {
+function splitBlocks(content: string): Map<string, string[]> {
   const blocks = new Map<string, string[]>();
   let currentId: string | undefined;
   for (const line of content.split(/\r?\n/u)) {
@@ -90,7 +90,7 @@ function splitBlocks(content: string, kind: '政策' | 'FAQ'): Map<string, strin
 function parsePolicyBlocks(documents: readonly CorpusDocument[], problems: string[]) {
   const parsed = new Map<string, PolicyBlock>();
   for (const document of documents) {
-    for (const [id, lines] of splitBlocks(document.content, '政策')) {
+    for (const [id, lines] of splitBlocks(document.content)) {
       const excerptLines: string[] = [];
       let answer = '';
       let title = '';
@@ -125,7 +125,7 @@ function parsePolicyBlocks(documents: readonly CorpusDocument[], problems: strin
 function parseFaqBlocks(documents: readonly CorpusDocument[], problems: string[]) {
   const parsed = new Map<string, FaqBlock>();
   for (const document of documents) {
-    for (const [id, lines] of splitBlocks(document.content, 'FAQ')) {
+    for (const [id, lines] of splitBlocks(document.content)) {
       const questions: string[] = [];
       const keywords: string[] = [];
       for (const line of lines) {
@@ -169,8 +169,7 @@ function fingerprintOf(
   // 能力声明按稳定键排序，声明顺序变化不应造成指纹漂移。
   const normalizedCapabilities = [...capabilities]
     .sort((a, b) =>
-      `${a.clauseId}|${a.topic}|${a.matter}`.localeCompare(`${b.clauseId}|${b.topic}|${b.matter}`)
-    )
+      `${a.clauseId}|${a.topic}|${a.matter}`.localeCompare(`${b.clauseId}|${b.topic}|${b.matter}`))
     .map((entry) => ({
       clauseId: entry.clauseId,
       corpusVersion: entry.corpusVersion,

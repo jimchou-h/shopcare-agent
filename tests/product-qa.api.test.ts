@@ -115,7 +115,7 @@ describe('POST /api/chat 商品单问使用固定资料模板', () => {
     const { generator, generate, streamPolicy } = zeroGenerate();
     const app = productApp(generator);
     try {
-      const answers: Extract<ChatResponse, { status: 'answered' }>[] = [];
+      const answers: Array<Extract<ChatResponse, { status: 'answered' }>> = [];
       for (const question of ['L1 的续航多久？', 'L1 充满电能听几小时？', 'L1 的防水等级是多少？']) {
         const body = await ask(app, question);
         expect(body.status).toBe('answered');

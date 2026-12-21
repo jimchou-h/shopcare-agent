@@ -622,7 +622,10 @@ describe('影子对照评测', () => {
           throw new ChatUpstreamError('timeout');
         }
       },
-      observePolicyCandidates: createShadowIntentObserver({ enabled: true, observe: (verdict) => verdicts.push(verdict) }),
+      observePolicyCandidates: createShadowIntentObserver({
+        enabled: true,
+        observe: (shadowVerdict) => verdicts.push(shadowVerdict)
+      }),
       rateLimit: { limit: 100_000, windowMs: 60_000 }
     });
     try {
@@ -712,8 +715,9 @@ describe('影子对照评测', () => {
 
   it('预算冻结为 200ms，空题集不能给出通过结论', async () => {
     expect(() => parseShadowArgs(['--budget-ms=999999'])).toThrow();
+    const emptyDataset = { ...DATASET, samples: [] };
     await expect(
-      comparison({ dataset: { ...DATASET, samples: [] } as never })
+      comparison({ dataset: emptyDataset as never })
     ).rejects.toThrow();
   });
 

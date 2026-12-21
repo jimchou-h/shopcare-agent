@@ -98,7 +98,7 @@ const completionSchema = z.object({
  */
 function parseTelemetry(payload: { model?: unknown; usage?: unknown }): GenerationTelemetry | undefined {
   const telemetry: GenerationTelemetry = {};
-  const model = payload.model;
+  const { model } = payload;
   if (
     typeof model === 'string' &&
     model.length > 0 &&
@@ -108,7 +108,7 @@ function parseTelemetry(payload: { model?: unknown; usage?: unknown }): Generati
     telemetry.model = model;
   }
 
-  const usage = payload.usage;
+  const { usage } = payload;
   if (typeof usage === 'object' && usage !== null && !Array.isArray(usage)) {
     const { prompt_tokens: input, completion_tokens: output } = usage as Record<string, unknown>;
     if (
@@ -161,11 +161,11 @@ export interface MultiGeneration {
 
 export interface MultiGenerationInput {
   wholeQuestion?: true;
-  items: readonly {
+  items: ReadonlyArray<{
     id: PolicyItemId;
     question: string;
     candidates: readonly EvidenceCandidate[];
-  }[];
+  }>;
 }
 
 /** 顶层只接受 items 数组；子项再逐条校验，坏项不牵连另一项。 */
@@ -196,17 +196,17 @@ export const multiGenerationSchema = z
   .strict();
 
 export interface DeepSeekGenerator {
-  generate(input: {
+  generate: (input: {
     question: string;
     candidates: readonly EvidenceCandidate[];
-  }): Promise<DeepSeekGeneration>;
+  }) => Promise<DeepSeekGeneration>;
   /** 双诉求共享回答调用；未实现的客户端不会对 v2 请求开放多诉求。 */
-  generateMulti?(input: MultiGenerationInput): Promise<MultiGeneration>;
-  streamPolicy?(
+  generateMulti?: (input: MultiGenerationInput) => Promise<MultiGeneration>;
+  streamPolicy?: (
     input: MultiGenerationInput,
     onItem: (item: MultiGenerationItem) => void,
     signal: AbortSignal
-  ): Promise<GenerationTelemetry | undefined>;
+  ) => Promise<GenerationTelemetry | undefined>;
 }
 
 export interface DeepSeekClientOptions {
@@ -384,8 +384,11 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
       } finally {
         clearTimeout(timer);
         recordUpstream({
-          operation: 'generation', headersMs, firstContentMs,
-          completeMs: elapsedMs(started), result,
+          operation: 'generation',
+headersMs,
+firstContentMs,
+          completeMs: elapsedMs(started),
+result,
           ...(streamStatus ? { streamStatus } : {})
         });
       }
@@ -590,8 +593,8 @@ export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGe
         // 单个子项字段非法只是这一项不可用；其余通过校验的子项照常进入逐项核验。
         const items = parsed.data.items
           .map((entry) => multiGenerationItemSchema.safeParse(entry))
-          .filter((result): result is z.ZodSafeParseSuccess<z.infer<typeof multiGenerationItemSchema>> => result.success)
-          .map((result) => result.data);
+          .filter((checked): checked is z.ZodSafeParseSuccess<z.infer<typeof multiGenerationItemSchema>> => checked.success)
+          .map((checked) => checked.data);
         const telemetry = parseTelemetry(completion.data);
         return telemetry ? { items, telemetry } : { items };
       } catch (error) {

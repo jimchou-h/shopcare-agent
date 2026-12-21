@@ -67,7 +67,7 @@ export interface TraceRecord {
 
 /** 轨迹出口：本地 JSONL 或 OpenTelemetry/Langfuse 导出共用同一份记录。 */
 export interface TraceSink {
-  record(record: TraceRecord): void;
+  record: (record: TraceRecord) => void;
 }
 
 /**
@@ -81,17 +81,17 @@ export interface RequestTrace {
   /** 关闭追踪时为 false；调用方据此跳过响应头等对外可见行为。 */
   readonly enabled: boolean;
   /** endedAt 可显式指定结束时刻，便于补记在业务分支之后才结算的阶段。 */
-  addSpan(
+  addSpan: (
     name: SpanName,
     attributes: TraceAttributes,
     durationMs: number,
     endedAt?: number,
     status?: Exclude<SpanStatus, 'running'>
-  ): void;
+  ) => void;
   /** 阶段开始时只推送实时事件，不写入最终轨迹。 */
-  startSpan(name: SpanName, attributes: TraceAttributes): void;
-  setAttribute(name: string, value: TraceValue): void;
-  end(): void;
+  startSpan: (name: SpanName, attributes: TraceAttributes) => void;
+  setAttribute: (name: string, value: TraceValue) => void;
+  end: () => void;
 }
 
 /** 阶段状态：开始、完成、失败与取消。 */
@@ -108,7 +108,7 @@ export type SpanListener = (
 export interface SupportTracer {
   readonly mode: TraceMode;
   /** traceId 由上游 HTTP 请求传播时传入；跨进程工具执行沿用同一个标识。 */
-  start(input: { route: TraceRoute; traceId?: string; onSpan?: SpanListener }): RequestTrace;
+  start: (input: { route: TraceRoute; traceId?: string; onSpan?: SpanListener }) => RequestTrace;
   /** 关闭导出端并尽力刷新队列；失败不影响已经返回的业务结果。 */
-  shutdown(): Promise<void>;
+  shutdown: () => Promise<void>;
 }

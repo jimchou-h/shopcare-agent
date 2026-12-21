@@ -76,9 +76,9 @@ describe('商品与政策联合答复的对话呈现', () => {
       ]
     };
     vi.stubGlobal('fetch', (url: string) =>
-      url === '/api/handoff/conversation'
+      (url === '/api/handoff/conversation'
         ? Promise.resolve(new Response(null, { status: 401 }))
-        : Promise.resolve(sse(response)));
+        : Promise.resolve(sse(response))));
 
     render(<App />);
     const user = userEvent.setup();

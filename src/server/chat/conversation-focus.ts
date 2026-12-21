@@ -53,7 +53,7 @@ export function commitChatFocus(
   focus: ChatFocus | undefined,
   now: number
 ): void {
-  const snapshot = context.snapshot;
+  const { snapshot } = context;
   if (!snapshot || !deps.chatContext) return;
   try {
     deps.chatContext.commit(snapshot, { ...(focus ? { focus } : {}), now });

@@ -47,10 +47,9 @@ describe('1.1 公开意图开发集', () => {
     const changed = intentDatasetSchema.parse({
       ...dataset,
       samples: dataset.samples.map((sample, index) =>
-        index === 0
+        (index === 0
           ? { ...sample, expectation: { label: sample.expectation.label === 'policy' ? 'clarify' : 'policy' } }
-          : sample
-      )
+          : sample))
     });
 
     dataset.samples.forEach((sample, index) => {

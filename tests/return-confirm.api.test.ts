@@ -43,7 +43,10 @@ beforeEach(async () => {
   timeOutBeforeWrite = false;
   attemptedOperationIds = [];
   mcp = buildOrdersMcpApp({
-    databasePath, internalToken: TOKEN, delegationSecret: SECRET, now: () => now + toolClockOffset,
+    databasePath,
+internalToken: TOKEN,
+delegationSecret: SECRET,
+now: () => now + toolClockOffset,
     tracer: createRecordingTracer({ sink: { record: (trace) => toolTraces.push(trace) } })
   });
   toolEndpoint = `${await mcp.listen({ host: '127.0.0.1', port: 0 })}/mcp`;
@@ -117,8 +120,8 @@ function counts() {
   const db = new DatabaseSync(databasePath);
   try {
     const count = (name: 'return_applications' | 'exchange_applications') =>
-      db.prepare('SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?').get('table', name)
-        ? db.prepare(`SELECT COUNT(*) AS count FROM ${name}`).get()?.count : 0;
+      (db.prepare('SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?').get('table', name)
+        ? db.prepare(`SELECT COUNT(*) AS count FROM ${name}`).get()?.count : 0);
     return { returns: count('return_applications'), exchanges: count('exchange_applications') };
   } finally {
     db.close();

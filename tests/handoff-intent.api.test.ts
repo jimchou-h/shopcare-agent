@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
+import type { ServerConfig } from '../src/server/config';
 import type { DeepSeekGeneration, DeepSeekGenerator } from '../src/server/deepseek/client';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
 import {
@@ -28,11 +29,11 @@ const validGeneration: DeepSeekGeneration = {
 
 interface Harness {
   app: FastifyInstance;
-  ask(question: string, extra?: Record<string, string>): Promise<Response>;
-  askSse(
+  ask: (question: string, extra?: Record<string, string>) => Promise<Response>;
+  askSse: (
     question: string,
     headers?: Record<string, string>
-  ): Promise<
+  ) => Promise<
     Array<{
       type?: string;
       stage?: string;
@@ -40,7 +41,7 @@ interface Harness {
       response?: { status?: string };
     }>
   >;
-  claim(): Promise<{ cookie: string; orderId: string }>;
+  claim: () => Promise<{ cookie: string; orderId: string }>;
 }
 
 function makeHarness(options: {
@@ -57,14 +58,15 @@ function makeHarness(options: {
     origin: ORIGIN,
     ...extra
   });
+  const appConfig = {
+    retrievalStrategy: 'rule',
+    policyAnswerChain: 'simplified',
+    databasePath,
+    ...options.config
+  };
   const app = buildApp({
     now: options.now,
-    config: {
-      retrievalStrategy: 'rule',
-      policyAnswerChain: 'simplified',
-      databasePath,
-      ...options.config
-    } as never,
+    config: appConfig as ServerConfig,
     ...(options.classifier ? { handoffClassifier: options.classifier } : {}),
     ...(options.generate ? { generate: options.generate } : {})
   });
@@ -93,8 +95,7 @@ function makeHarness(options: {
             .filter((line) => line.startsWith('data:'))
             .map((line) => line.slice(5).trimStart())
             .join('\n')
-            .trim()
-        )
+            .trim())
         .filter(Boolean)
         .map((data) => JSON.parse(data));
     },
@@ -131,7 +132,7 @@ function generatorReturning(): DeepSeekGenerator {
 }
 
 function json(response: Response) {
-  return (response as unknown as { json(): Record<string, unknown> }).json();
+  return (response as unknown as { json: () => Record<string, unknown> }).json();
 }
 
 async function withHarness<T>(
@@ -298,7 +299,7 @@ describe('转人工意图收紧', () => {
       const { cookie } = await harness.claim();
       await harness.ask('我要改地址', { cookie });
       const summary = json(await harness.ask('张三,13812345678,上海市浦东新区,世纪大道100号', { cookie }));
-      const confirmationId = summary.confirmationId;
+      const { confirmationId } = summary;
       expect(confirmationId).toBeTruthy();
       const ticket = json(await harness.ask('转人工', { cookie })).ticket as { ticketId: string };
       const confirm = () => harness.app.inject({ method: 'POST', url: '/api/address/confirm', headers: { host: HOST, origin: ORIGIN, cookie }, payload: { confirmationId } });
@@ -317,7 +318,7 @@ describe('转人工意图收紧', () => {
       const { cookie, orderId } = await harness.claim();
       const headers = { host: HOST, origin: ORIGIN, cookie };
       const preview = await harness.app.inject({ method: 'POST', url: '/api/exchange/preview', headers, payload: { orderId, reason: 'quality', declaration: { itemIntact: true, accessoriesComplete: true, originalPackaging: true, giftComplete: true } } });
-      const confirmationId = preview.json().confirmationId;
+      const { confirmationId } = preview.json();
       const ticket = json(await harness.ask('转人工', { cookie })).ticket as { ticketId: string };
       const confirm = () => harness.app.inject({ method: 'POST', url: '/api/exchange/confirm', headers, payload: { confirmationId } });
       expect((await confirm()).json()).toMatchObject({ status: 'handoff', ticket: { ticketId: ticket.ticketId } });
@@ -366,7 +367,9 @@ describe('转人工意图收紧', () => {
       // 两个请求同时在途，用入口屏障核对两种提交顺序。
       delayedPath = first === 'message' ? actionsPath : messagesPath;
       const send = harness.app.inject({
-        method: 'POST', url: messagesPath, headers,
+        method: 'POST',
+url: messagesPath,
+headers,
         payload: { clientMessageId: 'before-close', text: '这条消息只属于人工工单。' }
       });
       const close = act('close');
@@ -422,8 +425,10 @@ describe('转人工意图收紧', () => {
         expect((await pending).at(-1)).toMatchObject({ type: 'final', response: { status: 'answered' } });
         const { ticketId } = handoff.ticket as { ticketId: string };
         const withdrawn = await harness.app.inject({
-          method: 'POST', url: `/api/handoff/${ticketId}/actions`,
-          headers: { host: HOST, origin: ORIGIN, cookie }, payload: { action: 'withdraw' }
+          method: 'POST',
+url: `/api/handoff/${ticketId}/actions`,
+          headers: { host: HOST, origin: ORIGIN, cookie },
+payload: { action: 'withdraw' }
         });
         expect(withdrawn.json()).toMatchObject({ ticket: { state: 'closed' } });
         expect(json(await harness.ask('退货期限是多久？', { cookie }))).toMatchObject({ status: 'answered' });
@@ -776,14 +781,18 @@ describe('其他原因说明的人工接管边界（2.3）', () => {
     });
     const reasonId = started.json<{ interactionId: string }>().interactionId;
     const reason = await harness.app.inject({
-      method: 'POST', url: '/api/chat', headers,
+      method: 'POST',
+url: '/api/chat',
+headers,
       payload: {
         action: { type: 'exchange_reason', interactionId: reasonId, value: 'other', reasonNote: marker }
       }
     });
     const declarationId = reason.json<{ interactionId: string }>().interactionId;
     const summary = await harness.app.inject({
-      method: 'POST', url: '/api/chat', headers,
+      method: 'POST',
+url: '/api/chat',
+headers,
       payload: { action: { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' } }
     });
     return { reasonId, declarationId, confirmationId: summary.json<{ confirmationId: string }>().confirmationId };
@@ -802,11 +811,15 @@ describe('其他原因说明的人工接管边界（2.3）', () => {
       // 暂停期间旧步骤、替换说明和确认都不得推进。
       const paused = await Promise.all([
         harness.app.inject({
-          method: 'POST', url: '/api/chat', headers,
+          method: 'POST',
+url: '/api/chat',
+headers,
           payload: { action: { type: 'exchange_reason', interactionId: declarationId, value: 'other', reasonNote: 'SYNTH-REPLACE-141' } }
         }),
         harness.app.inject({
-          method: 'POST', url: '/api/chat', headers,
+          method: 'POST',
+url: '/api/chat',
+headers,
           payload: { action: { type: 'exchange_reason', interactionId: reasonId, value: 'quality' } }
         }),
         harness.app.inject({
@@ -832,28 +845,35 @@ describe('其他原因说明的人工接管边界（2.3）', () => {
       expect(resumed).toMatchObject({
         outcome: 'resumed',
         response: {
-          status: 'exchange_flow', outcome: 'summary',
-          confirmationId, summary: { reasonNote: marker }
+          status: 'exchange_flow',
+outcome: 'summary',
+          confirmationId,
+summary: { reasonNote: marker }
         }
       });
       const submitted = await harness.app.inject({
         method: 'POST', url: '/api/exchange/confirm', headers, payload: { confirmationId }
       });
       expect(submitted.json()).toMatchObject({
-        status: 'exchange_application', outcome: 'submitted',
+        status: 'exchange_application',
+outcome: 'submitted',
         application: { reasonNote: marker }
       });
 
       // 其他访客即使拿到工单与确认标识，也读不到说明或回执。
       const other = await harness.claim();
       const foreign = await harness.app.inject({
-        method: 'POST', url: `/api/handoff/${ticket.ticketId}/actions`,
-        headers: { host: HOST, origin: ORIGIN, cookie: other.cookie }, payload: { action: 'resume' }
+        method: 'POST',
+url: `/api/handoff/${ticket.ticketId}/actions`,
+        headers: { host: HOST, origin: ORIGIN, cookie: other.cookie },
+payload: { action: 'resume' }
       });
       expect(foreign.statusCode).toBe(404);
       const foreignConfirm = await harness.app.inject({
-        method: 'POST', url: '/api/exchange/confirm',
-        headers: { host: HOST, origin: ORIGIN, cookie: other.cookie }, payload: { confirmationId }
+        method: 'POST',
+url: '/api/exchange/confirm',
+        headers: { host: HOST, origin: ORIGIN, cookie: other.cookie },
+payload: { confirmationId }
       });
       expect(foreignConfirm.json()).toMatchObject({ outcome: 'invalid_confirmation' });
       const applications = json(await harness.ask(`查订单 ${other.orderId}`, { cookie: other.cookie }));

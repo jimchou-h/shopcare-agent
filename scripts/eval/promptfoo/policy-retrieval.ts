@@ -48,8 +48,7 @@ export function createPolicyRerank(): RerankClient & {
         return { index, relevance };
       });
       return scored.sort((left, right) =>
-        right.relevance - left.relevance || left.index - right.index
-      );
+        right.relevance - left.relevance || left.index - right.index);
     }
   };
 }

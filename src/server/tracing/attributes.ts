@@ -483,7 +483,6 @@ const MAX_STRING_LENGTH = 96;
 
 /** 去掉控制字符并截断，避免超长正文或换行破坏单行输出。 */
 function safeString(value: string): string | undefined {
-  // eslint-disable-next-line no-control-regex
   const cleaned = value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
   if (cleaned.length === 0) {
     return undefined;

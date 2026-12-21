@@ -9,9 +9,9 @@ import { promptfooProjectDir } from './storage.js';
  * 本启动器在加载框架前把 listen 固定到回环地址，并阻断非必要外发。
  */
 const args = process.argv.slice(2);
-async function startViewer(args: readonly string[]): Promise<void> {
-  const requested = args.find((arg) => !arg.startsWith('--')) ?? 'reports/eval/promptfoo';
-  const portValue = Number(args.find((arg) => arg.startsWith('--port='))?.slice('--port='.length) ?? 15532);
+async function startViewer(argv: readonly string[]): Promise<void> {
+  const requested = argv.find((arg) => !arg.startsWith('--')) ?? 'reports/eval/promptfoo';
+  const portValue = Number(argv.find((arg) => arg.startsWith('--port='))?.slice('--port='.length) ?? 15532);
   if (!Number.isSafeInteger(portValue) || portValue < 1 || portValue > 65535) {
     throw new Error('查看器端口无效（已脱敏）');
   }

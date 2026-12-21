@@ -54,7 +54,7 @@ describe('7.1 原生结果派生分类指标', () => {
     // 把 handoff 那题改成失败（期望 handoff、预测 clarify）：handoff F1=0，
     // clarify 因错误预测得一个 FP，F1=2/3，其余 7 类为 1，九类等权 = (7+2/3)/9。
     const withOneWrong = full.map((item) =>
-      item.expected === 'handoff' ? { ...item, actual: 'clarify' as const, success: false } : item);
+      (item.expected === 'handoff' ? { ...item, actual: 'clarify' as const, success: false } : item));
     const m = intentClassificationMetrics(withOneWrong);
     expect(m.macroF1.missingClasses).toEqual([]);
     expect(m.macroF1.perClass.handoff).toBe(0);

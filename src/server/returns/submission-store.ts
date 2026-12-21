@@ -22,19 +22,19 @@ interface AuthorizationInput {
 
 export interface ReturnSubmissionStore {
   /** 仅原有效会话可回读持久回执，申请期限和当前办理状态不影响只读结果。 */
-  findReceipt(tokenHash: string, now: number, applicationId: string): string | null;
+  findReceipt: (tokenHash: string, now: number, applicationId: string) => string | null;
   /** 区分已写入回执与待核对确认。换货已提交时，只结束仍匹配原确认的退货草稿。 */
-  recover(tokenHash: string, now: number): ReturnRecovery | null;
+  recover: (tokenHash: string, now: number) => ReturnRecovery | null;
   /**
    * 从当前同源顾客的确认中确定唯一操作。授权事务应在向工具发请求前结束；
    * 任一待授权字段变化都会要求新的确认。
    */
-  authorize(input: AuthorizationInput): AuthorizationResult;
+  authorize: (input: AuthorizationInput) => AuthorizationResult;
   /**
    * 按已经校验的短期写委托提交。首次写入和唯一业务回执在同一 SQLite 事务中完成。
    * 现有回执在有效原会话内可重复读取。
    */
-  submit(delegation: ReturnDelegation, now: () => number): ReturnToolResult;
+  submit: (delegation: ReturnDelegation, now: () => number) => ReturnToolResult;
 }
 
 export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionStore {

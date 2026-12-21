@@ -19,12 +19,12 @@ export type OrderToolResult =
   | { status: 'error'; reason: 'timeout' | 'unavailable' | 'forbidden' | 'invalid_response' };
 
 export interface OrderToolClient {
-  getStatus(input: {
+  getStatus: (input: {
     orderId: string;
     visitorId: string;
     traceId?: string;
-  }): Promise<OrderToolResult>;
-  close(): Promise<void>;
+  }) => Promise<OrderToolResult>;
+  close: () => Promise<void>;
 }
 
 export interface OrderToolClientOptions {
@@ -41,7 +41,7 @@ export interface OrderToolClientOptions {
 
 function classifyFailure(error: unknown): 'timeout' | 'unavailable' {
   if (error instanceof Error) {
-    const code = (error as Error & { code?: string }).code;
+    const { code } = (error as Error & { code?: string });
     if (code === 'RequestTimeout' || /timeout|timed out|aborted/i.test(error.message)) {
       return 'timeout';
     }
@@ -139,7 +139,7 @@ export function createOrderToolClient(options: OrderToolClientOptions): OrderToo
 
 export interface ReturnToolClient {
   /** 写调用按既有授权签发短期委托。网络或解析失败时只报告结果未知。 */
-  submit(binding: ReturnOperationBinding, traceId?: string): Promise<ReturnToolResult>;
+  submit: (binding: ReturnOperationBinding, traceId?: string) => Promise<ReturnToolResult>;
 }
 
 export function createReturnToolClient(options: OrderToolClientOptions): ReturnToolClient {

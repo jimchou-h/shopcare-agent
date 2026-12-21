@@ -7,8 +7,14 @@ import { HandoffHistory } from '../src/web/handoff/handoff-history';
 import { HandoffTranscript } from '../src/web/handoff/handoff-transcript';
 
 const closedTicket: HandoffTicket = {
-  ticketId: 'HT-earlier', state: 'closed', createdAt: 1, claimedAt: 2, closedAt: 6,
-  closeReason: 'demo_completed', flowKind: null, flowStep: null
+  ticketId: 'HT-earlier',
+state: 'closed',
+createdAt: 1,
+claimedAt: 2,
+closedAt: 6,
+  closeReason: 'demo_completed',
+flowKind: null,
+flowStep: null
 };
 
 function message(sequence: number, text: string, sender: HandoffMessage['sender'] = 'agent'): HandoffMessage {
@@ -38,7 +44,7 @@ it('顾客查看已结束工单的只读记录，当前人工输入保持可用'
   render(<>
     <HandoffHistory currentTicketId="HT-current" onReadHistory={onReadHistory} />
     <textarea aria-label="发给人工客服" />
-  </>);
+         </>);
 
   await user.click(screen.getByRole('button', { name: '查看历史工单' }));
   await user.click(await screen.findByRole('button', { name: '查看工单 HT-earlier' }));

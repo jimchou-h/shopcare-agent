@@ -50,9 +50,9 @@ describe('5.1 失败阶段与入模观测', () => {
       upstreamCallCount: (id) => budget.callsBySample.get(id ?? '') ?? 0,
       upstreamFailure: (id) => budget.failuresBySample.get(id ?? '') as PolicyFailureKind | undefined
     });
+    const context = { vars: { sampleId: sample.sampleId, question: sample.question } };
     const raw = await runWithSampleScope(sample.sampleId, () =>
-      provider.callApi('', { vars: { sampleId: sample.sampleId, question: sample.question } } as never)
-    );
+      provider.callApi('', context as never));
     return { observation: JSON.parse(String(raw.output)) as Record<string, unknown>, budget };
   }
 
@@ -126,9 +126,9 @@ describe('5.1 失败阶段与入模观测', () => {
       upstreamCallCount: (id) => fetched.callsBySample.get(id ?? '') ?? 0,
       upstreamFailure: (id) => fetched.failuresBySample.get(id ?? '') as PolicyFailureKind | undefined
     });
+    const context = { vars: { sampleId: sample.sampleId, question: sample.question } };
     const raw = await runWithSampleScope(sample.sampleId, () =>
-      provider.callApi('', { vars: { sampleId: sample.sampleId, question: sample.question } } as never)
-    );
+      provider.callApi('', context as never));
     const observation = JSON.parse(String(raw.output)) as Record<string, unknown>;
     expect(observation.generationCalls).toBe(0);
     expect(observation.modelInputCandidates).toEqual([]);

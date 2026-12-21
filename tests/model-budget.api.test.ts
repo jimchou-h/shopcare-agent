@@ -16,8 +16,11 @@ it('公开问答耗尽供应商次数后保持零模型调用的业务分支', a
   vi.stubGlobal('fetch', providerFetch);
   const app = buildApp({
     config: {
-      chatMode: 'deepseek', deepseekApiKey: 'test-key', demoAccess: 'restricted',
-      databasePath: ':memory:', modelBudget: { maxConcurrent: 1, dailyCalls: 1 }
+      chatMode: 'deepseek',
+deepseekApiKey: 'test-key',
+demoAccess: 'restricted',
+      databasePath: ':memory:',
+modelBudget: { maxConcurrent: 1, dailyCalls: 1 }
     }
   });
   const ask = (input: string) => app.inject({ method: 'POST', url: '/api/chat', payload: { question: input } });
@@ -48,8 +51,11 @@ it('并发额度由真实外部调用占用，供应商失败后释放', async (
   vi.stubGlobal('fetch', providerFetch);
   const app = buildApp({
     config: {
-      chatMode: 'deepseek', deepseekApiKey: 'test-key', demoAccess: 'restricted',
-      databasePath: ':memory:', modelBudget: { maxConcurrent: 1, dailyCalls: 10 }
+      chatMode: 'deepseek',
+deepseekApiKey: 'test-key',
+demoAccess: 'restricted',
+      databasePath: ':memory:',
+modelBudget: { maxConcurrent: 1, dailyCalls: 10 }
     }
   });
   const ask = () => app.inject({ method: 'POST', url: '/api/chat', payload: { question } });
@@ -78,8 +84,11 @@ it('日额度跨重启保留，SSE 显示同一错误码并在次日恢复', asy
   vi.stubGlobal('fetch', providerFetch);
   const open = () => buildApp({
     config: {
-      chatMode: 'deepseek', deepseekApiKey: 'test-key', demoAccess: 'restricted',
-      databasePath, modelBudget: { maxConcurrent: 1, dailyCalls: 1 }
+      chatMode: 'deepseek',
+deepseekApiKey: 'test-key',
+demoAccess: 'restricted',
+      databasePath,
+modelBudget: { maxConcurrent: 1, dailyCalls: 1 }
     },
     now: () => now
   });
@@ -97,7 +106,8 @@ it('日额度跨重启保留，SSE 显示同一错误码并在次日恢复', asy
     const rebuilt = open();
     try {
       const stream = await rebuilt.inject({
-        method: 'POST', url: '/api/chat/stream',
+        method: 'POST',
+url: '/api/chat/stream',
         headers: { accept: 'text/event-stream', [CHAT_ANSWER_STREAM_HEADER]: '1' },
         payload: { question }
       });
@@ -135,8 +145,11 @@ it('取消正在生成的 SSE 后结束上游并释放付费并发', async () =>
   vi.stubGlobal('fetch', providerFetch);
   const app = buildApp({
     config: {
-      chatMode: 'deepseek', deepseekApiKey: 'test-key', demoAccess: 'restricted',
-      databasePath: ':memory:', policyAnswerChain: 'simplified',
+      chatMode: 'deepseek',
+deepseekApiKey: 'test-key',
+demoAccess: 'restricted',
+      databasePath: ':memory:',
+policyAnswerChain: 'simplified',
       modelBudget: { maxConcurrent: 1, dailyCalls: 5 }
     },
     handoffClassifier: { classify: async () => 'policy' }
@@ -144,7 +157,7 @@ it('取消正在生成的 SSE 后结束上游并释放付费并发', async () =>
   const controller = new AbortController();
   try {
     const baseUrl = await app.listen({ port: 0, host: '127.0.0.1' });
-    await localFetch(baseUrl + '/api/chat/stream', {
+    await localFetch(`${baseUrl}/api/chat/stream`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'text/event-stream', [CHAT_ANSWER_STREAM_HEADER]: '1' },
       body: JSON.stringify({ question }),

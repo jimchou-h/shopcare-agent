@@ -381,8 +381,7 @@ describe('顾客在对话里办理换货', () => {
     await user.click(screen.getByRole('button', { name: '质量问题' }));
     await screen.findByRole('button', { name: '齐全' });
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: '查询' })).toBeEnabled()
-    );
+      expect(screen.getByRole('button', { name: '查询' })).toBeEnabled());
 
     // 模糊自由文本不会生成摘要，助手继续展示二选一。
     const inputAfterStep = screen.getByLabelText('你的问题');
@@ -409,12 +408,14 @@ describe('顾客在对话里办理换货', () => {
 
 describe('重复发起换货时同页只有一张可操作卡（1.2）', () => {
   function resumedStep(): ChatResponse {
-    return {
+    // reasonStep 是联合类型，展开后无法直接注解；先落成局部常量再按联合类型返回。
+    const step = {
       ...reasonStep,
       interactionId: 'interaction-reason-2',
       // 服务端权威地指出这张卡替代了 A，页面据此让 A 只读、迁移草稿（草稿迁移属 2.2）。
       replacesInteractionId: 'interaction-reason-1'
-    } as ChatResponse;
+    };
+    return step as ChatResponse;
   }
 
   it('A 被 B 替代后 A 只读，B 是唯一可操作的新卡', async () => {
@@ -503,7 +504,7 @@ describe('卡片内选填说明与双草稿（2.2）', () => {
     answer: '因商品质量问题换货的往返运费由商家承担。'
   };
 
-  function chatBodies(fetchMock: ReturnType<typeof vi.fn>): Record<string, unknown>[] {
+  function chatBodies(fetchMock: ReturnType<typeof vi.fn>): Array<Record<string, unknown>> {
     return fetchMock.mock.calls
       .filter(([url]) => url === '/api/chat/stream')
       .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
@@ -532,8 +533,7 @@ describe('卡片内选填说明与双草稿（2.2）', () => {
 
     await user.click(screen.getByTestId('reason-note-next'));
     await waitFor(() =>
-      expect(screen.getAllByTestId('exchange-step-message').at(-1)).toHaveTextContent('请选择商品现状')
-    );
+      expect(screen.getAllByTestId('exchange-step-message').at(-1)).toHaveTextContent('请选择商品现状'));
     const bodies = chatBodies(fetchMock);
     expect(bodies[1]).toEqual({
       action: { type: 'exchange_reason', interactionId: 'interaction-reason-1', value: 'other' }
@@ -862,7 +862,7 @@ describe('返回修改原因入口（2.4）', () => {
     interactionId: 'interaction-reason-after-edit'
   };
 
-  function chatBodies(fetchMock: ReturnType<typeof vi.fn>): Record<string, unknown>[] {
+  function chatBodies(fetchMock: ReturnType<typeof vi.fn>): Array<Record<string, unknown>> {
     return fetchMock.mock.calls
       .filter(([url]) => url === '/api/chat/stream')
       .map(([, init]) => JSON.parse(String(init?.body)));
@@ -926,7 +926,7 @@ describe('返回修改原因入口（2.4）', () => {
 });
 
 describe('请求中断与人工暂停边界（2.3）', () => {
-  function chatBodies(fetchMock: ReturnType<typeof vi.fn>): Record<string, unknown>[] {
+  function chatBodies(fetchMock: ReturnType<typeof vi.fn>): Array<Record<string, unknown>> {
     return fetchMock.mock.calls
       .filter(([url]) => url === '/api/chat/stream')
       .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
@@ -1041,13 +1041,22 @@ describe('请求中断与人工暂停边界（2.3）', () => {
       }
     };
     const closedTicket = {
-      ticketId: 'HT-note-141', state: 'closed', closeReason: 'demo_completed',
-      createdAt: 1, claimedAt: 2, closedAt: 3, flowKind: 'exchange', flowStep: 'confirmation'
+      ticketId: 'HT-note-141',
+state: 'closed',
+closeReason: 'demo_completed',
+      createdAt: 1,
+claimedAt: 2,
+closedAt: 3,
+flowKind: 'exchange',
+flowStep: 'confirmation'
     } as const;
     // 已进入处理中的工单是另一张票，不能把已结束的旧票倒退成处理中。
     const activeTicket = {
-      ...closedTicket, ticketId: 'HT-note-141-active',
-      state: 'in_progress', closedAt: null, closeReason: null
+      ...closedTicket,
+ticketId: 'HT-note-141-active',
+      state: 'in_progress',
+closedAt: null,
+closeReason: null
     } as const;
     let valid = true;
     let ticket: Record<string, unknown> = { ...closedTicket };
@@ -1112,13 +1121,16 @@ describe('整页换货卡片生命周期与聊天互斥（#140/#138 复验）', 
     status: 'exchange_flow', outcome: 'cancelled', message: '已取消本次换货。'
   };
   const alreadySubmittedResponse: ChatResponse = {
-    status: 'exchange_flow', outcome: 'already_submitted',
+    status: 'exchange_flow',
+outcome: 'already_submitted',
     application: { applicationId: 'EX-AB12CD34EF56', status: 'submitted' },
     message: '该订单已有换货申请。'
   };
   const expiredNotice: ChatResponse = {
-    status: 'exchange_flow', outcome: 'notice',
-    message: '该换货摘要已过期，请重新核对。', lifecycleReason: 'expired'
+    status: 'exchange_flow',
+outcome: 'notice',
+    message: '该换货摘要已过期，请重新核对。',
+lifecycleReason: 'expired'
   };
 
   it('原因→申报→首次摘要：整页始终只有一张可操作卡，旧步骤只读', async () => {
@@ -1371,7 +1383,7 @@ describe('失效历史失败消息不可重放（复验）', () => {
     message: '请重新选择换货原因。'
   };
 
-  function exchangeActionBodies(fetchMock: ReturnType<typeof vi.fn>): Record<string, unknown>[] {
+  function exchangeActionBodies(fetchMock: ReturnType<typeof vi.fn>): Array<Record<string, unknown>> {
     return fetchMock.mock.calls
       .filter(([url]) => url === '/api/chat/stream')
       .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>)

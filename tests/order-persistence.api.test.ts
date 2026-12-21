@@ -15,7 +15,7 @@ const START = 1_700_000_000_000;
 interface TempDatabase {
   directory: string;
   databasePath: string;
-  cleanup(): void;
+  cleanup: () => void;
 }
 
 function createTempDatabase(): TempDatabase {
@@ -73,7 +73,7 @@ describe('演示状态在数据库重建后恢复', () => {
       const claimed = await claim(first);
       expect(claimed.statusCode).toBe(200);
       const cookie = readCookie(claimed.headers);
-      const orderId = claimed.json<DemoSessionResponse>().order.orderId;
+      const { orderId } = claimed.json<DemoSessionResponse>().order;
 
       const pending = await ask(first, '查订单', cookie);
       expect(pending.json<ChatResponse>()).toMatchObject({

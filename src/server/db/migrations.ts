@@ -12,7 +12,7 @@ interface Migration {
 }
 
 // SQLite 在实际写事务内校验交接状态，覆盖独立 SQL 与 BEGIN IMMEDIATE 路径。
-const HANDOFF_WRITE_GUARDS = [
+const HANDOFF_WRITE_GUARDS = `${[
   'exchange_flows', 'address_flows', 'exchange_summaries', 'address_summaries',
   'exchange_applications', 'address_changes'
 ].flatMap((table) => ['INSERT', 'UPDATE'].map((operation) => `
@@ -25,7 +25,7 @@ const HANDOFF_WRITE_GUARDS = [
   WHEN EXISTS (SELECT 1 FROM handoff_tickets WHERE visitor_id = OLD.visitor_id AND state IN ('waiting', 'in_progress'))
     AND EXISTS (SELECT 1 FROM ${table === 'exchange_flows' ? 'demo_orders' : 'shipping_orders'} WHERE order_id = OLD.order_id)
   BEGIN SELECT RAISE(ABORT, 'handoff_active'); END;
-`).join('\n') + `
+`).join('\n')}
   CREATE TRIGGER handoff_guard_shipping_address BEFORE UPDATE OF address ON shipping_orders
   WHEN EXISTS (SELECT 1 FROM handoff_tickets WHERE visitor_id = NEW.visitor_id AND state IN ('waiting', 'in_progress'))
   BEGIN SELECT RAISE(ABORT, 'handoff_active'); END;
@@ -312,7 +312,7 @@ const MIGRATIONS: readonly Migration[] = [
     sql: '',
     ensure(db) {
       for (const table of ['exchange_flows', 'exchange_summaries', 'exchange_applications']) {
-        const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+        const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
         if (!columns.some((column) => column.name === 'reason_note')) {
           db.exec(`ALTER TABLE ${table} ADD COLUMN reason_note TEXT`);
         }

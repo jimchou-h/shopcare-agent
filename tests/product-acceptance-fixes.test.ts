@@ -76,7 +76,7 @@ function answeringGenerate(preferredId = 'faq-return-condition'): DeepSeekGenera
       async ({
         candidates
       }: {
-        candidates: readonly { faqId: string; excerpt: string }[];
+        candidates: ReadonlyArray<{ faqId: string; excerpt: string }>;
       }): Promise<DeepSeekGeneration> => {
         const entry =
           candidates.find((candidate) => candidate.faqId === preferredId) ?? candidates[0];
@@ -99,7 +99,7 @@ function recordingGenerate(calls: string[][]): DeepSeekGenerator {
       async ({
         candidates
       }: {
-        candidates: readonly { faqId: string; excerpt: string }[];
+        candidates: ReadonlyArray<{ faqId: string; excerpt: string }>;
       }): Promise<DeepSeekGeneration> => {
         calls.push(candidates.map((candidate) => candidate.faqId));
         const entry =

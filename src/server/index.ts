@@ -50,14 +50,15 @@ async function main(): Promise<void> {
   await app.listen({ port, host });
   if (managedDev) console.log('本地 API 就绪');
 
-  // onClose 刷新追踪队列并释放数据库连接。
+  // onClose 刷新追踪队列并释放数据库连接。处理函数在循环外声明，避免闭包捕获循环期的可变状态。
   let closing = false;
+  const handleSignal = () => {
+    if (closing) return;
+    closing = true;
+    void app.close().finally(() => process.exit(0));
+  };
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-    process.once(signal, () => {
-      if (closing) return;
-      closing = true;
-      void app.close().finally(() => process.exit(0));
-    });
+    process.once(signal, handleSignal);
   }
 }
 

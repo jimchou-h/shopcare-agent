@@ -3,14 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { removeTempDir } from './support/temp';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/server/app';
 import type {
   DeepSeekGeneration,
   DeepSeekGenerator,
   EvidenceCandidate
 } from '../src/server/deepseek/client';
-import type { DemoSessionResponse } from '../src/shared/orders';
 
 const HOST = 'shopcare.test';
 const ORIGIN = `http://${HOST}`;

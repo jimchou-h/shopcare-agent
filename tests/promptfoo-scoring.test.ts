@@ -165,13 +165,17 @@ describe('4.3 三层判分', () => {
       if (!entry) throw new Error('缺少冻结固定响应');
       entry.records = records as typeof entry.records;
       const provider = createPolicyProvider({ samples: [sample], fixtures: copy });
-      const output = String(
-        (await provider.callApi('', { vars: { sampleId: sample.sampleId, question: sample.question } } as never)).output
-      );
-      const observation = JSON.parse(output) as PolicyObservation;
-      const native = await policyAssertion(sample)(output, {} as never);
+      const context = { vars: { sampleId: sample.sampleId, question: sample.question } };
+      const output = String((await provider.callApi('', context as never)).output);
+      const parsedObservation = JSON.parse(output) as PolicyObservation;
+      const nativeContext = {};
+      const native = await policyAssertion(sample)(output, nativeContext as never);
       const nativePass = typeof native === 'object' ? native.pass : Boolean(native);
-      return { score: gradePolicyObservation(sample, observation), nativePass, observation };
+      return {
+        score: gradePolicyObservation(sample, parsedObservation),
+        nativePass,
+        observation: parsedObservation
+      };
     }
 
     for (const records of [[forged, refusal], [refusal, forged]]) {
@@ -197,9 +201,10 @@ describe('4.3 三层判分', () => {
   it('分类器未调用却给出正确标签仍不通过，原生断言与项目报告同判据', async () => {
     const score = intentScoreFromProvider('policy', 'policy', { calls: 0 });
     expect(score.verdict).toBe('execution_error');
-    const assertion = await intentAssertion('policy')('policy', {
+    const context = {
       providerResponse: { output: 'policy', metadata: { calls: 0, failureKind: 'not_called' } }
-    } as never);
+    };
+    const assertion = await intentAssertion('policy')('policy', context as never);
     expect((assertion as { pass: boolean }).pass).toBe(false);
     const called = intentScoreFromProvider('policy', 'policy', { calls: 1 });
     expect(called.verdict).toBe('passed');

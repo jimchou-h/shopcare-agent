@@ -41,10 +41,10 @@ function TranscriptPages({ ticketId, liveMessages, onSessionExpired, onReadHisto
         onSessionExpired?.();
         return;
       }
-      setPage((previous) => before === undefined || !previous ? result.page : {
+      setPage((previous) => (before === undefined || !previous ? result.page : {
         messages: [...result.page.messages, ...previous.messages],
         nextCursor: result.page.nextCursor
-      });
+      }));
     } catch {
       if (!controller.signal.aborted) setFailed(true);
     } finally {
@@ -58,9 +58,9 @@ function TranscriptPages({ ticketId, liveMessages, onSessionExpired, onReadHisto
   }, [isLive, load]);
 
   if (expired) return <p role="status">演示会话已失效。</p>;
-  if (!isLive && !page) return failed ? (
+  if (!isLive && !page) { return failed ? (
     <div role="alert">暂时无法读取人工消息。 <Button size="small" onClick={() => void load()}>重试</Button></div>
-  ) : <p role="status">正在读取人工消息…</p>;
+  ) : <p role="status">正在读取人工消息…</p>; }
 
   const messagesById = new Map((page?.messages ?? []).map((message) => [message.messageId, message]));
   for (const message of liveMessages ?? []) messagesById.set(message.messageId, message);
@@ -71,10 +71,15 @@ function TranscriptPages({ ticketId, liveMessages, onSessionExpired, onReadHisto
   return (
     <>
       {before !== null && (
-        <Button size="small" className="handoff-transcript__earlier" loading={loading} onClick={() => {
+        <Button
+          size="small"
+          className="handoff-transcript__earlier"
+          loading={loading}
+          onClick={() => {
           onReadHistory?.();
           void load(before);
-        }}>
+        }}
+        >
           更早的人工消息
         </Button>
       )}

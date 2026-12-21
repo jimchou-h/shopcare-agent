@@ -12,7 +12,7 @@ const synonymQuestion = '因为商品本身有瑕疵才换的货，来回两趟�
 
 function stubGenerator(preferredId = 'faq-exchange-shipping') {
   return {
-    generate: vi.fn(async ({ candidates }: { candidates: readonly { faqId: string; excerpt: string }[] }): Promise<DeepSeekGeneration> => {
+    generate: vi.fn(async ({ candidates }: { candidates: ReadonlyArray<{ faqId: string; excerpt: string }> }): Promise<DeepSeekGeneration> => {
       const entry = candidates.find((candidate) => candidate.faqId === preferredId) ?? candidates[0];
       if (!entry) {
         return { status: 'insufficient_evidence' };
@@ -120,7 +120,7 @@ describe('候选链路从现有聊天入口作答', () => {
     expect(external.status).toBe('insufficient_evidence');
 
     const wrongFact = {
-      generate: vi.fn(async ({ candidates }: { candidates: readonly { faqId: string; excerpt: string }[] }): Promise<DeepSeekGeneration> => {
+      generate: vi.fn(async ({ candidates }: { candidates: ReadonlyArray<{ faqId: string; excerpt: string }> }): Promise<DeepSeekGeneration> => {
         const entry = candidates.find((candidate) => candidate.faqId === 'faq-exchange-shipping');
         if (!entry) {
           return { status: 'insufficient_evidence' };

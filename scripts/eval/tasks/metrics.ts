@@ -21,11 +21,11 @@ export interface Observation extends Task {
   wrongOrder?: boolean;
   premature?: boolean;
   cited?: boolean;
-  requests?: { kind: string; input?: number; output?: number; status: number }[];
+  requests?: Array<{ kind: string; input?: number; output?: number; status: number }>;
 }
 
 /** 每轮先覆盖所有场景，故障只跑一次，防止同一替身被当成独立的模型观测。 */
-export function planTasks(suite: readonly { id: string; controlled: boolean }[], real: boolean): Task[] {
+export function planTasks(suite: ReadonlyArray<{ id: string; controlled: boolean }>, real: boolean): Task[] {
   if (!suite.length || new Set(suite.map((x) => x.id)).size !== suite.length) throw Error('场景为空或重复');
   const tasks: Task[] = [];
   for (let round = 1; round <= (real ? 3 : 1); round++) {
@@ -33,7 +33,7 @@ export function planTasks(suite: readonly { id: string; controlled: boolean }[],
       if (item.controlled && round > 1) continue;
       tasks.push({
         id: item.id,
-        key: item.id + '-' + round,
+        key: `${item.id}-${round}`,
         round,
         mode: item.controlled ? 'controlled' : real ? 'real' : 'offline'
       });
@@ -43,14 +43,13 @@ export function planTasks(suite: readonly { id: string; controlled: boolean }[],
 }
 
 /** 原生断言和业务观测必须逐项对应，不能靠缩小分母获得完整率。 */
-export function reconcile(plan: Task[], rows: Observation[], native: { key: string; pass: boolean }[]) {
+export function reconcile(plan: Task[], rows: Observation[], native: Array<{ key: string; pass: boolean }>) {
   const actual = new Map(rows.map((r) => [r.key, r]));
   const verdict = new Map(native.map((r) => [r.key, r.pass]));
-  if ([actual.size, verdict.size, rows.length, native.length].some((n) => n !== plan.length))
-    throw Error('结果不完整或重复');
+  if ([actual.size, verdict.size, rows.length, native.length].some((n) => n !== plan.length)) throw Error('结果不完整或重复');
   return plan.map((task) => {
     const row = actual.get(task.key);
-    if (!row || row.pass !== verdict.get(task.key)) throw Error('判定不一致 ' + task.key);
+    if (!row || row.pass !== verdict.get(task.key)) throw Error(`判定不一致 ${task.key}`);
     return row;
   });
 }
@@ -76,8 +75,7 @@ export function summarize(rows: Observation[]) {
     })
   );
   const policy = rows.filter((r) =>
-    ['policy-window', 'policy-shipping', 'mixed-exchange', 'negative-return'].includes(r.id)
-  );
+    ['policy-window', 'policy-shipping', 'mixed-exchange', 'negative-return'].includes(r.id));
   const passed = rows.filter((r) => r.pass).length;
   const groups = new Map<string, Observation[]>();
   for (const row of rows) groups.set(row.id, [...(groups.get(row.id) ?? []), row]);
@@ -85,10 +83,10 @@ export function summarize(rows: Observation[]) {
   const times = rows.map((r) => r.ms).sort((a, b) => a - b);
   const sum = (key: 'calls' | 'input' | 'output' | 'covered' | 'denied' | 'turns' | 'toolCalls') =>
     rows.reduce((n, r) => n + r[key], 0);
-  const calls = sum('calls'),
-    covered = sum('covered'),
-    input = sum('input'),
-    output = sum('output');
+  const calls = sum('calls');
+    const covered = sum('covered');
+    const input = sum('input');
+    const output = sum('output');
   return {
     attempts,
     passed,

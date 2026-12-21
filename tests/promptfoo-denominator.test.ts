@@ -32,7 +32,7 @@ describe('5.3 冻结分母', () => {
         context: { vars?: unknown }
       ) => Promise<unknown>;
       const tests = suite.tests as Array<{ vars?: { sampleId?: string } }>;
-      for (const test of mutation === 'missing' ? tests.slice(1) : mutation === 'diagnosis' ? tests.filter(test => test.vars?.sampleId !== 'policy-ambiguous-01') : tests) {
+      for (const test of mutation === 'missing' ? tests.slice(1) : mutation === 'diagnosis' ? tests.filter((candidate) => candidate.vars?.sampleId !== 'policy-ambiguous-01') : tests) {
         results.push({ vars: test.vars, response: await provider('', { vars: test.vars }) });
       }
       if (mutation === 'reverse') results.reverse();
@@ -51,8 +51,7 @@ describe('5.3 冻结分母', () => {
     const out = isolatedOut();
     try {
       const report = await withMutatedResults(() =>
-        runPromptfooEval(['--suite=intent', '--run-id=missing-intent', `--out=${out.dir}`])
-      ) as PromptfooReport;
+        runPromptfooEval(['--suite=intent', '--run-id=missing-intent', `--out=${out.dir}`])) as PromptfooReport;
       expect(report.planned).toBe(15);
       expect(report.summary.planned).toBe(15);
       expect(report.summary.notExecuted).toBe(1);
@@ -68,8 +67,7 @@ describe('5.3 冻结分母', () => {
     const out = isolatedOut();
     try {
       const report = await withMutatedResults(() =>
-        runPromptfooEval(['--suite=policy', '--run-id=missing-policy', `--out=${out.dir}`])
-      ) as PolicyPromptfooReport;
+        runPromptfooEval(['--suite=policy', '--run-id=missing-policy', `--out=${out.dir}`])) as PolicyPromptfooReport;
       expect(report.planned).toBe(12);
       expect(report.summary.planned).toBe(12);
       expect(report.summary.notExecuted).toBe(1);
@@ -91,7 +89,7 @@ describe('5.3 冻结分母', () => {
       expect(report.planned).toBe(12);
       expect(report.groups.diagnosis.planned).toBe(1);
       expect(report.summary.notExecuted).toBe(1);
-      expect(report.results.find(row => row.sampleId === 'policy-ambiguous-01')?.verdict).toBe('not_executed');
+      expect(report.results.find((row) => row.sampleId === 'policy-ambiguous-01')?.verdict).toBe('not_executed');
     } finally { out.cleanup(); }
   }, 180_000);
 
@@ -103,7 +101,7 @@ describe('5.3 冻结分母', () => {
         const ordered = await withMutatedResults(() => runPromptfooEval([...args, '--run-id=reverse']), 'reverse') as PromptfooReport | PolicyPromptfooReport;
         const missing = await withMutatedResults(() => runPromptfooEval([...args, '--run-id=missing'])) as PromptfooReport | PolicyPromptfooReport;
         expect(ordered.planned).toBe(100);
-        expect(ordered.results.map(row => row.sampleId)).toEqual(missing.results.map(row => row.sampleId));
+        expect(ordered.results.map((row) => row.sampleId)).toEqual(missing.results.map((row) => row.sampleId));
         expect(missing.summary.notExecuted).toBe(1);
         expect(missing.results[0]?.verdict).toBe('not_executed');
       } finally { out.cleanup(); }

@@ -36,7 +36,8 @@ function completion(body: object, usage?: object, model?: string) {
 }
 
 function providerResponse(body: unknown, status = 200): Response {
-  return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
+  const response = { ok: status >= 200 && status < 300, status, json: async () => body };
+  return response as Response;
 }
 
 function createClient(fetchImpl: typeof fetch) {
@@ -53,8 +54,7 @@ describe('refine-support-tracing 2.1：DeepSeek 遥测解析', () => {
       vi.fn(async () =>
         providerResponse(
           completion(validGeneration, { prompt_tokens: 128, completion_tokens: 32 }, 'deepseek-chat')
-        )
-      ) as unknown as typeof fetch
+        )) as unknown as typeof fetch
     );
     const result = await client.generate({ question: '换货期限？', candidates: [candidate] });
     expect(result).toMatchObject(validGeneration);
@@ -68,8 +68,7 @@ describe('refine-support-tracing 2.1：DeepSeek 遥测解析', () => {
   it('零值合法，仍记录用量', async () => {
     const client = createClient(
       vi.fn(async () =>
-        providerResponse(completion(validGeneration, { prompt_tokens: 0, completion_tokens: 0 }, 'deepseek-chat'))
-      ) as unknown as typeof fetch
+        providerResponse(completion(validGeneration, { prompt_tokens: 0, completion_tokens: 0 }, 'deepseek-chat'))) as unknown as typeof fetch
     );
     expect(telemetryOf(await client.generate({ question: '换货期限？', candidates: [candidate] }))).toEqual({
       model: 'deepseek-chat',
@@ -102,8 +101,7 @@ describe('refine-support-tracing 2.1：DeepSeek 遥测解析', () => {
   ])('模型名$label时不记录', async ({ model }) => {
     const client = createClient(
       vi.fn(async () =>
-        providerResponse(completion(validGeneration, { prompt_tokens: 1, completion_tokens: 1 }, model))
-      ) as unknown as typeof fetch
+        providerResponse(completion(validGeneration, { prompt_tokens: 1, completion_tokens: 1 }, model))) as unknown as typeof fetch
     );
     expect(telemetryOf(await client.generate({ question: '换货期限？', candidates: [candidate] }))?.model)
       .toBeUndefined();
@@ -146,37 +144,39 @@ interface CapturedSpan {
 
 function capture() {
   const spans: CapturedSpan[] = [];
+  const exporterStub = {
+    export(items: CapturedSpan[], done: (result: { code: number }) => void) {
+      spans.push(...items);
+      done({ code: 0 });
+    },
+    shutdown: async () => {},
+    forceFlush: async () => {}
+  };
   const langfuse = createLangfuseExporter({
     publicKey: 'pk-lf-test',
     secretKey: 'sk-lf-test',
     baseUrl: 'http://127.0.0.1:9',
-    exporter: {
-      export(items: CapturedSpan[], done: (result: { code: number }) => void) {
-        spans.push(...items);
-        done({ code: 0 });
-      },
-      shutdown: async () => {},
-      forceFlush: async () => {}
-    } as never
+    exporter: exporterStub as never
   });
   return { spans, langfuse };
 }
 
 describe('refine-support-tracing 2.1：回答生成观测与导出映射', () => {
   function generationWithTelemetry(status: 'answered' | 'rejected'): DeepSeekGeneration {
-    return {
+    const generation = {
       ...validGeneration,
       ...(status === 'rejected' ? { evidenceQuote: '与候选不符的伪造引文' } : {}),
       telemetry: { model: 'deepseek-chat', inputTokens: 128, outputTokens: 32 }
-    } as DeepSeekGeneration;
+    };
+    return generation as DeepSeekGeneration;
   }
 
   async function runChat(generation: DeepSeekGeneration) {
     const { records, tracer } = (() => {
-      const records: TraceRecord[] = [];
+      const captured: TraceRecord[] = [];
       return {
-        records,
-        tracer: createRecordingTracer({ sink: { record: (record) => records.push(record) } })
+        records: captured,
+        tracer: createRecordingTracer({ sink: { record: (record) => captured.push(record) } })
       };
     })();
     const app = buildApp({

@@ -203,7 +203,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       : undefined);
   if (answerCacheStore && 'close' in answerCacheStore && !options.answerCacheStore) {
     app.addHook('onClose', async () => {
-      await (answerCacheStore as { close(): Promise<void> }).close();
+      await (answerCacheStore as { close: () => Promise<void> }).close();
     });
   }
   // 对照实验必须实际检索，且不能把试验结果写入日常回答缓存。
@@ -235,7 +235,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const budgetedFetch = modelBudget?.wrapFetch(fetch);
   if (modelBudgetDb) app.addHook('onClose', async () => modelBudgetDb.close());
 
-  let generate = options.generate;
+  let { generate } = options;
   // 只有真实模式且外部没注入替身时才准备官方客户端；预置模式不触碰密钥。
   if (config.chatMode === 'deepseek' && !generate) {
     // 缺 Key 直接终止构建，避免带着无效凭证启动、到请求期才失败。
@@ -293,7 +293,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         retrievalNote = '（实际路线待请求确认）';
       }
     }
-    const keyStatus = (configured: boolean) => configured ? '已配置，未验证' : '关闭';
+    const keyStatus = (configured: boolean) => (configured ? '已配置，未验证' : '关闭');
     app.addHook('onListen', async () => {
       console.log(
         `[启动] 模式 ${config.chatMode} · 回答链 ${config.policyAnswerChain ?? 'legacy'} · 检索 ${strategy}${retrievalNote} · 重排 ${keyStatus(!!rerankClient)}`

@@ -432,8 +432,11 @@ async function runChatRequest(
   ): ChatResponse | null => {
     if (!deps.returnStore || !deps.returnSubmissionStore) return null;
     const returnDeps = {
-      repository: deps.repository, store: deps.returnStore, submissionStore: deps.returnSubmissionStore,
-      tokenHash, now: currentTime
+      repository: deps.repository,
+store: deps.returnStore,
+submissionStore: deps.returnSubmissionStore,
+      tokenHash,
+now: currentTime
     };
     let response: ReturnFlowResponse | null;
     try {
@@ -872,7 +875,8 @@ async function runChatRequest(
   if (flowState === 'return_request' && flowQuestion) {
     if (hasExplicitStart(flowQuestion, 'exchange') || hasExplicitStart(flowQuestion, 'address')) {
       const response = {
-        status: 'return_flow' as const, outcome: 'notice' as const,
+        status: 'return_flow' as const,
+outcome: 'notice' as const,
         message: '正在办理退货，请先完成或取消后再发起其他办理。'
       };
       startRoute('return_request', { outcome: 'cross_flow_block' });

@@ -58,7 +58,7 @@ export function PolicyReply({
     ? final.sources ?? [final.source]
     : [...new Map(answeredItems.map(({ source }) => [source.id, source])).values()];
   const caveats = final?.status === 'multi_policy'
-    ? final.items.flatMap((item) => item.status === 'answered' ? [] : [`关于「${item.label}」，${item.message}`])
+    ? final.items.flatMap((item) => (item.status === 'answered' ? [] : [`关于「${item.label}」，${item.message}`]))
     : [];
   let answer = characters.slice(0, end).join('');
   if (final?.status === 'answered') {
@@ -67,9 +67,9 @@ export function PolicyReply({
     answer = final.message;
   } else if (final?.status === 'multi_policy' && !streamedAnswer) {
     // 未收到正文流的旧服务仍可用终态组成同一段答复。
-    answer = [...new Map(answeredItems.map(({ answer, source }) => [
-      `${source.id}\u0000${answer.replace(/\s+/gu, '')}`,
-      answer.trim()
+    answer = [...new Map(answeredItems.map(({ answer: itemAnswer, source }) => [
+      `${source.id}\u0000${itemAnswer.replace(/\s+/gu, '')}`,
+      itemAnswer.trim()
     ])).values()].join('');
   }
   const testId = !final ? 'assistant-pending' : {

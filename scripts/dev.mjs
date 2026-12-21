@@ -15,8 +15,7 @@ const {
 
 // Vite 和工具服务只继承运行所需的系统变量，再接收各自的应用配置。
 const platformEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-  /^(PATH|HOME|LANG|LC_[A-Z_]+|TEMP|TMP|TMPDIR|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|USERPROFILE|LOCALAPPDATA|APPDATA)$/i.test(key)
-));
+  /^(PATH|HOME|LANG|LC_[A-Z_]+|TEMP|TMP|TMPDIR|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|USERPROFILE|LOCALAPPDATA|APPDATA)$/i.test(key)));
 const windows = process.platform === 'win32';
 const processes = [];
 let stopping = false;
@@ -24,7 +23,7 @@ let stopping = false;
 function readPort(env, name, fallback) {
   const port = Number(env[name]?.trim() || fallback);
   if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
-    throw new ConfigError(name + ' 只接受 1 到 65535 之间的整数。');
+    throw new ConfigError(`${name} 只接受 1 到 65535 之间的整数。`);
   }
   return String(port);
 }
@@ -38,7 +37,7 @@ function start(name, args, env, onReady) {
   const forward = (stream, destination) => {
     let buffer = '';
     const print = (line) => {
-      destination.write('[' + name + '] ' + line + '\n');
+      destination.write(`[${name}] ${line}\n`);
       if (/^(服务|订单工具服务)启动失败：/.test(line)) void stop(1);
       if (!stopping) onReady?.(line.trim());
     };
@@ -53,7 +52,7 @@ function start(name, args, env, onReady) {
   forward(child.stdout, process.stdout);
   forward(child.stderr, process.stderr);
   child.once('error', () => {
-    process.stderr.write('[dev] ' + name + ' 启动失败。\n');
+    process.stderr.write(`[dev] ${name} 启动失败。\n`);
     void stop(1);
   });
   child.once('exit', (code) => { if (!stopping) void stop(code || 1); });
@@ -62,12 +61,12 @@ function start(name, args, env, onReady) {
 async function stop(code) {
   if (stopping) return;
   stopping = true;
-  await Promise.all(processes.filter(child => child.pid).map(child => {
+  await Promise.all(processes.filter((child) => child.pid).map((child) => {
     if (windows) {
-      return new Promise(resolve => {
-        execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, error => {
+      return new Promise((settle) => {
+        execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, (error) => {
           if (error && child.exitCode === null) child.kill();
-          resolve();
+          settle();
         });
       });
     }
@@ -76,11 +75,11 @@ async function stop(code) {
     } catch {
       // 进程组已经退出时无需再清理。
     }
-    return new Promise(resolve => {
+    return new Promise((settle) => {
       if (child.exitCode !== null || child.signalCode !== null) {
-        resolve();
+        settle();
       } else {
-        child.once('close', resolve);
+        child.once('close', settle);
       }
     });
   }));
@@ -107,10 +106,10 @@ try {
   const apiEnv = {
     ...toolEnv,
     PORT: apiPort,
-    ORDER_MCP_URL: 'http://' + loopback + ':' + mcpPort + '/mcp'
+    ORDER_MCP_URL: `http://${loopback}:${mcpPort}/mcp`
   };
   const config = loadDeploymentConfig({ ...env, ...apiEnv });
-  console.log('[dev] 问答模式 ' + config.chatMode);
+  console.log(`[dev] 问答模式 ${config.chatMode}`);
   if (config.chatMode === 'deepseek') {
     console.log('[dev] 提问可能产生模型费用。强制预置可用 PowerShell：$env:CHAT_MODE="preset"; pnpm dev');
     console.log('[dev] POSIX：CHAT_MODE=preset pnpm dev');
@@ -120,14 +119,16 @@ try {
   const ready = new Set();
   for (const [name, entry, childEnv, message] of [
     ['orders-mcp', 'src/server/orders-mcp/index.ts', {
-      ...platformEnv, ...toolEnv, DEMO_ACCESS_MODE: config.demoAccess,
+      ...platformEnv,
+      ...toolEnv,
+      DEMO_ACCESS_MODE: config.demoAccess,
       TRACE_MODE: config.traceMode ? 'local' : 'off',
       SERVICE_VERSION: config.serviceVersion,
       DEPLOYMENT_ENVIRONMENT: config.deploymentEnvironment
     }, '本地订单工具就绪'],
     ['server', 'src/server/index.ts', { ...process.env, ...apiEnv }, '本地 API 就绪']
   ]) {
-    start(name, [tsxCli, 'watch', entry, '--managed-dev'], childEnv, line => {
+    start(name, [tsxCli, 'watch', entry, '--managed-dev'], childEnv, (line) => {
       if (line !== message || ready.has(name)) return;
       ready.add(name);
       if (ready.size === 2) {
@@ -140,6 +141,6 @@ try {
   }
 } catch (error) {
   const message = error instanceof ConfigError ? error.message : '请检查本地开发配置。';
-  console.error('[dev] ' + message);
+  console.error(`[dev] ${message}`);
   await stop(1);
 }

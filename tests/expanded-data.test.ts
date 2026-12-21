@@ -7,7 +7,7 @@ it('合法公开样本与错行混合时准确定位全部问题，不泄露题�
     category: 'window',
     subset: 'dev',
     kind: 'policy',
-    question: '公开题干' + id,
+    question: `公开题干${id}`,
     expectation: { response: 'answered', evidenceIds: [evidence], keyFacts: ['签收'] }
   });
   const valid = [policy('policy-a'), policy('policy-b')];

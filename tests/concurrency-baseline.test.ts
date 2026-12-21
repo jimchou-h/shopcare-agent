@@ -67,7 +67,7 @@ async function issueContext(app: FastifyInstance): Promise<IssuedContext> {
     headers: SAME_ORIGIN,
     payload: {}
   });
-  const contextId = response.json<{ contextId: string }>().contextId;
+  const { contextId } = response.json<{ contextId: string }>();
   const raw = response.headers['set-cookie'];
   const first = Array.isArray(raw) ? raw[0] : raw;
   const cookie: string = first ? String(first).split(';')[0]! : '';

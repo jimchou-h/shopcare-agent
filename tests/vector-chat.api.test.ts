@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { buildApp } from '../src/server/app';
+import { buildApp, type BuildAppOptions } from '../src/server/app';
+import type { ServerConfig } from '../src/server/config';
 import type { EmbeddingClient } from '../src/server/faq/vector';
 import type { ChatResponse } from '../src/shared/chat';
 
 async function ask(question: string, config: Record<string, unknown>, embeddingClient?: EmbeddingClient) {
-  const app = buildApp({
-    config: { chatMode: 'preset', retrievalStrategy: 'vector', ...config } as never,
+  const appConfig: ServerConfig = { chatMode: 'preset', retrievalStrategy: 'vector', ...config };
+  const options: BuildAppOptions = {
+    config: appConfig,
     ...(embeddingClient ? { embeddingClient } : {})
-  } as never);
+  };
+  const app = buildApp(options);
   const response = await app.inject({
     method: 'POST',
     url: '/api/chat',

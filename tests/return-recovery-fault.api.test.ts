@@ -47,8 +47,11 @@ it('真实工具写入后丢失回包，原会话在第 8 天及重启后仍可�
       });
       const app = buildApp({
         config: {
-          chatMode: 'preset', databasePath, orderMcpUrl: endpoint,
-          mcpInternalToken: TOKEN, delegationSecret: SECRET
+          chatMode: 'preset',
+databasePath,
+orderMcpUrl: endpoint,
+          mcpInternalToken: TOKEN,
+delegationSecret: SECRET
         },
         now: () => now,
         returnToolClient
@@ -81,7 +84,8 @@ it('真实工具写入后丢失回包，原会话在第 8 天及重启后仍可�
 
   let running: Awaited<ReturnType<typeof start>> | undefined;
   const post = (url: string, payload: object, cookie?: string) => running!.app.inject({
-    method: 'POST', url,
+    method: 'POST',
+url,
     headers: { host: HOST, origin: `http://${HOST}`, ...(cookie ? { cookie } : {}) },
     payload
   });

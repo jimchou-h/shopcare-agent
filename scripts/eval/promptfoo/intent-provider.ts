@@ -58,7 +58,7 @@ export interface IntentProviderOptions {
 
 export interface IntentProvider extends ApiProvider {
   /** 每个样本实际调用分类器的次数，供逐题核对恰好一次。 */
-  callCounts(): ReadonlyMap<string, number>;
+  callCounts: () => ReadonlyMap<string, number>;
 }
 
 function failureFromError(error: unknown, transportFailure: IntentFailureKind | undefined): IntentFailureKind {

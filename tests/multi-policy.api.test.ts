@@ -40,7 +40,8 @@ describe('正式政策问答的单一分类', () => {
     });
     try {
       const response = await app.inject({
-        method: 'POST', url,
+        method: 'POST',
+url,
         headers: { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test', accept: 'text/event-stream' },
         payload: { question: QUESTION, policyResponseVersion: 2 }
       });
@@ -65,8 +66,11 @@ describe('整句 C 的一次有据回复', () => {
     const streamPolicy = vi.fn<NonNullable<DeepSeekGenerator['streamPolicy']>>(async (_input, emit) => {
       for (const item of items) emit({ ...item, id: 'q1' });
       emit({
-        id: 'q1', status: 'answered', faqId: 'faq-refund-timeline',
-        evidenceQuote: '伪造引文', answer: '收取 30 元手续费。'
+        id: 'q1',
+status: 'answered',
+faqId: 'faq-refund-timeline',
+        evidenceQuote: '伪造引文',
+answer: '收取 30 元手续费。'
       });
       emit({ id: 'q1', status: 'insufficient_evidence', reason: 'policy_detail_not_specified', questionQuote: '退款会收手续费吗' });
       return undefined;
@@ -75,9 +79,12 @@ describe('整句 C 的一次有据回复', () => {
     const app = buildApp({ config, handoffClassifier: { async classify() { return 'policy'; } }, generate: { streamPolicy, generate } });
     try {
       const response = await app.inject({
-        method: 'POST', url,
+        method: 'POST',
+url,
         headers: {
-          host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test', accept: 'text/event-stream',
+          host: 'eval.shopcare.test',
+origin: 'http://eval.shopcare.test',
+accept: 'text/event-stream',
           'x-shopcare-answer-stream': '1'
         },
         payload: { question }
@@ -87,7 +94,8 @@ describe('整句 C 的一次有据回复', () => {
         : [];
       const final = url.endsWith('/stream') ? events.find((event) => event.type === 'final').response : response.json();
       expect(final).toMatchObject({
-        status: 'answered', source: { id: 'faq-return-refund' },
+        status: 'answered',
+source: { id: 'faq-return-refund' },
         sources: [{ id: 'faq-return-refund' }, { id: 'faq-refund-timeline' }]
       });
       expect(final.answer).toContain('3 个工作日');
@@ -132,7 +140,8 @@ async function ask(
   const app = buildApp({ config, policyPlanReplay: { enabled }, handoffClassifier: classifier, generate });
   try {
     const response = await app.inject({
-      method: 'POST', url: sse ? '/api/chat/stream' : '/api/chat',
+      method: 'POST',
+url: sse ? '/api/chat/stream' : '/api/chat',
       headers: { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test', ...(sse ? { accept: 'text/event-stream' } : {}) },
       payload: { question, ...(negotiation === null ? {} : { policyResponseVersion: negotiation }) }
     });
@@ -145,7 +154,9 @@ async function ask(
 }
 
 describe('POST /api/chat 历史双诉求政策问答回放（#57）', () => {
-  const standardPlan = { intent: 'policy', policyPlan: { kind: 'multiple', items: [
+  const standardPlan = { intent: 'policy',
+policyPlan: { kind: 'multiple',
+items: [
     '退货验收无误后，多久发起退款？', '退款发起后多久到账？'
   ] } };
   it('生产装配忽略误传的回放开关，既不请求计划也不解析分类器附带的计划', async () => {
@@ -165,7 +176,8 @@ describe('POST /api/chat 历史双诉求政策问答回放（#57）', () => {
     });
     try {
       const response = await app.inject({
-        method: 'POST', url: '/api/chat',
+        method: 'POST',
+url: '/api/chat',
         headers: { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test' },
         payload: { question: QUESTION, policyResponseVersion: 2 }
       });
@@ -184,7 +196,9 @@ describe('POST /api/chat 历史双诉求政策问答回放（#57）', () => {
     const result = await ask(QUESTION, 2, true, standardPlan);
     expect(result.statusCode).toBe(200);
     expect(result.classify).toHaveBeenCalledTimes(1);
-    expect(result.body).toMatchObject({ status: 'multi_policy', schemaVersion: 2, items: [
+    expect(result.body).toMatchObject({ status: 'multi_policy',
+schemaVersion: 2,
+items: [
       { id: 'q1', status: 'answered', source: { id: 'faq-return-refund' } },
       { id: 'q2', status: 'answered', source: { id: 'faq-refund-timeline' } }
     ] });
@@ -200,7 +214,9 @@ describe('POST /api/chat 历史双诉求政策问答回放（#57）', () => {
     const second = '也想知道退款发起后多久到账';
     const prefix = '如果是跨境支付';
     const question = `${prefix}，${first}，${second}`;
-    const result = await ask(question, 2, true, { intent: 'policy', splitConfidence: 2, policyPlan: {
+    const result = await ask(question, 2, true, { intent: 'policy',
+splitConfidence: 2,
+policyPlan: {
       kind: 'multiple', items: [first, second], sharedContext: { quote: prefix, appliesTo: ['q1', 'q2'] }
     } }, true);
     expect(result.body).toMatchObject({ status: 'multi_policy' });
@@ -218,11 +234,14 @@ describe('POST /api/chat 历史双诉求政策问答回放（#57）', () => {
     const second = '退款发起后多久到账';
     const bridge = '顺便问下';
     const question = `${first}，${bridge}，${second}`;
-    const result = await ask(question, 2, true, { intent: 'policy', splitConfidence: 0.1, policyPlan: {
+    const result = await ask(question, 2, true, { intent: 'policy',
+splitConfidence: 0.1,
+policyPlan: {
       kind: 'multiple', items: [first, second], discourse: { betweenItems: bridge }
     } }, sse);
 
-    expect(result.body).toMatchObject({ status: 'multi_policy', items: [
+    expect(result.body).toMatchObject({ status: 'multi_policy',
+items: [
       { id: 'q1', status: 'answered', source: { id: 'faq-return-refund' } },
       { id: 'q2', status: 'answered', source: { id: 'faq-refund-timeline' } }
     ] });
@@ -272,7 +291,9 @@ describe('POST /api/chat 历史双诉求政策问答回放（#57）', () => {
       const sharedContext = kind === '把第一问内部条件标成共享'
         ? { quote: '验收无误后', appliesTo: ['q1', 'q2'] } : undefined;
       const question = `${prefix}${first}${between}${second}${suffix}`;
-      const result = await ask(question, 2, true, { intent: 'policy', splitConfidence: 0.9, policyPlan: {
+      const result = await ask(question, 2, true, { intent: 'policy',
+splitConfidence: 0.9,
+policyPlan: {
         kind: 'multiple', items: [first, second], sharedContext, discourse
       } }, true);
       expect(result.body).toMatchObject({ status: 'insufficient_evidence' });

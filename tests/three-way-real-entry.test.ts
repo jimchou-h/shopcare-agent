@@ -44,7 +44,6 @@ describe('三路真实模型执行入口', () => {
       resolveThreeWayRuntime(
         { generationMode: 'real' },
         { DEEPSEEK_API_KEY: 'sk-deepseek-secret' }
-      )
-    ).toThrow(/SILICONFLOW_API_KEY/);
+      )).toThrow(/SILICONFLOW_API_KEY/);
   });
 });

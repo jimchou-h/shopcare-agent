@@ -3,8 +3,7 @@ import { buildApp } from '../src/server/app';
 import {
   createDeepSeekClient,
   type DeepSeekGeneration,
-  type DeepSeekGenerator,
-  type EvidenceCandidate
+  type DeepSeekGenerator
 } from '../src/server/deepseek/client';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
 import { CHAT_ANSWER_STREAM_HEADER, chatStreamEventSchema, type ChatStreamEvent } from '../src/shared/chat-stream';
@@ -18,7 +17,7 @@ const presetConfig = { chatMode: 'preset' as const };
 
 function generatorReturning(generation: DeepSeekGeneration): DeepSeekGenerator {
   return {
-    generate: vi.fn(async (_input: { question: string; candidates: readonly EvidenceCandidate[] }) => generation)
+    generate: vi.fn(async () => generation)
   };
 }
 
@@ -125,12 +124,16 @@ describe('SSE 实时性', () => {
     const streamPolicy = vi.fn<NonNullable<DeepSeekGenerator['streamPolicy']>>(async (_, emit) => {
       for (const id of ['q1', 'q2'] as const) {
         emit({
-          id, status: 'answered', faqId: 'faq-refund-timeline',
+          id,
+status: 'answered',
+faqId: 'faq-refund-timeline',
           evidenceQuote: '原支付渠道通常在 1–7 个工作日内退回',
           answer: '退款发起后，原支付渠道通常在 1–7 个工作日内退回。'
         });
         emit({
-          id, status: 'answered', faqId: 'faq-refund-timeline',
+          id,
+status: 'answered',
+faqId: 'faq-refund-timeline',
           evidenceQuote: '跨境支付可能延长至 15 个工作日',
           answer: '跨境支付可能延长至 15 个工作日。'
         });
@@ -139,7 +142,9 @@ describe('SSE 实时性', () => {
     });
     const app = buildApp({
       config: {
-        chatMode: 'deepseek', deepseekApiKey: 'test-key', retrievalStrategy: 'rrf-rerank',
+        chatMode: 'deepseek',
+deepseekApiKey: 'test-key',
+retrievalStrategy: 'rrf-rerank',
         policyAnswerChain: 'simplified'
       },
       policyPlanReplay: { enabled: true },
@@ -151,7 +156,8 @@ describe('SSE 实时性', () => {
     });
     try {
       const response = await app.inject({
-        method: 'POST', url: '/api/chat/stream',
+        method: 'POST',
+url: '/api/chat/stream',
         headers: { accept: 'text/event-stream', [CHAT_ANSWER_STREAM_HEADER]: '1' },
         payload: { question: '退款到账时候是什么？退款能原路到账吗？', policyResponseVersion: 2 }
       });
@@ -160,8 +166,10 @@ describe('SSE 实时性', () => {
       expect(deltas.map(({ text }) => text)).toEqual([
         '退款发起后，原支付渠道通常在 1–7 个工作日内退回。', '跨境支付可能延长至 15 个工作日。'
       ]);
-      expect(events.at(-1)).toMatchObject({ type: 'final', response: {
-        status: 'multi_policy', items: [
+      expect(events.at(-1)).toMatchObject({ type: 'final',
+response: {
+        status: 'multi_policy',
+items: [
           { id: 'q1', status: 'answered', source: { id: 'faq-refund-timeline' } },
           { id: 'q2', status: 'answered', source: { id: 'faq-refund-timeline' } }
         ]
@@ -181,13 +189,17 @@ describe('SSE 实时性', () => {
     }));
     const app = buildApp({
       config: {
-        chatMode: 'deepseek', deepseekApiKey: 'test-key',
-        retrievalStrategy: 'rrf-rerank', policyAnswerChain: 'simplified'
+        chatMode: 'deepseek',
+deepseekApiKey: 'test-key',
+        retrievalStrategy: 'rrf-rerank',
+policyAnswerChain: 'simplified'
       },
       generate: createDeepSeekClient({ apiKey: 'test-key', fetchImpl })
     });
     const record = {
-      id: 'q1', status: 'answered', faqId: windowEntry.id,
+      id: 'q1',
+status: 'answered',
+faqId: windowEntry.id,
       evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请'
     };
     const feed = (content: string) => upstream.enqueue(encoder.encode(`data: ${JSON.stringify({
@@ -238,8 +250,10 @@ describe('SSE 实时性', () => {
       expect(wire).not.toContain('示例路88号');
       const events = parseEvents(wire);
       expect(events.filter((event) => event.type === 'answer_delta')).toHaveLength(2);
-      expect(events.at(-1)).toMatchObject({ type: 'final', response: {
-        status: 'answered', answer: '签收后 7 天内（含第 7 天）可申请换货。请勿公开手机号 138****5678，[地址]。',
+      expect(events.at(-1)).toMatchObject({ type: 'final',
+response: {
+        status: 'answered',
+answer: '签收后 7 天内（含第 7 天）可申请换货。请勿公开手机号 138****5678，[地址]。',
         source: { id: windowEntry.id }
       } });
     } finally {

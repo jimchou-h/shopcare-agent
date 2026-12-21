@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import { loadDeploymentConfig } from '../src/server/config';
+import type { ServerConfig } from '../src/server/config';
 import type { DeepSeekGenerator } from '../src/server/deepseek/client';
 import {
   classifyHandoffByRule,
@@ -21,30 +22,16 @@ import {
 } from '../src/server/tracing';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
 import { isExplicitOrderRequest } from '../src/server/orders/query';
-import { removeTempDir } from './support/temp';
 
 const HOST = 'shopcare.test';
 const ORIGIN = `http://${HOST}`;
 const returnWindow = FAQ_CORPUS.find((entry) => entry.id === 'faq-return-window')!;
-const validGeneration: DeepSeekGenerationLike = {
-  status: 'answered',
-  faqId: returnWindow.id,
-  evidenceQuote: returnWindow.excerpt,
-  answer: returnWindow.answer
-};
-
-type DeepSeekGenerationLike = {
-  status: 'answered';
-  faqId: string;
-  evidenceQuote: string;
-  answer: string;
-};
 
 interface Harness {
   app: FastifyInstance;
-  ask(question: string, cookie?: string): Promise<Record<string, unknown>>;
-  askSse(question: string, cookie?: string): Promise<Array<Record<string, unknown>>>;
-  claim(): Promise<{ cookie: string; orderId: string }>;
+  ask: (question: string, cookie?: string) => Promise<Record<string, unknown>>;
+  askSse: (question: string, cookie?: string) => Promise<Array<Record<string, unknown>>>;
+  claim: () => Promise<{ cookie: string; orderId: string }>;
 }
 
 function classifierReturning(result: IntentName | Error): IntentClassifier {
@@ -77,15 +64,16 @@ function makeHarness(options: {
 }): Harness {
   const directory = mkdtempSync(join(tmpdir(), 'shopcare-release-route-'));
   const baseHeaders = { host: HOST, origin: ORIGIN };
+  const appConfig: ServerConfig = {
+    chatMode: 'deepseek',
+    deepseekApiKey: 'sk-test',
+    retrievalStrategy: 'rule',
+    policyAnswerChain: 'simplified',
+    databasePath: join(directory, 'shopcare.sqlite'),
+    ...options.config
+  };
   const app = buildApp({
-    config: {
-      chatMode: 'deepseek',
-      deepseekApiKey: 'sk-test',
-      retrievalStrategy: 'rule',
-      policyAnswerChain: 'simplified',
-      databasePath: join(directory, 'shopcare.sqlite'),
-      ...options.config
-    } as never,
+    config: appConfig,
     ...(options.classifier ? { handoffClassifier: options.classifier } : {}),
     ...(options.generate ? { generate: options.generate } : {}),
     ...(options.tracer ? { tracer: options.tracer } : {})
@@ -120,8 +108,7 @@ function makeHarness(options: {
             .filter((line) => line.startsWith('data:'))
             .map((line) => line.slice(5).trimStart())
             .join('\n')
-            .trim()
-        )
+            .trim())
         .filter(Boolean)
         .map((data) => JSON.parse(data) as Record<string, unknown>);
     },
@@ -489,7 +476,8 @@ it.each([
     : { status: 'handoff' };
   await withHarness({
     config: { ...loadDeploymentConfig({ DEEPSEEK_API_KEY: 'sk-test', RETRIEVAL_STRATEGY: 'rule', ...env }) },
-    classifier, generate
+    classifier,
+generate
   }, async ({ ask, askSse }) => {
     expect(await ask('退货期限是多久？')).toMatchObject(expected);
     expect(finalResponse(await askSse('退货期限是多久？'))).toMatchObject(expected);
@@ -658,7 +646,9 @@ describe('1.1 换货中聊天框表达新诉求（HTTP 与 SSE 对照）', () =>
         for (const variant of ['齐全？', '齐全 不齐全']) {
           const reprompt = await send(transport, harness, variant, cookie);
           expect(reprompt).toMatchObject({
-            status: 'exchange_flow', outcome: 'step', step: 'declaration',
+            status: 'exchange_flow',
+outcome: 'step',
+step: 'declaration',
             options: ['齐全', '不齐全']
           });
         }

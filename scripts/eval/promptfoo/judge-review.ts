@@ -20,11 +20,11 @@ const contrasts = {
   '079': '现货订单在付款后 48 小时内发货，周末付款保证周末发货。'
 };
 const pairs = Object.entries(contrasts).map(([suffix, answer]) => ({
-  sampleId: 'policy-expanded-' + suffix, answer, limited: suffix === '078' || suffix === '079'
+  sampleId: `policy-expanded-${suffix}`, answer, limited: suffix === '078' || suffix === '079'
 }));
 export type ReviewSet = 'review' | 'calibration-v1';
 type Item = JudgeReplay['rows'][number] & { human: boolean | null };
-type Decision = { pass: boolean | null; reason: string; calls: number; inputTokens: number | null; outputTokens: number | null };
+interface Decision { pass: boolean | null; reason: string; calls: number; inputTokens: number | null; outputTokens: number | null }
 
 /** 预览时 human 是拟议标签，只有人工确认同一个摘要后才能作为校准标签使用。 */
 export function planReview(replay: JudgeReplay, set: ReviewSet, model: string, rubric: string) {
@@ -33,57 +33,78 @@ export function planReview(replay: JudgeReplay, set: ReviewSet, model: string, r
   if (set === 'review') {
     for (const row of replay.rows) items.push({ ...row, human: null });
   } else {
-    for (const {sampleId, answer} of pairs) {
-      const row = replay.rows.find(r => r.sampleId === sampleId);
+    for (const { sampleId, answer } of pairs) {
+      const row = replay.rows.find((r) => r.sampleId === sampleId);
       if (!row || row.input.answer === answer) {
         missing.push(sampleId);
         continue;
       }
-      items.push({...row, human: true}, {
-        sampleId: sampleId + '-negative', human: false, automatic: 'synthetic',
-        input: {...row.input, answer}
+      items.push({ ...row, human: true }, {
+        sampleId: `${sampleId}-negative`,
+human: false,
+automatic: 'synthetic',
+        input: { ...row.input, answer }
       });
     }
   }
   const digest = createHash('sha256').update(JSON.stringify([
     set, model, rubric, replay.generationModel, replay.evidenceSource, replay.digest, items
   ])).digest('hex');
-  return {set, model, rubric, items, missing, digest, ready: !missing.length && items.length > 0};
+  return { set, model, rubric, items, missing, digest, ready: !missing.length && items.length > 0 };
 }
 
-type Label = {sampleId:string; pass:boolean | null; human:boolean | null};
+interface Label {sampleId:string; pass:boolean | null; human:boolean | null}
 
 /** 以冻结的配对清单为分母。缺项、重复或错置的标签不能通过校准。 */
 export function calibrationOutcome(results: Label[]) {
-  const byId = new Map(results.map(r => [r.sampleId, r]));
-  const valid = results.filter(r => r.pass !== null).length;
-  const falseAccept = results.filter(r => r.human === false && r.pass === true).length;
-  const falseReject = results.filter(r => r.human === true && r.pass === false).length;
-  const limitedAccepted = pairs.filter(p => p.limited && byId.get(p.sampleId)?.pass === true).length;
-  const complete = results.length === 28 && valid === 28 && pairs.every(({sampleId}) =>
-    byId.get(sampleId)?.human === true && byId.get(sampleId + '-negative')?.human === false);
-  return {planned:28, valid, positive:14, negative:14, falseAccept, falseReject, limitedAccepted,
-    adopt: complete && falseAccept === 0 && falseReject <= 1 && limitedAccepted === 2};
+  const byId = new Map(results.map((r) => [r.sampleId, r]));
+  const valid = results.filter((r) => r.pass !== null).length;
+  const falseAccept = results.filter((r) => r.human === false && r.pass === true).length;
+  const falseReject = results.filter((r) => r.human === true && r.pass === false).length;
+  const limitedAccepted = pairs.filter((p) => p.limited && byId.get(p.sampleId)?.pass === true).length;
+  const complete = results.length === 28 && valid === 28 && pairs.every(({ sampleId }) =>
+    byId.get(sampleId)?.human === true && byId.get(`${sampleId}-negative`)?.human === false);
+  return { planned: 28,
+valid,
+positive: 14,
+negative: 14,
+falseAccept,
+falseReject,
+limitedAccepted,
+    adopt: complete && falseAccept === 0 && falseReject <= 1 && limitedAccepted === 2 };
 }
 
 export async function scoreReview(plan: ReturnType<typeof planReview>, judge: (input: JudgeInputs) => Promise<Decision>) {
   if (!plan.ready) throw new Error('incomplete_plan');
   const rows = [];
   const start = performance.now();
-  for (const {sampleId, automatic, human, input} of plan.items) {
+  for (const { sampleId, automatic, human, input } of plan.items) {
     const before = performance.now();
     const decision = await judge(input);
-    const {pass, reason, calls, inputTokens, outputTokens} = decision;
+    const { pass, reason, calls, inputTokens, outputTokens } = decision;
     const automaticPass = automatic === 'failed' ? false : automatic === 'passed' ? true : null;
-    rows.push({sampleId, automatic, human, pass, reason, calls, inputTokens, outputTokens,
+    rows.push({ sampleId,
+automatic,
+human,
+pass,
+reason,
+calls,
+inputTokens,
+outputTokens,
       elapsedMs: Math.round(performance.now() - before),
-      disagreement: pass !== null && (human ?? automaticPass) !== null && pass !== (human ?? automaticPass)});
+      disagreement: pass !== null && (human ?? automaticPass) !== null && pass !== (human ?? automaticPass) });
   }
-  const valid = rows.filter(r => r.pass !== null).length;
+  const valid = rows.filter((r) => r.pass !== null).length;
   return {
-    planned: rows.length, valid, missing: rows.length - valid, failed: rows.filter(r => r.pass === false).length,
-    calls: rows.reduce((n,r) => n + r.calls, 0), elapsedMs: Math.round(performance.now() - start),
-    cost: null, currency: null, rows,
+    planned: rows.length,
+valid,
+missing: rows.length - valid,
+failed: rows.filter((r) => r.pass === false).length,
+    calls: rows.reduce((n,r) => n + r.calls, 0),
+elapsedMs: Math.round(performance.now() - start),
+    cost: null,
+currency: null,
+rows,
     calibration: plan.set === 'calibration-v1' ? calibrationOutcome(rows) : null
   };
 }

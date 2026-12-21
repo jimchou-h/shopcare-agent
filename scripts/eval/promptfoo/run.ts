@@ -4,7 +4,6 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { EvaluateResult, EvaluateSummaryV2, EvaluateSummaryV3, EvaluateTestSuite } from 'promptfoo';
 import { loadSuite, type LoadedSuite } from './public-data.js';
-export { comparePublicReports } from './comparison.js';
 import { createHandoffClassifier } from '../../../src/server/chat/handoff-classifier.js';
 import { codeCommit } from './code-version.js';
 import { FAQ_CORPUS_VERSION } from '../../../src/server/faq/corpus.js';
@@ -64,6 +63,8 @@ import type {
   PolicyFactVerdict,
   PolicyModelVerdict
 } from './scoring.js';
+
+export { comparePublicReports } from './comparison.js';
 
 export interface PromptfooCliOptions {
   reviewAnswers?: boolean;
@@ -266,8 +267,7 @@ function coverageOf(
   returned: ReadonlyMap<string, EvaluateResult>
 ): SuiteCoverage {
   const groups = Object.fromEntries(Object.entries(manifest.groups).map(([group, planned]) =>
-    [group, { planned, executed: 0, notExecuted: planned }]
-  ));
+    [group, { planned, executed: 0, notExecuted: planned }]));
   for (const sample of manifest.samples) {
     if (!returned.has(sample.sampleId)) continue;
     const group = groups[sample.group]!;
@@ -314,7 +314,7 @@ function reportSummary(identity: ReportIdentity, manifest: FrozenManifest, retur
 
 function buildReport(
   summary: EvaluateSummaryV3 | EvaluateSummaryV2,
-  samples: readonly { id: string; expectation: { label: IntentLabel } }[],
+  samples: ReadonlyArray<{ id: string; expectation: { label: IntentLabel } }>,
   identity: ReportIdentity,
   manifest: FrozenManifest
 ): PromptfooReport {
@@ -388,7 +388,7 @@ function buildPolicyReport(
   identity: ReportIdentity,
   manifest: FrozenManifest
 ): PolicyPromptfooReport {
-  const mode = identity.mode;
+  const { mode } = identity;
   const returned = indexNativeResults(summary, samples.map((sample) => sample.sampleId), 'policy');
   const groupVerdicts: Record<PolicyGroup, Verdict[]> = {
     answered: [],
@@ -508,9 +508,9 @@ function printReport(report: AnyPromptfooReport, reportPath: string, callEntries
   if (report.suite === 'policy' && report.quality) {
     const q = report.quality;
     const pct = (metric: { value: number | null }): string =>
-      metric.value === null ? 'N/A' : `${(metric.value * 100).toFixed(1)}%`;
+      (metric.value === null ? 'N/A' : `${(metric.value * 100).toFixed(1)}%`);
     const fixed = (metric: { value: number | null }): string =>
-      metric.value === null ? 'N/A' : metric.value.toFixed(4);
+      (metric.value === null ? 'N/A' : metric.value.toFixed(4));
     process.stdout.write(
       `Hit@5 ${pct(q.hitAt5)}；MRR@5 ${fixed(q.mrrAt5)}；Recall@5 ${pct(q.recallAt5)}；` +
         `引用正确率 ${pct(q.citationCorrectness)}；误拒率 ${pct(q.falseRefusal)}；` +
@@ -521,8 +521,7 @@ function printReport(report: AnyPromptfooReport, reportPath: string, callEntries
   // 11.3：两项可选语义分默认关闭，终端与 JSON 一致展示 N/A 及预定/有效/未评数量。
   if (report.semantic && report.semantic.length > 0) {
     const summary = report.semantic.map((item) =>
-      `${item.name} N/A（预定 ${item.planned ?? '未统计'}，有效 ${item.valid}，未评 ${item.unevaluated ?? '未统计'}）`
-    ).join('；');
+      `${item.name} N/A（预定 ${item.planned ?? '未统计'}，有效 ${item.valid}，未评 ${item.unevaluated ?? '未统计'}）`).join('；');
     process.stdout.write(`可选语义分：${summary}\n`);
   }
   process.stdout.write(`本地报告：${reportPath}\n`);
@@ -571,7 +570,7 @@ export function projectSummaryForDisk(
   combined: CombinedPromptfooReport,
   runId: string
 ): SummaryProjection {
-  const coverage = combined.reports.flatMap((report) => report.coverage ? [report.coverage] : []);
+  const coverage = combined.reports.flatMap((report) => (report.coverage ? [report.coverage] : []));
   const totalCoverage = coverage.reduce((total, suite) => ({
     planned: total.planned + suite.planned,
     executed: total.executed + suite.executed,
@@ -678,7 +677,7 @@ function bindSampleScope(testSuite: EvaluateTestSuite): void {
     return (prompt: string, context: { vars?: Record<string, unknown> } | undefined, ...rest: unknown[]) =>
       runWithSampleScope(String(context?.vars?.sampleId ?? ''), () => call(prompt, context, ...rest));
   };
-  const providers: unknown = testSuite.providers;
+  const { providers } = testSuite;
   (testSuite as { providers?: unknown }).providers = Array.isArray(providers)
     ? providers.map(wrap)
     : wrap(providers);
@@ -817,7 +816,7 @@ export async function runPromptfooEval(
           .update(JSON.stringify([runId, identity.datasetDigest, sampleId, text, evidenceDigest])).digest('hex');
         return { sampleId, text, evidenceDigest, rowDigest };
       });
-      writeFileSync(reviewPath, JSON.stringify({ runId, datasetDigest: identity.datasetDigest, rows }, null, 2) + '\n',
+      writeFileSync(reviewPath, `${JSON.stringify({ runId, datasetDigest: identity.datasetDigest, rows }, null, 2)}\n`,
         { flag: 'wx', mode: 0o600 });
     }
     save(report, [...provider.callCounts().values()].reduce((sum, value) => sum + value, 0));

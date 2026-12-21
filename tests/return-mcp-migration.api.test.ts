@@ -120,8 +120,10 @@ it('MCP 先启动时升级 v10 数据卷，保留原订单、换货回执、改�
     let firstMigrationLedger: ReturnType<typeof readReturnMigrations> | undefined;
     // 升级和重启均先启动监听真实 MCP HTTP 的服务，再构造聊天应用。
     for (const attempt of ['upgrade', 'restart']) {
-      const mcp = buildOrdersMcpApp({ databasePath, internalToken: INTERNAL_TOKEN,
-        delegationSecret: DELEGATION_SECRET, now: () => NOW });
+      const mcp = buildOrdersMcpApp({ databasePath,
+internalToken: INTERNAL_TOKEN,
+        delegationSecret: DELEGATION_SECRET,
+now: () => NOW });
       let app: FastifyInstance | undefined;
       try {
         const mcpAddress = await mcp.listen({ host: '127.0.0.1', port: 0 });
@@ -132,7 +134,9 @@ it('MCP 先启动时升级 v10 数据卷，保留原订单、换货回执、改�
 
         let realMcpCalls = 0;
         const tools = createOrderToolClient({
-          endpoint: `${mcpAddress}/mcp`, internalToken: INTERNAL_TOKEN, delegationSecret: DELEGATION_SECRET,
+          endpoint: `${mcpAddress}/mcp`,
+internalToken: INTERNAL_TOKEN,
+delegationSecret: DELEGATION_SECRET,
           now: () => NOW,
           async fetchImpl(input, init) {
             if (typeof init?.body === 'string' && init.body.includes('orders_get_status')) realMcpCalls += 1;

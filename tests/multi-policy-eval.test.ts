@@ -11,16 +11,30 @@ import {
 
 describe('整句 C 的成对复评', () => {
   const item = (id: string) => ({
-    expectedEvidenceIds: [id], expectedFactCount: 1, factsCovered: 1, conditionMet: true,
-    outcome: 'answered' as const, citationId: id
+    expectedEvidenceIds: [id],
+expectedFactCount: 1,
+factsCovered: 1,
+conditionMet: true,
+    outcome: 'answered' as const,
+citationId: id
   });
   const missing = { expectedEvidenceIds: [], expectedFactCount: 0, factsCovered: 0, conditionMet: true, outcome: 'missing' as const };
   const row = (overrides: Partial<WholePolicyEvaluationRow>): WholePolicyEvaluationRow => ({
-    arm: 'whole', caseId: 'both', group: 'dual_distinct', expectedIntent: 'policy', actualIntent: 'policy',
-    topCandidateIds: ['policy-a', 'policy-b'], modelInputCandidateIds: ['policy-a', 'policy-b'],
-    sourceIds: ['policy-a', 'policy-b'], elapsedMs: 1250, firstVisibleMs: 1100,
-    classificationCalls: 1, generationCalls: 1, upstreamError: false,
-    items: [item('policy-a'), item('policy-b')], ...overrides
+    arm: 'whole',
+caseId: 'both',
+group: 'dual_distinct',
+expectedIntent: 'policy',
+actualIntent: 'policy',
+    topCandidateIds: ['policy-a', 'policy-b'],
+modelInputCandidateIds: ['policy-a', 'policy-b'],
+    sourceIds: ['policy-a', 'policy-b'],
+elapsedMs: 1250,
+firstVisibleMs: 1100,
+    classificationCalls: 1,
+generationCalls: 1,
+upstreamError: false,
+    items: [item('policy-a'), item('policy-b')],
+...overrides
   });
 
   it('按同一冻结分母区分前五、入模、内容缺项及无依据误答', () => {
@@ -31,8 +45,11 @@ describe('整句 C 的成对复评', () => {
       row({ caseId: 'single', group: 'single', items: [item('policy-a')], actualIntent: 'handoff', generationCalls: 0 })
     ];
     const baseline = [
-      row({ arm: 'baseline', topCandidateIds: ['policy-a', 'c0', 'c1', 'c2', 'c3', 'policy-b'],
-        modelInputCandidateIds: ['policy-a'], sourceIds: ['policy-a'], items: [item('policy-a'), { ...item('policy-b'), factsCovered: 0, outcome: 'missing' }] }),
+      row({ arm: 'baseline',
+topCandidateIds: ['policy-a', 'c0', 'c1', 'c2', 'c3', 'policy-b'],
+        modelInputCandidateIds: ['policy-a'],
+sourceIds: ['policy-a'],
+items: [item('policy-a'), { ...item('policy-b'), factsCovered: 0, outcome: 'missing' }] }),
       row({ arm: 'baseline', caseId: 'partial', group: 'dual_partial', items: [{ ...item('policy-a'), conditionMet: false }, { ...missing, outcome: 'incorrect' }] }),
       row({ arm: 'baseline', caseId: 'shared', group: 'dual_shared', items: [item('policy-a'), item('policy-a')] }),
       row({ arm: 'baseline', caseId: 'single', group: 'single', items: [item('policy-a')] })
@@ -63,11 +80,17 @@ describe('整句 C 的成对复评', () => {
 describe('双诉求复评脚本', () => {
   it('把模型判对数量、片段校验失败、最终回落和单问分类分开计数', async () => {
     const dataset = readMultiDataset(DEFAULT_MULTI_DATASET);
-    const trial = { ...dataset.cases[0]!, coverageGroup: 'model_only' as const, classifierOutput: {
+    const trial = { ...dataset.cases[0]!,
+coverageGroup: 'model_only' as const,
+classifierOutput: {
       policyPlan: { kind: 'multiple', items: ['不在原问中的文本', '退款发起后多久到账？'] }, splitConfidence: 0.9
     } };
-    const report = await runMultiEvaluation({ ...dataset, cases: [trial], singleControls: [{
-      id: 'paraphrase-control', subset: 'dev', question: '我想知道退款多久能到账，也就是要等几天',
+    const report = await runMultiEvaluation({ ...dataset,
+cases: [trial],
+singleControls: [{
+      id: 'paraphrase-control',
+subset: 'dev',
+question: '我想知道退款多久能到账，也就是要等几天',
       classifierOutput: { policyPlan: { kind: 'single' }, splitConfidence: 0.7 }
     }] });
     expect(report.planning.groups.model_only).toMatchObject({ cases: 1, modelCountCorrect: 1, invalidPlans: 1, fallbacks: 1, missedSplits: 1 });
@@ -89,15 +112,21 @@ describe('双诉求复评脚本', () => {
         splitConfidence: 0.1
       }
     };
-    const report = await runMultiEvaluation({ ...dataset, cases: [
+    const report = await runMultiEvaluation({ ...dataset,
+cases: [
       { ...trial, id: 'covered-discourse', question: `${first}，${bridge}，${second}` },
       { ...trial, id: 'uncovered-precondition', question: `${first}，${bridge}，如果是跨境支付，${second}` }
     ] });
 
     expect(report.rounds.map((round) => round.outcome)).toEqual(['multi_policy', 'single_fallback']);
     expect(report.planning.groups.model_only).toMatchObject({
-      cases: 2, modelCountCorrect: 2, invalidPlans: 1, planDetails: { uncovered_text: 1 },
-      fallbacks: 1, missedSplits: 1, oneClassification: 2
+      cases: 2,
+modelCountCorrect: 2,
+invalidPlans: 1,
+planDetails: { uncovered_text: 1 },
+      fallbacks: 1,
+missedSplits: 1,
+oneClassification: 2
     });
     expect(JSON.stringify(report.planning)).not.toContain(bridge);
   });

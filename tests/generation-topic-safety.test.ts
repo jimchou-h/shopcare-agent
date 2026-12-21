@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import { answerChatQuestion } from '../src/server/policy/answer-question';
-import type { DeepSeekGeneration } from '../src/server/deepseek/client';
+import type { DeepSeekGeneration, DeepSeekGenerator } from '../src/server/deepseek/client';
 import type { EmbeddingClient } from '../src/server/faq/vector';
 import type { ChatResponse } from '../src/shared/chat';
 
@@ -16,19 +16,23 @@ const wrongTopicGeneration: DeepSeekGeneration = {
 describe('生成模式的主题适用性校验', () => {
   it('交给模型的候选不含与问题主题不符的条款', async () => {
     const generate = vi.fn().mockResolvedValue(wrongTopicGeneration);
+    const generator: DeepSeekGenerator = { generate };
     await answerChatQuestion('换货期限是多久？', {
       mode: 'deepseek',
       strategy: 'bm25',
-      generate: { generate } as never
+      generate: generator
     });
     const candidates = generate.mock.calls[0]![0].candidates as Array<{ faqId: string }>;
     expect(candidates.map((candidate) => candidate.faqId)).not.toContain('faq-return-window');
   });
 
   it('即使模型选中不适用条款，API 也不返回退货答案', async () => {
+    const generator: DeepSeekGenerator = {
+      generate: vi.fn().mockResolvedValue(wrongTopicGeneration)
+    };
     const app = buildApp({
       config: { chatMode: 'deepseek', retrievalStrategy: 'bm25', databasePath: ':memory:' },
-      generate: { generate: vi.fn().mockResolvedValue(wrongTopicGeneration) } as never
+      generate: generator
     });
     const response = await app.inject({
       method: 'POST',
@@ -52,22 +56,25 @@ describe('生成模式的主题适用性校验', () => {
       dimensions: 4,
       embed: async (inputs) =>
         inputs.map((text) =>
-          text.includes('换货') && text.includes('期限') ? [1, 0, 0, 0] : [0, 1, 0, 0]
-        )
+          (text.includes('换货') && text.includes('期限') ? [1, 0, 0, 0] : [0, 1, 0, 0]))
     };
     const generate = vi.fn().mockResolvedValue(wrongTopicGeneration);
+    const generator: DeepSeekGenerator = { generate };
     await answerChatQuestion('换货期限是多久？', {
       mode: 'deepseek',
       strategy: 'rrf',
       embeddingClient: embedding,
-      generate: { generate } as never
+      generate: generator
     });
     // 校验失败会走降级，不能返回退货正文。
+    const secondGenerator: DeepSeekGenerator = {
+      generate: vi.fn().mockResolvedValue(wrongTopicGeneration)
+    };
     const result = await answerChatQuestion('换货期限是多久？', {
       mode: 'deepseek',
       strategy: 'rrf',
       embeddingClient: embedding,
-      generate: { generate: vi.fn().mockResolvedValue(wrongTopicGeneration) } as never
+      generate: secondGenerator
     });
     if (result.status === 'answered') {
       expect(result.source.id).not.toBe('faq-return-window');

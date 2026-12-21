@@ -40,8 +40,11 @@ export function ReturnFlowMessage({
 }) {
   function cancel(interactionId: string) {
     return (
-      <Button size="small" disabled={pending}
-        onClick={() => onAction({ type: 'return_cancel', interactionId }, '取消退货')}>
+      <Button
+        size="small"
+        disabled={pending}
+        onClick={() => onAction({ type: 'return_cancel', interactionId }, '取消退货')}
+      >
         取消退货
       </Button>
     );
@@ -57,8 +60,13 @@ export function ReturnFlowMessage({
         {current && (
           <Flex gap={8} wrap>
             {stepOptions(response).map(({ action, label }) => (
-              <Button key={label} size="small" className="flow-option return-flow-option" disabled={pending}
-                onClick={() => onAction(action, label)}>
+              <Button
+                key={label}
+                size="small"
+                className="flow-option return-flow-option"
+                disabled={pending}
+                onClick={() => onAction(action, label)}
+              >
                 {label}
               </Button>
             ))}
@@ -75,9 +83,15 @@ export function ReturnFlowMessage({
 
   if (response.outcome === 'summary' || response.outcome === 'pending') {
     return (
-      <ReturnConfirmationCard key={response.confirmationId} response={response} current={current}
-        pending={pending} traceId={traceId} onSubmissionStatusChange={onSubmissionStatusChange}
-        onCancel={(interactionId) => onAction({ type: 'return_cancel', interactionId }, '取消退货')} />
+      <ReturnConfirmationCard
+        key={response.confirmationId}
+        response={response}
+        current={current}
+        pending={pending}
+        traceId={traceId}
+        onSubmissionStatusChange={onSubmissionStatusChange}
+        onCancel={(interactionId) => onAction({ type: 'return_cancel', interactionId }, '取消退货')}
+      />
     );
   }
 
@@ -89,8 +103,11 @@ export function ReturnFlowMessage({
         {current && (
           <Space wrap>
             <Button size="small" disabled={pending} onClick={onHandoff}>转人工</Button>
-            <Button size="small" disabled={pending}
-              onClick={() => onAction({ type: 'return_resume' }, '重新选择退货原因')}>
+            <Button
+              size="small"
+              disabled={pending}
+              onClick={() => onAction({ type: 'return_resume' }, '重新选择退货原因')}
+            >
               重新选择退货原因
             </Button>
             {cancel(response.interactionId)}
@@ -113,8 +130,11 @@ export function ReturnFlowMessage({
   }
 
   return (
-    <Alert className="notice-card" type={response.outcome === 'cancelled' ? 'info' : 'warning'}
-      title={response.message} showIcon
+    <Alert
+      className="notice-card"
+      type={response.outcome === 'cancelled' ? 'info' : 'warning'}
+      title={response.message}
+      showIcon
       action={current && response.outcome === 'session_required' && (
         <Button size="small" onClick={onClaim} loading={claimPending}>去领取示例订单</Button>
       )}

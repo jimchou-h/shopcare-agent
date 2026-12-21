@@ -28,8 +28,8 @@ function percentile(values: readonly number[]): number | null {
 }
 
 function sameConditionSet(
-  actual: readonly { key: string; value: string }[],
-  expected: readonly { key: string; value: string }[]
+  actual: ReadonlyArray<{ key: string; value: string }>,
+  expected: ReadonlyArray<{ key: string; value: string }>
 ): boolean {
   const key = (item: { key: string; value: string }) => `${item.key}:${item.value}`;
   const left = actual.map(key).sort();
@@ -276,11 +276,11 @@ export async function runShadowComparison(
   };
 }
 
-function formatRatio(metric: MetricCount): string {
-  if (metric.value === null) {
-    return `N/A (0/${metric.denominator})`;
+function formatRatio(count: MetricCount): string {
+  if (count.value === null) {
+    return `N/A (0/${count.denominator})`;
   }
-  return `${(metric.value * 100).toFixed(1)}% (${metric.numerator}/${metric.denominator})`;
+  return `${(count.value * 100).toFixed(1)}% (${count.numerator}/${count.denominator})`;
 }
 
 /** 摘要只来自聚合数据，不含逐题问句、回答正文或引文。 */
@@ -315,12 +315,12 @@ export function formatShadowMarkdown(run: ShadowComparison): string {
     '',
     `决策：${run.decision}（预算按关闭影子的请求 P95 判定）；默认策略：${run.defaultStrategy}。开启影子的耗时只作新增开销诊断，不重复计入总量。`,
     '',
-    '原因码：' +
-      (Object.keys(run.reasonCodes).length === 0
+    `原因码：${
+      Object.keys(run.reasonCodes).length === 0
         ? '无'
         : Object.entries(run.reasonCodes)
             .map(([code, count]) => `${code}=${count}`)
-            .join(', '))
+            .join(', ')}`
   ];
   return lines.join('\n');
 }

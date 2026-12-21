@@ -29,8 +29,7 @@ function fallbackOrClarify(
     (ruleIntent ? { intent: ruleIntent, basis: 'rule_verified' } : undefined);
 
   const applicable = evidence.filter((entry) =>
-    entryAppliesToQuestion(question, entry, corpus)
-  );
+    entryAppliesToQuestion(question, entry, corpus));
   if (applicable.length === 1) {
     const built = buildVerifiedFallbackAnswer(applicable[0]!, verified);
     if (built) {
@@ -90,7 +89,7 @@ export async function answerCompatibilityQuestion(
       });
       // 遥测来自同一次调用：模型名与用量随结果返回，接受/拒绝/回退都记录同一份，
       // 避免在不同分支重复计数或漏记。
-      const telemetry = generation.telemetry;
+      const { telemetry } = generation;
       telemetryAttributes = {
         ...(telemetry?.model ? { model: telemetry.model } : {}),
         ...(telemetry?.inputTokens !== undefined ? { inputTokens: telemetry.inputTokens } : {}),

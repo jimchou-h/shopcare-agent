@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ApiProvider, AssertionValueFunction, GradingResult } from 'promptfoo';
-import { buildApp } from '../../../src/server/app.js';
+import { buildApp, type BuildAppOptions } from '../../../src/server/app.js';
+import type { ServerConfig } from '../../../src/server/config.js';
 import { redactPolicyText } from '../../../src/server/guardrails/redact.js';
 import { DeepSeekError, createDeepSeekClient } from '../../../src/server/deepseek/client.js';
 import { FAQ_CORPUS } from '../../../src/server/faq/corpus.js';
@@ -18,8 +19,9 @@ import {
   shopcareMetadataOf,
   type PolicyFailureKind
 } from './policy-verdict.js';
-export { POLICY_FAILURE_KINDS, type PolicyFailureKind };
 import { gradePolicyObservation } from './scoring.js';
+
+export { POLICY_FAILURE_KINDS, type PolicyFailureKind };
 
 const JSON_HEADERS = { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test' };
 
@@ -96,7 +98,7 @@ export interface PolicyProviderOptions {
 }
 
 export interface PolicyProvider extends ApiProvider {
-  callCounts(): ReadonlyMap<string, number>;
+  callCounts: () => ReadonlyMap<string, number>;
 }
 
 const providerVarsSchema = z
@@ -174,17 +176,18 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
               )
           }
         : rawGenerate;
-      const app = buildApp({
-        config: {
-          chatMode: 'deepseek',
-          deepseekApiKey: apiKey,
-          policyAnswerChain: 'simplified',
-          retrievalStrategy: 'rrf-rerank',
-          rerankEnabled: true,
-          directAnswer: { enabled: false },
-          policyPreclassificationEnabled: false,
-          databasePath: ':memory:'
-        } as never,
+      const appConfig: ServerConfig = {
+        chatMode: 'deepseek',
+        deepseekApiKey: apiKey,
+        policyAnswerChain: 'simplified',
+        retrievalStrategy: 'rrf-rerank',
+        rerankEnabled: true,
+        directAnswer: { enabled: false },
+        policyPreclassificationEnabled: false,
+        databasePath: ':memory:'
+      };
+      const appOptions: BuildAppOptions = {
+        config: appConfig,
         handoffClassifier: { classify: async () => 'policy' },
         generate,
         embeddingClient: embedding,
@@ -192,7 +195,8 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
         observeRoute: (event: RetrievalObservation) => { routes.push(event); },
         tracer,
         rateLimit: { limit: 100_000, windowMs: 60_000 }
-      } as never);
+      };
+      const app = buildApp(appOptions);
 
       const observation: PolicyObservation = {
         runMode: options.mode,

@@ -34,7 +34,7 @@ export function HandoffComposer({ sender, ticketId, state, onSent, onTicketChang
       if (result.kind === 'sent') {
         lastAttempt.current = null;
         onSent(result.message);
-        setDraft((current) => current.trim() === input.text ? '' : current);
+        setDraft((current) => (current.trim() === input.text ? '' : current));
       } else if (result.kind === 'client_message_conflict') {
         lastAttempt.current = null;
         setError('消息标识已使用，请重新发送。');

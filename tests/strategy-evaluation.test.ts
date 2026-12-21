@@ -9,21 +9,24 @@ const questions: EvalQuestion[] = [
     category: 'synonym',
     question: '换货期限是多久？',
     expectAnswered: true,
-    evidenceIds: ['faq-exchange-window'], keyFacts: []
+    evidenceIds: ['faq-exchange-window'],
+keyFacts: []
   },
   {
     sampleId: 'p2',
     category: 'ambiguous',
     question: '换货期限和退货期限分别是多久？',
     expectAnswered: false,
-    evidenceIds: [], keyFacts: []
+    evidenceIds: [],
+keyFacts: []
   },
   {
     sampleId: 'p3',
     category: 'gap',
     question: '会员积分兑换规则',
     expectAnswered: false,
-    evidenceIds: [], keyFacts: []
+    evidenceIds: [],
+keyFacts: []
   }
 ];
 
@@ -44,7 +47,9 @@ describe('实际问答链路的策略对照评测', () => {
     const observation: RetrievalObservation = {
       requested: 'rrf-rerank',
       route: 'rrf-rerank',
-      degraded: false, retrievalMs: 0, candidates: ['faq-exchange-window']
+      degraded: false,
+retrievalMs: 0,
+candidates: ['faq-exchange-window']
     };
     const report = await runStrategyEvaluation(questions, {
       strategies: [...strategies],

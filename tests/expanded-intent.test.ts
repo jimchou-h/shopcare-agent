@@ -21,8 +21,7 @@ afterEach(() => {
 function directory() {
   const root = mkdtempSync(join(tmpdir(), 'expanded-intent-'));
   roots.push(root);
-  for (const file of ['intent.json', 'intent-responses.json'])
-    copyFileSync(join('scripts/eval/promptfoo/dataset/expanded-v1', file), join(root, file));
+  for (const file of ['intent.json', 'intent-responses.json']) copyFileSync(join('scripts/eval/promptfoo/dataset/expanded-v1', file), join(root, file));
   return { root, url: pathToFileURL(root + sep) };
 }
 function freeze(root: string, url: URL) {
@@ -49,10 +48,8 @@ describe('expanded intent dataset', () => {
     const { samples, fixtures } = loadExpandedIntent(url);
     expect(samples).toHaveLength(100);
     expect(new Set(samples.map((s) => s.id)).size).toBe(100);
-    for (const group of ['core', 'near_neighbor'])
-      expect(samples.filter((s) => s.group === group)).toHaveLength(50);
-    for (const label of INTENT_LABELS)
-      expect(samples.filter((s) => s.expectation.label === label).length).toBeGreaterThanOrEqual(10);
+    for (const group of ['core', 'near_neighbor']) expect(samples.filter((s) => s.group === group)).toHaveLength(50);
+    for (const label of INTENT_LABELS) expect(samples.filter((s) => s.expectation.label === label).length).toBeGreaterThanOrEqual(10);
     expect(fixtures.responses).toHaveLength(100);
     for (const sample of samples) {
       const input = toIntentModelInput(sample);
@@ -70,26 +67,22 @@ describe('expanded intent dataset', () => {
           fixtures.responses.some((r) => JSON.stringify(r.match) === JSON.stringify(toIntentModelInput(s)))
       )
     ).toBe(true);
-    for (const state of ['exchange', 'address', 'return_request'])
-      expect(samples.filter((s) => s.flowState === state).length).toBeGreaterThanOrEqual(2);
+    for (const state of ['exchange', 'address', 'return_request']) expect(samples.filter((s) => s.flowState === state).length).toBeGreaterThanOrEqual(2);
     expect(new Set(samples.map((s) => s.hasSession)).size).toBe(2);
   });
   it('rejects missing groups, unmatched responses and lost context against frozen data', () => {
     for (const kind of ['group', 'response', 'context']) {
       const { root, url } = directory();
       freeze(root, url);
-      if (kind === 'group')
-        mutate(root, 'intent.json', (v) => {
+      if (kind === 'group') { mutate(root, 'intent.json', (v) => {
           v.samples[0].group = 'near_neighbor';
-        });
-      if (kind === 'response')
-        mutate(root, 'intent-responses.json', (v) => {
+        }); }
+      if (kind === 'response') { mutate(root, 'intent-responses.json', (v) => {
           v.responses[0].sampleId = 'intent-missing';
-        });
-      if (kind === 'context')
-        mutate(root, 'intent.json', (v) => {
+        }); }
+      if (kind === 'context') { mutate(root, 'intent.json', (v) => {
           delete v.samples.find((s: any) => s.contextHint).contextHint;
-        });
+        }); }
       expect(() => loadExpandedIntent(url)).toThrow();
     }
   });

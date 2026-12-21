@@ -5,7 +5,7 @@ import {
 } from '../policy/answer-question.js';
 import { CANDIDATE_BUDGET } from '../chat/candidate-evidence.js';
 import { FAQ_CORPUS, type FaqEntry } from '../faq/corpus.js';
-import { DeepSeekError, type DeepSeekGeneration } from '../deepseek/client.js';
+import { DeepSeekError } from '../deepseek/client.js';
 import { redactPolicyText } from '../guardrails/redact.js';
 import {
   toEvidenceUnit,

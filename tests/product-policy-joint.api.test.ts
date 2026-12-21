@@ -54,7 +54,7 @@ function generationFromCandidates(preferredId = 'faq-return-condition'): DeepSee
       async ({
         candidates
       }: {
-        candidates: readonly { faqId: string; excerpt: string }[];
+        candidates: ReadonlyArray<{ faqId: string; excerpt: string }>;
       }): Promise<DeepSeekGeneration> => {
         const entry = candidates.find((candidate) => candidate.faqId === preferredId) ?? candidates[0];
         if (!entry) return { status: 'insufficient_evidence' };
@@ -264,7 +264,7 @@ describe('商品与政策联合答复', () => {
         async ({
           candidates
         }: {
-          candidates: readonly { faqId: string; excerpt: string }[];
+          candidates: ReadonlyArray<{ faqId: string; excerpt: string }>;
         }): Promise<DeepSeekGeneration> => {
           const unit = candidates.find((candidate) => candidate.faqId === 'product:l1:accessories');
           if (!unit) return { status: 'insufficient_evidence' };
@@ -317,10 +317,10 @@ describe('商品与政策联合答复', () => {
       }
     );
     const generate = vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }));
-    const temp = tempCatalog(fixture());
-    const app = jointApp(temp.catalog, { generate, streamPolicy });
+    const localTemp = tempCatalog(fixture());
+    const localApp = jointApp(localTemp.catalog, { generate, streamPolicy });
     try {
-      const result = await ask(app, question);
+      const result = await ask(localApp, question);
       expect(result.body.status).toBe('answered');
       if (result.body.status !== 'answered') return;
       // 有据的商品事实与已核验正文都保留。
@@ -333,18 +333,18 @@ describe('商品与政策联合答复', () => {
       expect(result.body.answer).not.toContain('手续费');
       expect(result.body.answer).not.toMatch(/免收|不收取|免费|无需支付/u);
     } finally {
-      await app.close();
-      temp.cleanup();
+      await localApp.close();
+      localTemp.cleanup();
     }
   });
 
   it('整题都被拒答时不使用部件措辞的限制句（P1）', async () => {
     const question = 'L1 单次续航几小时，退货手续费是多少？';
     const generate = vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }));
-    const temp = tempCatalog(fixture());
-    const app = jointApp(temp.catalog, { generate });
+    const localTemp = tempCatalog(fixture());
+    const localApp = jointApp(localTemp.catalog, { generate });
     try {
-      const result = await ask(app, question);
+      const result = await ask(localApp, question);
       expect(result.body.status).toBe('answered');
       if (result.body.status !== 'answered') return;
       expect(result.body.answer).toContain('L1的规格：');
@@ -352,8 +352,8 @@ describe('商品与政策联合答复', () => {
       // 与部件无关的联合问不该出现「该部件」这类具体指代。
       expect(result.body.answer).not.toContain('该部件');
     } finally {
-      await app.close();
-      temp.cleanup();
+      await localApp.close();
+      localTemp.cleanup();
     }
   });
 
@@ -381,17 +381,17 @@ describe('商品与政策联合答复', () => {
       }
     );
     const generate = vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }));
-    const temp = tempCatalog(fixture());
-    const app = jointApp(temp.catalog, { generate, streamPolicy });
+    const localTemp = tempCatalog(fixture());
+    const localApp = jointApp(localTemp.catalog, { generate, streamPolicy });
     try {
-      const result = await ask(app, 'L1 的原配充电线丢了，还能申请无理由退货吗？');
+      const result = await ask(localApp, 'L1 的原配充电线丢了，还能申请无理由退货吗？');
       expect(result.body.status).toBe('answered');
       if (result.body.status !== 'answered') return;
       expect(result.body.answer).toContain('商品保持完好且配件齐全时');
       expect(result.body.answer).not.toMatch(/未给出可核验|另有事项/u);
     } finally {
-      await app.close();
-      temp.cleanup();
+      await localApp.close();
+      localTemp.cleanup();
     }
   });
 
@@ -411,8 +411,7 @@ describe('商品与政策联合答复', () => {
           });
         }
         const policy = input.items[0]?.candidates.find((candidate) =>
-          candidate.faqId.startsWith('faq-')
-        );
+          candidate.faqId.startsWith('faq-'));
         if (policy) {
           onItem({
             id: 'q1',
@@ -426,10 +425,10 @@ describe('商品与政策联合答复', () => {
       }
     );
     const generate = vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }));
-    const temp = tempCatalog(fixture());
-    const app = jointApp(temp.catalog, { generate, streamPolicy });
+    const localTemp = tempCatalog(fixture());
+    const localApp = jointApp(localTemp.catalog, { generate, streamPolicy });
     try {
-      const result = await ask(app, 'L1 单次续航几小时，退货手续费是多少？');
+      const result = await ask(localApp, 'L1 单次续航几小时，退货手续费是多少？');
       expect(result.body.status).toBe('answered');
       if (result.body.status !== 'answered') return;
       // 无效引文不发布，但被丢弃的事项必须留下限制说明。
@@ -438,8 +437,8 @@ describe('商品与政策联合答复', () => {
       expect(result.body.answer).toMatch(/另有事项本轮未给出可核验的结论/u);
       expect(result.body.answer.match(/另有事项本轮未给出可核验的结论/gu)).toHaveLength(1);
     } finally {
-      await app.close();
-      temp.cleanup();
+      await localApp.close();
+      localTemp.cleanup();
     }
   });
 
@@ -447,8 +446,7 @@ describe('商品与政策联合答复', () => {
     const streamPolicy = vi.fn(
       async (input: MultiGenerationInput, onItem: (item: MultiGenerationItem) => void) => {
         const policy = input.items[0]?.candidates.find((candidate) =>
-          candidate.faqId.startsWith('faq-')
-        );
+          candidate.faqId.startsWith('faq-'));
         if (policy) {
           onItem({
             id: 'q1',
@@ -474,10 +472,10 @@ describe('商品与政策联合答复', () => {
       }
     );
     const generate = vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }));
-    const temp = tempCatalog(fixture());
-    const app = jointApp(temp.catalog, { generate, streamPolicy });
+    const localTemp = tempCatalog(fixture());
+    const localApp = jointApp(localTemp.catalog, { generate, streamPolicy });
     try {
-      const result = await ask(app, 'L1 单次续航几小时，退货手续费是多少？');
+      const result = await ask(localApp, 'L1 单次续航几小时，退货手续费是多少？');
       expect(result.body.status).toBe('answered');
       if (result.body.status !== 'answered') return;
       // 政策已核验、商品事实由模板逐字给出，被拒的商品句不属于政策缺口。
@@ -485,29 +483,29 @@ describe('商品与政策联合答复', () => {
       expect(result.body.answer).not.toContain('IPX4');
       expect(result.body.answer).not.toMatch(/关于政策条件|另有事项|未给出可核验/u);
     } finally {
-      await app.close();
-      temp.cleanup();
+      await localApp.close();
+      localTemp.cleanup();
     }
   });
 
   it('目录版本/指纹失配时商品问答不可用（P2）', async () => {
-    const temp = tempCatalog(fixture());
+    const localTemp = tempCatalog(fixture());
     const dir = tempDir('product-tampered-');
     const tamperedPath = join(dir, 'tampered.db');
-    copyFileSync(temp.dbPath, tamperedPath);
+    copyFileSync(localTemp.dbPath, tamperedPath);
     tamperCatalog(tamperedPath, ["UPDATE meta SET value = '2020-01-01' WHERE key = 'version'"]);
     const broken = openProductCatalog(tamperedPath);
-    const app = jointApp(broken);
+    const localApp = jointApp(broken);
     try {
       expect(broken.problems.length).toBeGreaterThan(0);
-      const result = await ask(app, 'L1 的原装配件有哪些？');
+      const result = await ask(localApp, 'L1 的原装配件有哪些？');
       expect(result.body.status).toBe('insufficient_evidence');
       if (result.body.status !== 'insufficient_evidence') return;
       expect(result.body.message).toMatch(/暂不可用/u);
     } finally {
-      await app.close();
+      await localApp.close();
       broken.close();
-      temp.cleanup();
+      localTemp.cleanup();
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -518,15 +516,15 @@ describe('商品与政策联合答复', () => {
       products: [{ skuId: 'l1', name: 'L1', model: 'L1', category: '耳机' }]
     });
     const noPolicy = vi.fn(async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' }));
-    const app = jointApp(empty.catalog, { generate: noPolicy });
+    const localApp = jointApp(empty.catalog, { generate: noPolicy });
     try {
-      const result = await ask(app, QUESTION);
+      const result = await ask(localApp, QUESTION);
       expect(result.body.status).toBe('insufficient_evidence');
       if (result.body.status !== 'insufficient_evidence') return;
       expect(result.body).not.toHaveProperty('answer');
       expect(result.body).not.toHaveProperty('source');
     } finally {
-      await app.close();
+      await localApp.close();
       empty.cleanup();
     }
   });
@@ -595,15 +593,15 @@ function parsedEvents(body: string): ParsedStreamEvent[] {
 /** 捕获实际入模名单的生成替身：只按政策候选作答，保证商品事实由用例先行陈述。 */
 function capturingGeneration(): {
   generate: DeepSeekGenerator;
-  inputs: { faqId: string; excerpt: string }[][];
+  inputs: Array<Array<{ faqId: string; excerpt: string }>>;
 } {
-  const inputs: { faqId: string; excerpt: string }[][] = [];
+  const inputs: Array<Array<{ faqId: string; excerpt: string }>> = [];
   const generate: DeepSeekGenerator = {
     generate: vi.fn(
       async ({
         candidates
       }: {
-        candidates: readonly { faqId: string; excerpt: string }[];
+        candidates: ReadonlyArray<{ faqId: string; excerpt: string }>;
       }): Promise<DeepSeekGeneration> => {
         inputs.push(candidates.map((candidate) => ({ ...candidate })));
         const entry =
@@ -634,15 +632,19 @@ describe('4.3 同一轮的商品证据与政策证据', () => {
     const pool: string[] = [];
     const app = buildApp({
       config: {
-        chatMode: 'deepseek', deepseekApiKey: 'sk-server-test', databasePath: ':memory:',
-        policyAnswerChain: 'simplified', retrievalStrategy: 'rrf-rerank'
+        chatMode: 'deepseek',
+deepseekApiKey: 'sk-server-test',
+databasePath: ':memory:',
+        policyAnswerChain: 'simplified',
+retrievalStrategy: 'rrf-rerank'
       },
       handoffClassifier: { classify: async () => intent },
       productCatalog: temp.catalog,
       generate,
       ...(override === undefined ? {} : { rerankCandidatePool: override }),
       embeddingClient: {
-        model: 'pool-size-fixture', dimensions: 2,
+        model: 'pool-size-fixture',
+dimensions: 2,
         embed: async (texts) => texts.map(() => [1, 0])
       },
       rerankClient: {
@@ -724,10 +726,9 @@ describe('4.3 同一轮的商品证据与政策证据', () => {
       ...fixture(),
       version: '2026-12-15.1',
       specs: fixture().specs?.map((spec) =>
-        spec.skuId === 'l1' && spec.key === 'battery-life'
+        (spec.skuId === 'l1' && spec.key === 'battery-life'
           ? { ...spec, value: '7' }
-          : spec
-      )
+          : spec))
     });
     const appA = jointApp(vA.catalog, generationFromCandidates(), { intent: 'product_qa' });
     const appB = jointApp(vB.catalog, generationFromCandidates(), { intent: 'product_qa' });
@@ -908,8 +909,12 @@ describe('商品与政策联合问答的精排轨迹', () => {
   ) {
     return buildApp({
       config: {
-        chatMode: 'deepseek', deepseekApiKey: 'sk-server-test', databasePath: ':memory:',
-        policyAnswerChain: 'simplified', retrievalStrategy: strategy as never, traceMode: 'local'
+        chatMode: 'deepseek',
+deepseekApiKey: 'sk-server-test',
+databasePath: ':memory:',
+        policyAnswerChain: 'simplified',
+retrievalStrategy: strategy as never,
+traceMode: 'local'
       },
       handoffClassifier: { classify: vi.fn(async () => 'product_policy_qa' as const) },
       productCatalog: catalog,

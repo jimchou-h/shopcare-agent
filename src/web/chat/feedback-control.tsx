@@ -3,7 +3,7 @@ import { useEffect, useRef, useId, useState } from 'react';
 import { Button } from 'antd';
 import { feedbackResponseSchema, type FeedbackReason } from '../../shared/feedback';
 
-const reasons: { value: FeedbackReason; label: string }[] = [
+const reasons: Array<{ value: FeedbackReason; label: string }> = [
   { value: 'off_topic', label: '答非所问' }, { value: 'incorrect', label: '信息有误' },
   { value: 'incomplete', label: '回答不完整' }, { value: 'unresolved', label: '没有解决' },
   { value: 'other', label: '其他' }
@@ -28,7 +28,8 @@ export function FeedbackControl({ token }: { token: string }) {
     setResult(undefined);
     try {
       const response = await fetch('/api/chat/feedback', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
+        method: 'POST',
+headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ feedbackToken: token, reason })
       });
       if (response.ok) {
@@ -46,15 +47,26 @@ export function FeedbackControl({ token }: { token: string }) {
 
   return (
     <>
-      <button type="button" className="feedback-toggle" ref={trigger} disabled={pending}
-        aria-expanded={open} aria-controls={open ? groupId : undefined} onClick={() => setOpen(!open)}>
+      <button
+        type="button"
+        className="feedback-toggle"
+        ref={trigger}
+        disabled={pending}
+        aria-expanded={open}
+        aria-controls={open ? groupId : undefined}
+        onClick={() => setOpen(!open)}
+      >
         <ChatIcon name="thumb" size={16} />未解决
       </button>
       {open && (
         <fieldset className="feedback-panel" id={groupId} ref={panel} disabled={pending}>
           <legend>这条回复有什么问题？</legend>
-          <button className="feedback-close" type="button" aria-label="取消"
-            onClick={() => { setOpen(false); trigger.current?.focus(); }}>
+          <button
+            className="feedback-close"
+            type="button"
+            aria-label="取消"
+            onClick={() => { setOpen(false); trigger.current?.focus(); }}
+          >
             <ChatIcon name="close" />
           </button>
           <div className="feedback-options">

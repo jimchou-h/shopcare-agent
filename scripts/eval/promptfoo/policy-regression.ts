@@ -50,7 +50,7 @@ export interface PolicyRegressionResult {
 
 /** 只对已校验的最终回复判分，离线和独立真机取证共用同一判据，不再触发模型。 */
 export function grade(row: PolicyRegressionCase, response: ChatResponse, metrics: PolicyRegressionMetrics): Pick<PolicyRegressionResult, 'status' | 'reason'> {
-  const expectation = row.expectation;
+  const { expectation } = row;
   if (expectation.status === 'address_without_session') {
     if (response.status !== 'address_flow' || !expectation.acceptableOutcomes.includes(response.outcome)) {
       return { status: 'failed', reason: 'unexpected_outcome' };
@@ -129,8 +129,11 @@ export async function executePolicyRegressionCase(row: PolicyRegressionCase, raw
     const app = buildApp({
       config: {
         chatMode: fixture.data ? 'deepseek' : 'preset',
-        databasePath: ':memory:', policyAnswerChain: 'simplified', retrievalStrategy: 'rrf-rerank',
-        rerankEnabled: true, directAnswer: { enabled: true }
+        databasePath: ':memory:',
+policyAnswerChain: 'simplified',
+retrievalStrategy: 'rrf-rerank',
+        rerankEnabled: true,
+directAnswer: { enabled: true }
       },
       ...(fixture.data ? {
         generate,
@@ -147,7 +150,9 @@ export async function executePolicyRegressionCase(row: PolicyRegressionCase, raw
         }
       } : {}),
       ...(row.frozenAt === undefined ? {} : { now: () => row.frozenAt! }),
-      tracer, embeddingClient, rerankClient,
+      tracer,
+embeddingClient,
+rerankClient,
       observeRoute: (event) => { route = event; }
     });
     try {

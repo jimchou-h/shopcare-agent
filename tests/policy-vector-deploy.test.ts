@@ -26,13 +26,13 @@ import type { RetrievalObservation } from '../src/server/chat/retrieval-route';
 import type { ChatResponse } from '../src/shared/chat';
 /** 演练只用到 app.inject/close，最小化类型面，避免依赖并行改动中的服务端模块。 */
 interface DrillApp {
-  inject(options: {
+  inject: (options: {
     method: string;
     url: string;
     headers: Record<string, string>;
     payload: { question: string };
-  }): Promise<{ statusCode: number; json<T>(): T }>;
-  close(): Promise<void>;
+  }) => Promise<{ statusCode: number; json: <T>() => T }>;
+  close: () => Promise<void>;
 }
 
 /** 只声明演练实际使用的装配参数，回调参数因此保留明确类型。 */
@@ -93,8 +93,7 @@ beforeAll(async () => {
   // 先保证编译产物就位，再加载 dist；整段只编译一次，放宽钩子超时避免误判。
   ensureServerDist();
   const appModule = await loadDist<{ buildApp: (options: DrillBuildOptions) => DrillApp }>(
-    'dist/server/app.js'
-  );
+    'dist/server/app.js');
   const corpusModule = await loadDist<{ POLICY_INDEX: typeof PolicyIndexValue }>(
     'dist/server/faq/corpus.js'
   );
@@ -132,7 +131,7 @@ function serviceBlock(text: string, name: string): string {
   if (start < 0) return '';
   let end = lines.length;
   for (let index = start + 1; index < lines.length; index += 1) {
-    if (/^  [A-Za-z][\w-]*:\s*$/u.test(lines[index]!) || /^volumes:\s*$/u.test(lines[index]!)) {
+    if (/^ {2}[A-Za-z][\w-]*:\s*$/u.test(lines[index]!) || /^volumes:\s*$/u.test(lines[index]!)) {
       end = index;
       break;
     }
@@ -179,9 +178,7 @@ function cliCompatibleClient(): EmbeddingClient {
     embed: async (inputs) =>
       inputs.map((_text, index) =>
         Array.from({ length: DEFAULT_EMBEDDING_DIMENSIONS }, (_value, column) =>
-          column === 0 ? index + 1 : 0.01 * (column + 1)
-        )
-      )
+          (column === 0 ? index + 1 : 0.01 * (column + 1))))
   };
 }
 

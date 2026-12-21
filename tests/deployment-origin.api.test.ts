@@ -18,8 +18,10 @@ describe('服务器演示入口', () => {
       url: '/api/demo/session',
       remoteAddress,
       headers: {
-        host: 'shopcare.test', origin: 'https://shopcare.test',
-        'x-forwarded-proto': 'https', 'x-forwarded-for': visitor
+        host: 'shopcare.test',
+origin: 'https://shopcare.test',
+        'x-forwarded-proto': 'https',
+'x-forwarded-for': visitor
       },
       payload: {}
     });
@@ -39,7 +41,8 @@ describe('服务器演示入口', () => {
     expect(() => buildApp({
       production: true,
       config: {
-        chatMode: 'preset', demoAccess: 'restricted',
+        chatMode: 'preset',
+demoAccess: 'restricted',
         orderMcpUrl: 'http://orders-mcp:3100/mcp',
         mcpInternalToken: 'shopcare-local-dev-token',
         delegationSecret: 'shopcare-local-signing-key'

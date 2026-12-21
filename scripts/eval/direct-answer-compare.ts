@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { buildApp } from '../../src/server/app.js';
 import { loadLocalEnv } from '../../src/server/config.js';
+import type { ServerConfig } from '../../src/server/config.js';
 import { createHandoffClassifier } from '../../src/server/chat/handoff-classifier.js';
 import { createDeepSeekClient } from '../../src/server/deepseek/client.js';
 import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
@@ -62,7 +63,7 @@ async function main(): Promise<void> {
     JSON.parse(readFileSync(resolve('content/direct-answers.json'), 'utf8'))
   );
 
-  const results = {} as Record<'off' | 'on', {
+  interface VariantResult {
     directHits: number;
     generationCalls: number;
     classificationCalls: number;
@@ -71,19 +72,18 @@ async function main(): Promise<void> {
     frozenAnswers: number;
     sameSource: number;
     latencies: number[];
-  }>;
-  for (const variant of ['off', 'on'] as const) {
-    results[variant] = {
-      directHits: 0,
-      generationCalls: 0,
-      classificationCalls: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      frozenAnswers: 0,
-      sameSource: 0,
-      latencies: []
-    };
   }
+  const emptyResult = (): VariantResult => ({
+    directHits: 0,
+    generationCalls: 0,
+    classificationCalls: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    frozenAnswers: 0,
+    sameSource: 0,
+    latencies: []
+  });
+  const results: Record<'off' | 'on', VariantResult> = { off: emptyResult(), on: emptyResult() };
 
   for (const variant of ['off', 'on'] as const) {
     const records: TraceRecord[] = [];
@@ -96,19 +96,20 @@ async function main(): Promise<void> {
       }
     };
     const classifier = createHandoffClassifier({ apiKey });
+    const appConfig: ServerConfig = {
+      chatMode: 'deepseek',
+      deepseekApiKey: apiKey,
+      retrievalStrategy: 'rrf-rerank',
+      policyAnswerChain: 'simplified',
+      rerankEnabled: true,
+      ...(variant === 'on' ? { directAnswer: { enabled: true } } : {}),
+      ...(process.env.SILICONFLOW_API_KEY ? { siliconFlowApiKey: process.env.SILICONFLOW_API_KEY } : {}),
+      ...(process.env.EMBEDDING_MODEL ? { embeddingModel: process.env.EMBEDDING_MODEL } : {}),
+      ...(process.env.RERANK_MODEL ? { rerankModel: process.env.RERANK_MODEL } : {}),
+      databasePath: ':memory:'
+    };
     const app = buildApp({
-      config: {
-        chatMode: 'deepseek',
-        deepseekApiKey: apiKey,
-        retrievalStrategy: 'rrf-rerank',
-        policyAnswerChain: 'simplified',
-        rerankEnabled: true,
-        ...(variant === 'on' ? { directAnswer: { enabled: true } } : {}),
-        ...(process.env.SILICONFLOW_API_KEY ? { siliconFlowApiKey: process.env.SILICONFLOW_API_KEY } : {}),
-        ...(process.env.EMBEDDING_MODEL ? { embeddingModel: process.env.EMBEDDING_MODEL } : {}),
-        ...(process.env.RERANK_MODEL ? { rerankModel: process.env.RERANK_MODEL } : {}),
-        databasePath: ':memory:'
-      } as never,
+      config: appConfig,
       generate: generator,
       handoffClassifier: {
         async classify(input: Parameters<typeof classifier.classify>[0]) {
@@ -199,8 +200,8 @@ async function main(): Promise<void> {
     }
   };
 
-  const off = report.metrics.off;
-  const on = report.metrics.on;
+  const { off } = report.metrics;
+  const { on } = report.metrics;
   const markdown = [
     '# 冻结直答问法收益对照',
     '',

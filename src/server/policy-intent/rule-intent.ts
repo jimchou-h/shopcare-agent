@@ -320,7 +320,7 @@ export function buildVerifiedFallbackAnswer(
       return true;
     }
     return intent.objects.every((object) => {
-      const value = object.value;
+      const { value } = object;
       if (!objectFact[value].test(text)) {
         return false;
       }

@@ -117,8 +117,7 @@ function capabilityAllows(intent: QuestionIntent | undefined, entryId: string): 
         intent.conditions.some(
           (condition) =>
             condition.value.key === required.key && condition.value.value === required.value
-        )
-      )
+        ))
   );
 }
 
@@ -170,7 +169,7 @@ export async function runShadowSideAnswer(input: {
   generate: DeepSeekGenerator;
   onCall?: (candidateIds: readonly string[]) => void;
 }): Promise<{ response: ShadowResponse; modelInputCandidateIds: string[] }> {
-  const verdict = input.verdict;
+  const { verdict } = input;
   const simplified = input.profile === 'simplified';
   const insufficient: ShadowResponse = { status: 'insufficient_evidence', message: '证据不足。' };
 
@@ -229,11 +228,10 @@ export async function runShadowSideAnswer(input: {
   // 关键词、标签或无法通判的自由措辞不能单独否决真实引用。
   const allowedEntryIds = candidates
     .filter((entry) =>
-      simplified
+      (simplified
         ? confirmedConditionsAllow(entry, verdict.plan?.verified)
         : capabilityAllows(verdict.plan?.verified.intent, entry.id) &&
-          entryAppliesToQuestion(input.question, entry, FAQ_CORPUS)
-    )
+          entryAppliesToQuestion(input.question, entry, FAQ_CORPUS)))
     .map((entry) => entry.id);
   const validation = validateGeneration(redactGeneration(generation), candidates, allowedEntryIds);
   if (validation.ok) {

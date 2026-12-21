@@ -234,7 +234,7 @@ export function httpStatusResult(status: number): UpstreamResult {
 export function errorResult(error: unknown, timedOut = false): UpstreamResult {
   if (timedOut) return 'timeout';
   if (error && typeof error === 'object' && 'reason' in error) {
-    const reason = (error as { reason?: unknown }).reason;
+    const { reason } = (error as { reason?: unknown });
     if (
       reason === 'timeout' || reason === 'auth' || reason === 'quota' ||
       reason === 'unavailable' || reason === 'invalid_response' || reason === 'dimension_mismatch'
@@ -342,7 +342,7 @@ export function wrapTraceWithTiming(trace: RequestTrace): RequestTrace {
     traceId: trace.traceId,
     enabled: trace.enabled,
     addSpan(name, attributes, durationMs, endedAt, status) {
-      const itemId = attributes.itemId;
+      const { itemId } = attributes;
       const extras = upstreamTimingAttributes(
         name,
         currentTimingLog(),

@@ -198,7 +198,7 @@ async function main(): Promise<void> {
             ? (state.observation?.candidates.slice(0, 5) ?? [])
             : selectCSourceCandidates(sample.question, state.observation);
         let upstreamError = route === 'A' && baselineResponse.status === 'error';
-        const verdict = state.verdict;
+        const { verdict } = state;
 
         if (route !== 'A') {
           const shadowStarted = performance.now();
@@ -211,8 +211,7 @@ async function main(): Promise<void> {
               ...(route === 'C' ? { protectedCandidateIds } : {}),
               baselineResponse,
               generate: recordingGenerator(baseGenerator, (ids) =>
-                state.shadowCalls.push([...ids])
-              )
+                state.shadowCalls.push([...ids]))
             });
             finalResponse = shadowSide.response;
             // 影子侧的真实入模名单优先；没调用生成器时保持空数组，不能沿用 HTTP 候选。

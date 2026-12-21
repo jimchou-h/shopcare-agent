@@ -6,8 +6,7 @@ import {
 } from '../src/server/policy/answer-question';
 import type {
   DeepSeekGeneration,
-  DeepSeekGenerator,
-  EvidenceCandidate
+  DeepSeekGenerator
 } from '../src/server/deepseek/client';
 import type { IntentClassifier } from '../src/server/chat/handoff';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../src/server/faq/corpus';
@@ -38,7 +37,7 @@ const validGeneration: DeepSeekGeneration = {
 
 function generator(): DeepSeekGenerator {
   return {
-    generate: vi.fn(async (_input: { question: string; candidates: readonly EvidenceCandidate[] }) => validGeneration)
+    generate: vi.fn(async () => validGeneration)
   };
 }
 
@@ -78,8 +77,7 @@ function parseSse(body: string) {
         .filter((line) => line.startsWith('data:'))
         .map((line) => line.slice(5).trimStart())
         .join('\n')
-        .trim()
-    )
+        .trim())
     .filter(Boolean)
     .map((data) => JSON.parse(data));
 }

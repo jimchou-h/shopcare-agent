@@ -75,10 +75,9 @@ function indexWithRestricted(version = '2026-12-17.1'): PolicyIndex {
   return {
     ...index,
     entries: index.entries.map((entry) =>
-      entry.id === 'clause-secret'
+      (entry.id === 'clause-secret'
         ? { ...entry, access: 'restricted' as const, effectiveFrom: '2026-01-01', effectiveTo: '2026-12-31' }
-        : entry
-    )
+        : entry))
   };
 }
 
@@ -207,7 +206,8 @@ describe('公开政策向量离线构建', () => {
       const data = request.input
         .map((_text, index) => ({ index, embedding: [index + 1, 2, 3] }))
         .reverse();
-      return { ok: true, json: async () => ({ data }) } as never;
+      const response = { ok: true, json: async () => ({ data }) };
+      return response as never;
     };
     const client = createSiliconFlowEmbeddings({
       apiKey: 'sk-test',
@@ -315,14 +315,12 @@ describe('政策向量文件离线核验', () => {
     const changedAccess: PolicyIndex = {
       ...index,
       entries: index.entries.map((entry) =>
-        entry.id === 'clause-public' ? { ...entry, access: 'restricted' as const } : entry
-      )
+        (entry.id === 'clause-public' ? { ...entry, access: 'restricted' as const } : entry))
     };
     const changedDates: PolicyIndex = {
       ...index,
       entries: index.entries.map((entry) =>
-        entry.id === 'clause-public' ? { ...entry, effectiveTo: '2027-01-01' } : entry
-      )
+        (entry.id === 'clause-public' ? { ...entry, effectiveTo: '2027-01-01' } : entry))
     };
     for (const drifted of [changedAccess, changedDates]) {
       expect(drifted.fingerprint).toBe(index.fingerprint);
@@ -343,8 +341,7 @@ describe('政策向量文件离线核验', () => {
     const changedText: PolicyIndex = {
       ...index,
       entries: index.entries.map((entry) =>
-        entry.id === 'clause-public' ? { ...entry, answer: '签收后十天内可退货' } : entry
-      )
+        (entry.id === 'clause-public' ? { ...entry, answer: '签收后十天内可退货' } : entry))
     };
     expect(verify(path, changedText)).toMatchObject({ ok: false, code: 'policy_vector_artifact_mismatch' });
 

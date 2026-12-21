@@ -172,7 +172,8 @@ it.each([
     setDelivery(databasePath, order.orderId, status, signedAt);
     const start = await returnAction(app, cookie, { type: 'return_start' });
     const selected = await returnAction(app, cookie, {
-      type: 'return_order', orderId: order.orderId,
+      type: 'return_order',
+orderId: order.orderId,
       interactionId: start.json<{ interactionId: string }>().interactionId
     });
     expect(selected.json()).toMatchObject({
@@ -188,7 +189,7 @@ it('伪造他人订单与不存在订单显示相同原因，自己的订单可�
     const { cookie, order } = await claim(app);
     const other = await claim(app);
     const start = await returnAction(app, cookie, { type: 'return_start' });
-    const interactionId = start.json<{ interactionId: string }>().interactionId;
+    const { interactionId } = start.json<{ interactionId: string }>();
     const selected = (orderId: string) => returnAction(app, cookie, { type: 'return_order', orderId, interactionId });
     const otherOrder = await selected(other.order.orderId);
     const missingOrder = await selected('SC-000000000000');
@@ -206,7 +207,9 @@ it('质量问题只提供人工选项，切换到无理由后申报缺损会拒�
     const interactionId = await chooseReason(app, cookie, order.orderId);
     const quality = await returnAction(app, cookie, { type: 'return_reason', value: 'quality', interactionId });
     expect(quality.json()).toMatchObject({
-      status: 'return_flow', outcome: 'manual', message: expect.stringContaining('转人工'),
+      status: 'return_flow',
+outcome: 'manual',
+message: expect.stringContaining('转人工'),
       sources: [{ id: 'faq-return-shipping' }]
     });
     expect(quality.json()).not.toHaveProperty('confirmationId');
@@ -214,11 +217,14 @@ it('质量问题只提供人工选项，切换到无理由后申报缺损会拒�
     // 若选择质量问题自动建立了工单，此次动作会被人工接待暂停。
     const declaration = await returnAction(app, cookie, { type: 'return_reason', value: 'no_reason', interactionId });
     const unavailable = await returnAction(app, cookie, {
-      type: 'return_declaration', value: 'incomplete',
+      type: 'return_declaration',
+value: 'incomplete',
       interactionId: declaration.json<{ interactionId: string }>().interactionId
     });
     expect(unavailable.json()).toMatchObject({
-      status: 'return_flow', outcome: 'ineligible', reason: 'condition_not_met',
+      status: 'return_flow',
+outcome: 'ineligible',
+reason: 'condition_not_met',
       sources: [{ id: 'faq-return-condition' }]
     });
     expectNoApplications(databasePath);
@@ -233,12 +239,14 @@ it('办理插问不推进，刷新后恢复原步骤并拒绝旧按钮，取消�
     expect(policy.json()).toMatchObject({ status: 'answered', source: { id: 'faq-return-window' } });
     const freeText = await ask(app, cookie, '应该差不多齐全吧');
     expect(freeText.json()).toMatchObject({
-      outcome: 'step', step: 'declaration', interactionId: oldInteractionId,
+      outcome: 'step',
+step: 'declaration',
+interactionId: oldInteractionId,
       message: expect.stringContaining('选项')
     });
 
     const resumed = await returnAction(app, cookie, { type: 'return_resume' });
-    const interactionId = resumed.json<{ interactionId: string }>().interactionId;
+    const { interactionId } = resumed.json<{ interactionId: string }>();
     expect(resumed.json()).toMatchObject({ outcome: 'step', step: 'declaration', orderId: order.orderId });
     expect(interactionId).not.toBe(oldInteractionId);
     const stale = await returnAction(app, cookie, {
@@ -260,12 +268,11 @@ it('办理插问不推进，刷新后恢复原步骤并拒绝旧按钮，取消�
 
 it('明确的自由文本由模型分流，近邻政策问句继续带出处回答', async () => {
   const classifyPayload = vi.fn((input: { question: string; flowState: string }) =>
-    input.question === '帮我申请退货' ? 'return_request' : 'policy'
-  );
+    (input.question === '帮我申请退货' ? 'return_request' : 'policy'));
   const handoffClassifier = createHandoffClassifier({
     apiKey: 'sk-server-test',
     fetchImpl: async (_url, request) => {
-      const payload = JSON.parse(String(request?.body)) as { messages: { role: string; content: string }[] };
+      const payload = JSON.parse(String(request?.body)) as { messages: Array<{ role: string; content: string }> };
       const intent = classifyPayload(JSON.parse(payload.messages.find((message) => message.role === 'user')!.content));
       return Response.json({ choices: [{ message: { content: JSON.stringify({ intent }) } }] });
     }
@@ -284,7 +291,9 @@ it('明确的自由文本由模型分流，近邻政策问句继续带出处回�
     handoffClassifier,
     generate: {
       generate: async () => ({
-        status: 'answered', faqId: 'faq-return-window', answer: '签收后 7 天内可申请无理由退货。',
+        status: 'answered',
+faqId: 'faq-return-window',
+answer: '签收后 7 天内可申请无理由退货。',
         evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交无理由退货申请'
       })
     }
@@ -354,7 +363,7 @@ it.each([
     });
     expect((await ask(app, cookie, cancel)).json()).toMatchObject({ status, outcome: 'cancelled' });
     const returned = await returnAction(app, cookie, { type: 'return_start' });
-    const interactionId = returned.json<{ interactionId: string }>().interactionId;
+    const { interactionId } = returned.json<{ interactionId: string }>();
     expect((await ask(app, cookie, start)).json()).toMatchObject({
       status: 'return_flow', outcome: 'notice', message: expect.stringContaining('正在办理退货')
     });

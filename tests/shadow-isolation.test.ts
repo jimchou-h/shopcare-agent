@@ -13,7 +13,7 @@ const HOST = 'shadow-isolation.shopcare.test';
 
 function stubGenerator() {
   return {
-    generate: vi.fn(async ({ candidates }: { candidates: readonly { faqId: string; excerpt: string }[] }) => {
+    generate: vi.fn(async ({ candidates }: { candidates: ReadonlyArray<{ faqId: string; excerpt: string }> }) => {
       const entry = candidates[0];
       if (!entry) {
         return { status: 'insufficient_evidence' as const };
@@ -121,7 +121,7 @@ describe('影子隔离阻塞项', () => {
         expect(generate).toHaveBeenCalledTimes(1);
         expect(propose).not.toHaveBeenCalled();
         expect(observe).not.toHaveBeenCalled();
-        const spans = records[0]!.spans;
+        const { spans } = (records[0]!);
         const decision = spans.findIndex(({ name }) => name === 'shadow.decision');
         if (policyAnswerChain === 'simplified') {
           expect(decision).toBeGreaterThan(-1);
@@ -154,8 +154,7 @@ describe('影子隔离阻塞项', () => {
     const select = vi.fn(FROZEN_POLICY_CANDIDATE_SELECTION.select);
     const generate = stubGenerator();
     const rank = vi.fn(async (_query: string, documents: readonly string[]) =>
-      documents.map((_document, index) => ({ index, relevance: 1 - index / 10 }))
-    );
+      documents.map((_document, index) => ({ index, relevance: 1 - index / 10 })));
     const app = buildApp({
       production,
       config: {

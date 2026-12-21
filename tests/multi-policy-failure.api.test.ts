@@ -145,8 +145,7 @@ describe('POST /api/chat 双诉求部分成功（#58）', () => {
     const hanging: RerankClient = {
       model: 'hanging-test',
       rank: vi.fn(async (query: string) =>
-        query.includes('到账') ? new Promise<never>(() => {}) : []
-      )
+        (query.includes('到账') ? new Promise<never>(() => {}) : []))
     };
     const body = await ask({ items: [answered('q1'), answered('q2')], rerankClient: hanging, timeoutMs: 120 });
     if (body.status !== 'multi_policy') {

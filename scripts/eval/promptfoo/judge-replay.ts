@@ -101,8 +101,7 @@ export function loadJudgeReplay(
   const read = (name: string): unknown => {
     const path = realpathSync(resolve(base, runId, 'policy', name));
     const rel = relative(base, path);
-    if (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel))
-      throw new Error('invalid replay path');
+    if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error('invalid replay path');
     try {
       const raw = readFileSync(path);
       rawFiles.push(raw);
@@ -146,16 +145,13 @@ export function loadJudgeReplay(
     !native.config.description.endsWith(
       `｜版本=policy-groups-expanded-v1｜模式=real｜运行=${runId}`
     )
-  )
-    throw new Error('native identity mismatch');
-  const results = native.results.results;
+  ) throw new Error('native identity mismatch');
+  const { results } = native.results;
   const reconstructed = runId === HISTORICAL_RUN;
   if (reconstructed) {
     const filesHash = createHash('sha256');
-    for (const raw of rawFiles)
-      filesHash.update(String(raw.length) + ':').update(raw);
-    if (filesHash.digest('hex') !== HISTORICAL_FILES)
-      throw new Error('historical files mismatch');
+    for (const raw of rawFiles) filesHash.update(`${String(raw.length)}:`).update(raw);
+    if (filesHash.digest('hex') !== HISTORICAL_FILES) throw new Error('historical files mismatch');
     const digests = results
       .map((result) => {
         let raw: unknown;
@@ -169,16 +165,13 @@ export function loadJudgeReplay(
         if (
           candidates.some((candidate) => !candidate) ||
           new Set(observation.modelInputCandidates).size !== candidates.length
-        )
-          throw new Error('historical evidence mismatch');
+        ) throw new Error('historical evidence mismatch');
         return [result.vars.sampleId, hash(candidates)];
       })
       .sort((a, b) => a[0]!.localeCompare(b[0]!, 'en'));
-    if (hash(digests) !== HISTORICAL_EVIDENCE)
-      throw new Error('historical evidence mismatch');
+    if (hash(digests) !== HISTORICAL_EVIDENCE) throw new Error('historical evidence mismatch');
   }
-  if (redactReviewAnswer(report.identity.model, '') !== report.identity.model)
-    throw new Error('invalid model');
+  if (redactReviewAnswer(report.identity.model, '') !== report.identity.model) throw new Error('invalid model');
   const data = loadExpandedPolicy();
   const manifest = manifestOf(
     data.samples.map((sample) => ({
@@ -196,8 +189,7 @@ export function loadJudgeReplay(
     report.resultCount !== data.samples.length ||
     answers.rows.length !== data.samples.length ||
     results.length !== data.samples.length
-  )
-    throw new Error('replay batch mismatch');
+  ) throw new Error('replay batch mismatch');
   const unique = <T>(items: T[], key: (item: T) => string) => {
     const map = new Map<string, T>();
     for (const item of items) {
@@ -209,13 +201,12 @@ export function loadJudgeReplay(
   };
   const byAnswer = unique(answers.rows, (row) => row.sampleId);
   const byResult = unique(results, (row) => row.vars.sampleId);
-  const rows: JudgeReplay['rows'] = [],
-    excluded: JudgeReplay['excluded'] = [];
+  const rows: JudgeReplay['rows'] = [];
+    const excluded: JudgeReplay['excluded'] = [];
   for (const sample of data.samples) {
-    const answer = byAnswer.get(sample.sampleId),
-      result = byResult.get(sample.sampleId);
-    if (answer?.text && redactReviewAnswer(answer.text, '') !== answer.text)
-      throw new Error('answer is not redacted');
+    const answer = byAnswer.get(sample.sampleId);
+      const result = byResult.get(sample.sampleId);
+    if (answer?.text && redactReviewAnswer(answer.text, '') !== answer.text) throw new Error('answer is not redacted');
     if (
       !answer ||
       !result ||
@@ -225,8 +216,7 @@ export function loadJudgeReplay(
       result.gradingResult.componentResults.length !== 1 ||
       result.gradingResult.componentResults[0]!.metadata.shopcare.sampleId !==
         sample.sampleId
-    )
-      throw new Error('replay sample mismatch');
+    ) throw new Error('replay sample mismatch');
     const automatic =
       result.gradingResult.componentResults[0]!.metadata.shopcare.verdict;
     let rawObservation: unknown;
@@ -300,8 +290,7 @@ export function loadJudgeReplay(
             answer.text,
             answer.evidenceDigest,
           ]))
-    )
-      throw new Error('replay digest mismatch');
+    ) throw new Error('replay digest mismatch');
     rows.push({
       sampleId: sample.sampleId,
       automatic,
@@ -309,8 +298,7 @@ export function loadJudgeReplay(
         question: sample.question,
         answer: answer.text,
         evidenceTexts: candidates.map((item) =>
-          JSON.stringify({ title: item!.title, excerpt: item!.excerpt })
-        ),
+          JSON.stringify({ title: item!.title, excerpt: item!.excerpt })),
       }),
     });
   }

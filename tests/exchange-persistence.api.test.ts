@@ -164,7 +164,7 @@ describe('换货申请在数据卷重建后恢复', () => {
           seed, '/api/exchange/preview',
           { orderId, reason: 'quality', declaration: DECLARATION }, cookie
         );
-        const confirmationId = preview.json().confirmationId;
+        const { confirmationId } = preview.json();
         expect((await post(seed, '/api/exchange/confirm', { confirmationId }, cookie)).json())
           .toMatchObject({ outcome: 'submitted' });
       } finally {
@@ -195,7 +195,7 @@ describe('换货申请在数据卷重建后恢复', () => {
           expect(migrated.prepare('SELECT 1 FROM schema_migrations WHERE version = 14').get())
             .toBeDefined();
           for (const table of ['exchange_flows', 'exchange_summaries', 'exchange_applications']) {
-            const columns = migrated.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+            const columns = migrated.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
             expect(columns.map((column) => column.name)).toContain('reason_note');
           }
           expect(migrated.prepare('SELECT reason_note FROM exchange_applications').get())
@@ -346,15 +346,15 @@ describe('中断重试与过期清理后的说明边界（2.3）', () => {
         ]);
         for (const result of results) {
           expect(result.json()).toMatchObject({
-            status: 'exchange_application', outcome: 'submitted',
+            status: 'exchange_application',
+outcome: 'submitted',
             application: { reasonNote: marker }
           });
         }
         applicationId = results[0]!.json<{ application: { applicationId: string } }>()
           .application.applicationId;
         expect(new Set(results.map((result) =>
-          result.json<{ application: { applicationId: string } }>().application.applicationId
-        )).size).toBe(1);
+          result.json<{ application: { applicationId: string } }>().application.applicationId)).size).toBe(1);
       } finally {
         await first.close();
       }
@@ -445,9 +445,9 @@ describe('失效与消费后的摘要不再保留说明（P2 #139/#142）', () =
   interface StoreHarness {
     app: ReturnType<typeof buildApp>;
     databasePath: string;
-    claim(): Promise<{ cookie: string; orderId: string }>;
-    read<T>(sql: string, ...params: unknown[]): T[];
-    setNow(value: number): void;
+    claim: () => Promise<{ cookie: string; orderId: string }>;
+    read: <T>(sql: string, ...params: unknown[]) => T[];
+    setNow: (value: number) => void;
   }
 
   async function withStoreHarness(run: (harness: StoreHarness) => Promise<void>): Promise<void> {
@@ -512,11 +512,11 @@ describe('失效与消费后的摘要不再保留说明（P2 #139/#142）', () =
   it('取消、返回修改、替换、消费与过期恢复后摘要说明均为空，申请与回执仍可回读', async () => {
     await withStoreHarness(async (harness) => {
       const { app, read } = harness;
-      type SummaryRow = {
+      interface SummaryRow {
         confirmation_id: string; visitor_id: string; order_id: string;
         reason_note: string | null; superseded_at: number | null; consumed_at: number | null;
         token_hash: string;
-      };
+      }
       const summaryOf = (confirmationId: string): SummaryRow =>
         read<SummaryRow>(
           'SELECT confirmation_id, visitor_id, order_id, reason_note, superseded_at, consumed_at, token_hash FROM exchange_summaries WHERE confirmation_id = ?',
@@ -605,8 +605,11 @@ describe('失效与消费后的摘要不再保留说明（P2 #139/#142）', () =
         'SELECT step, reason, reason_note, confirmation_id, expires_at FROM exchange_flows WHERE visitor_id = ?',
         summaryOf(expiredSummary.confirmationId).visitor_id
       )).toEqual([{
-        step: 'reason', reason: null, reason_note: null,
-        confirmation_id: null, expires_at: null
+        step: 'reason',
+reason: null,
+reason_note: null,
+        confirmation_id: null,
+expires_at: null
       }]);
       expect((await post(app, '/api/exchange/confirm', {
         confirmationId: expiredSummary.confirmationId

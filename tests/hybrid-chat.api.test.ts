@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildApp } from '../src/server/app';
+import { buildApp, type BuildAppOptions } from '../src/server/app';
+import type { ServerConfig } from '../src/server/config';
 import type { EmbeddingClient } from '../src/server/faq/vector';
 import type { RerankClient } from '../src/server/faq/hybrid';
 import type { ChatResponse } from '../src/shared/chat';
@@ -11,10 +12,9 @@ async function ask(
   config: Record<string, unknown>,
   clients: { embeddingClient?: EmbeddingClient; rerankClient?: RerankClient } = {}
 ) {
-  const app = buildApp({
-    config: { chatMode: 'preset', retrievalStrategy: 'rrf', ...config } as never,
-    ...clients
-  } as never);
+  const appConfig: ServerConfig = { chatMode: 'preset', retrievalStrategy: 'rrf', ...config };
+  const options: BuildAppOptions = { config: appConfig, ...clients };
+  const app = buildApp(options);
   const response = await app.inject({
     method: 'POST',
     url: '/api/chat',
@@ -29,12 +29,11 @@ const embedding: EmbeddingClient = {
   dimensions: 4,
   embed: async (inputs) =>
     inputs.map((text) =>
-      text.includes('换货') && (text.includes('期限') || text.includes('几天'))
+      (text.includes('换货') && (text.includes('期限') || text.includes('几天'))
         ? [1, 0, 0, 0]
         : text.includes('换货')
           ? [0, 1, 0, 0]
-          : [0, 0, 1, 0]
-    )
+          : [0, 0, 1, 0]))
 };
 
 const rerank: RerankClient = {

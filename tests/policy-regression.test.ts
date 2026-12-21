@@ -12,18 +12,28 @@ const metadata = {
 };
 
 const answeredPolicy = {
-  id: 'public-policy-example', ordinal: 1, line: 1, group: 'demo', revision: 'unchanged', role: 'required',
-  adapter: 'policy', question: '换货期限是多久？',
+  id: 'public-policy-example',
+ordinal: 1,
+line: 1,
+group: 'demo',
+revision: 'unchanged',
+role: 'required',
+  adapter: 'policy',
+question: '换货期限是多久？',
   expectation: {
-    status: 'answered', evidenceIds: ['faq-exchange-window'],
-    factAlternatives: [['签收'], ['7天', '七天']], citationScope: 'visible'
+    status: 'answered',
+evidenceIds: ['faq-exchange-window'],
+    factAlternatives: [['签收'], ['7天', '七天']],
+citationScope: 'visible'
   }
 } as const satisfies PolicyRegressionCase;
 
 const publicModelResponse = {
   intent: 'policy',
   generation: {
-    id: 'q1', status: 'answered', faqId: 'faq-exchange-window',
+    id: 'q1',
+status: 'answered',
+faqId: 'faq-exchange-window',
     evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请，逾期不再受理。',
     answer: '顾客自签收商品之日起 7 天内可以申请换货。'
   }
@@ -32,9 +42,16 @@ const publicModelResponse = {
 test('the local policy path reports actual rank and input hits independently of the fact rubric', async () => {
   const result = await executePolicyRegressionCase(answeredPolicy, publicModelResponse);
   expect(result).toMatchObject({
-    status: 'passed', mode: 'offline-fixture', metrics: {
-      generationCalls: 1, rankingObserved: true, hitAt5: true, modelInputObserved: true, modelInputHit: true,
-      citationCorrect: true, keyFactsMatched: true
+    status: 'passed',
+mode: 'offline-fixture',
+metrics: {
+      generationCalls: 1,
+rankingObserved: true,
+hitAt5: true,
+modelInputObserved: true,
+modelInputHit: true,
+      citationCorrect: true,
+keyFactsMatched: true
     }
   });
   const unclear = await executePolicyRegressionCase({
@@ -42,7 +59,9 @@ test('the local policy path reports actual rank and input hits independently of 
     expectation: { ...answeredPolicy.expectation, factAlternatives: [['无法核实的合成判据']] }
   }, publicModelResponse);
   expect(unclear).toMatchObject({
-    status: 'review', reason: 'facts_unconfirmed', metrics: {
+    status: 'review',
+reason: 'facts_unconfirmed',
+metrics: {
       generationCalls: 1, modelInputHit: true, citationCorrect: true, keyFactsMatched: false
     }
   });
@@ -71,7 +90,9 @@ test('old primary-source rubrics and visible-source rubrics grade the same two-s
   const modelOutput = {
     intent: 'policy',
     generation: [publicModelResponse.generation, {
-      id: 'q1', status: 'answered', faqId: 'faq-exchange-condition',
+      id: 'q1',
+status: 'answered',
+faqId: 'faq-exchange-condition',
       evidenceQuote: '申请换货的商品应保持完好，配件、赠品及原包装齐全；已影响二次销售的商品不支持换货。',
       answer: '申请换货的商品需要保持完好，配件、赠品和原包装齐全。'
     }]
@@ -87,8 +108,14 @@ test('old primary-source rubrics and visible-source rubrics grade the same two-s
 
 test('a frozen no-session address scenario uses the actual chat reply and checks its outcome', async () => {
   const row = {
-    id: 'public-address-example', ordinal: 1, line: 1, group: 'demo', revision: 'unchanged', role: 'required',
-    adapter: 'address_without_session', question: '我要改地址',
+    id: 'public-address-example',
+ordinal: 1,
+line: 1,
+group: 'demo',
+revision: 'unchanged',
+role: 'required',
+    adapter: 'address_without_session',
+question: '我要改地址',
     expectation: {
       status: 'address_without_session', acceptableOutcomes: ['notice'], requiredMessageConcept: '领取示例订单'
     }
@@ -103,24 +130,34 @@ test('a frozen no-session address scenario uses the actual chat reply and checks
 
 test('a malformed import returns all invalid row ordinals and provides no partial plan', () => {
   const row = {
-    id: 'public-policy-example', question: '退款多久能到账？', group: 'demo', risk: 'test',
+    id: 'public-policy-example',
+question: '退款多久能到账？',
+group: 'demo',
+risk: 'test',
     expectation: { response: 'insufficient_evidence' }
   };
   const raw = JSON.stringify({
-    version: metadata.version, evaluationSet: 'reviewed_same_question_regression',
+    version: metadata.version,
+evaluationSet: 'reviewed_same_question_regression',
     samples: [
-      { ...row, id:'answered', expectation:{response:'answered', evidenceIds:['faq-exchange-window'], factAlternatives:[['7 天']]} },
-      { ...row, id:'address', expectation:{response:'address_flow', acceptableOutcomes:['notice'],fixture:'empty_session',requiredMessageConcept:'示例订单'} },
+      { ...row, id: 'answered', expectation: { response: 'answered', evidenceIds: ['faq-exchange-window'], factAlternatives: [['7 天']] } },
+      { ...row, id: 'address', expectation: { response: 'address_flow', acceptableOutcomes: ['notice'],fixture: 'empty_session',requiredMessageConcept: '示例订单' } },
       row, row, { ...row, id: 'unknown', adapter: 'external' }, {
       ...row, id: 'incomplete', expectation: { response: 'address_flow' }
-    }, { ...row, id: 'invalid-role', role: 'ungraded' }, { ...row, id: 'invalid-fixture', expectation: {
+    }, { ...row, id: 'invalid-role', role: 'ungraded' }, { ...row,
+id: 'invalid-fixture',
+expectation: {
       response: 'address_flow', fixture: 'external.js', acceptableOutcomes: ['notice'], requiredMessageConcept: '领取示例订单'
-    } }, { ...row, id: 'invalid-citation', citationScope: 'any', expectation: {
+    } }, { ...row,
+id: 'invalid-citation',
+citationScope: 'any',
+expectation: {
       response: 'answered', evidenceIds: ['faq-exchange-window'], factAlternatives: [['7天']]
     } }]
   });
   const sourceSha256 = createHash('sha256').update(raw).digest('hex');
-  expect(parsePolicyRegressionPlan(raw, { ...metadata, sourceSha256 })).toEqual({ success: false, issues: [
+  expect(parsePolicyRegressionPlan(raw, { ...metadata, sourceSha256 })).toEqual({ success: false,
+issues: [
     { line: 4, code: 'duplicate_id' },
     { line: 5, code: 'unknown_adapter' },
     { line: 6, code: 'invalid_row' },
@@ -132,19 +169,35 @@ test('a malformed import returns all invalid row ordinals and provides no partia
 
 test('the raw source digest, version, applicability, group counts and revision must agree before execution', () => {
   const raw = Buffer.from(JSON.stringify({
-    version: metadata.version, evaluationSet: 'reviewed_same_question_regression',
-    samples: [{ id: 'pub1', question: answeredPolicy.question, group: 'demo', risk: 'test', reviewed: true,
-      citationScope: 'visible', expectation: { response: 'answered', evidenceIds: ['faq-exchange-window'], factAlternatives: [['7天']] } },
-    { id: 'pub2', group: 'demo', question: '我要改地址', risk: 'test', expectation: {
+    version: metadata.version,
+evaluationSet: 'reviewed_same_question_regression',
+    samples: [{ id: 'pub1',
+question: answeredPolicy.question,
+group: 'demo',
+risk: 'test',
+reviewed: true,
+      citationScope: 'visible',
+expectation: { response: 'answered', evidenceIds: ['faq-exchange-window'], factAlternatives: [['7天']] } },
+    { id: 'pub2',
+group: 'demo',
+question: '我要改地址',
+risk: 'test',
+expectation: {
       response: 'address_flow', fixture: 'empty_session', acceptableOutcomes: ['notice'], requiredMessageConcept: '领取示例订单'
     } }]
   }));
   const sourceSha256 = createHash('sha256').update(raw).digest('hex');
-  const registered = { ...metadata, sourceSha256, coverage: {
-    total: 2, groups: { demo: 2 }, revisions: { revised: 1, unchanged: 1 },
+  const registered = { ...metadata,
+sourceSha256,
+coverage: {
+    total: 2,
+groups: { demo: 2 },
+revisions: { revised: 1, unchanged: 1 },
     outcomes: { answered: 1, insufficient_evidence: 0, address_without_session: 1 }
   } };
-  expect(parsePolicyRegressionPlan(raw, registered)).toMatchObject({ success: true, plan: { sourceSha256, rows: [
+  expect(parsePolicyRegressionPlan(raw, registered)).toMatchObject({ success: true,
+plan: { sourceSha256,
+rows: [
     { line: 1, ordinal: 1, revision: 'revised', role: 'required', expectation: { status: 'answered', citationScope: 'visible' } },
     { line: 2, ordinal: 2, revision: 'unchanged', role: 'required', expectation: { status: 'address_without_session' } }
   ] } });

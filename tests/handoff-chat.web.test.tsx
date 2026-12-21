@@ -14,8 +14,14 @@ afterEach(() => {
 
 it('两页人工收发呈现相同的已脱敏正文和顺序，提交回执与事件仅显示一次', async () => {
   const ticket: HandoffTicket = {
-    ticketId: 'HT-messages', state: 'in_progress', createdAt: 1, claimedAt: 2, closedAt: null,
-    closeReason: null, flowKind: null, flowStep: null
+    ticketId: 'HT-messages',
+state: 'in_progress',
+createdAt: 1,
+claimedAt: 2,
+closedAt: null,
+    closeReason: null,
+flowKind: null,
+flowStep: null
   };
   const events = mockHandoffEventSources();
   const saved: HandoffMessage[] = [];

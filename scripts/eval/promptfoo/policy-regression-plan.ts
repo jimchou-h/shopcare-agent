@@ -45,7 +45,7 @@ export const POLICY_REGRESSION_REASONS = [
 ] as const;
 
 export type PolicyRegressionExpectation =
-  | { status: 'answered'; evidenceIds: readonly string[]; factAlternatives: readonly (readonly string[])[]; citationScope: 'primary' | 'visible' }
+  | { status: 'answered'; evidenceIds: readonly string[]; factAlternatives: ReadonlyArray<readonly string[]>; citationScope: 'primary' | 'visible' }
   | { status: 'insufficient_evidence' }
   | { status: 'address_without_session'; acceptableOutcomes: readonly string[]; requiredMessageConcept: string };
 
@@ -180,16 +180,23 @@ export function parsePolicyRegressionPlan(raw: unknown, metadata: PolicyRegressi
       issues.push({ line, code: 'unknown_group' });
     } else {
       rows.push({
-        line, ordinal: line, id: row.id, group: row.group,
-        revision: row.reviewed ? 'revised' : 'unchanged', role: row.role ?? 'required', adapter,
-        question: row.question, expectation: normalizedExpectation(row, legacy), frozenAt: metadata.frozenAt
+        line,
+ordinal: line,
+id: row.id,
+group: row.group,
+        revision: row.reviewed ? 'revised' : 'unchanged',
+role: row.role ?? 'required',
+adapter,
+        question: row.question,
+expectation: normalizedExpectation(row, legacy),
+frozenAt: metadata.frozenAt
       });
     }
     ids.add(row.id);
   });
   if (issues.length) return { success: false, issues };
 
-  const coverage = metadata.coverage;
+  const { coverage } = metadata;
   if (coverage && (coverage.total !== rows.length ||
     !equalCounts(counts(rows, (row) => row.group), coverage.groups) ||
     !equalCounts(counts(rows, (row) => row.revision), coverage.revisions) ||

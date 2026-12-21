@@ -10,7 +10,7 @@ import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
 import { createRecordingTracer, type TraceRecord } from '../../src/server/tracing/index.js';
 
 const HOST = 'after-sales-eval.shopcare.test';
-const headers = { host: HOST, origin: 'http://' + HOST };
+const headers = { host: HOST, origin: `http://${HOST}` };
 
 const caseSchema = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]{0,79}$/u),
@@ -190,7 +190,7 @@ async function main() {
     baseline.push(await runCase(test, false, apiKey, strategy, siliconFlowApiKey));
     candidate.push(await runCase(test, true, apiKey, strategy, siliconFlowApiKey));
   }
-  process.stdout.write(JSON.stringify({
+  process.stdout.write(`${JSON.stringify({
     dataset: dataset.id,
     corpus: FAQ_CORPUS_VERSION,
     model: DEFAULT_MODEL,
@@ -198,7 +198,7 @@ async function main() {
     baseline: summary(baseline),
     candidate: summary(candidate),
     rows: { baseline, candidate }
-  }, null, 2) + '\n');
+  }, null, 2)}\n`);
 }
 
 main().catch(() => {

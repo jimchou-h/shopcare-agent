@@ -22,5 +22,4 @@ describe('部署模板', () => {
     expect(config).toMatchObject({ chatMode: 'deepseek', policyAnswerChain: 'simplified', retrievalStrategy: 'rrf-rerank', demoAccess: 'restricted', modelBudget: { maxConcurrent: 4, dailyCalls: 300 }, mcpInternalToken: env.MCP_INTERNAL_TOKEN, delegationSecret: env.MCP_DELEGATION_SECRET });
     expect(() => validateDemoMcpSecrets(env.MCP_INTERNAL_TOKEN, env.MCP_DELEGATION_SECRET)).not.toThrow();
   });
-
 });

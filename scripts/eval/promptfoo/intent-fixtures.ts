@@ -16,8 +16,10 @@ import {
 const fixtureFaultSchema = z
   .object({
     rawContent: z.string().optional(),
-    status: z.number().int().min(100).max(599).optional(),
-    delayMs: z.number().int().min(0).max(10_000).optional()
+    status: z.number().int().min(100).max(599)
+.optional(),
+    delayMs: z.number().int().min(0).max(10_000)
+.optional()
   })
   .strict();
 
@@ -199,7 +201,7 @@ export function createFixtureTransport(
     }
     state.matches += 1;
 
-    const fault = entry.fault;
+    const { fault } = entry;
     if (fault?.delayMs) await wait(fault.delayMs, init.signal ?? undefined);
     if (fault?.status !== undefined && fault.status !== 200) {
       return new Response('', { status: fault.status });

@@ -19,13 +19,13 @@ type ReturnTransition =
   | { step: 'confirmation'; tokenHash: string; expiresAt: number };
 
 export interface ReturnStore extends FlowProgressStore {
-  find(visitorId: string): ReturnProgress | null;
+  find: (visitorId: string) => ReturnProgress | null;
   /** 仅推进匹配旧交互的步骤，写入摘要与轮换交互标识在同一条 SQL 中完成。 */
-  advance(progress: FlowProgress, next: ReturnTransition, now: number): void;
+  advance: (progress: FlowProgress, next: ReturnTransition, now: number) => void;
   /** 记住需要人工协助的原因，同时保留当前按钮用于重新选择。 */
-  selectManualReason(progress: FlowProgress, reason: ManualReturnReason): boolean;
+  selectManualReason: (progress: FlowProgress, reason: ManualReturnReason) => boolean;
   /** 拒绝让旧按钮取消新的草稿。 */
-  cancelCurrent(progress: FlowProgress, now: number): boolean;
+  cancelCurrent: (progress: FlowProgress, now: number) => boolean;
 }
 
 export function createReturnStore(db: DatabaseSync): ReturnStore {

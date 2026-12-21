@@ -11,8 +11,7 @@ const QUESTION = '退货时原包装和赠品需要保持什么状态？';
 
 function corpusWith(answer: string, excerpt: string): readonly FaqEntry[] {
   return FAQ_CORPUS.map((entry) =>
-    entry.id === 'faq-return-condition' ? { ...entry, answer, excerpt } : entry
-  );
+    (entry.id === 'faq-return-condition' ? { ...entry, answer, excerpt } : entry));
 }
 
 function refusingGenerator() {

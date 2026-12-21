@@ -2,12 +2,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildApp } from '../src/server/app';
+import { buildApp, type BuildAppOptions } from '../src/server/app';
 import { loadConfig } from '../src/server/config';
+import type { ServerConfig } from '../src/server/config';
 import { FAQ_CORPUS_VERSION, POLICY_INDEX } from '../src/server/faq/corpus';
 import type { DeepSeekGenerator } from '../src/server/deepseek/client';
 import type { FaqEntry, PolicyIndex } from '../src/server/faq/corpus/build';
-import { collectGenerationCandidates } from '../src/server/policy/answer-question';
+import { collectGenerationCandidates , answerChatQuestion } from '../src/server/policy/answer-question';
 import type { IntentClassifierInput } from '../src/server/chat/handoff';
 import type { RerankClient } from '../src/server/faq/hybrid';
 import { CHAT_CONTEXT_HEADER } from '../src/shared/context';
@@ -19,7 +20,7 @@ import {
   type PolicyVectorIndexLoad
 } from '../src/server/faq/policy-vectors';
 import type { EmbeddingClient } from '../src/server/faq/vector';
-import { answerChatQuestion } from '../src/server/policy/answer-question';
+
 import type { RetrievalObservation } from '../src/server/chat/retrieval-route';
 import type { ChatResponse } from '../src/shared/chat';
 import { chatStreamEventSchema } from '../src/shared/chat-stream';
@@ -139,8 +140,7 @@ function formalCRerank(calls: FormalCCalls, rerankInputIds: string[]): RerankCli
         0,
         rerankInputIds.length,
         ...documents.map((document) =>
-          POLICY_INDEX.entries.find((entry) => entry.excerpt === document)?.id ?? 'unknown'
-        )
+          POLICY_INDEX.entries.find((entry) => entry.excerpt === document)?.id ?? 'unknown')
       );
       // 首位保持目标条款，其余按原名次反向打分：精排确实改变名次，且目标仍在入模预算内。
       return documents.map((_document, index) => ({
@@ -192,18 +192,19 @@ async function runFormalCTurn(options: FormalCRunOptions): Promise<FormalCTurn> 
     calls.classify += 1;
     return 'policy';
   });
-  const app = buildApp({
-    config: {
-      chatMode: 'deepseek',
-      deepseekApiKey: 'sk-server-test',
-      policyAnswerChain: 'simplified',
-      retrievalStrategy: 'rrf-rerank',
-      rerankEnabled: true,
-      // 关闭答案缓存与审核直答：两侧必须实际走检索、精排和生成。
-      directAnswer: { enabled: false },
-      policyPreclassificationEnabled: false,
-      databasePath: ':memory:'
-    } as never,
+  const appConfig: ServerConfig = {
+    chatMode: 'deepseek',
+    deepseekApiKey: 'sk-server-test',
+    policyAnswerChain: 'simplified',
+    retrievalStrategy: 'rrf-rerank',
+    rerankEnabled: true,
+    // 关闭答案缓存与审核直答：两侧必须实际走检索、精排和生成。
+    directAnswer: { enabled: false },
+    policyPreclassificationEnabled: false,
+    databasePath: ':memory:'
+  };
+  const appOptions: BuildAppOptions = {
+    config: appConfig,
     handoffClassifier: { classify: classify as never },
     generate: formalCGenerate(behavior, calls, generationInputIds) as never,
     embeddingClient: embedding,
@@ -212,7 +213,8 @@ async function runFormalCTurn(options: FormalCRunOptions): Promise<FormalCTurn> 
     ...(options.arm === 'B' ? { policyVectorIndex: await readyLoad() } : {}),
     observeRoute: (event: RetrievalObservation) => routes.push(event),
     rateLimit: { limit: 100_000, windowMs: 60_000 }
-  } as never);
+  };
+  const app = buildApp(appOptions);
   try {
     let httpStatus: number;
     let response: ChatResponse;
@@ -364,11 +366,13 @@ describe('有效预计算索引的在线复用', () => {
   it('同一实例跨请求只编码实际检索问题，文档编码为零，结果与逐次构建一致', async () => {
     const load = await readyLoad();
     const reusedClient = stubEmbedding();
-    const app = buildApp({
-      config: { chatMode: 'preset', retrievalStrategy: 'vector' } as never,
+    const appConfig: ServerConfig = { chatMode: 'preset', retrievalStrategy: 'vector' };
+    const appOptions: BuildAppOptions = {
+      config: appConfig,
       embeddingClient: reusedClient,
       policyVectorIndex: load
-    } as never);
+    };
+    const app = buildApp(appOptions);
     try {
       const first = await askJson(app, '换货期限是多久？');
       const second = await askJson(app, '退货邮费谁承担？');
@@ -376,11 +380,13 @@ describe('有效预计算索引的在线复用', () => {
       expect(reusedClient.calls.every((inputs) => inputs.length === 1)).toBe(true);
 
       const onlineClient = stubEmbedding();
-      const online = buildApp({
-        config: { chatMode: 'preset', retrievalStrategy: 'vector' } as never,
+      const onlineConfig: ServerConfig = { chatMode: 'preset', retrievalStrategy: 'vector' };
+      const onlineOptions: BuildAppOptions = {
+        config: onlineConfig,
         embeddingClient: onlineClient,
         policyVectorIndex: { status: 'unset' }
-      } as never);
+      };
+      const online = buildApp(onlineOptions);
       try {
         const baselineFirst = await askJson(online, '换货期限是多久？');
         const baselineSecond = await askJson(online, '退货邮费谁承担？');
@@ -399,11 +405,13 @@ describe('有效预计算索引的在线复用', () => {
   it('并发与 SSE 首问同样共用只读文档索引，每个问段只编码一次问题', async () => {
     const load = await readyLoad();
     const client = stubEmbedding();
-    const app = buildApp({
-      config: { chatMode: 'preset', retrievalStrategy: 'vector' } as never,
+    const appConfig: ServerConfig = { chatMode: 'preset', retrievalStrategy: 'vector' };
+    const appOptions: BuildAppOptions = {
+      config: appConfig,
       embeddingClient: client,
       policyVectorIndex: load
-    } as never);
+    };
+    const app = buildApp(appOptions);
     try {
       const [json, sse] = await Promise.all([
         askJson(app, '换货期限是多久？'),
@@ -451,25 +459,28 @@ describe('候选与入模逐题一致', () => {
     const load = await readyLoad();
     const capture = async (policyVectorIndex: PolicyVectorIndexLoad, client: EmbeddingClient) => {
       const observations: RetrievalObservation[] = [];
-      const app = buildApp({
-        config: {
-          chatMode: 'deepseek',
-          deepseekApiKey: 'sk-server-test',
-          policyAnswerChain: 'simplified',
-          retrievalStrategy: 'rrf-rerank'
-        } as never,
-        generate: {
-          generate: async ({ candidates }: { candidates: readonly { faqId: string }[] }) => ({
-            status: 'answered',
-            faqId: candidates[0]?.faqId ?? 'faq-exchange-window',
-            evidenceQuote: '固定引文',
-            answer: '固定答复'
-          })
-        } as never,
+      const appConfig: ServerConfig = {
+        chatMode: 'deepseek',
+        deepseekApiKey: 'sk-server-test',
+        policyAnswerChain: 'simplified',
+        retrievalStrategy: 'rrf-rerank'
+      };
+      const generator: DeepSeekGenerator = {
+        generate: async ({ candidates }: { candidates: ReadonlyArray<{ faqId: string }> }) => ({
+          status: 'answered',
+          faqId: candidates[0]?.faqId ?? 'faq-exchange-window',
+          evidenceQuote: '固定引文',
+          answer: '固定答复'
+        })
+      };
+      const appOptions: BuildAppOptions = {
+        config: appConfig,
+        generate: generator,
         embeddingClient: client,
         policyVectorIndex,
         observeRoute: (event: RetrievalObservation) => observations.push(event)
-      } as never);
+      };
+      const app = buildApp(appOptions);
       try {
         const response = await askJson(app, '换货期限是多久？');
         return { response, observations };
@@ -493,8 +504,9 @@ describe('索引不可用与失败降级', () => {
   it('文件缺失或失配时不编码问题、不重建，按 BM25 降级并记录真实原因', async () => {
     const client = stubEmbedding();
     const reasons: Array<{ route: string; reason?: string }> = [];
-    const app = buildApp({
-      config: { chatMode: 'preset', retrievalStrategy: 'rrf' } as never,
+    const appConfig: ServerConfig = { chatMode: 'preset', retrievalStrategy: 'rrf' };
+    const appOptions: BuildAppOptions = {
+      config: appConfig,
       embeddingClient: client,
       policyVectorIndex: {
         status: 'unavailable',
@@ -502,7 +514,8 @@ describe('索引不可用与失败降级', () => {
         reason: 'policy_vector_index_unavailable:policy_vector_checksum_mismatch'
       },
       observeRoute: (event: RetrievalObservation) => reasons.push({ route: event.route, reason: event.reason })
-    } as never);
+    };
+    const app = buildApp(appOptions);
     try {
       const response = await askJson(app, '换货期限是多久？');
       expect(response.status).toBe('answered');
@@ -518,11 +531,13 @@ describe('索引不可用与失败降级', () => {
 
   it('未设置路径保留逐次在线构建文档向量的旧行为', async () => {
     const client = stubEmbedding();
-    const app = buildApp({
-      config: { chatMode: 'preset', retrievalStrategy: 'vector' } as never,
+    const appConfig: ServerConfig = { chatMode: 'preset', retrievalStrategy: 'vector' };
+    const appOptions: BuildAppOptions = {
+      config: appConfig,
       embeddingClient: client,
       policyVectorIndex: { status: 'unset' }
-    } as never);
+    };
+    const app = buildApp(appOptions);
     try {
       const response = await askJson(app, '换货期限是多久？');
       expect(response.status).toBe('answered');
@@ -545,15 +560,16 @@ describe('索引不可用与失败降级', () => {
           throw new Error('temporary upstream failure');
         }
         return inputs.map((text) =>
-          text.includes('期限') || text.includes('几天') ? [1, 0, 0, 0] : [0, 0, 0, 1]
-        );
+          (text.includes('期限') || text.includes('几天') ? [1, 0, 0, 0] : [0, 0, 0, 1]));
       }
     };
-    const app = buildApp({
-      config: { chatMode: 'preset', retrievalStrategy: 'vector' } as never,
+    const appConfig: ServerConfig = { chatMode: 'preset', retrievalStrategy: 'vector' };
+    const appOptions: BuildAppOptions = {
+      config: appConfig,
       embeddingClient: client,
       policyVectorIndex: load
-    } as never);
+    };
+    const app = buildApp(appOptions);
     try {
       const first = await askJson(app, '换货期限是多久？');
       expect(first.status).toBe('answered');
@@ -570,20 +586,24 @@ describe('索引不可用与失败降级', () => {
     const load = await readyLoad();
     const goodClient = stubEmbedding();
     const badClient = stubEmbedding();
-    const good = buildApp({
-      config: { chatMode: 'preset', retrievalStrategy: 'vector' } as never,
+    const goodConfig: ServerConfig = { chatMode: 'preset', retrievalStrategy: 'vector' };
+    const goodOptions: BuildAppOptions = {
+      config: goodConfig,
       embeddingClient: goodClient,
       policyVectorIndex: load
-    } as never);
-    const bad = buildApp({
-      config: { chatMode: 'preset', retrievalStrategy: 'vector' } as never,
+    };
+    const good = buildApp(goodOptions);
+    const badConfig: ServerConfig = { chatMode: 'preset', retrievalStrategy: 'vector' };
+    const badOptions: BuildAppOptions = {
+      config: badConfig,
       embeddingClient: badClient,
       policyVectorIndex: {
         status: 'unavailable',
         code: 'policy_vector_artifact_mismatch',
         reason: 'policy_vector_index_unavailable:policy_vector_artifact_mismatch'
       }
-    } as never);
+    };
+    const bad = buildApp(badOptions);
     try {
       await askJson(good, '换货期限是多久？');
       await askJson(bad, '换货期限是多久？');
@@ -598,11 +618,13 @@ describe('索引不可用与失败降级', () => {
 
   it('预置直答、规则与纯 BM25 请求不触发任何向量外呼', async () => {
     const client = stubEmbedding();
-    const app = buildApp({
-      config: { chatMode: 'preset', retrievalStrategy: 'bm25' } as never,
+    const appConfig: ServerConfig = { chatMode: 'preset', retrievalStrategy: 'bm25' };
+    const appOptions: BuildAppOptions = {
+      config: appConfig,
       embeddingClient: client,
       policyVectorIndex: await readyLoad()
-    } as never);
+    };
+    const app = buildApp(appOptions);
     try {
       const response = await askJson(app, '换货期限是多久？');
       expect(response.status).toBe('answered');
@@ -633,10 +655,9 @@ describe('注入语料一致性与故障恢复', () => {
     const changed: PolicyIndex = {
       ...POLICY_INDEX,
       entries: POLICY_INDEX.entries.map((entry, position) =>
-        position === 0
+        (position === 0
           ? { ...entry, access: 'restricted' as const, effectiveFrom: '2025-01-01' }
-          : entry
-      )
+          : entry))
     };
     expect(
       loadRuntimePolicyVectorIndex({
@@ -683,12 +704,14 @@ describe('注入语料一致性与故障恢复', () => {
   it('无查询客户端与精排失败各走原路线，不误报索引损坏', async () => {
     const load = await readyLoad();
     const noClientReasons: Array<{ route: string; reason?: string }> = [];
-    const noClient = buildApp({
-      config: { chatMode: 'preset', retrievalStrategy: 'rrf' } as never,
+    const noClientConfig: ServerConfig = { chatMode: 'preset', retrievalStrategy: 'rrf' };
+    const noClientOptions: BuildAppOptions = {
+      config: noClientConfig,
       policyVectorIndex: load,
       observeRoute: (event: RetrievalObservation) =>
         noClientReasons.push({ route: event.route, reason: event.reason })
-    } as never);
+    };
+    const noClient = buildApp(noClientOptions);
     try {
       const response = await askJson(noClient, '换货期限是多久？');
       expect(response.status).toBe('answered');
@@ -706,14 +729,20 @@ describe('注入语料一致性与故障恢复', () => {
       }
     };
     const rerankReasons: Array<{ route: string; reason?: string }> = [];
-    const withRerank = buildApp({
-      config: { chatMode: 'preset', retrievalStrategy: 'rrf-rerank', rerankEnabled: true } as never,
+    const withRerankConfig: ServerConfig = {
+      chatMode: 'preset',
+      retrievalStrategy: 'rrf-rerank',
+      rerankEnabled: true
+    };
+    const withRerankOptions: BuildAppOptions = {
+      config: withRerankConfig,
       embeddingClient: client,
       rerankClient,
       policyVectorIndex: load,
       observeRoute: (event: RetrievalObservation) =>
         rerankReasons.push({ route: event.route, reason: event.reason })
-    } as never);
+    };
+    const withRerank = buildApp(withRerankOptions);
     try {
       const response = await askJson(withRerank, '换货期限是多久？');
       expect(response.status).toBe('answered');
@@ -733,9 +762,9 @@ describe('注入语料一致性与故障恢复', () => {
       const text = typeof input === 'string' ? input : input.question;
       return text.includes('充电线') ? 'product_policy_qa' : 'product_qa';
     });
-    const generate = vi.fn(async ({ question: _question, candidates }: {
+    const generate = vi.fn(async ({ candidates }: {
       question: string;
-      candidates: readonly { faqId: string; excerpt: string }[];
+      candidates: ReadonlyArray<{ faqId: string; excerpt: string }>;
     }) => {
       const policy = candidates.find((candidate) => candidate.faqId.startsWith('faq-'));
       if (!policy) return { status: 'insufficient_evidence' };
@@ -746,18 +775,21 @@ describe('注入语料一致性与故障恢复', () => {
         answer: policy.excerpt
       };
     });
-    const app = buildApp({
-      config: {
-        chatMode: 'deepseek',
-        deepseekApiKey: 'sk-server-test',
-        policyAnswerChain: 'simplified',
-        retrievalStrategy: 'rrf-rerank'
-      } as never,
+    const appConfig: ServerConfig = {
+      chatMode: 'deepseek',
+      deepseekApiKey: 'sk-server-test',
+      policyAnswerChain: 'simplified',
+      retrievalStrategy: 'rrf-rerank'
+    };
+    const generator = { generate };
+    const appOptions: BuildAppOptions = {
+      config: appConfig,
       handoffClassifier: { classify: classify as never },
-      generate: { generate } as never,
+      generate: generator as never,
       embeddingClient: client,
       policyVectorIndex: load
-    } as never);
+    };
+    const app = buildApp(appOptions);
     try {
       const contextResponse = await app.inject({
         method: 'POST',
@@ -766,7 +798,7 @@ describe('注入语料一致性与故障恢复', () => {
         payload: {}
       });
       expect(contextResponse.statusCode).toBe(201);
-      const contextId = contextResponse.json<{ contextId: string }>().contextId;
+      const { contextId } = contextResponse.json<{ contextId: string }>();
       const cookie = String(contextResponse.headers['set-cookie']).split(';')[0]!;
       const askJoint = async (question: string) => {
         const response = await app.inject({
@@ -910,10 +942,10 @@ describe('拆路由后两个入口共用索引依赖', () => {
     strategy: 'vector' | 'rrf' = 'vector'
   ) =>
     buildApp({
-      config: { chatMode: 'preset', retrievalStrategy: strategy } as never,
+      config: { chatMode: 'preset', retrievalStrategy: strategy },
       embeddingClient: client,
       policyVectorIndex: index
-    } as never);
+    });
 
   it('有效索引下 JSON 与 SSE 都不编码文档、各自只编码一次问题', async () => {
     const load = await readyLoad();

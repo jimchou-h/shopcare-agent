@@ -115,7 +115,7 @@ function parseRows(text: string): ParsedRow[] {
     flushRow();
   }
   // 只忽略行尾空行；数据行里的空字段仍交给校验报错。
-  while (rows.length > 1 && rows[rows.length - 1]!.values.every((cell) => cell.trim() === '')) {
+  while (rows.length > 1 && rows[rows.length - 1]!.values.every((entry) => entry.trim() === '')) {
     rows.pop();
   }
   return rows;
@@ -169,7 +169,7 @@ function readTable(text: string, key: FileKey, file: string, problems: string[])
     problems.push(`${file}：${error instanceof Error ? error.message : '无法解析'}`);
     return undefined;
   }
-  const header = parsed[0]?.values.map((cell) => cell.trim().toLowerCase());
+  const header = parsed[0]?.values.map((entry) => entry.trim().toLowerCase());
   if (!header) {
     problems.push(`${file}：缺少表头`);
     return undefined;
@@ -186,7 +186,7 @@ function readTable(text: string, key: FileKey, file: string, problems: string[])
     );
     return undefined;
   }
-  const duplicated = expected.filter((name) => header.filter((cell) => cell === name).length > 1);
+  const duplicated = expected.filter((name) => header.filter((entry) => entry === name).length > 1);
   const missing = spec.required.filter((name) => !header.includes(name));
   const extra = header.filter((name) => !expected.includes(name));
   if (duplicated.length > 0 || missing.length > 0 || extra.length > 0) {
@@ -251,7 +251,7 @@ function parseBatch(input: CatalogBatchInput, version: string): CatalogParse {
     for (const row of productsTable.rows) {
       const line = `${productsTable.file} 第 ${row.line} 行`;
       const skuId = cell(productsTable, row, 'sku_id');
-      const required: [string, string][] = [
+      const required: Array<[string, string]> = [
         ['sku_id', skuId],
         ['name', cell(productsTable, row, 'name')],
         ['model', cell(productsTable, row, 'model')],
@@ -487,17 +487,17 @@ function readPublishedMeta(databasePath: string): PublishedMeta | undefined {
     db = new DatabaseSync(databasePath, { readOnly: true });
     const rows = db
       .prepare("SELECT key, value FROM meta WHERE key IN ('version','fingerprint','format_version')")
-      .all() as { key: string; value: string }[];
+      .all() as Array<{ key: string; value: string }>;
     const values = new Map(rows.map((row) => [row.key, row.value]));
     const version = values.get('version');
     const fingerprint = values.get('fingerprint');
     if (!version || !fingerprint) return undefined;
     const history = new Map<string, string>();
     try {
-      const published = db.prepare('SELECT version, fingerprint FROM catalog_versions').all() as {
+      const published = db.prepare('SELECT version, fingerprint FROM catalog_versions').all() as Array<{
         version: string;
         fingerprint: string;
-      }[];
+      }>;
       for (const row of published) history.set(row.version, row.fingerprint);
     } catch {
       // 旧格式库没有历史表：按空历史处理，本次发布会把当前版本写入新表。
@@ -527,7 +527,7 @@ export function importProductCatalog(options: {
   databasePath: string;
   input?: CatalogBatchInput;
 }): CatalogImportResult {
-  const databasePath = options.databasePath;
+  const { databasePath } = options;
   let input: CatalogBatchInput;
   try {
     input = options.input ?? readCatalogBatch(options.root);
@@ -548,7 +548,7 @@ export function importProductCatalog(options: {
     return { ok: false, version, fingerprint: '', problems };
   }
 
-  const batch = parsed.batch;
+  const { batch } = parsed;
   const fingerprint = catalogFingerprint(batch);
   const published = readPublishedMeta(databasePath);
   // 指纹包含版本号，因此「同版本号」只能由历史映射判定；同内容换新版本号属正常发布。
@@ -676,7 +676,7 @@ export function importProductCatalog(options: {
     insertHistory.run(version, fingerprint);
     db.exec('COMMIT');
 
-    const integrity = db.prepare('PRAGMA integrity_check').all() as { integrity_check: string }[];
+    const integrity = db.prepare('PRAGMA integrity_check').all() as Array<{ integrity_check: string }>;
     if (integrity[0]?.integrity_check !== 'ok') {
       return fail([`商品目录完整性检查失败：${integrity.map((row) => row.integrity_check).join('; ')}`]);
     }

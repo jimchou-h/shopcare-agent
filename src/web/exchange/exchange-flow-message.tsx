@@ -17,7 +17,7 @@ export type ExchangeSubmissionStatus = 'submitting' | 'settled' | 'submitted' | 
 /**
  * 原因卡内的选填说明交互。草稿只放在页面内存，按 interactionId 归属到具体卡片。
  */
-export type ExchangeNoteInteraction = {
+export interface ExchangeNoteInteraction {
   /** 本卡未提交的说明草稿。 */
   draft: string;
   /** 「其他原因」说明框是否展开。 */
@@ -34,7 +34,7 @@ export type ExchangeNoteInteraction = {
   current: boolean;
   /** 从历史卡定位到当前卡。 */
   onLocateLatest: () => void;
-};
+}
 
 export function ExchangeFlowMessage({
   response,
@@ -125,22 +125,22 @@ export function ExchangeFlowMessage({
 
       return (
         <div data-testid="exchange-card" data-card-state={state}>
-        <Card
-          size="small"
-          className="flow-card"
-          data-testid="exchange-step"
-          data-superseded={stepSuperseded ? 'true' : undefined}
-          data-current-step={note?.current ? 'true' : undefined}
-        >
-          <Typography.Text type="secondary">换货办理 · 本地引导</Typography.Text>
-          <Typography.Paragraph type="secondary" style={{ margin: '4px 0 8px' }}>
-            示例订单 · <span className="mono">{step.orderId}</span>
-          </Typography.Paragraph>
-          <Typography.Paragraph strong data-testid="exchange-step-message" style={{ marginBottom: 8 }}>
-            {step.message}
-          </Typography.Paragraph>
-          {/* 已记录的原因说明随申报步骤回读，按纯文本展示。 */}
-          {step.step === 'declaration' && step.reasonNote && (
+          <Card
+            size="small"
+            className="flow-card"
+            data-testid="exchange-step"
+            data-superseded={stepSuperseded ? 'true' : undefined}
+            data-current-step={note?.current ? 'true' : undefined}
+          >
+            <Typography.Text type="secondary">换货办理 · 本地引导</Typography.Text>
+            <Typography.Paragraph type="secondary" style={{ margin: '4px 0 8px' }}>
+              示例订单 · <span className="mono">{step.orderId}</span>
+            </Typography.Paragraph>
+            <Typography.Paragraph strong data-testid="exchange-step-message" style={{ marginBottom: 8 }}>
+              {step.message}
+            </Typography.Paragraph>
+            {/* 已记录的原因说明随申报步骤回读，按纯文本展示。 */}
+            {step.step === 'declaration' && step.reasonNote && (
             <Typography.Paragraph
               type="secondary"
               data-testid="declaration-reason-note"
@@ -149,22 +149,22 @@ export function ExchangeFlowMessage({
               其他原因说明：{step.reasonNote}
             </Typography.Paragraph>
           )}
-          <Space wrap>
-            {step.options.map((option) => (
-              <Button
-                key={option}
-                size="small"
-                className="flow-option"
-                disabled={locked}
-                aria-expanded={option === '其他原因' && reasonStep ? Boolean(note?.expanded) : undefined}
-                onClick={() => selectOption(option)}
-              >
-                {option}
-              </Button>
+            <Space wrap>
+              {step.options.map((option) => (
+                <Button
+                  key={option}
+                  size="small"
+                  className="flow-option"
+                  disabled={locked}
+                  aria-expanded={option === '其他原因' && reasonStep ? Boolean(note?.expanded) : undefined}
+                  onClick={() => selectOption(option)}
+                >
+                  {option}
+                </Button>
             ))}
-          </Space>
-          {/* 其他原因：就地展开选填说明，不触发聊天框，也不发出任何请求。 */}
-          {reasonStep && note?.expanded && (
+            </Space>
+            {/* 其他原因：就地展开选填说明，不触发聊天框，也不发出任何请求。 */}
+            {reasonStep && note?.expanded && (
             <div className="reason-note" data-testid="reason-note" style={{ marginTop: 10 }}>
               <label
                 htmlFor={`reason-note-${step.interactionId}`}
@@ -223,8 +223,8 @@ export function ExchangeFlowMessage({
               </Button>
             </div>
           )}
-          {/* 返回修改只撤销旧进度，不带新原因或说明；成功后必须重新申报。 */}
-          {step.step === 'declaration' && step.interactionId && (
+            {/* 返回修改只撤销旧进度，不带新原因或说明；成功后必须重新申报。 */}
+            {step.step === 'declaration' && step.interactionId && (
             <div data-testid="exchange-edit-reason" style={{ marginTop: 10 }}>
               <Typography.Paragraph type="secondary" style={{ margin: '0 0 6px', fontSize: 12 }}>
                 修改后需重新申报，原摘要将失效
@@ -245,17 +245,17 @@ export function ExchangeFlowMessage({
               </Button>
             </div>
           )}
-          <Typography.Paragraph type="secondary" style={{ margin: '10px 0 0', fontSize: 12 }}>
-            {stepSuperseded
+            <Typography.Paragraph type="secondary" style={{ margin: '10px 0 0', fontSize: 12 }}>
+              {stepSuperseded
               ? '已移至最新卡片，请在最新卡片继续办理。'
               : '回复「继续换货」恢复当前步骤，回复「取消换货」结束办理。'}
-          </Typography.Paragraph>
-          {stepSuperseded && (
+            </Typography.Paragraph>
+            {stepSuperseded && (
             <Button type="link" size="small" data-testid="locate-latest-step" onClick={note?.onLocateLatest}>
               定位到最新卡片
             </Button>
           )}
-        </Card>
+          </Card>
         </div>
       );
     }

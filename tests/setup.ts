@@ -5,8 +5,8 @@ process.env.DATABASE_PATH = ':memory:';
 
 // antd 的响应式栅格需要 matchMedia；jsdom 未实现，用固定不命中的替身。
 if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
-  window.matchMedia = (query: string) =>
-    ({
+  window.matchMedia = (query: string) => {
+    const stub: MediaQueryList = {
       matches: false,
       media: query,
       onchange: null,
@@ -15,7 +15,9 @@ if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
       addEventListener: () => undefined,
       removeEventListener: () => undefined,
       dispatchEvent: () => false
-    }) as MediaQueryList;
+    };
+    return stub;
+  };
 }
 
 // antd 的尺寸监听依赖 ResizeObserver；jsdom 中提供无副作用的空实现。

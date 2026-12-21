@@ -18,7 +18,8 @@ const BODY_DELAY = 28;
 /** 关键词分流的向量替身；构建有效索引与在线替身共用同一口径。 */
 function keywordEmbedding(): EmbeddingClient {
   return {
-    model: 'trace-stub', dimensions: 4,
+    model: 'trace-stub',
+dimensions: 4,
     embed: async (inputs) => inputs.map((text) => {
       if (text.includes('期限') || text.includes('几天')) return [1, 0, 0, 0];
       if (text.includes('运费') || text.includes('邮费')) return [0, 1, 0, 0];
@@ -74,7 +75,9 @@ async function ask(strategy: string, index: PolicyVectorIndexLoad | undefined, r
   });
   try {
     const response = await app.inject({
-      method: 'POST', url: '/api/chat', headers: JSON_HEADERS,
+      method: 'POST',
+url: '/api/chat',
+headers: JSON_HEADERS,
       payload: { question: '换货期限是多久？' }
     });
     expect(response.statusCode).toBe(200);
@@ -131,7 +134,9 @@ describe('流式首段发出与客户端接收分别计时', () => {
   it('服务端发出时刻、上游首段时刻与客户端接收都能对上，且正文脱敏', async () => {
     const encoder = new TextEncoder();
     const record = {
-      id: 'q1', status: 'answered', faqId: 'faq-exchange-window',
+      id: 'q1',
+status: 'answered',
+faqId: 'faq-exchange-window',
       evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请'
     };
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => {
@@ -151,8 +156,12 @@ describe('流式首段发出与客户端接收分别计时', () => {
     const tracer = createRecordingTracer({ sink: { record: (r) => records.push(r) } });
     const app = buildApp({
       config: {
-        chatMode: 'deepseek', deepseekApiKey: 'sk-test', retrievalStrategy: 'rule',
-        policyAnswerChain: 'simplified', traceMode: 'local', databasePath: ':memory:'
+        chatMode: 'deepseek',
+deepseekApiKey: 'sk-test',
+retrievalStrategy: 'rule',
+        policyAnswerChain: 'simplified',
+traceMode: 'local',
+databasePath: ':memory:'
       },
       generate: createDeepSeekClient({ apiKey: 'sk-test', fetchImpl }),
       tracer
@@ -163,7 +172,8 @@ describe('流式首段发出与客户端接收分别计时', () => {
       const response = await fetch(`${address}/api/chat/stream`, {
         method: 'POST',
         headers: {
-          'content-type': 'application/json', accept: 'text/event-stream',
+          'content-type': 'application/json',
+accept: 'text/event-stream',
           [CHAT_ANSWER_STREAM_HEADER]: '1'
         },
         body: JSON.stringify({ question: '换货期限是多久？' })
@@ -209,7 +219,9 @@ describe('追踪关闭与导出失败不影响答复', () => {
     });
     try {
       const response = await app.inject({
-        method: 'POST', url: '/api/chat', headers: JSON_HEADERS,
+        method: 'POST',
+url: '/api/chat',
+headers: JSON_HEADERS,
         payload: { question: '换货期限是多久？' }
       });
       expect(response.statusCode).toBe(200);
@@ -228,7 +240,9 @@ describe('追踪关闭与导出失败不影响答复', () => {
     });
     try {
       const response = await app.inject({
-        method: 'POST', url: '/api/chat', headers: JSON_HEADERS,
+        method: 'POST',
+url: '/api/chat',
+headers: JSON_HEADERS,
         payload: { question: '换货期限是多久？' }
       });
       expect(response.statusCode).toBe(200);

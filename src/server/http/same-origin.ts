@@ -9,7 +9,7 @@ declare module 'fastify' {
 
 /** 只有已验证的最后一跳代理可以声明公网协议。 */
 export function trustedRequestProtocol(request: FastifyRequest): 'http' | 'https' {
-  const socket = request.raw.socket;
+  const { socket } = request.raw;
   const forwardedHttps = request.shopcareProxyTrusted && request.headers['x-forwarded-proto'] === 'https';
   return forwardedHttps || (socket instanceof TLSSocket && socket.encrypted) ? 'https' : 'http';
 }
@@ -60,13 +60,13 @@ export function isTrustedSameOrigin(request: FastifyRequest): boolean {
     return false;
   }
 
-  const origin = request.headers.origin;
+  const { origin } = request.headers;
   // 没有 Origin（服务端调用或简单请求）保持兼容，不再往下校验。
   if (typeof origin !== 'string') {
     return true;
   }
 
-  const host = request.headers.host;
+  const { host } = request.headers;
   // 拿不到目标主机就无从比对，按不可信处理。
   if (typeof host !== 'string') {
     return false;

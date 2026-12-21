@@ -30,7 +30,7 @@ function cookiePair(value: string | string[] | undefined): string {
 async function claim(app: App, cookie: string) {
   const response = await app.inject({ method: 'POST', url: '/api/demo/session', headers: { cookie } });
   expect(response.statusCode).toBe(200);
-  return cookie + '; ' + cookiePair(response.headers['set-cookie']);
+  return `${cookie}; ${cookiePair(response.headers['set-cookie'])}`;
 }
 
 function ask(app: App, cookie?: string, text = question, url = '/api/chat') {
@@ -108,13 +108,16 @@ describe('咨询反馈 HTTP 与数据库', () => {
       expect((await submit(app, claimed, 'c'.repeat(64))).statusCode).toBe(404);
       const sentinels = { traceId: 'TRACE_SENTINEL_13800138000', orderId: 'SC-SENTINEL', text: 'PRIVATE_SENTINEL' };
       const malformed = await app.inject({
-        method: 'POST', url: feedbackUrl, headers: { cookie: claimed },
+        method: 'POST',
+url: feedbackUrl,
+headers: { cookie: claimed },
         payload: { feedbackToken: personal, reason: 'incomplete', ...sentinels }
       });
       expect(malformed.statusCode).toBe(400);
       for (const value of Object.values(sentinels)) expect(malformed.body).not.toContain(value);
       const badJson = await app.inject({
-        method: 'POST', url: feedbackUrl,
+        method: 'POST',
+url: feedbackUrl,
         headers: { cookie: claimed, 'content-type': 'application/json' },
         payload: '{"text":PRIVATE_SENTINEL'
       });
@@ -124,7 +127,7 @@ describe('咨询反馈 HTTP 与数据库', () => {
       const beforeExpiry = (await ask(app, claimed)).headers[tokenHeader];
       now += 30 * 60 * 1000;
       expect((await submit(app, claimed, beforeExpiry)).statusCode).toBe(404);
-      expect((await ask(app, anonymous + '; shopcare_demo_session=expired')).headers[tokenHeader]).toBeUndefined();
+      expect((await ask(app, `${anonymous}; shopcare_demo_session=expired`)).headers[tokenHeader]).toBeUndefined();
       expect(db.prepare('SELECT COUNT(*) AS count FROM production_feedback').get()).toEqual({ count: 1 });
       expect(businessRows()).toEqual(before);
     } finally {
@@ -207,7 +210,8 @@ describe('咨询反馈 HTTP 与数据库', () => {
       start();
       await ended;
       return {
-        status: 'answered' as const, faqId: 'faq-exchange-window',
+        status: 'answered' as const,
+faqId: 'faq-exchange-window',
         evidenceQuote: '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请',
         answer: '签收后 7 天内（含第 7 天）可申请换货。'
       };

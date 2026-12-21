@@ -72,7 +72,7 @@ describe('订单工具经真实 MCP 查单', () => {
     expect(claim.statusCode).toBe(200);
     const claimed = claim.json<{ order: { orderId: string } }>();
     const cookie = readCookie(claim);
-    const orderId = claimed.order.orderId;
+    const { orderId } = claimed.order;
 
     const response = await chatApp.inject({
       method: 'POST',
@@ -98,7 +98,7 @@ describe('订单工具经真实 MCP 查单', () => {
       url: '/api/demo/session',
       headers: { host: HOST, origin: `http://${HOST}` }
     });
-    const orderId = claim.json<{ order: { orderId: string } }>().order.orderId;
+    const { orderId } = claim.json<{ order: { orderId: string } }>().order;
     const cookie = readCookie(claim);
     const common = { method: 'POST' as const, url: '/api/chat', headers: { host: HOST, cookie } };
 
@@ -148,7 +148,7 @@ describe('订单工具经真实 MCP 查单', () => {
       url: '/api/demo/session',
       headers: { host: HOST, origin: `http://${HOST}` }
     });
-    const orderId = claim.json<{ order: { orderId: string } }>().order.orderId;
+    const { orderId } = claim.json<{ order: { orderId: string } }>().order;
     const cookie = readCookie(claim);
 
     await chatApp.close();

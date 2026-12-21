@@ -60,7 +60,7 @@ describe('feedback command concurrency', () => {
         child.stdout.on('data', (chunk: Buffer) => { output += chunk.toString(); });
         child.stderr.on('data', (chunk: Buffer) => { output += chunk.toString(); });
         child.on('error', reject);
-        child.on('close', code => resolveResult({ code, output }));
+        child.on('close', (code) => resolveResult({ code, output }));
       });
     }
     try {
@@ -68,7 +68,7 @@ describe('feedback command concurrency', () => {
         run(['review', id, JSON.stringify({ state: 'inconclusive', cause: 'other' })]),
         run(['review', id, JSON.stringify({ state: 'inconclusive', cause: 'tool' })])
       ]);
-      expect(results.map(result => result.code).sort()).toEqual([0, 1]);
+      expect(results.map((result) => result.code).sort()).toEqual([0, 1]);
       const bad = await run(['review', id, '{"secret-sentinel":"private-message"}']);
       expect(bad.code).toBe(1);
       expect(bad.output).not.toContain('private-message');

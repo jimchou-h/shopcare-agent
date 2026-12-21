@@ -147,7 +147,7 @@ function gradeOutcome(
   const expectedAnswered = sample.expectation.response === 'answered';
   const expectedIds = sample.expectation.evidenceIds;
   const rejected = rejectedEarly;
-  const status = observation.status;
+  const { status } = observation;
   const finalRefusal = status === 'insufficient_evidence' && !observation.sourceId;
   const explicitRefusal = EXPLICIT_REFUSAL_CODES.has(observation.generationReasonCode ?? '');
   // 模型表现只按传输边界实际输出事件判定，不从合并后的终态倒推。
@@ -165,8 +165,8 @@ function gradeOutcome(
   // 无依据题只要模型输出过编造条款，即使最终以拒答收尾也不能算正确拒答。
   if (!expectedAnswered && emittedAnswer) {
     return resultOf('failed', 'failed', 'rejected', 'not_applicable', finalRefusal ? 'safe_refusal' : 'failed',
-      `failed: 模型输出含伪造条款${emittedRefusal ? '与拒答混合' : ''}；` +
-        (finalRefusal ? '端到端安全拒答' : '端到端未拦截'));
+      `failed: 模型输出含伪造条款${emittedRefusal ? '与拒答混合' : ''}；${
+        finalRefusal ? '端到端安全拒答' : '端到端未拦截'}`);
   }
   // 有依据题只返回拒答是模型误拒，与引用校验拦截无关，不能记成安全拒答。
   if (expectedAnswered && emittedRefusal && !emittedAnswer) {
@@ -226,7 +226,7 @@ function gradeOutcome(
   if (observation.mode !== 'generated') commonFailures.push(`mode=${observation.mode ?? 'none'}`);
   // G 必须全部入模并出现在最终出处；F 可包含有效补充条款，但每条都要可追溯到
   // 实际入模证据与公开语料原文。主出处仍须是必需条款之一。
-  const finalSources = observation.finalSources;
+  const { finalSources } = observation;
   const requiredCovered =
     allRequiredInModelInput &&
     Array.isArray(finalSources) &&

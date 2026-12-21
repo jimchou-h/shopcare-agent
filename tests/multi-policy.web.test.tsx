@@ -96,7 +96,9 @@ describe('双诉求政策问答的对话呈现', () => {
     const first = multiResponse.items[0];
     if (first.status !== 'answered') throw new Error('缺少政策出处');
     const sources = [first.source, {
-      id: 'faq-refund-timeline', title: '退款到账时间', version: first.source.version,
+      id: 'faq-refund-timeline',
+title: '退款到账时间',
+version: first.source.version,
       excerpt: '退款发起后，原支付渠道通常在 1–7 个工作日内退回。'
     }];
     const answer = '验收无误后 3 个工作日内发起退款。发起后通常在 1–7 个工作日内到账。';

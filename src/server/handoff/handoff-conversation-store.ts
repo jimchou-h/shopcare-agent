@@ -29,8 +29,8 @@ function publicMessage(row: Record<string, unknown>) {
 export function createHandoffConversationStore(
   db: DatabaseSync,
   tickets: {
-    current(visitorId: string): HandoffTicket | null;
-    find(visitorId: string, ticketId: string): HandoffTicket | null;
+    current: (visitorId: string) => HandoffTicket | null;
+    find: (visitorId: string, ticketId: string) => HandoffTicket | null;
   }
 ) {
   const cursorQuery = db.prepare('SELECT COALESCE(MAX(sequence), 0) AS cursor FROM handoff_events WHERE visitor_id = ?');
@@ -63,7 +63,7 @@ export function createHandoffConversationStore(
 
   function notify(visitorId: string): void {
     // 事务提交后只排队唤醒，订阅者的响应速度和失败不会改变写入结果。
-    for (const notify of subscribers.get(visitorId) ?? []) queueMicrotask(notify);
+    for (const wake of subscribers.get(visitorId) ?? []) queueMicrotask(wake);
   }
 
   return {
@@ -82,15 +82,15 @@ export function createHandoffConversationStore(
       };
     },
     /** 订阅用于唤醒，连接只从持久游标读取已提交事件。返回函数释放监听。 */
-    subscribe(visitorId: string, notify: () => void): () => void {
+    subscribe(visitorId: string, listener: () => void): () => void {
       const listeners = subscribers.get(visitorId) ?? new Set<() => void>();
-      listeners.add(notify);
+      listeners.add(listener);
       subscribers.set(visitorId, listeners);
       return () => {
-        if (listeners.delete(notify) && listeners.size === 0) subscribers.delete(visitorId);
+        if (listeners.delete(listener) && listeners.size === 0) subscribers.delete(visitorId);
       };
     },
-    eventsAfter(visitorId: string, after: number): Extract<HandoffEvent, { sequence: number }>[] {
+    eventsAfter(visitorId: string, after: number): Array<Extract<HandoffEvent, { sequence: number }>> {
       return readEvents.all(visitorId, after, EVENT_BATCH_SIZE).map((row) => {
         const sequence = Number(row.event_sequence);
         if (typeof row.ticket_snapshot === 'string') {

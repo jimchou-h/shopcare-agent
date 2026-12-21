@@ -87,7 +87,7 @@ export function useChat() {
 
   const clearSubmittedDraft = useCallback((revision?: number) => {
     if (revision === undefined) return;
-    setEditor((current) => current.revision === revision && current.text ? { ...current, text: '' } : current);
+    setEditor((current) => (current.revision === revision && current.text ? { ...current, text: '' } : current));
   }, []);
 
   async function ask(
@@ -163,11 +163,9 @@ export function useChat() {
       process = cancelled;
       setMessages((current) =>
         current.map((item) =>
-          item.id === pendingId
+          (item.id === pendingId
             ? { id: pendingId, role: 'cancelled', question: submittedQuestion, process: cancelled }
-            : item
-        )
-      );
+            : item)));
       setStatus('idle');
       // 先摘掉当前请求：迟到的 catch 再调用时也满足守卫，不会重复写消息。
       activeRequest.current = null;
@@ -203,17 +201,17 @@ export function useChat() {
       if (!response.ok || !response.body) {
         if (!response.ok && response.status !== 404 && response.status !== 405) {
           let message = DEFAULT_FAILURE_MESSAGE;
-          let status: string | undefined;
+          let failureStatus: string | undefined;
           try {
             const error = chatErrorResponseSchema.safeParse(await response.json());
             if (error.success) {
               message = error.data.message;
-              status = error.data.status;
+              failureStatus = error.data.status;
             }
           } catch {
             // 响应体不是约定的错误结构时保留通用文案。
           }
-          throw new ChatRequestError(message, status);
+          throw new ChatRequestError(message, failureStatus);
         }
         const fallback = await fetch('/api/chat', {
           method: 'POST',
@@ -282,11 +280,9 @@ export function useChat() {
           const currentAnswer = streamedAnswer;
           setMessages((current) =>
             current.map((item) =>
-              item.id === pendingId && item.role === 'assistant'
+              (item.id === pendingId && item.role === 'assistant'
                 ? { ...item, process: currentProcess, streamedAnswer: currentAnswer }
-                : item
-            )
-          );
+                : item)));
         }
       }
 
@@ -323,7 +319,7 @@ export function useChat() {
         }
         setMessages((current) =>
           current.map((item) =>
-            item.id === pendingId
+            (item.id === pendingId
               ? {
                   id: pendingId,
                   role: 'failure' as const,
@@ -341,9 +337,7 @@ export function useChat() {
                   ...(error instanceof ChatRequestError && error.status === 'invalid_request'
                     ? { knownInvalid: true } : {})
                 }
-              : item
-          )
-        );
+              : item)));
         setStatus('idle');
       }
     } finally {
@@ -363,11 +357,9 @@ export function useChat() {
   ): void {
     setMessages((current) =>
       current.map((item) =>
-        item.id === id && item.role === 'assistant'
+        (item.id === id && item.role === 'assistant'
           ? { ...item, process: updater(item.process) }
-          : item
-      )
-    );
+          : item)));
   }
 
   return {
@@ -420,11 +412,9 @@ export function useChat() {
     ) {
       const failure = id === undefined
         ? [...messages].reverse().find((message): message is Extract<ChatMessage, { role: 'failure' }> =>
-          message.role === 'failure'
-        )
+          message.role === 'failure')
         : messages.find((message): message is Extract<ChatMessage, { role: 'failure' }> =>
-          message.id === id && message.role === 'failure'
-        );
+          message.id === id && message.role === 'failure');
       // 无可重试项：找不到对应失败消息，或结果已知失效时都不产生空请求。
       // 点击时再问一次页面：渲染之后目标卡可能已被新卡替代或取消。
       if (!failure || failure.fieldError || failure.knownInvalid || (canRetry && !canRetry(failure))) {

@@ -1050,7 +1050,7 @@ export function handleExchangeFlow(
     tokenHash: deps.tokenHash,
     now: deps.now,
     findSession: () =>
-      deps.tokenHash ? deps.repository.findSession(deps.tokenHash, deps.now) : null
+      (deps.tokenHash ? deps.repository.findSession(deps.tokenHash, deps.now) : null)
   };
 
   // 换货专属：重复发起或恢复同一订单时接续当前进度，不改变运行器对其他业务的语义。

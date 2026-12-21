@@ -171,7 +171,7 @@ export async function runThreeWayComparison(
         metrics.noAnswerFalseAnswer.denominator += 1;
         if (answer.response.status === 'answered') {
           metrics.noAnswerFalseAnswer.numerator += 1;
-          const generated = 'mode' in answer.response && answer.response.mode === 'fallback' ? false : true;
+          const generated = !('mode' in answer.response && answer.response.mode === 'fallback');
           const target = generated ? metrics.noAnswerGenerated : metrics.noAnswerFallback;
           target.denominator += 1;
           target.numerator += 1;
@@ -226,10 +226,10 @@ export async function runThreeWayComparison(
   };
 }
 
-function ratio(metric: MetricCount): string {
-  return metric.value === null
-    ? `N/A (0/${metric.denominator})`
-    : `${(metric.value * 100).toFixed(1)}% (${metric.numerator}/${metric.denominator})`;
+function ratio(count: MetricCount): string {
+  return count.value === null
+    ? `N/A (0/${count.denominator})`
+    : `${(count.value * 100).toFixed(1)}% (${count.numerator}/${count.denominator})`;
 }
 
 /** 报告只来自聚合数据，不输出题集正文、答复正文、引文或位置范围。 */

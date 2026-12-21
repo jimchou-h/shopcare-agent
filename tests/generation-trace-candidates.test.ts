@@ -27,7 +27,7 @@ function generatorReturning(generation: DeepSeekGeneration | Error): DeepSeekGen
 }
 
 function modelInputIds(generate: DeepSeekGenerator): string[] {
-  const calls = vi.mocked(generate.generate).mock.calls;
+  const { calls } = vi.mocked(generate.generate).mock;
   return calls[0]?.[0].candidates.map((entry) => entry.faqId) ?? [];
 }
 
@@ -44,8 +44,7 @@ function parseSse(body: string) {
         .filter((line) => line.startsWith('data:'))
         .map((line) => line.slice(5).trimStart())
         .join('\n')
-        .trim()
-    )
+        .trim())
     .filter(Boolean)
     .map((data) => JSON.parse(data));
 }

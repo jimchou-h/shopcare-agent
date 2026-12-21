@@ -26,7 +26,9 @@ async function claim(app: FastifyInstance) {
 
 async function createTicket(app: FastifyInstance, cookie: string) {
   const response = await app.inject({
-    method: 'POST', url: '/api/chat', headers: { host: HOST, origin: ORIGIN, cookie },
+    method: 'POST',
+url: '/api/chat',
+headers: { host: HOST, origin: ORIGIN, cookie },
     payload: { question: '帮我转人工' }
   });
   expect(response.statusCode).toBe(200);
@@ -35,7 +37,9 @@ async function createTicket(app: FastifyInstance, cookie: string) {
 
 function actOnTicket(app: FastifyInstance, cookie: string, ticketId: string, action: 'claim' | 'close' | 'withdraw') {
   return app.inject({
-    method: 'POST', url: `/api/handoff/${ticketId}/actions`, headers: { host: HOST, origin: ORIGIN, cookie },
+    method: 'POST',
+url: `/api/handoff/${ticketId}/actions`,
+headers: { host: HOST, origin: ORIGIN, cookie },
     payload: { action }
   });
 }
@@ -75,8 +79,10 @@ async function readEvents(address: string, cookie: string, signal: AbortSignal, 
 function sendMessage(address: string, cookie: string, ticketId: string, sender: 'customer' | 'agent', payload: unknown, origin = address) {
   const prefix = sender === 'agent' ? '/api/agent/handoff' : '/api/handoff';
   return fetch(`${address}${prefix}/${ticketId}/messages`, {
-    method: 'POST', headers: { cookie, origin, 'content-type': 'application/json' },
-    body: JSON.stringify(payload), signal: AbortSignal.timeout(6000)
+    method: 'POST',
+headers: { cookie, origin, 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+signal: AbortSignal.timeout(6000)
   });
 }
 
@@ -138,8 +144,12 @@ describe('人工接待消息', () => {
     const addressStore = createAddressStore(repository.database!);
     const app = buildApp({
       config: { chatMode: 'deepseek', deepseekApiKey: 'test-key', databasePath: ':memory:' },
-      handoffClassifier: { classify }, generate: { generate }, observeRoute,
-      orderToolClient: { getStatus, async close() {} }, repository, addressStore
+      handoffClassifier: { classify },
+generate: { generate },
+observeRoute,
+      orderToolClient: { getStatus, async close() {} },
+repository,
+addressStore
     });
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6500)]);
@@ -322,7 +332,9 @@ describe('人工记录与重连', () => {
       expect((await actOnTicket(app, cookie, first.ticketId, 'claim')).statusCode).toBe(200);
       for (let index = 1; index <= 51; index += 1) {
         const response = await app.inject({
-          method: 'POST', url: `/api/handoff/${first.ticketId}/messages`, headers: { host: HOST, origin: ORIGIN, cookie },
+          method: 'POST',
+url: `/api/handoff/${first.ticketId}/messages`,
+headers: { host: HOST, origin: ORIGIN, cookie },
           payload: { clientMessageId: `page-${index}`, text: `消息 ${index}` }
         });
         expect(response.statusCode).toBe(200);
@@ -336,14 +348,14 @@ describe('人工记录与重连', () => {
       }
       const get = (url: string) => app.inject({ url, headers: { host: HOST, cookie } });
 
-      const history = (await get('/api/handoff/history')).json<{ tickets: { ticketId: string }[]; nextCursor: string }>();
+      const history = (await get('/api/handoff/history')).json<{ tickets: Array<{ ticketId: string }>; nextCursor: string }>();
       expect(history.tickets.map(({ ticketId }) => ticketId)).toEqual(ordered.slice(1).reverse());
       expect(history.nextCursor).toBe(ordered[1]);
       const olderTickets = (await get(`/api/handoff/history?before=${history.nextCursor}`)).json();
       expect(olderTickets).toMatchObject({ tickets: [{ ticketId: first.ticketId }], nextCursor: null });
 
       const messagesPath = `/api/handoff/${first.ticketId}/messages`;
-      const recent = (await get(messagesPath)).json<{ messages: { sequence: number; text: string }[]; nextCursor: number }>();
+      const recent = (await get(messagesPath)).json<{ messages: Array<{ sequence: number; text: string }>; nextCursor: number }>();
       expect(recent.messages.map(({ text }) => text)).toEqual(Array.from({ length: 50 }, (_, index) => `消息 ${index + 2}`));
       expect(recent.nextCursor).toBe(4);
       const olderMessages = (await get(`${messagesPath}?before=${recent.nextCursor}`)).json();
@@ -447,7 +459,9 @@ describe('人工记录与重连', () => {
       const get = (url: string, session = cookie) => app.inject({ url, headers: { host: HOST, cookie: session } });
       expect((await get('/api/handoff/conversation')).json()).toMatchObject({ cursor: 0, messages: [], ticket: { ticketId, state: 'in_progress' } });
       const sent = await app.inject({
-        method: 'POST', url: `/api/agent/handoff/${ticketId}/messages`, headers: { host: HOST, origin: ORIGIN, cookie },
+        method: 'POST',
+url: `/api/agent/handoff/${ticketId}/messages`,
+headers: { host: HOST, origin: ORIGIN, cookie },
         payload: { clientMessageId: 'after-migration', text: '旧工单继续接待' }
       });
       expect(sent.statusCode).toBe(200);

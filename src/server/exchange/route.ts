@@ -45,8 +45,11 @@ const INELIGIBLE_MESSAGES: Record<ExchangeIneligibleReason, string> = {
 
 function previewDenied(reason: ExchangeIneligibleReason): ExchangePreviewResponse {
   return {
-    status: 'exchange_preview', outcome: 'ineligible', reason,
-    message: INELIGIBLE_MESSAGES[reason], sources: exchangeEligibilitySources(reason)
+    status: 'exchange_preview',
+outcome: 'ineligible',
+reason,
+    message: INELIGIBLE_MESSAGES[reason],
+sources: exchangeEligibilitySources(reason)
   };
 }
 

@@ -22,8 +22,7 @@ const embedding: EmbeddingClient = {
   dimensions: 4,
   embed: async (inputs) =>
     inputs.map((text) =>
-      text.includes('换货') && text.includes('期限') ? [1, 0, 0, 0] : [0, 1, 0, 0]
-    )
+      (text.includes('换货') && text.includes('期限') ? [1, 0, 0, 0] : [0, 1, 0, 0]))
 };
 
 /** 把含「7 天」的期限条款压到后面，其余条款提到前面。 */

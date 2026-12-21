@@ -79,7 +79,7 @@ export interface TracingOptions {
 
 export interface Tracing {
   tracer: SupportTracer;
-  shutdown(): Promise<void>;
+  shutdown: () => Promise<void>;
 }
 
 /**

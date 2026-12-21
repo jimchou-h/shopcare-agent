@@ -20,7 +20,7 @@ export interface AddressRouteDeps {
   handoffStore: HandoffStore;
   rateLimiter: RateLimiter;
   /** 按令牌摘要解析演示会话；未过期才有访客归属。 */
-  findSession(tokenHash: string, now: number): DemoSessionRecord | null;
+  findSession: (tokenHash: string, now: number) => DemoSessionRecord | null;
   now?: () => number;
 }
 

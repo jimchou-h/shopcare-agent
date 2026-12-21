@@ -37,14 +37,12 @@ describe('独立聚合报告契约', () => {
       parseReleaseReport({
         ...report,
         samples: [{ question: '换货期限是多久？', answer: '7 天' }]
-      })
-    ).toThrow();
+      })).toThrow();
     expect(() => parseReleaseReport({ ...report, metrics: { ...metrics, p95Ms: '120' } })).toThrow();
     const { baselineAnsweredAccuracy: _baseline, ...withoutBaseline } = metrics;
     expect(() => parseReleaseReport({ ...report, metrics: withoutBaseline })).toThrow();
     expect(() =>
-      parseReleaseReport({ ...report, reportId: '换货期限是多久？回答:由商家承担' })
-    ).toThrow();
+      parseReleaseReport({ ...report, reportId: '换货期限是多久？回答:由商家承担' })).toThrow();
   });
 });
 

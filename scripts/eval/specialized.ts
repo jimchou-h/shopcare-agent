@@ -85,9 +85,12 @@ export async function runSpecialized(options: SpecializedOptions): Promise<Speci
   let chains: SpecializedReport['chains'];
   let generation: SpecializedReport['generation'];
   const questions: EvalQuestion[] = samples.filter((sample) => sample.kind === 'policy').map((sample) => ({
-    sampleId: sample.id, category: sample.category, question: sample.question,
+    sampleId: sample.id,
+category: sample.category,
+question: sample.question,
     expectAnswered: sample.expectation.response === 'answered',
-    evidenceIds: [...sample.expectation.evidenceIds], keyFacts: [...sample.expectation.keyFacts]
+    evidenceIds: [...sample.expectation.evidenceIds],
+keyFacts: [...sample.expectation.keyFacts]
   }));
   if (options.kind === 'strategies' || options.kind === 'chains') {
     // 各组复用自己的内存应用。评测器顺序发题，每次只消费当前请求的实际路线。
@@ -188,7 +191,7 @@ export async function runSpecialized(options: SpecializedOptions): Promise<Speci
 }
 
 function renderGenerationMarkdown(report: SpecializedReport): string {
-  const generation = report.generation;
+  const { generation } = report;
   if (!generation) return `# ${report.kind} ${report.subset}\n`;
   const lines = [
     `# 生成样本专项回放（${report.subset}）`,

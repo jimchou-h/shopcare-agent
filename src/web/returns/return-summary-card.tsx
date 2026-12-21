@@ -15,9 +15,14 @@ const RESULT_UNKNOWN = {
 /** 已提交的回执保留业务编号，审核仍由商家处理。 */
 export function ReturnReceipt({ applicationId }: { applicationId: string }) {
   return (
-    <Alert className="receipt-card" type="success" showIcon data-testid="return-receipt"
+    <Alert
+      className="receipt-card"
+      type="success"
+      showIcon
+      data-testid="return-receipt"
       title={<>退货申请已提交 · <span className="mono">{applicationId}</span></>}
-      description="商家仍需审核退货申请。" />
+      description="商家仍需审核退货申请。"
+    />
   );
 }
 
@@ -70,34 +75,51 @@ export function ReturnConfirmationCard({
   if (result?.status === 'result_unknown' || response.outcome === 'pending') {
     const restoredMessage = response.outcome === 'pending' ? response.message : undefined;
     return (
-      <Alert className="notice-card" type="warning" showIcon
+      <Alert
+        className="notice-card"
+        type="warning"
+        showIcon
         title={result?.message ?? restoredMessage}
         action={current && (
           <Button size="small" loading={submitting} disabled={busy} onClick={() => void confirm()}>
             核对提交结果
           </Button>
-        )} />
+        )}
+      />
     );
   }
 
-  const summary = response.summary;
+  const { summary } = response;
   return (
-    <Card size="small" className="flow-card summary-card"
-      title={current ? '待确认的退货摘要' : '退货资格摘要'} data-testid="return-summary">
+    <Card
+      size="small"
+      className="flow-card summary-card"
+      title={current ? '待确认的退货摘要' : '退货资格摘要'}
+      data-testid="return-summary"
+    >
       <Flex vertical gap={12}>
-        <Descriptions size="small" column={1} items={[
+        <Descriptions
+          size="small"
+          column={1}
+          items={[
           { key: 'order', label: '订单号', children: <span className="mono">{summary.orderId}</span> },
           { key: 'product', label: '商品', children: summary.productName },
           { key: 'reason', label: '原因', children: summary.reasonLabel },
           { key: 'condition', label: '商品现状', children: summary.condition },
           { key: 'shipping', label: '寄回运费', children: summary.shipping }
-        ]} />
+        ]}
+        />
         <Typography.Text type="secondary">{summary.submissionNotice}</Typography.Text>
         <SourceList sources={summary.sources} />
         {current && (
           <Space wrap>
-            <Button type="primary" size="small" loading={submitting} disabled={busy}
-              onClick={() => void confirm()}>
+            <Button
+              type="primary"
+              size="small"
+              loading={submitting}
+              disabled={busy}
+              onClick={() => void confirm()}
+            >
               确认提交
             </Button>
             <Button size="small" disabled={busy} onClick={() => onCancel(response.interactionId)}>取消退货</Button>

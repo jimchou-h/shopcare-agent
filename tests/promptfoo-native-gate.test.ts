@@ -149,9 +149,12 @@ describe('7.4 原生结果门禁', () => {
 
   it('对照不可比只由 comparison 处理，门禁不给出发布结论', () => {
     const gate = evaluateNativeGate({
-      suite: 'intent', mode: 'fixture', planned: 1,
+      suite: 'intent',
+mode: 'fixture',
+planned: 1,
       results: [{ sampleId: 'intent-policy-01', verdict: 'failed' }],
-      expectedIds: ['intent-policy-01'], diagnosisIds: []
+      expectedIds: ['intent-policy-01'],
+diagnosisIds: []
     });
     expect(gate.exitCode).toBe(1);
     expect(gate.reasons).toContain('mandatory_failed');

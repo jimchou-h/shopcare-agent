@@ -6,7 +6,7 @@ export const DEFAULT_RATE_LIMIT = {
 
 export interface RateLimiter {
   /** 消耗一次配额；返回 false 表示当前窗口内已超过限制。 */
-  consume(key: string): boolean;
+  consume: (key: string) => boolean;
 }
 
 export interface RateLimitOptions {

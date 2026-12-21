@@ -69,8 +69,11 @@ export function registerHandoffReadRoutes(app: FastifyInstance, deps: {
           if (kind === 'return') {
             if (deps.repository.database !== db) return null;
             return resumeReturnAfterHandoff({
-              repository: deps.repository, store: createReturnStore(db), submissionStore: createReturnSubmissionStore(db),
-              tokenHash: hashSessionToken(token!), now
+              repository: deps.repository,
+store: createReturnStore(db),
+submissionStore: createReturnSubmissionStore(db),
+              tokenHash: hashSessionToken(token!),
+now
             });
           }
           return handleAddressFlow({ question: '继续改地址' }, { store: createAddressStore(db, deps.addressDemoOnly), visitorId: session.visitorId, tokenHash: hashSessionToken(token!), now, demoOnly: deps.addressDemoOnly });

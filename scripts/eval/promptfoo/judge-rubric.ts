@@ -80,18 +80,32 @@ function startNativeWorker() {
   const directory = mkdtempSync(join(tmpdir(), 'shopcare-rubric-'));
   try {
     const processEnv: NodeJS.ProcessEnv = {
-      APPDATA: directory, LOCALAPPDATA: directory, USERPROFILE: directory, HOME: directory,
-      TEMP: directory, TMP: directory, TMPDIR: directory,
-      PROMPTFOO_CONFIG_DIR: directory, PROMPTFOO_CACHE_TYPE: 'memory', PROMPTFOO_CACHE_ENABLED: 'false',
-      PROMPTFOO_DISABLE_TELEMETRY: '1', PROMPTFOO_DISABLE_UPDATE: '1', PROMPTFOO_DISABLE_SHARING: '1',
+      APPDATA: directory,
+LOCALAPPDATA: directory,
+USERPROFILE: directory,
+HOME: directory,
+      TEMP: directory,
+TMP: directory,
+TMPDIR: directory,
+      PROMPTFOO_CONFIG_DIR: directory,
+PROMPTFOO_CACHE_TYPE: 'memory',
+PROMPTFOO_CACHE_ENABLED: 'false',
+      PROMPTFOO_DISABLE_TELEMETRY: '1',
+PROMPTFOO_DISABLE_UPDATE: '1',
+PROMPTFOO_DISABLE_SHARING: '1',
       // 原生 rubric 即使指定 provider 也会发现默认供应商。占位值使其跳过 Google 凭证探测。
-      OPENAI_API_KEY: 'offline-placeholder', IS_TESTING: '1', LOG_LEVEL: 'silent'
+      OPENAI_API_KEY: 'offline-placeholder',
+IS_TESTING: '1',
+LOG_LEVEL: 'silent'
     };
     for (const key of ['SystemRoot', 'WINDIR', 'ComSpec']) processEnv[key] = process.env[key];
     const loader = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
     const child = fork(new URL(import.meta.url), [workerFlag], {
-      cwd: directory, env: processEnv, execArgv: ['--import', loader],
-      stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true
+      cwd: directory,
+env: processEnv,
+execArgv: ['--import', loader],
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+windowsHide: true
     });
     child.on('error', () => child.kill());
     const stopped = new Promise<void>((resolve) => {
@@ -125,7 +139,7 @@ async function nativeWorker() {
   process.on('message', async (message: unknown) => {
     const request = toWorker.safeParse(message);
     if (!request.success) return;
-    const data = request.data;
+    const { data } = request;
     if (data.type === 'completion') {
       complete?.(data.output);
       complete = undefined;
@@ -196,7 +210,9 @@ export function createRubricJudge(options: RubricJudgeOptions) {
       result.calls = 1;
       try {
         const response = await fetchImpl(DEEPSEEK_ENDPOINT, {
-          method: 'POST', redirect: 'error', signal,
+          method: 'POST',
+redirect: 'error',
+signal,
           headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
           body: JSON.stringify({ model, messages: messages.data, stream: false, response_format: { type: 'json_object' } })
         });
@@ -231,17 +247,17 @@ export function createRubricJudge(options: RubricJudgeOptions) {
       const { child } = worker;
       if (!child.connected) return result;
       const pass = await new Promise<boolean | null>((resolve) => {
-        const finish = (pass: boolean | null) => {
+        const finish = (verdict: boolean | null) => {
           clearTimeout(timer);
           child.off('message', receive);
           child.off('close', disconnected);
-          resolve(pass);
+          resolve(verdict);
         };
         const disconnected = () => finish(null);
         const receive = (message: unknown) => {
           const reply = fromWorker.safeParse(message);
           if (!reply.success) return finish(null);
-          const data = reply.data;
+          const { data } = reply;
           if (data.type === 'result') return finish(data.pass);
           void complete(data.prompt).then((output) => {
             if (child.connected) child.send({ type: 'completion', output }, () => {});

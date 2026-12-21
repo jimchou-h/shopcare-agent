@@ -33,7 +33,7 @@ export interface PolicyTraceObservation {
 }
 
 export interface PolicyTraceCapture {
-  snapshot(): PolicyTraceObservation;
+  snapshot: () => PolicyTraceObservation;
 }
 
 function text(value: TraceValue | undefined): string | undefined {

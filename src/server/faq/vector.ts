@@ -40,7 +40,7 @@ export interface EmbeddingFailure {
 export interface EmbeddingClient {
   readonly model: string;
   readonly dimensions: number;
-  embed(inputs: readonly string[]): Promise<number[][]>;
+  embed: (inputs: readonly string[]) => Promise<number[][]>;
 }
 
 export interface VectorIndex {
@@ -122,7 +122,7 @@ export function createSiliconFlowEmbeddings(
         // fetch 解析即收到响应头；此后才开始读取正文。
         headersMs = elapsedMs(started);
         if (!response.ok) {
-          const status = response.status;
+          const { status } = response;
           result = httpStatusResult(status);
           throw new EmbeddingError(
             status === 401 || status === 403
@@ -143,7 +143,7 @@ export function createSiliconFlowEmbeddings(
         // 序号是乱序响应唯一的绑定依据；缺失、重复、越界都不能按位置补零猜测。
         const seen = new Set<number>();
         for (const row of rows) {
-          const index = row.index;
+          const { index } = row;
           if (
             index === undefined ||
             index >= inputs.length ||
@@ -203,8 +203,7 @@ export async function vectorIndex(
 ): Promise<VectorIndex> {
   // 标记本次外呼为文档编码；本地索引命中不会走到这里，也就不算远程调用。
   const vectors = await withUpstreamCall('document_embed', () =>
-    client.embed(entries.map(entryText))
-  );
+    client.embed(entries.map(entryText)));
   if (vectors.length !== entries.length) {
     throw new EmbeddingError('invalid_response');
   }
@@ -248,8 +247,7 @@ export async function vectorRetrieve(
 ): Promise<RankedCandidate[]> {
   // 只编码本轮问题，标记与文档编码分开；预计算命中时这里仍是一次真实外呼。
   const [queryVector] = await withUpstreamCall('query_embed', () =>
-    client.embed([question])
-  );
+    client.embed([question]));
   if (!queryVector) {
     throw new EmbeddingError('invalid_response');
   }

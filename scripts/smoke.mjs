@@ -113,23 +113,28 @@ await check('查单与下一轮补单号', async () => {
 });
 
 let reference;
-for (const question of questions) {  await check(`带出处回答「${question}」`, async () => {
-    const body = await postQuestion(question);
-    assert.equal(body.status, 'answered', `期望 answered，实际 ${body.status}`);
-    assert.equal(body.mode, 'preset', `期望预置来源，实际 ${body.mode}`);
-    assert.ok(body.answer, '缺少结论');
-    assert.ok(body.source?.title, '缺少来源标题');
-    assert.ok(body.source?.excerpt, '缺少政策摘录');
 
-    if (!reference) {
-      reference = body;
-      return;
-    }
-    assert.equal(body.answer, reference.answer, '等价问法结论不一致');
-    assert.equal(body.source.id, reference.source.id, '等价问法出处不一致');
-    assert.equal(body.source.title, reference.source.title, '等价问法标题不一致');
-    assert.equal(body.source.excerpt, reference.source.excerpt, '等价问法摘录不一致');
-  });
+// 断言逻辑放在循环外，循环内只传入当前问题，避免闭包读取循环期变化的外层变量。
+async function assertAnsweredWithSource(question) {
+  const body = await postQuestion(question);
+  assert.equal(body.status, 'answered', `期望 answered，实际 ${body.status}`);
+  assert.equal(body.mode, 'preset', `期望预置来源，实际 ${body.mode}`);
+  assert.ok(body.answer, '缺少结论');
+  assert.ok(body.source?.title, '缺少来源标题');
+  assert.ok(body.source?.excerpt, '缺少政策摘录');
+
+  if (!reference) {
+    reference = body;
+    return;
+  }
+  assert.equal(body.answer, reference.answer, '等价问法结论不一致');
+  assert.equal(body.source.id, reference.source.id, '等价问法出处不一致');
+  assert.equal(body.source.title, reference.source.title, '等价问法标题不一致');
+  assert.equal(body.source.excerpt, reference.source.excerpt, '等价问法摘录不一致');
+}
+
+for (const question of questions) {
+  await check(`带出处回答「${question}」`, () => assertAnsweredWithSource(question));
 }
 
 async function postExchange(pathname, payload, cookie) {

@@ -607,8 +607,7 @@ describe('SSE 与分类提示', () => {
   it('合法分类澄清清除可沿用的旧焦点，不把所有错误都当成澄清', async () => {
     const { app } = memoryApp({
       classify: vi.fn(async (input: IntentClassifierInput) =>
-        input.question.includes('不知道') ? 'clarify' : 'product_qa'
-      ) as unknown as (input: IntentClassifierInput) => Promise<unknown>
+        (input.question.includes('不知道') ? 'clarify' : 'product_qa')) as unknown as (input: IntentClassifierInput) => Promise<unknown>
     });
     try {
       const context = await issueContext(app);
@@ -872,7 +871,7 @@ describe('DELETE /api/chat/context：顾客主动清除', () => {
       });
       expect(claim.statusCode).toBe(200);
       const demo = cookieOf(claim)!;
-      const orderId = claim.json<DemoSessionResponse>().order.orderId;
+      const { orderId } = claim.json<DemoSessionResponse>().order;
 
       const context = await issueContext(app, demo);
       const cookie = `${context.cookie}; ${demo}`;

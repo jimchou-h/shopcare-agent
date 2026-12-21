@@ -109,7 +109,7 @@ export async function regression(args: readonly string[]) {
   try {
     const value = await isolated(root, version, dir);
     const invalid = failure.safeParse(value);
-    if (invalid.success) throw new Error('评测未完成 ' + JSON.stringify(invalid.data));
+    if (invalid.success) throw new Error(`评测未完成 ${JSON.stringify(invalid.data)}`);
     const parsed = messageSchema.safeParse(value);
     if (
       !parsed.success ||
@@ -130,7 +130,7 @@ export async function regression(args: readonly string[]) {
       'policy-retrieval',
       '../key-facts'
     ]) {
-      hash.update(readFileSync(new URL('./' + name + '.ts', import.meta.url)));
+      hash.update(readFileSync(new URL(`./${name}.ts`, import.meta.url)));
     }
     console.log(
       JSON.stringify({

@@ -255,7 +255,7 @@ describe('失败批次不破坏已发布目录', () => {
     const old = tempCatalog(l1Fixture());
     try {
       const before = old.fingerprint;
-      const failures: [string, CatalogFixture][] = [
+      const failures: Array<[string, CatalogFixture]> = [
         [
           '重复 SKU',
           {
@@ -710,12 +710,12 @@ describe('型号解析', () => {
   });
 });
 
-function catalogVersionRows(dbPath: string): { version: string; fingerprint: string }[] {
+function catalogVersionRows(dbPath: string): Array<{ version: string; fingerprint: string }> {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     return db
       .prepare('SELECT version, fingerprint FROM catalog_versions ORDER BY version')
-      .all() as unknown as { version: string; fingerprint: string }[];
+      .all() as unknown as Array<{ version: string; fingerprint: string }>;
   } finally {
     db.close();
   }
@@ -997,8 +997,7 @@ describe('格式 3：商品家族与变体随批次发布', () => {
       writeCatalogBatch(dir, {
         ...base,
         products: base.products.map((product) =>
-          product.skuId === 'l1-pro' ? { ...product, variant: 'Ultra' } : product
-        )
+          (product.skuId === 'l1-pro' ? { ...product, variant: 'Ultra' } : product))
       });
       const rewrite = importProductCatalog({ root: dir, databasePath: join(dir, 'p.db') });
       expect(rewrite.ok).toBe(false);
@@ -1032,8 +1031,7 @@ describe('格式 3：商品家族与变体随批次发布', () => {
         ...base,
         version: '2026-12-15.2',
         products: base.products.map((product) =>
-          product.skuId === 'l1-pro' ? { ...product, variant: 'Ultra' } : product
-        )
+          (product.skuId === 'l1-pro' ? { ...product, variant: 'Ultra' } : product))
       });
       const second = importProductCatalog({ root: dir, databasePath: join(dir, 'v.db') });
       expect(second.ok).toBe(true);
@@ -1093,10 +1091,10 @@ describe('格式 3：商品家族与变体随批次发布', () => {
 });
 
 describe('家族内变体解析', () => {
-  const focusOn = (catalogFingerprint: string, productId: string) => ({
+  const focusOn = (fingerprint: string, productId: string) => ({
     kind: 'product' as const,
     productId,
-    catalogFingerprint
+    catalogFingerprint: fingerprint
   });
 
   it('同系列不同家族的同名变体各自命中本家族', () => {

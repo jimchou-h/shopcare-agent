@@ -83,14 +83,14 @@ export function AgentPage() {
             {ticket.flowKind && <>
               <dt>原办理</dt>
               <dd>{flowKindLabels[ticket.flowKind]}{ticket.flowStep ? ` · ${flowStepLabels.get(ticket.flowStep) ?? '步骤待核对'}` : ''}</dd>
-            </>}
+                                </>}
             <dt>建单时间</dt><dd>{timeFormat.format(ticket.createdAt)}</dd>
             {ticket.claimedAt !== null && <><dt>接单时间</dt><dd>{timeFormat.format(ticket.claimedAt)}</dd></>}
             {ticket.closedAt !== null && <><dt>结束时间</dt><dd>{timeFormat.format(ticket.closedAt)}</dd></>}
             {ticket.closeReason && <>
               <dt>结束原因</dt>
               <dd>{ticket.closeReason === 'demo_completed' ? '模拟坐席完成' : '顾客撤回'}</dd>
-            </>}
+                                   </>}
           </dl>
           {ticket.state === 'waiting' && <Button type="primary" loading={actionPending} onClick={() => void actOnTicket('claim')}>接单</Button>}
           {ticket.state === 'in_progress' && <Button onClick={() => setClosingTicketId(ticket.ticketId)}>结束交接</Button>}
@@ -103,7 +103,8 @@ export function AgentPage() {
             {messages.length === 0 && <p>暂无人工消息。</p>}
             {closeConfirmed && <p className="handoff-end-receipt">{ticket.closeReason === 'visitor_withdrew'
               ? '顾客已撤回交接。'
-              : '模拟交接已结束，可以返回助手继续咨询。'}</p>}
+              : '模拟交接已结束，可以返回助手继续咨询。'}
+                               </p>}
           </div>
           <HandoffComposer
             key={ticket.ticketId}
@@ -114,7 +115,7 @@ export function AgentPage() {
             onTicketChanged={refresh}
           />
         </section>
-      </div>}
+                 </div>}
       {actionMessage && actionMessage.ticketId === ticket?.ticketId &&
         (actionMessage.kind === 'error' || ticket.state === 'in_progress') && <p role="status">{actionMessage.text}</p>}
       <Modal

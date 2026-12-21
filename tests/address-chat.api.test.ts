@@ -134,12 +134,12 @@ function withHarness() {
       try {
         const { cookie } = await claim(app);
         const start = await ask(app, '我要改地址', cookie);
-        const orderId = start.json<{ order: { orderId: string } }>().order.orderId;
+        const { orderId } = start.json<{ order: { orderId: string } }>().order;
         const originalAddress = readShippingAddress(databasePath, orderId);
         expect(originalAddress).toBeTruthy();
 
         const summary = await ask(app, FULL_ADDRESS, cookie);
-        const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+        const { confirmationId } = summary.json<{ confirmationId: string }>();
         expect(confirmationId).toBeTruthy();
         expect(countChanges(databasePath, orderId)).toBe(0);
         expect(readShippingAddress(databasePath, orderId)).toBe(originalAddress);
@@ -149,7 +149,7 @@ function withHarness() {
           status: 'address_application',
           outcome: 'submitted'
         });
-        const changeId = first.json<{ change: { changeId: string } }>().change.changeId;
+        const { changeId } = first.json<{ change: { changeId: string } }>().change;
         expect(countChanges(databasePath, orderId)).toBe(1);
 
         const repeat = await post(app, '/api/address/confirm', { confirmationId }, cookie);
@@ -174,7 +174,7 @@ function withHarness() {
         const ownerStart = await ask(app, '我要改地址', owner.cookie);
         const ownerOrderId = ownerStart.json<{ order: { orderId: string } }>().order.orderId;
         const summary = await ask(app, FULL_ADDRESS, owner.cookie);
-        const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+        const { confirmationId } = summary.json<{ confirmationId: string }>();
 
         const stranger = await claim(app);
         const strangerStart = await ask(app, '我要改地址', stranger.cookie);

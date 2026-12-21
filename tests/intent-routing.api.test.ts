@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
-import type { DeepSeekGeneration, DeepSeekGenerator } from '../src/server/deepseek/client';
+import type { ServerConfig } from '../src/server/config';
+import type { DeepSeekGenerator } from '../src/server/deepseek/client';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
 import type { IntentClassifier, IntentName } from '../src/server/chat/handoff';
 import {
@@ -12,25 +13,18 @@ import {
   type SupportTracer,
   type TraceRecord
 } from '../src/server/tracing';
-import { removeTempDir } from './support/temp';
 import type { DemoSessionResponse } from '../src/shared/orders';
 
 const HOST = 'shopcare.test';
 const ORIGIN = `http://${HOST}`;
 const FULL_ADDRESS = '张三,13812345678,上海市浦东新区,世纪大道100号';
 const returnWindow = FAQ_CORPUS.find((entry) => entry.id === 'faq-return-window')!;
-const validGeneration: DeepSeekGeneration = {
-  status: 'answered',
-  faqId: returnWindow.id,
-  evidenceQuote: returnWindow.excerpt,
-  answer: returnWindow.answer
-};
 
 interface Harness {
   app: FastifyInstance;
-  ask(question: string, cookie?: string): Promise<Record<string, unknown>>;
-  askSse(question: string, cookie?: string): Promise<Array<Record<string, unknown>>>;
-  claim(): Promise<{ cookie: string; orderId: string }>;
+  ask: (question: string, cookie?: string) => Promise<Record<string, unknown>>;
+  askSse: (question: string, cookie?: string) => Promise<Array<Record<string, unknown>>>;
+  claim: () => Promise<{ cookie: string; orderId: string }>;
 }
 
 function makeHarness(options: {
@@ -42,15 +36,16 @@ function makeHarness(options: {
   const directory = mkdtempSync(join(tmpdir(), 'shopcare-intent-'));
   const databasePath = join(directory, 'shopcare.sqlite');
   const baseHeaders = { host: HOST, origin: ORIGIN };
+  const appConfig: ServerConfig = {
+    chatMode: 'deepseek',
+    deepseekApiKey: 'sk-test',
+    retrievalStrategy: 'rule',
+    policyAnswerChain: 'simplified',
+    databasePath,
+    ...options.config
+  };
   const app = buildApp({
-    config: {
-      chatMode: 'deepseek',
-      deepseekApiKey: 'sk-test',
-      retrievalStrategy: 'rule',
-      policyAnswerChain: 'simplified',
-      databasePath,
-      ...options.config
-    } as never,
+    config: appConfig,
     ...(options.classifier ? { handoffClassifier: options.classifier } : {}),
     ...(options.generate ? { generate: options.generate } : {}),
     ...(options.tracer ? { tracer: options.tracer } : {})
@@ -85,8 +80,7 @@ function makeHarness(options: {
             .filter((line) => line.startsWith('data:'))
             .map((line) => line.slice(5).trimStart())
             .join('\n')
-            .trim()
-        )
+            .trim())
         .filter(Boolean)
         .map((data) => JSON.parse(data));
     },

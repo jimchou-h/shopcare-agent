@@ -164,11 +164,13 @@ interface PolicyPlanObservation {
 /** 计数始终使用预标组。回退和上游失败同样保留在原组。 */
 function summarizePlanning(rows: readonly PolicyPlanObservation[]) {
   const confidenceBins = ([[0, 0.5], [0.5, 0.8], [0.8, 1]] as const).map(([lower, upper]) => {
-    const scores = rows.flatMap((row) => row.confidence !== undefined && row.confidence >= lower &&
-      (row.confidence < upper || upper === 1 && row.confidence === 1)
-      ? [{ confidence: row.confidence, correct: row.modelKind === row.expected }] : []);
+    const scores = rows.flatMap((row) => (row.confidence !== undefined && row.confidence >= lower &&
+      (row.confidence < upper || (upper === 1 && row.confidence === 1))
+      ? [{ confidence: row.confidence, correct: row.modelKind === row.expected }] : []));
     return {
-      lower, upper, samples: scores.length,
+      lower,
+upper,
+samples: scores.length,
       meanSelfScore: scores.length ? scores.reduce((sum, sample) => sum + sample.confidence, 0) / scores.length : null,
       correctCounts: scores.filter((sample) => sample.correct).length
     };
@@ -297,7 +299,7 @@ export interface WholePolicyEvaluationRow {
   items: readonly WholePolicyJudgedItem[];
 }
 
-const WHOLE_POLICY_GROUPS: readonly WholePolicyEvaluationRow['group'][] = [
+const WHOLE_POLICY_GROUPS: ReadonlyArray<WholePolicyEvaluationRow['group']> = [
   'dual_distinct', 'dual_shared', 'dual_partial', 'dual_none', 'single'
 ];
 
@@ -335,14 +337,14 @@ function assessWholeRound(row: WholePolicyEvaluationRow) {
   return { row, items, passed: available && items.every((item) => item.passed), failures };
 }
 
-function summarizeWholeArm(rounds: readonly ReturnType<typeof assessWholeRound>[]) {
+function summarizeWholeArm(rounds: ReadonlyArray<ReturnType<typeof assessWholeRound>>) {
   const dual = rounds.filter(({ row }) => row.group !== 'single');
   const single = rounds.filter(({ row }) => row.group === 'single');
   const dualAnswerable = dual.filter(({ items }) => items.every((item) => item.answerable));
   const items = dual.flatMap((round) => round.items);
   const answerable = items.filter((item) => item.answerable);
   const unsupported = items.filter((item) => !item.answerable);
-  const firstTimings = dual.flatMap(({ row }) => row.firstVisibleMs === undefined ? [] : [row.firstVisibleMs]);
+  const firstTimings = dual.flatMap(({ row }) => (row.firstVisibleMs === undefined ? [] : [row.firstVisibleMs]));
   const failures: Record<string, number> = {};
   for (const round of rounds) {
     for (const failure of round.failures) failures[failure] = (failures[failure] ?? 0) + 1;
@@ -492,7 +494,8 @@ export async function runMultiEvaluation(
       if (configured) return { intent: 'policy', ...configured };
       // 旧本地样例的规则结果用于固定替身。新版样例可注入显式的分类输出。
       const baseline = splitPolicyQuestions(input.question);
-      return { intent: 'policy', policyPlan: baseline
+      return { intent: 'policy',
+policyPlan: baseline
         ? { kind: 'multiple', items: baseline.items.map((item) => item.question.quote) }
         : { kind: 'single' } };
     }
@@ -543,7 +546,11 @@ export async function runMultiEvaluation(
   function observePlan(group: PolicyPlanObservation['group'], expected: PolicyPlanObservation['expected'],
     traceId: string | undefined, served: boolean, finalMulti: boolean): void {
     const attributes = spansFor(records, traceId, 'chat.policy_plan').at(-1)?.attributes;
-    observations.push({ group, expected, served, finalMulti, classificationCalls: planningCalls,
+    observations.push({ group,
+expected,
+served,
+finalMulti,
+classificationCalls: planningCalls,
       ...(typeof attributes?.modelPlanKind === 'string' ? { modelKind: attributes.modelPlanKind } : {}),
       ...(typeof attributes?.splitConfidence === 'number' ? { confidence: attributes.splitConfidence } : {}),
       ...(typeof attributes?.planDetail === 'string' ? { planDetail: attributes.planDetail } : {}),
@@ -627,11 +634,12 @@ export async function runMultiEvaluation(
       if (subset !== 'all' && control.subset !== subset) continue;
       currentControl = control;
       planningCalls = 0;
-      const response = await app.inject({ method: 'POST', url: '/api/chat',
+      const response = await app.inject({ method: 'POST',
+url: '/api/chat',
         headers: { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test' },
         payload: { question: control.question, policyResponseVersion: 2 }
       });
-      const status = response.json().status;
+      const { status } = response.json();
       observePlan('single_control', 'single', traceIdOf(response.headers as Record<string, unknown>),
         response.statusCode === 200 && (status === 'answered' || status === 'insufficient_evidence'), status === 'multi_policy');
     }
@@ -644,11 +652,9 @@ export async function runMultiEvaluation(
   const noAnswerItems = allItems.filter((item) => item.expectation === 'no_answer');
   // 冻结分母：只取重排预算内的前五条；无重排适配器时如实按降级名单前五条计算。
   const retentionDenominator = allItems.filter((item) =>
-    hasCorrectClause(item.retrievedCandidates.slice(0, 5), expectedEvidence(item))
-  );
+    hasCorrectClause(item.retrievedCandidates.slice(0, 5), expectedEvidence(item)));
   const retentionNumerator = retentionDenominator.filter((item) =>
-    hasCorrectClause(item.modelInputCandidates, expectedEvidence(item))
-  );
+    hasCorrectClause(item.modelInputCandidates, expectedEvidence(item)));
   const metrics = {
     evidenceRetention: ratio(retentionNumerator.length, retentionDenominator.length),
     itemCitationAccuracy: ratio(

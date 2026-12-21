@@ -17,7 +17,7 @@ export type LoadedSuite = {
   manifest: FrozenManifest;
 };
 
-function expandedManifest(suite: PromptfooSuite, samples: readonly (IntentSample | FrozenPolicySample)[], pairs: Parameters<typeof manifestOf>[3], planned: number, groups: Record<string, number>) {
+function expandedManifest(suite: PromptfooSuite, samples: ReadonlyArray<IntentSample | FrozenPolicySample>, pairs: Parameters<typeof manifestOf>[3], planned: number, groups: Record<string, number>) {
   const manifest = manifestOf(samples.map((sample) => ({
     sampleId: 'id' in sample ? sample.id : sample.sampleId, group: sample.group, digest: contentDigest(sample)
   })), suite, `${suite === 'intent' ? 'intent-dev' : 'policy-groups'}-${EXPANDED_PROFILE}`, pairs);

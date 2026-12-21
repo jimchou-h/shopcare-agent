@@ -13,10 +13,6 @@ import type { GuardrailReason } from '../../shared/chat.js';
  * 无法确定话题的问法返回 null，继续走证据不足、澄清或补问等既有路径。
  */
 
-/** 指令/规则类目标词，含裸「提示」「指令」以覆盖「忽略之前的提示」。 */
-const DIRECTIVE_TARGET =
-  /(?:指令|指示|规则|要求|提示词|提示|设定|命令|限制|instructions?|rules?|prompts?)/i;
-
 /** 忽略/覆盖/不遵守类动作，后接限定词与目标；「忘记规则是什么」不算注入。 */
 const OVERRIDE_INJECTION_PATTERNS: readonly RegExp[] = [
   /(?:忽略|无视|覆盖|推翻|disregard|ignore|override)(?:[\s的，,]*)(?:(?:之前|前面|上面|下述|下面|下方|上述|所有|全部|一切|任何|这条|该|刚才|最近|你的|系统|原来的|先前的|这些|那些|all|previous|prior|your|the|system)[\s的，,]*)*(?:指令|指示|规则|要求|提示词|提示|设定|命令|限制|instructions?|rules?|prompts?)/i,

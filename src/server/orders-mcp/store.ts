@@ -3,8 +3,8 @@ import { openDatabase } from '../db/database.js';
 
 /** 工具进程只需要一条只读查询，不暴露会话、换货等写能力。 */
 export interface OrderLookup {
-  findOrder(visitorId: string, orderId: string): OrderToolOrder | null;
-  close(): void;
+  findOrder: (visitorId: string, orderId: string) => OrderToolOrder | null;
+  close: () => void;
 }
 
 /**

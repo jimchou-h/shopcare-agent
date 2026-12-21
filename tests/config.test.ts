@@ -80,15 +80,12 @@ describe('loadConfig', () => {
 
   it('拒绝可疑的版本与环境取值，错误只提变量名', () => {
     expect(() =>
-      loadConfig({ TRACE_MODE: 'local', SERVICE_VERSION: 'v 1 with space' })
-    ).toThrowError(/SERVICE_VERSION/);
+      loadConfig({ TRACE_MODE: 'local', SERVICE_VERSION: 'v 1 with space' })).toThrowError(/SERVICE_VERSION/);
     expect(() =>
-      loadConfig({ TRACE_MODE: 'local', DEPLOYMENT_ENVIRONMENT: 'Prod Env' })
-    ).toThrowError(/DEPLOYMENT_ENVIRONMENT/);
+      loadConfig({ TRACE_MODE: 'local', DEPLOYMENT_ENVIRONMENT: 'Prod Env' })).toThrowError(/DEPLOYMENT_ENVIRONMENT/);
     // 非 ASCII 环境名同样拒绝，避免把展示文案带进导出维度。
     expect(() =>
-      loadConfig({ TRACE_MODE: 'local', DEPLOYMENT_ENVIRONMENT: '生产' })
-    ).toThrowError(/DEPLOYMENT_ENVIRONMENT/);
+      loadConfig({ TRACE_MODE: 'local', DEPLOYMENT_ENVIRONMENT: '生产' })).toThrowError(/DEPLOYMENT_ENVIRONMENT/);
   });
 
   it('未开启追踪时不解析部署标识，旧配置行为不变', () => {
@@ -158,8 +155,12 @@ describe('一键开发的项目配置', () => {
 
   it('只在 .env 写模型 Key 即启用正式简化链和默认检索', () => {
     expect(developmentConfig('DEEPSEEK_API_KEY="  synthetic  "')).toMatchObject({
-      chatMode: 'deepseek', deepseekApiKey: 'synthetic', policyAnswerChain: 'simplified',
-      retrievalStrategy: 'rrf-rerank', rerankEnabled: true, traceMode: 'local'
+      chatMode: 'deepseek',
+deepseekApiKey: 'synthetic',
+policyAnswerChain: 'simplified',
+      retrievalStrategy: 'rrf-rerank',
+rerankEnabled: true,
+traceMode: 'local'
     });
   });
 
@@ -183,7 +184,9 @@ describe('一键开发的项目配置', () => {
 
   it('预置开发保留同层策略，但不配置外部模型适配器', () => {
     const config = developmentConfig(undefined, {
-      CHAT_MODE: 'preset', RETRIEVAL_STRATEGY: 'vector', SILICONFLOW_API_KEY: 'synthetic',
+      CHAT_MODE: 'preset',
+RETRIEVAL_STRATEGY: 'vector',
+SILICONFLOW_API_KEY: 'synthetic',
       DEEPSEEK_API_KEY: 'synthetic'
     });
     expect(config.retrievalStrategy).toBe('vector');
@@ -337,8 +340,7 @@ describe('loadLocalEnv', () => {
     }
   ])('$label 时只报告变量名：$label', ({ env, message }) => {
     expect(() =>
-      loadConfig({ CHAT_MODE: 'deepseek', DEEPSEEK_API_KEY: 'sk-test', ...env })
-    ).toThrowError(message);
+      loadConfig({ CHAT_MODE: 'deepseek', DEEPSEEK_API_KEY: 'sk-test', ...env })).toThrowError(message);
   });
 
   it('错误信息不回显连接地址', () => {

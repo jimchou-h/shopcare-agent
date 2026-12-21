@@ -207,7 +207,7 @@ export async function runStrategyEvaluation(
       degraded[strategy] = reason;
     }
   }
-  const summaries = {} as Record<string, StrategySummary>;
+  const summaries: Record<string, StrategySummary> = {};
   for (const strategy of strategies) {
     summaries[strategy] = emptySummary();
   }
@@ -239,8 +239,8 @@ export async function runStrategyEvaluation(
         continue;
       }
       const answer = await options.answer(question, strategy);
-      const response = answer.response;
-      const status = response.status;
+      const { response } = answer;
+      const { status } = response;
       const evidenceId = response.status === 'answered' ? response.source.id : undefined;
       const answerText = response.status === 'answered' ? response.answer : '';
       // 关键事实只在期望回答时核对；正文不写入报告，仅保留是否全部命中的布尔值。
@@ -259,7 +259,7 @@ export async function runStrategyEvaluation(
         ...(answer.evidenceReason ? { evidenceReason: answer.evidenceReason } : {})
       });
       let passed = diagnosis.failureCategory === null;
-      let failureCategory = diagnosis.failureCategory;
+      let { failureCategory } = diagnosis;
       // 无答案题只有明确澄清才算通过；上游错误等不能冒充正确拒答。
       if (!question.expectAnswered && status !== 'insufficient_evidence') {
         passed = false;

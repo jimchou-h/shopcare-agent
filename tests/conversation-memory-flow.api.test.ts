@@ -2,13 +2,12 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import type { IntentClassifierInput } from '../src/server/chat/handoff';
 import type { DeepSeekGeneration, DeepSeekGenerator } from '../src/server/deepseek/client';
 import type { ChatResponse } from '../src/shared/chat';
-import { CHAT_CONTEXT_HEADER, CHAT_CONTEXT_STATE_HEADER } from '../src/shared/context';
+import { CHAT_CONTEXT_HEADER } from '../src/shared/context';
 import type { DemoSessionResponse } from '../src/shared/orders';
 import { removeTempDir } from './support/temp';
 
@@ -33,7 +32,7 @@ function questionOf(input: IntentClassifierInput | string): string {
 function policyGenerator(): DeepSeekGenerator {
   return {
     generate: vi.fn(async (input: {
-      candidates: readonly { faqId: string; excerpt: string }[];
+      candidates: ReadonlyArray<{ faqId: string; excerpt: string }>;
     }): Promise<DeepSeekGeneration> => {
       const entry = input.candidates.find((candidate) => candidate.faqId.startsWith('faq-')) ?? input.candidates[0];
       if (!entry) return { status: 'insufficient_evidence' };
@@ -46,12 +45,12 @@ interface Harness {
   app: App;
   databasePath: string;
   classify: ReturnType<typeof vi.fn>;
-  advance(milliseconds: number): void;
-  close(): Promise<void>;
-  claim(): Promise<{ cookie: string; orderId: string }>;
-  issueContext(cookie?: string): Promise<{ contextId: string; cookie: string }>;
-  ask(question: string, where?: { contextId: string; cookie: string }): Promise<ChatResponse>;
-  action(payload: object, cookie: string): Promise<Record<string, unknown>>;
+  advance: (milliseconds: number) => void;
+  close: () => Promise<void>;
+  claim: () => Promise<{ cookie: string; orderId: string }>;
+  issueContext: (cookie?: string) => Promise<{ contextId: string; cookie: string }>;
+  ask: (question: string, where?: { contextId: string; cookie: string }) => Promise<ChatResponse>;
+  action: (payload: object, cookie: string) => Promise<Record<string, unknown>>;
 }
 
 async function makeHarness(
@@ -232,7 +231,7 @@ describe('办理与人工接管：咨询焦点不改变业务状态', () => {
         ticket?: { ticketId: string };
       };
       expect(ticket.ticket).toBeDefined();
-      const ticketId = ticket.ticket!.ticketId;
+      const { ticketId } = (ticket.ticket!);
 
       // 坐席接单并回复一段带原文的消息；该消息不进入咨询记忆。
       expect((await harness.app.inject({
@@ -277,7 +276,7 @@ describe('办理与人工接管：咨询焦点不改变业务状态', () => {
     const harness = await makeHarness();
     try {
       const session = await harness.claim();
-      const cookie = session.cookie;
+      const { cookie } = session;
 
       const exchangePage = await harness.issueContext(cookie);
       const exchangeWhere = { contextId: exchangePage.contextId, cookie: `${exchangePage.cookie}; ${cookie}` };
@@ -324,7 +323,7 @@ describe('办理与人工接管：咨询焦点不改变业务状态', () => {
         payload: { question: '转人工' }
       });
       expect(ticketResponse.statusCode).toBe(200);
-      const ticketId = ticketResponse.json<{ ticket: { ticketId: string } }>().ticket.ticketId;
+      const { ticketId } = ticketResponse.json<{ ticket: { ticketId: string } }>().ticket;
 
       expect((await harness.app.inject({
         method: 'POST',
@@ -352,7 +351,7 @@ describe('办理与人工接管：咨询焦点不改变业务状态', () => {
   it('护栏拦截与分类失败都不续期：原焦点仍按 30 分钟过期', async () => {
     const harness = await makeHarness({
       classify: (input) =>
-        questionOf(input).includes('注入测试') ? Promise.reject(new Error('timeout')) : 'product_qa'
+        (questionOf(input).includes('注入测试') ? Promise.reject(new Error('timeout')) : 'product_qa')
     });
     try {
       const session = await harness.claim();

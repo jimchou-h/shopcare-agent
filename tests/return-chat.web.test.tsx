@@ -15,11 +15,19 @@ const sources = [
 ];
 const confirmationId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const summaryResponse: ChatResponse = {
-  status: 'return_flow', outcome: 'summary', interactionId: 'summary-step',
-  confirmationId, expiresAt: 1_900_000_000_000,
+  status: 'return_flow',
+outcome: 'summary',
+interactionId: 'summary-step',
+  confirmationId,
+expiresAt: 1_900_000_000_000,
   summary: {
-    ...order, reason: 'no_reason', reasonLabel: '无理由退货', condition: '商品完好且齐全',
-    shipping: '寄回运费由顾客承担。', submissionNotice: '申请已提交表示已收到申请。', sources
+    ...order,
+reason: 'no_reason',
+reasonLabel: '无理由退货',
+condition: '商品完好且齐全',
+    shipping: '寄回运费由顾客承担。',
+submissionNotice: '申请已提交表示已收到申请。',
+sources
   }
 };
 
@@ -31,17 +39,29 @@ afterEach(() => {
 it('顾客使用结构化按钮查看和取消退货摘要', async () => {
   const queue: ChatResponse[] = [
     {
-      status: 'return_flow', outcome: 'step', step: 'order', interactionId: 'order-step',
-      message: '请选择要办理退货的示例订单。', orders: [order]
+      status: 'return_flow',
+outcome: 'step',
+step: 'order',
+interactionId: 'order-step',
+      message: '请选择要办理退货的示例订单。',
+orders: [order]
     },
     {
-      status: 'return_flow', outcome: 'step', step: 'reason', interactionId: 'reason-step',
-      orderId: order.orderId, message: '请选择退货原因。',
+      status: 'return_flow',
+outcome: 'step',
+step: 'reason',
+interactionId: 'reason-step',
+      orderId: order.orderId,
+message: '请选择退货原因。',
       options: [{ value: 'no_reason', label: '无理由退货' }]
     },
     {
-      status: 'return_flow', outcome: 'step', step: 'declaration', interactionId: 'goods-step',
-      orderId: order.orderId, message: '请申报商品现状。',
+      status: 'return_flow',
+outcome: 'step',
+step: 'declaration',
+interactionId: 'goods-step',
+      orderId: order.orderId,
+message: '请申报商品现状。',
       options: [{ value: 'complete', label: '商品完好，配件、赠品（如有）和原包装齐全' }]
     },
     summaryResponse,
@@ -238,19 +258,34 @@ it('写入前超时，原确认待核对时不创建新摘要，刷新后仍用�
 it('刷新后可继续退货，质量问题由顾客选择转人工', async () => {
   const queue: ChatResponse[] = [
     {
-      status: 'return_flow', outcome: 'step', step: 'reason', interactionId: 'restored',
-      orderId: order.orderId, message: '请选择退货原因。',
+      status: 'return_flow',
+outcome: 'step',
+step: 'reason',
+interactionId: 'restored',
+      orderId: order.orderId,
+message: '请选择退货原因。',
       options: [{ value: 'quality', label: '质量问题' }]
     },
     {
-      status: 'return_flow', outcome: 'manual', interactionId: 'restored',
-      message: '质量问题可选择转人工处理。', sources: [sources[1]!]
+      status: 'return_flow',
+outcome: 'manual',
+interactionId: 'restored',
+      message: '质量问题可选择转人工处理。',
+sources: [sources[1]!]
     },
     {
-      status: 'handoff', outcome: 'ticket', message: '已为你发起人工交接。',
+      status: 'handoff',
+outcome: 'ticket',
+message: '已为你发起人工交接。',
       ticket: {
-        ticketId: 'HO-AB12CD34EF56', state: 'waiting', createdAt: 1_900_000_000_000,
-        closeReason: null, claimedAt: null, closedAt: null, flowKind: null, flowStep: null
+        ticketId: 'HO-AB12CD34EF56',
+state: 'waiting',
+createdAt: 1_900_000_000_000,
+        closeReason: null,
+claimedAt: null,
+closedAt: null,
+flowKind: null,
+flowStep: null
       }
     }
   ];
@@ -286,18 +321,29 @@ it('刷新后可继续退货，质量问题由顾客选择转人工', async () =
 it('原退货摘要在人工交接和结单后保持失效，主动继续才展示重新核对步骤', async () => {
   const events = mockHandoffEventSources();
   const ticket = {
-    ticketId: 'HT-return', state: 'waiting', closeReason: null, createdAt: 1,
-    claimedAt: null, closedAt: null, flowKind: 'return', flowStep: 'confirmation'
+    ticketId: 'HT-return',
+state: 'waiting',
+closeReason: null,
+createdAt: 1,
+    claimedAt: null,
+closedAt: null,
+flowKind: 'return',
+flowStep: 'confirmation'
   };
   const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
     if (url === '/api/handoff/conversation') return Response.json({ ticket: null, messages: [], cursor: 0 });
     if (url === '/api/chat/stream') return sseResponse(summaryResponse);
     if (url === '/api/handoff/HT-return/actions') {
       return Response.json({
-        outcome: 'resumed', message: '已继续原办理。',
+        outcome: 'resumed',
+message: '已继续原办理。',
         response: {
-          status: 'return_flow', outcome: 'step', step: 'declaration', orderId: order.orderId,
-          interactionId: 'renewed-step', message: '原摘要已失效，请重新核对商品现状。',
+          status: 'return_flow',
+outcome: 'step',
+step: 'declaration',
+orderId: order.orderId,
+          interactionId: 'renewed-step',
+message: '原摘要已失效，请重新核对商品现状。',
           options: [{ value: 'complete', label: '商品完好且原包装齐全' }]
         }
       });
@@ -338,8 +384,14 @@ it('原退货摘要在人工交接和结单后保持失效，主动继续才展�
 it('换到新工单后不把旧工单迟到的退货接续结果插入对话', async () => {
   const events = mockHandoffEventSources();
   const original = {
-    ticketId: 'HT-original-return', state: 'closed', closeReason: 'demo_completed',
-    createdAt: 1, claimedAt: 2, closedAt: 3, flowKind: 'return', flowStep: 'confirmation'
+    ticketId: 'HT-original-return',
+state: 'closed',
+closeReason: 'demo_completed',
+    createdAt: 1,
+claimedAt: 2,
+closedAt: 3,
+flowKind: 'return',
+flowStep: 'confirmation'
   };
   let finishResume: (response: Response) => void = () => {};
   const pendingResume = new Promise<Response>((resolve) => { finishResume = resolve; });
@@ -352,16 +404,24 @@ it('换到新工单后不把旧工单迟到的退货接续结果插入对话', a
   await userEvent.setup().click(await screen.findByRole('button', { name: '继续原办理' }));
 
   act(() => events.emit({
-    type: 'ticket', sequence: 1,
+    type: 'ticket',
+sequence: 1,
     ticket: {
-      ticketId: 'HT-new', state: 'waiting', closeReason: null, createdAt: 4,
-      claimedAt: null, closedAt: null, flowKind: null, flowStep: null
+      ticketId: 'HT-new',
+state: 'waiting',
+closeReason: null,
+createdAt: 4,
+      claimedAt: null,
+closedAt: null,
+flowKind: null,
+flowStep: null
     }
   }));
   expect(await screen.findByText('HT-new')).toBeVisible();
   await act(async () => {
     finishResume(Response.json({
-      outcome: 'resumed', message: '旧退货已继续。',
+      outcome: 'resumed',
+message: '旧退货已继续。',
       response: { status: 'return_flow', outcome: 'receipt', applicationId: 'RT-AB12CD34EF56', message: '退货申请已提交。' }
     }));
   });
@@ -373,14 +433,21 @@ it('换到新工单后不把旧工单迟到的退货接续结果插入对话', a
 it('继续已结单的原办理能回读已提交的退货，且不再次确认', async () => {
   mockHandoffEventSources();
   const ticket = {
-    ticketId: 'HT-submitted-return', state: 'closed', closeReason: 'demo_completed',
-    createdAt: 1, claimedAt: 2, closedAt: 3, flowKind: 'return', flowStep: 'confirmation'
+    ticketId: 'HT-submitted-return',
+state: 'closed',
+closeReason: 'demo_completed',
+    createdAt: 1,
+claimedAt: 2,
+closedAt: 3,
+flowKind: 'return',
+flowStep: 'confirmation'
   };
   const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
     if (url === '/api/handoff/conversation') return Response.json({ ticket, messages: [], cursor: 0 });
     if (url === '/api/handoff/HT-submitted-return/actions') {
       return Response.json({
-        outcome: 'resumed', message: '已继续原办理。',
+        outcome: 'resumed',
+message: '已继续原办理。',
         response: { status: 'return_flow', outcome: 'receipt', applicationId: 'RT-AB12CD34EF56', message: '退货申请已提交。' }
       });
     }

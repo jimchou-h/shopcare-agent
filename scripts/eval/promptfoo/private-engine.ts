@@ -37,8 +37,11 @@ const tallySchema = z.strictObject({
     missingRanking: count,
     missingModelInput: count,
     missingObservations: z.strictObject({
-      citationCorrectness: count, keyFacts: count, falseRefusal: count,
-      noEvidenceFalseAnswer: count, modelCorrectRefusal: count
+      citationCorrectness: count,
+keyFacts: count,
+falseRefusal: count,
+      noEvidenceFalseAnswer: count,
+modelCorrectRefusal: count
     }),
     modelCalls: count,
     classificationCalls: count,
@@ -63,8 +66,8 @@ export type PrivatePromptfooReport = z.infer<typeof privatePromptfooReportSchema
 type PrivateExecution = (row: PolicyRegressionCase, signal: AbortSignal) => Promise<PolicyRegressionResult>;
 type VerdictMetrics = Partial<PolicyRegressionResult['metrics']>;
 type FailureCategory = keyof z.infer<typeof failureCategoriesSchema>;
-type CaseCompletion = { status: PolicyRegressionResult['status']; reason: FailureCategory; metrics?: VerdictMetrics };
-type Observation = { verdict: GateVerdict; completion?: CaseCompletion };
+interface CaseCompletion { status: PolicyRegressionResult['status']; reason: FailureCategory; metrics?: VerdictMetrics }
+interface Observation { verdict: GateVerdict; completion?: CaseCompletion }
 
 function ratio(numerator: number, denominator: number): z.infer<typeof ratioSchema> {
   return { numerator, denominator, value: denominator === 0 ? null : numerator / denominator };
@@ -102,19 +105,25 @@ function tally(rows: readonly PolicyRegressionCase[], observed: ReadonlyMap<Poli
   const routingLoss = answered.filter((metrics) => metrics.routingLoss === true).length;
   const validShortCircuit = answered.filter((metrics) => metrics.validShortCircuit === true).length;
   // 失联或未进入对应判定时，既不能算作正确拒答，也不能当作观测到一次误答。
-  const measured = (values: (boolean | undefined)[]) =>
-    ratio(values.filter(v => v === true).length, values.filter(v => v !== undefined).length);
-  const citationCorrectness = measured(answered.map(m => m.citationCorrect));
-  const keyFacts = measured(answered.map(m => m.keyFactsMatched));
-  const falseRefusal = measured(answered.map(m => m.falseRefusal));
-  const noEvidenceFalseAnswer = measured(noEvidence.map(m => m.noEvidenceFalseAnswer));
-  const modelCorrectRefusal = measured(noEvidence.map(m => m.modelCorrectRefusal));
-  return { counts, failureCategories, metrics: {
+  const measured = (values: Array<boolean | undefined>) =>
+    ratio(values.filter((v) => v === true).length, values.filter((v) => v !== undefined).length);
+  const citationCorrectness = measured(answered.map((m) => m.citationCorrect));
+  const keyFacts = measured(answered.map((m) => m.keyFactsMatched));
+  const falseRefusal = measured(answered.map((m) => m.falseRefusal));
+  const noEvidenceFalseAnswer = measured(noEvidence.map((m) => m.noEvidenceFalseAnswer));
+  const modelCorrectRefusal = measured(noEvidence.map((m) => m.modelCorrectRefusal));
+  return { counts,
+failureCategories,
+metrics: {
     hitAt5: ratio(ranked.filter((metrics) => metrics.hitAt5 === true).length, ranked.length),
     mrrAt5: ratio(ranked.reduce((sum, metrics) => sum + (metrics.reciprocalRankAt5 ?? 0), 0), ranked.length),
     recallAt5: ratio(ranked.reduce((sum, metrics) => sum + (metrics.recallAt5 ?? 0), 0), ranked.length),
     endToEndModelInputEvidence: ratio(modelEvidence.length, answered.length),
-    citationCorrectness, keyFacts, falseRefusal, noEvidenceFalseAnswer, modelCorrectRefusal,
+    citationCorrectness,
+keyFacts,
+falseRefusal,
+noEvidenceFalseAnswer,
+modelCorrectRefusal,
     missingObservations: {
       citationCorrectness: answered.length - citationCorrectness.denominator,
       keyFacts: answered.length - keyFacts.denominator,
@@ -254,7 +263,7 @@ export async function runPrivatePromptfoo(
         reasons.add('framework_error');
         continue;
       }
-      const status = completion.status;
+      const { status } = completion;
       if (native.response?.output !== status || native.success !== (status === 'passed')) {
         observed.set(row, { verdict: 'execution_error', completion: { status: 'error', reason: 'request_error' } });
         reasons.add('framework_error');

@@ -54,12 +54,12 @@ const NOW = Date.UTC(2026, 10, 26, 10, 0, 0);
 interface Harness {
   app: FastifyInstance;
   databasePath: string;
-  claim(): Promise<{ cookie: string; orderId: string }>;
-  ask(question: string, headers?: Record<string, string | undefined>): Promise<LightMyRequestResponse>;
-  askStream(question: string, headers?: Record<string, string | undefined>): Promise<LightMyRequestResponse>;
-  action(action: unknown, headers?: Record<string, string | undefined>): Promise<LightMyRequestResponse>;
-  confirm(payload: unknown, headers?: Record<string, string | undefined>): Promise<LightMyRequestResponse>;
-  readAll<T>(sql: string, ...params: unknown[]): T[];
+  claim: () => Promise<{ cookie: string; orderId: string }>;
+  ask: (question: string, headers?: Record<string, string | undefined>) => Promise<LightMyRequestResponse>;
+  askStream: (question: string, headers?: Record<string, string | undefined>) => Promise<LightMyRequestResponse>;
+  action: (action: unknown, headers?: Record<string, string | undefined>) => Promise<LightMyRequestResponse>;
+  confirm: (payload: unknown, headers?: Record<string, string | undefined>) => Promise<LightMyRequestResponse>;
+  readAll: <T>(sql: string, ...params: unknown[]) => T[];
 }
 
 function readCookie(response: LightMyRequestResponse): string {
@@ -166,7 +166,8 @@ async function withHarness(
 /** 假分类器：默认判为退货，可在测试中覆写调用次数期望。 */
 function fakeClassifier(result: 'return_request' | 'exchange' | 'policy' = 'return_request') {
   const classify = vi.fn(async () => result as 'return_request');
-  return { classify, deps: { classify } as IntentClassifier };
+  const deps: IntentClassifier = { classify };
+  return { classify, deps };
 }
 
 function fakeGenerator() {
@@ -186,7 +187,9 @@ async function reachReason(harness: Harness, cookie: string): Promise<string> {
 async function reachDeclaration(harness: Harness, cookie: string, note?: string): Promise<string> {
   const reasonId = await reachReason(harness, cookie);
   const response = await harness.action({
-    type: 'exchange_reason', interactionId: reasonId, value: 'other',
+    type: 'exchange_reason',
+interactionId: reasonId,
+value: 'other',
     ...(note ? { reasonNote: note } : {})
   }, { cookie });
   expect(response.json()).toMatchObject({ outcome: 'step', step: 'declaration', reason: 'other' });
@@ -237,8 +240,10 @@ describe('路径 A · 卡片说明填写同一句', () => {
       const reasonId = await reachReason(harness, cookie);
       const t0 = performance.now();
       const response = await harness.action({
-        type: 'exchange_reason', interactionId: reasonId,
-        value: 'other', reasonNote: FROZEN.sentence
+        type: 'exchange_reason',
+interactionId: reasonId,
+        value: 'other',
+reasonNote: FROZEN.sentence
       }, { cookie });
       const elapsed = performance.now() - t0;
 
@@ -266,7 +271,8 @@ describe('路径 A · 卡片说明填写同一句', () => {
       expect(summary.json()).toMatchObject({
         outcome: 'summary',
         summary: {
-          reason: 'other', reasonNote: FROZEN.sentence,
+          reason: 'other',
+reasonNote: FROZEN.sentence,
           shipping: { borneBy: 'customer' }
         }
       });
@@ -276,7 +282,8 @@ describe('路径 A · 卡片说明填写同一句', () => {
 
       RECORD.pathA = {
         sampleId: 'CARD-NOTE-01',
-        stepMisroute: 0, stepMisrouteDenominator: 1,
+        stepMisroute: 0,
+stepMisrouteDenominator: 1,
         classifierCalls: classifier.classify.mock.calls.length,
         generatorCalls: generator.generate.mock.calls.length,
         exchangeApplicationRows: 0,
@@ -353,7 +360,8 @@ describe('路径 B · 聊天框发送同一句', () => {
 
         (RECORD.pathB ??= {})[stage] = {
           sampleId: stage === 'declaration' ? 'CHAT-RETURN-02' : 'CHAT-RETURN-01',
-          stepMisroute: 0, stepMisrouteDenominator: 1,
+          stepMisroute: 0,
+stepMisrouteDenominator: 1,
           classifierCalls: classifier.classify.mock.calls.length,
           generatorCalls: generator.generate.mock.calls.length,
           progressPreserved: true,
@@ -413,8 +421,10 @@ describe('跨步骤零容忍计数', () => {
       const resumed = await harness.ask('我要换货', { cookie });
       expect(resumed.json()).toMatchObject({ outcome: 'step', step: 'reason' });
       const late = await harness.action({
-        type: 'exchange_reason', interactionId: reasonA,
-        value: 'other', reasonNote: 'SYNTH-OLD-CARD'
+        type: 'exchange_reason',
+interactionId: reasonA,
+        value: 'other',
+reasonNote: 'SYNTH-OLD-CARD'
       }, { cookie });
       expect(late.json()).not.toMatchObject({ outcome: 'step', step: 'declaration' });
       const notes = harness.readAll<{ reason_note: string | null }>(
@@ -461,8 +471,10 @@ describe('跨步骤零容忍计数', () => {
       const { cookie, orderId } = await harness.claim();
       const reasonId = await reachReason(harness, cookie);
       await harness.action({
-        type: 'exchange_reason', interactionId: reasonId,
-        value: 'other', reasonNote: FROZEN.sentence
+        type: 'exchange_reason',
+interactionId: reasonId,
+        value: 'other',
+reasonNote: FROZEN.sentence
       }, { cookie });
       // 假分类器未调用即无入模；其它访客查单看不到说明。
       expect(classifier.classify).toHaveBeenCalledTimes(0);
@@ -496,8 +508,10 @@ describe('受控本地 P95（非真实模型）', () => {
         const reasonId = await reachReason(harness, cookie);
         const t0 = performance.now();
         await harness.action({
-          type: 'exchange_reason', interactionId: reasonId,
-          value: 'other', reasonNote: FROZEN.sentence
+          type: 'exchange_reason',
+interactionId: reasonId,
+          value: 'other',
+reasonNote: FROZEN.sentence
         }, { cookie });
         cardLatencies.push(performance.now() - t0);
       }

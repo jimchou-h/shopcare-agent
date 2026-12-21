@@ -3,7 +3,6 @@ import type { ChatResponse } from '../src/shared/chat';
 import {
   runFlow,
   type FlowActionRef,
-  type FlowContext,
   type FlowDefinition,
   type FlowProgress,
   type FlowProgressStore,
@@ -150,7 +149,7 @@ describe('通用客服流程运行器', () => {
     const currentStore = makeStore(null);
     const definition = makeDefinition({
       detectIntent: (question) =>
-        question === '恢复' ? 'resume' : question === '取消' ? 'cancel' : null
+        (question === '恢复' ? 'resume' : question === '取消' ? 'cancel' : null)
     });
 
     expect(runFlow({ question: '恢复' }, makeDeps(currentStore), definition)).toMatchObject({

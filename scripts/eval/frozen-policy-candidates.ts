@@ -50,7 +50,7 @@ function inferTopic(question: string, corpus: readonly FaqEntry[]): string | und
  */
 function selectCandidateEvidenceFrozen(
   question: string,
-  ranked: readonly { id: string }[],
+  ranked: ReadonlyArray<{ id: string }>,
   corpus: readonly FaqEntry[]
 ): Pick<CandidateEvidenceSelection, 'entries' | 'allowedEntryIds' | 'reason'> {
   const entries = ranked

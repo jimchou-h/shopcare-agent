@@ -44,14 +44,14 @@ export interface DemoRepository extends ExchangeStore {
   /** 应用装配时内存数据库必须共享连接。 */
   database?: DatabaseSync;
   /** 创建或复用当前令牌的会话，并返回绑定的合成订单。 */
-  claimSession(tokenHash: string, now: number): ClaimedSession;
+  claimSession: (tokenHash: string, now: number) => ClaimedSession;
   /** 只返回未过期会话；过期或未知令牌视为没有会话。 */
-  findSession(tokenHash: string, now: number): DemoSessionRecord | null;
+  findSession: (tokenHash: string, now: number) => DemoSessionRecord | null;
   /** 更新待补单号状态；会话不存在或已过期时静默忽略。 */
-  setPending(tokenHash: string, pending: boolean, now: number): void;
+  setPending: (tokenHash: string, pending: boolean, now: number) => void;
   /** 按访客与单号共同定位订单，越界访问与不存在返回相同结果。 */
-  findOrder(visitorId: string, orderId: string): DemoOrderRecord | null;
-  close(): void;
+  findOrder: (visitorId: string, orderId: string) => DemoOrderRecord | null;
+  close: () => void;
 }
 
 // 单号生成：SC- 加 12 位无歧义字符（剔除易混淆的 0/O/1/I），匹配查单格式的校验规则。

@@ -20,9 +20,14 @@ function flowKind(row: Record<string, unknown>): HandoffTicket['flowKind'] {
 }
 
 function publicTicket(row: Record<string, unknown>): HandoffTicket {
-  return handoffTicketSchema.parse({ ticketId: row.ticket_id, state: row.state, closeReason: row.close_reason,
-    createdAt: row.created_at, claimedAt: row.claimed_at, closedAt: row.closed_at,
-    flowKind: flowKind(row), flowStep: row.flow_step });
+  return handoffTicketSchema.parse({ ticketId: row.ticket_id,
+state: row.state,
+closeReason: row.close_reason,
+    createdAt: row.created_at,
+claimedAt: row.claimed_at,
+closedAt: row.closed_at,
+    flowKind: flowKind(row),
+flowStep: row.flow_step });
 }
 
 /** 工单归属由服务端访客标识确定；公开结果不含内部绑定。 */

@@ -69,7 +69,7 @@ function generationFromCandidates(): DeepSeekGenerator {
       async ({
         candidates
       }: {
-        candidates: readonly { faqId: string; excerpt: string }[];
+        candidates: ReadonlyArray<{ faqId: string; excerpt: string }>;
       }): Promise<DeepSeekGeneration> => {
         const entry =
           candidates.find((candidate) => candidate.faqId === 'faq-return-condition') ??

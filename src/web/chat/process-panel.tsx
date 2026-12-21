@@ -58,7 +58,7 @@ export function ProcessPanel({ process, rail = false }: { process: TurnProcess; 
                 </span>
                 {entry.durationMs !== undefined && (
                   <span className="stage-time" title="与本轮耗时最长的阶段对比" aria-hidden="true">
-                    <i style={{ width: (entry.durationMs / longest) * 100 + '%' }} />
+                    <i style={{ width: `${(entry.durationMs / longest) * 100}%` }} />
                   </span>
                 )}
                 <span className="process-step__status">{STATUS_TEXT[entry.status] ?? entry.status}</span>

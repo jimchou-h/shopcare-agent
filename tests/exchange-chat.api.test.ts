@@ -26,22 +26,22 @@ const SOURCE_IDS = [
 interface Harness {
   app: FastifyInstance;
   databasePath: string;
-  claim(): Promise<{ cookie: string; orderId: string }>;
-  ask(question: string, headers?: Record<string, string | undefined>): Promise<LightMyRequestResponse>;
-  action(
+  claim: () => Promise<{ cookie: string; orderId: string }>;
+  ask: (question: string, headers?: Record<string, string | undefined>) => Promise<LightMyRequestResponse>;
+  action: (
     action: unknown,
     headers?: Record<string, string | undefined>
-  ): Promise<LightMyRequestResponse>;
-  preview(
+  ) => Promise<LightMyRequestResponse>;
+  preview: (
     payload: unknown,
     headers?: Record<string, string | undefined>
-  ): Promise<LightMyRequestResponse>;
-  confirm(
+  ) => Promise<LightMyRequestResponse>;
+  confirm: (
     payload: unknown,
     headers?: Record<string, string | undefined>
-  ): Promise<LightMyRequestResponse>;
-  updateSignedAt(orderId: string, value: number | null): void;
-  readAll<T>(sql: string, ...params: unknown[]): T[];
+  ) => Promise<LightMyRequestResponse>;
+  updateSignedAt: (orderId: string, value: number | null) => void;
+  readAll: <T>(sql: string, ...params: unknown[]) => T[];
 }
 
 function readCookie(response: LightMyRequestResponse): string {
@@ -1101,13 +1101,13 @@ describe('换货办理的指令否定与按钮边界', () => {
 
   it('提交后旧申报按钮只返回已提交回执', async () => {
     await withHarness(async (harness) => {
-      const { cookie, orderId } = await harness.claim();
+      const { cookie } = await harness.claim();
       const interactionId = await reachDeclaration(harness, cookie);
       const summary = await harness.action(
         { type: 'exchange_declaration', interactionId, value: 'complete' },
         { cookie }
       );
-      const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+      const { confirmationId } = summary.json<{ confirmationId: string }>();
       expect(
         (await harness.confirm({ confirmationId }, { cookie })).json()
       ).toMatchObject({ outcome: 'submitted' });
@@ -1193,7 +1193,8 @@ describe('其他原因说明随换货申请保存', () => {
   /** 同时携带 question 与换货动作的原始请求。 */
   function mixedRequest(harness: Harness, cookie: string, payload: object) {
     return harness.app.inject({
-      method: 'POST', url: '/api/chat',
+      method: 'POST',
+url: '/api/chat',
       headers: { host: HOST, origin: ORIGIN, cookie },
       payload
     });
@@ -1213,9 +1214,11 @@ describe('其他原因说明随换货申请保存', () => {
         { cookie }
       );
       expect(summary.json()).toMatchObject({
-        status: 'exchange_flow', outcome: 'summary',
+        status: 'exchange_flow',
+outcome: 'summary',
         summary: {
-          reason: 'other', reasonNote: '尺码偏大',
+          reason: 'other',
+reasonNote: '尺码偏大',
           shipping: { borneBy: 'customer' }
         }
       });
@@ -1224,14 +1227,15 @@ describe('其他原因说明随换货申请保存', () => {
       )).toEqual([{ reason_note: '尺码偏大' }]);
       expect(harness.readAll('SELECT * FROM exchange_applications')).toEqual([]);
 
-      const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+      const { confirmationId } = summary.json<{ confirmationId: string }>();
       const confirmed = await harness.confirm({ confirmationId }, { cookie });
       expect(confirmed.json()).toMatchObject({
-        status: 'exchange_application', outcome: 'submitted',
+        status: 'exchange_application',
+outcome: 'submitted',
         application: { status: 'submitted', reasonNote: '尺码偏大' }
       });
-      const applicationId = confirmed.json<{ application: { applicationId: string } }>()
-        .application.applicationId;
+      const { applicationId } = confirmed.json<{ application: { applicationId: string } }>()
+        .application;
       expect(harness.readAll<{ application_id: string; reason_note: string | null }>(
         'SELECT application_id, reason_note FROM exchange_applications'
       )).toEqual([{ application_id: applicationId, reason_note: '尺码偏大' }]);
@@ -1239,7 +1243,8 @@ describe('其他原因说明随换货申请保存', () => {
       // 再次查单回读同一笔本人申请，说明随回执一起返回。
       const receipt = await harness.ask(`查订单 ${orderId}`, { cookie });
       expect(receipt.json()).toEqual({
-        status: 'order_query', outcome: 'found',
+        status: 'order_query',
+outcome: 'found',
         order: { orderId, productName: SEED_PRODUCT, status: '已签收' },
         exchange: { applicationId, status: 'submitted', reasonNote: '尺码偏大' }
       });
@@ -1264,7 +1269,7 @@ describe('其他原因说明随换货申请保存', () => {
         'SELECT reason_note FROM exchange_summaries'
       )).toEqual([{ reason_note: null }]);
 
-      const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+      const { confirmationId } = summary.json<{ confirmationId: string }>();
       const confirmed = await harness.confirm({ confirmationId }, { cookie });
       expect(confirmed.json().application).not.toHaveProperty('reasonNote');
 
@@ -1301,7 +1306,8 @@ describe('其他原因说明随换货申请保存', () => {
       expect(summary.json()).toMatchObject({
         outcome: 'summary',
         summary: {
-          reason: 'other', reasonNote: '帮我申请退货',
+          reason: 'other',
+reasonNote: '帮我申请退货',
           shipping: { borneBy: 'customer' }
         }
       });
@@ -1355,8 +1361,10 @@ describe('其他原因说明随换货申请保存', () => {
       const { cookie } = await harness.claim();
       const declarationId = await reachDeclaration(harness, cookie);
       const response = await harness.action({
-        type: 'exchange_declaration', interactionId: declarationId,
-        value: 'complete', reasonNote: '尺码偏大'
+        type: 'exchange_declaration',
+interactionId: declarationId,
+        value: 'complete',
+reasonNote: '尺码偏大'
       }, { cookie });
       expect(response.statusCode).toBe(400);
       expect(response.json()).toMatchObject({ status: 'invalid_request' });
@@ -1461,7 +1469,7 @@ describe('其他原因说明随换货申请保存', () => {
         { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' },
         { cookie }
       );
-      const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+      const { confirmationId } = summary.json<{ confirmationId: string }>();
       const first = await harness.confirm({ confirmationId }, { cookie });
       const second = await harness.confirm({ confirmationId }, { cookie });
       expect(first.json()).toMatchObject({
@@ -1576,8 +1584,10 @@ describe('换货中聊天框的新诉求不写入当前字段', () => {
       expect(summary.json()).toMatchObject({ outcome: 'summary' });
     }, {
       config: {
-        chatMode: 'deepseek', deepseekApiKey: 'sk-policy',
-        retrievalStrategy: 'rule', policyAnswerChain: 'simplified'
+        chatMode: 'deepseek',
+deepseekApiKey: 'sk-policy',
+        retrievalStrategy: 'rule',
+policyAnswerChain: 'simplified'
       },
       handoffClassifier: { classify },
       generate: {
@@ -1678,7 +1688,8 @@ describe('重复发起换货接续当前进度（1.2）', () => {
       for (const command of ['我要换货', '继续换货']) {
         const again = await harness.ask(command, { cookie });
         expect(again.json()).toMatchObject({
-          status: 'exchange_flow', outcome: 'already_submitted',
+          status: 'exchange_flow',
+outcome: 'already_submitted',
           application: { status: 'submitted' }
         });
       }
@@ -1764,8 +1775,10 @@ describe('旧预览入口与聊天进度不互相覆盖（1.2）', () => {
     orderId,
     reason: 'quality',
     declaration: {
-      itemIntact: true, accessoriesComplete: true,
-      originalPackaging: true, giftComplete: true
+      itemIntact: true,
+accessoriesComplete: true,
+      originalPackaging: true,
+giftComplete: true
     }
   });
 
@@ -1839,7 +1852,8 @@ describe('返回修改原因后重新核对再提交（2.4）', () => {
   /** 直接构造带原始字段的请求，用于验证夹带字段不会被 zod 静默剥离。 */
   function rawAction(harness: Harness, cookie: string, action: unknown) {
     return harness.app.inject({
-      method: 'POST', url: '/api/chat',
+      method: 'POST',
+url: '/api/chat',
       headers: { host: HOST, origin: ORIGIN, cookie },
       payload: { action }
     });
@@ -1973,8 +1987,8 @@ describe('返回修改原因后重新核对再提交（2.4）', () => {
       const { declarationId } = await otherDeclaration(harness, cookie, '尺码偏大');
       const summary = await declare(harness, cookie, declarationId);
       const submitted = await harness.confirm({ confirmationId: summary.confirmationId }, { cookie });
-      const applicationId = submitted.json<{ application: { applicationId: string } }>()
-        .application.applicationId;
+      const { applicationId } = submitted.json<{ application: { applicationId: string } }>()
+        .application;
 
       const edited = await harness.action(
         { type: 'exchange_edit_reason', confirmationId: summary.confirmationId },
@@ -2052,7 +2066,8 @@ describe('返回修改原因后重新核对再提交（2.4）', () => {
       });
       expect(withValue.statusCode).toBe(400);
       const bothIds = await rawAction(harness, cookie, {
-        type: 'exchange_edit_reason', interactionId: declarationId,
+        type: 'exchange_edit_reason',
+interactionId: declarationId,
         confirmationId: summary.confirmationId
       });
       expect(bothIds.statusCode).toBe(400);
@@ -2150,7 +2165,7 @@ describe('说明在旧按钮、跨访客与过期入口后不被改写（2.3）'
         { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' },
         { cookie }
       );
-      const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+      const { confirmationId } = summary.json<{ confirmationId: string }>();
       expect(summary.json()).toMatchObject({ outcome: 'summary', summary: { reasonNote: marker } });
 
       now += 11 * 60 * 1000;
@@ -2176,7 +2191,7 @@ describe('说明在旧按钮、跨访客与过期入口后不被改写（2.3）'
         { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' },
         { cookie }
       );
-      const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+      const { confirmationId } = summary.json<{ confirmationId: string }>();
       expect(summary.json()).toMatchObject({ outcome: 'summary', summary: { reasonNote: marker } });
       const before = harness.readAll<{
         interaction_id: string; flow_trace_id: string; expires_at: number;
@@ -2231,8 +2246,11 @@ describe('说明在旧按钮、跨访客与过期入口后不被改写（2.3）'
         interaction_id: string; flow_trace_id: string;
       }>('SELECT * FROM exchange_flows')[0]!;
       expect(flow).toMatchObject({
-        step: 'reason', reason: null, reason_note: null,
-        confirmation_id: null, expires_at: null,
+        step: 'reason',
+reason: null,
+reason_note: null,
+        confirmation_id: null,
+expires_at: null,
         interaction_id: body.interactionId
       });
       expect(flow.flow_trace_id).not.toBe(before.flow_trace_id);
@@ -2285,7 +2303,7 @@ describe('说明在旧按钮、跨访客与过期入口后不被改写（2.3）'
         { type: 'exchange_declaration', interactionId: declarationId, value: 'complete' },
         { cookie }
       );
-      const confirmationId = summary.json<{ confirmationId: string }>().confirmationId;
+      const { confirmationId } = summary.json<{ confirmationId: string }>();
 
       now += 11 * 60 * 1000;
       const resumed = await harness.ask('继续换货', { cookie });

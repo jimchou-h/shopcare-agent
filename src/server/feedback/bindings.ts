@@ -100,7 +100,7 @@ export function createFeedbackBindings(repository: DemoRepository, now: () => nu
         try {
           const response = chatResponseSchema.safeParse(body);
           if (!response.success) return undefined;
-          const status = response.data.status;
+          const { status } = response.data;
           if (status !== 'answered' && status !== 'insufficient_evidence' && status !== 'multi_policy') return undefined;
           const signedAt = now();
           if (!sameOwner(requestOwner, ownership(request, signedAt))) return undefined;

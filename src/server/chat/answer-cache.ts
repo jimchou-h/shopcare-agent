@@ -39,13 +39,13 @@ export interface AnswerCacheConfig {
 
 /** 缓存存储接口；生产用单一 Redis 连接，测试用内存替身。 */
 export interface AnswerCacheStore {
-  get(key: string): Promise<string | undefined>;
-  set(key: string, value: string, ttlMs: number): Promise<void>;
+  get: (key: string) => Promise<string | undefined>;
+  set: (key: string, value: string, ttlMs: number) => Promise<void>;
   /**
    * 连接是否就绪；缺省视为就绪。
    * 未连接与真正未命中是两回事，追踪必须能区分，避免把缓存故障算进正常未命中。
    */
-  isReady?(): boolean;
+  isReady?: () => boolean;
 }
 
 /** 回答版本指纹的输入：提示词、模型、检索策略、回答链路与缓存结构都纳入。 */
@@ -330,7 +330,7 @@ export function cachedResponse(payload: CachedPayload): ChatResponse {
 }
 
 /** 写入结果用于追踪；写失败不影响已经生成的答复。 */
-export type CacheWriteResult = { status: 'stored' | 'skipped' | 'error'; reason: string };
+export interface CacheWriteResult { status: 'stored' | 'skipped' | 'error'; reason: string }
 
 /**
  * 只写入通过出站校验的 `answered/generated` 答复。
@@ -354,7 +354,7 @@ export async function writeCachedAnswer(
   if (redactPolicyText(response.answer) !== response.answer) {
     return { status: 'skipped', reason: 'cache_content_changed' };
   }
-  let ttlMs = config.ttlMs;
+  let { ttlMs } = config;
   const day = now.toISOString().slice(0, 10);
   for (const source of response.sources ?? [response.source]) {
     const clause = corpus.find((entry) => entry.id === source.id);

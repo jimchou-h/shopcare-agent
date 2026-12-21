@@ -47,11 +47,15 @@ export const returnFlowResponseSchema = z.discriminatedUnion('outcome', [
   z.discriminatedUnion('step', [
     z.object({ ...stepBase, step: z.literal('order'), orders: z.array(demoOrderSchema) }),
     z.object({
-      ...stepBase, step: z.literal('reason'), orderId,
+      ...stepBase,
+step: z.literal('reason'),
+orderId,
       options: z.array(z.object({ value: reason, label: z.string() }))
     }),
     z.object({
-      ...stepBase, step: z.literal('declaration'), orderId,
+      ...stepBase,
+step: z.literal('declaration'),
+orderId,
       options: z.array(z.object({ value: condition, label: z.string() }))
     })
   ]),

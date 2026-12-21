@@ -281,9 +281,9 @@ describe('对抗性回归：追踪边界', () => {
     await app.close();
   });
 
-  it('Langfuse 导出的 Trace ID 与响应头诊断 ID 一致', async () => {    const exported: Array<{ spanContext(): { traceId: string }; name: string }> = [];
+  it('Langfuse 导出的 Trace ID 与响应头诊断 ID 一致', async () => { const exported: Array<{ spanContext: () => { traceId: string }; name: string }> = [];
     const exporter = {
-      export(spans: Array<{ spanContext(): { traceId: string }; name: string }>, done: (result: { code: number }) => void) {
+      export(spans: Array<{ spanContext: () => { traceId: string }; name: string }>, done: (result: { code: number }) => void) {
         exported.push(...spans);
         done({ code: 0 });
       },
@@ -463,8 +463,7 @@ describe('对抗性回归：取值约束与阶段耗时', () => {
       dimensions: 4,
       embed: async (inputs) =>
         inputs.map((text) =>
-          text.includes('换货') && text.includes('期限') ? [1, 0, 0, 0] : [0, 1, 0, 0]
-        )
+          (text.includes('换货') && text.includes('期限') ? [1, 0, 0, 0] : [0, 1, 0, 0]))
     };
 
     const preset = recording();
@@ -529,8 +528,7 @@ describe('对抗性回归：取值约束与阶段耗时', () => {
       dimensions: 4,
       embed: async (inputs) =>
         inputs.map((text) =>
-          text.includes('换货') && text.includes('期限') ? [1, 0, 0, 0] : [0, 1, 0, 0]
-        )
+          (text.includes('换货') && text.includes('期限') ? [1, 0, 0, 0] : [0, 1, 0, 0]))
     };
     const app = buildApp({
       config: {

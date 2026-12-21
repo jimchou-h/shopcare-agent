@@ -6,8 +6,7 @@ import { answerFingerprint, cacheKey, type AnswerCacheStore } from '../src/serve
 import type { AnswerCacheConfig } from '../src/server/config';
 import type {
   DeepSeekGeneration,
-  DeepSeekGenerator,
-  EvidenceCandidate
+  DeepSeekGenerator
 } from '../src/server/deepseek/client';
 import type { IntentClassifier } from '../src/server/chat/handoff';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../src/server/faq/corpus';
@@ -42,7 +41,7 @@ function generationFor(answer: string): DeepSeekGeneration {
 function memoryStore(seed = new Map<string, string>()) {
   const store: AnswerCacheStore = {
     get: vi.fn(async (key: string) => seed.get(key)),
-    set: vi.fn(async (key: string, value: string, _ttlMs: number) => {
+    set: vi.fn(async (key: string, value: string) => {
       seed.set(key, value);
     })
   };
@@ -74,8 +73,7 @@ function appWith(options: {
     rerankClient: {
       model: 'test-reranker',
       rank: vi.fn(async (_q: string, docs: readonly string[]) =>
-        docs.map((_d: string, index: number): RerankResult => ({ index, relevance: 0.9 }))
-      )
+        docs.map((_d: string, index: number): RerankResult => ({ index, relevance: 0.9 })))
     } satisfies RerankClient,
     handoffClassifier: { classify: vi.fn(async () => 'policy' as const) } satisfies IntentClassifier,
     answerCacheStore: options.store,
@@ -85,9 +83,7 @@ function appWith(options: {
 
 function generator(answer: string) {
   return {
-    generate: vi.fn(async (_input: { question: string; candidates: readonly EvidenceCandidate[] }) =>
-      generationFor(answer)
-    )
+    generate: vi.fn(async () => generationFor(answer))
   };
 }
 
@@ -130,7 +126,7 @@ describe('缓存隔离与自动失效（#55）', () => {
       expect(events.at(-1)).toMatchObject(failure === 'timeout'
         ? { type: 'error', error: { status: 'upstream_error' } }
         : { type: 'final', response: { status: 'insufficient_evidence' } });
-      expect(events.map((event) => event.type === 'stage' ? `${event.stage}:${event.status}` : event.type)).toEqual([
+      expect(events.map((event) => (event.type === 'stage' ? `${event.stage}:${event.status}` : event.type))).toEqual([
         'chat.guardrail:running', 'chat.guardrail:completed', 'cache.lookup:running', 'cache.lookup:completed',
         'chat.intent_route:running', 'chat.intent_route:completed', 'chat.route:running',
         'retrieval.candidates:running', 'retrieval.rerank:running', 'evidence.selection:running',
@@ -178,8 +174,12 @@ describe('缓存隔离与自动失效（#55）', () => {
     const { store } = memoryStore(new Map([[
       cacheKey(question, config, FAQ_CORPUS_VERSION, fingerprint),
       JSON.stringify({
-        schema: 1, answer: `示例地址 ${cachedAddress}。`, source,
-        corpusVersion: FAQ_CORPUS_VERSION, fingerprint, expiresAt: Date.now() + 60_000
+        schema: 1,
+answer: `示例地址 ${cachedAddress}。`,
+source,
+        corpusVersion: FAQ_CORPUS_VERSION,
+fingerprint,
+expiresAt: Date.now() + 60_000
       })
     ]]));
     const gen = generator(returnWindow.answer);
@@ -200,7 +200,7 @@ describe('缓存隔离与自动失效（#55）', () => {
     const app = appWith({ store, generate: gen });
     try {
       const first = await ask(app, '退货期限是多久？');
-      const second = await ask(app, '退货邮费谁承担？');
+      await ask(app, '退货邮费谁承担？');
       expect(first.status).toBe('answered');
       // 第二条虽是登记问法，但键不同，不能复用第一条正文。
       expect(gen.generate).toHaveBeenCalledTimes(2);

@@ -63,7 +63,7 @@ describe('#42 候选保护与硬过滤', () => {
     const calls: string[][] = [];
     const observeRoute = vi.fn();
     const generate = {
-      generate: vi.fn(async ({ candidates }: { candidates: readonly { faqId: string }[] }) => {
+      generate: vi.fn(async ({ candidates }: { candidates: ReadonlyArray<{ faqId: string }> }) => {
         calls.push(candidates.map((candidate) => candidate.faqId));
         return { status: 'insufficient_evidence' as const };
       })

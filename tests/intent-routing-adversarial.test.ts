@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
+import type { ServerConfig } from '../src/server/config';
 import {
   classifyHandoffByRule,
   hasExplicitStart,
@@ -42,15 +43,16 @@ async function withApp(
   run: (app: ReturnType<typeof buildApp>) => Promise<void>
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'shopcare-intent-adv-'));
+  const appConfig: ServerConfig = {
+    chatMode: 'deepseek',
+    deepseekApiKey: 'sk-test',
+    retrievalStrategy: 'rule',
+    policyAnswerChain: 'simplified',
+    databasePath: join(directory, 'shopcare.sqlite'),
+    ...options.config
+  };
   const app = buildApp({
-    config: {
-      chatMode: 'deepseek',
-      deepseekApiKey: 'sk-test',
-      retrievalStrategy: 'rule',
-      policyAnswerChain: 'simplified',
-      databasePath: join(directory, 'shopcare.sqlite'),
-      ...options.config
-    } as never,
+    config: appConfig,
     ...(options.classifier ? { handoffClassifier: options.classifier } : {}),
     ...(options.generate ? { generate: options.generate } : {}),
     ...(options.tracer ? { tracer: options.tracer } : {})
@@ -157,8 +159,7 @@ describe('意图路由反例回归', () => {
       expect((await ask(app, orderId, cookie)).json()).toMatchObject({ outcome: 'not_found' });
       expect(classify).toHaveBeenCalledTimes(3);
       expect(classify.mock.calls.every(([input]) =>
-        input.question.includes('[订单号]') && !input.question.includes(orderId)
-      )).toBe(true);
+        input.question.includes('[订单号]') && !input.question.includes(orderId))).toBe(true);
       expect(generate.generate).toHaveBeenCalledTimes(1);
     });
   });

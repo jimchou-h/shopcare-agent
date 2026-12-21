@@ -13,7 +13,7 @@ import {
 import type { IntentLabel } from '../scripts/eval/promptfoo/contracts';
 import { readIntentDataset, readFrozenPolicySamples } from '../scripts/eval/promptfoo/dataset';
 import { toIntentModelInput } from '../scripts/eval/promptfoo/contracts';
-import { DEFAULT_DATASET_PATH, readEvaluationDataset, selectSamples } from '../scripts/eval/dataset';
+import { readEvaluationDataset, selectSamples } from '../scripts/eval/dataset';
 
 describe('6.1 旧检查到新入口的覆盖映射', () => {
   it('记录实际父版本与工具版本', () => {
@@ -102,8 +102,7 @@ describe('6.1 旧检查到新入口的覆盖映射', () => {
     ))).toThrow(/迁移覆盖未收口/);
 
     const broken = COVERAGE_ENTRIES.map((entry, index) =>
-      index === 0 ? { ...entry, target: 'tests/does-not-exist.ts' } : entry
-    );
+      (index === 0 ? { ...entry, target: 'tests/does-not-exist.ts' } : entry));
     expect(() => assertMigrationReady(broken)).toThrow(/承接入口缺失/);
 
     const expected = Object.values(REQUIRED_COVERAGE_COUNTS).reduce((sum, count) => sum + count, 0);
@@ -115,15 +114,14 @@ describe('6.1 旧检查到新入口的覆盖映射', () => {
     const changed = {
       ...dataset,
       samples: dataset.samples.map((sample, index) =>
-        index === 0
+        (index === 0
           ? {
               ...sample,
               expectation: {
                 label: (sample.expectation.label === 'policy' ? 'clarify' : 'policy') as IntentLabel
               }
             }
-          : sample
-      )
+          : sample))
     };
     dataset.samples.forEach((sample, index) => {
       expect(JSON.stringify(toIntentModelInput(sample))).toBe(
@@ -135,10 +133,9 @@ describe('6.1 旧检查到新入口的覆盖映射', () => {
   it('政策期望留在断言侧，改标注不改变冻结题面', async () => {
     const frozen = await readFrozenPolicySamples();
     const changed = frozen.map((sample) =>
-      sample.sampleId === frozen[0]!.sampleId
+      (sample.sampleId === frozen[0]!.sampleId
         ? { ...sample, expectation: { ...sample.expectation, response: 'insufficient_evidence' as const } }
-        : sample
-    );
+        : sample));
     // 被测请求只取 question；期望改在断言侧不影响冻结题干与分组。
     frozen.forEach((sample, index) => {
       expect(changed[index]!.question).toBe(sample.question);

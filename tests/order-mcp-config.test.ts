@@ -12,8 +12,7 @@ describe('订单工具的生产配置守卫', () => {
       buildApp({
         production: true,
         config: { chatMode: 'preset', orderMcpUrl: 'http://orders-mcp:3100/mcp' }
-      })
-    ).toThrow(ConfigError);
+      })).toThrow(ConfigError);
   });
 
   it('两把密钥相同时拒绝启动', () => {
@@ -26,8 +25,7 @@ describe('订单工具的生产配置守卫', () => {
           mcpInternalToken: 'shared-secret',
           delegationSecret: 'shared-secret'
         }
-      })
-    ).toThrow(ConfigError);
+      })).toThrow(ConfigError);
   });
 
   it('合法配置解析出两把独立密钥', () => {

@@ -7,8 +7,14 @@ import type { HandoffTicket } from '../src/shared/handoff';
 import { mockHandoffEventSources } from './support/handoff-events-mock';
 
 const waitingTicket: HandoffTicket = {
-  ticketId: 'HT-current', state: 'waiting', closeReason: null, createdAt: 1,
-  claimedAt: null, closedAt: null, flowKind: 'exchange', flowStep: 'declaration'
+  ticketId: 'HT-current',
+state: 'waiting',
+closeReason: null,
+createdAt: 1,
+  claimedAt: null,
+closedAt: null,
+flowKind: 'exchange',
+flowStep: 'declaration'
 };
 
 beforeEach(() => { mockHandoffEventSources(); });
@@ -125,7 +131,7 @@ it.each([
   const events = mockHandoffEventSources();
   let current = waitingTicket;
   let cursor = 1;
-  let respond = (_response: Response) => {};
+  let respond: (response: Response) => void = () => {};
   const pendingResponse = new Promise<Response>((resolve) => { respond = resolve; });
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/api/handoff/conversation') return Response.json({ ticket: current, messages: [], cursor });

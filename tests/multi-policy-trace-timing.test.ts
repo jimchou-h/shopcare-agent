@@ -82,8 +82,7 @@ function parseSse(body: string) {
         .filter((line) => line.startsWith('data:'))
         .map((line) => line.slice(5).trimStart())
         .join('\n')
-        .trim()
-    )
+        .trim())
     .filter(Boolean)
     .map((data) => JSON.parse(data));
 }
@@ -244,8 +243,7 @@ describe('双诉求子项阶段耗时取实测值', () => {
       rank: async (query, documents) => {
         // 完成顺序与开始顺序相反：先完成的子项不能领走另一项的开始序号。
         await new Promise((resolve) =>
-          setTimeout(resolve, query.includes('到账') ? 20 : 200)
-        );
+          setTimeout(resolve, query.includes('到账') ? 20 : 200));
         return documents.map((_doc, index) => ({ index, relevance: documents.length - index }));
       }
     };
@@ -276,9 +274,9 @@ describe('双诉求子项阶段耗时取实测值', () => {
     const partiallyHanging: RerankClient = {
       model: 'partially-hanging',
       rank: async (query, documents) =>
-        query.includes('到账')
+        (query.includes('到账')
           ? documents.map((_doc, index) => ({ index, relevance: documents.length - index }))
-          : new Promise<never>(() => {})
+          : new Promise<never>(() => {}))
     };
     const records: TraceRecord[] = [];
     const app = build(records, { rerankClient: partiallyHanging, timeoutMs: 500 });

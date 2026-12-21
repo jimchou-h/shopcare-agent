@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { buildApp } from '../../src/server/app.js';
 import { loadLocalEnv } from '../../src/server/config.js';
+import type { ServerConfig } from '../../src/server/config.js';
 import { createHandoffClassifier } from '../../src/server/chat/handoff-classifier.js';
 import { createDeepSeekClient } from '../../src/server/deepseek/client.js';
 import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
@@ -91,19 +92,20 @@ async function main(): Promise<void> {
     }
   };
   const generator = createDeepSeekClient({ apiKey });
+  const appConfig: ServerConfig = {
+    chatMode: 'deepseek',
+    deepseekApiKey: apiKey,
+    retrievalStrategy: 'rrf-rerank',
+    policyAnswerChain: 'simplified',
+    directAnswer: { enabled: true },
+    rerankEnabled: true,
+    ...(process.env.SILICONFLOW_API_KEY ? { siliconFlowApiKey: process.env.SILICONFLOW_API_KEY } : {}),
+    ...(process.env.EMBEDDING_MODEL ? { embeddingModel: process.env.EMBEDDING_MODEL } : {}),
+    ...(process.env.RERANK_MODEL ? { rerankModel: process.env.RERANK_MODEL } : {}),
+    databasePath: ':memory:'
+  };
   const app = buildApp({
-    config: {
-      chatMode: 'deepseek',
-      deepseekApiKey: apiKey,
-      retrievalStrategy: 'rrf-rerank',
-      policyAnswerChain: 'simplified',
-      directAnswer: { enabled: true },
-      rerankEnabled: true,
-      ...(process.env.SILICONFLOW_API_KEY ? { siliconFlowApiKey: process.env.SILICONFLOW_API_KEY } : {}),
-      ...(process.env.EMBEDDING_MODEL ? { embeddingModel: process.env.EMBEDDING_MODEL } : {}),
-      ...(process.env.RERANK_MODEL ? { rerankModel: process.env.RERANK_MODEL } : {}),
-      databasePath: ':memory:'
-    } as never,
+    config: appConfig,
     generate: generator,
     handoffClassifier: classifier,
     tracer,

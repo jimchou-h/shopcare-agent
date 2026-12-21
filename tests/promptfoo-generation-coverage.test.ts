@@ -60,8 +60,7 @@ describe('11.2 生成样本的可执行数据驱动承接', () => {
 
     // 把运费条款改成任意其他条款，校验必须报失败。
     const wrong = outcomes.map((row) =>
-      row.sampleId === 'gen-fallback-auth' ? { ...row, evidenceId: 'faq-exchange-window' } : row
-    );
+      (row.sampleId === 'gen-fallback-auth' ? { ...row, evidenceId: 'faq-exchange-window' } : row));
     expect(checkCoverage(wrong).required.failures.join()).toContain('gen-fallback-auth');
     // 删除该题回放则报未回放。
     expect(checkCoverage(outcomes.filter((row) => row.sampleId !== 'gen-fallback-auth')).required.failures.join()).toContain('未回放');

@@ -289,9 +289,8 @@ export async function runMultiPolicy(
             trace,
             item.id,
             rerankWatch
-          )
-        );
-        const entries = retrieved.entries;
+          ));
+        const { entries } = retrieved;
         trace.addSpan(
           'retrieval.candidates',
           {

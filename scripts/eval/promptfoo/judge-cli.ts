@@ -21,11 +21,17 @@ class JudgeError extends Error {}
 
 function parse(argv: string[]) {
   try {
-    const {values, tokens} = parseArgs({args:argv, tokens:true, options:{
-      'run-id':{type:'string'}, set:{type:'string'}, 'judge-model':{type:'string'},
-      'approve-digest':{type:'string'}, 'max-calls':{type:'string'},
-      'confirm-judge-budget':{type:'boolean'}, 'confirm-labels':{type:'boolean'}
-    }});
+    const { values, tokens } = parseArgs({ args: argv,
+tokens: true,
+options: {
+      'run-id': { type: 'string' },
+set: { type: 'string' },
+'judge-model': { type: 'string' },
+      'approve-digest': { type: 'string' },
+'max-calls': { type: 'string' },
+      'confirm-judge-budget': { type: 'boolean' },
+'confirm-labels': { type: 'boolean' }
+    } });
     if (tokens.length !== Object.keys(values).length) throw new Error();
     return cliSchema.parse(values);
   } catch {
@@ -37,9 +43,12 @@ function parse(argv: string[]) {
 function calibrated(path: string, model: string) {
   try {
     const receipt = z.object({
-      model:z.literal(model), rubric:z.literal(RUBRIC_VERSION), set:z.literal('calibration-v1'),
-      calls:z.literal(28), rows:z.array(z.object({
-        sampleId:z.string(), human:z.boolean(), pass:z.boolean(), calls:z.literal(1)
+      model: z.literal(model),
+rubric: z.literal(RUBRIC_VERSION),
+set: z.literal('calibration-v1'),
+      calls: z.literal(28),
+rows: z.array(z.object({
+        sampleId: z.string(), human: z.boolean(), pass: z.boolean(), calls: z.literal(1)
       })).length(28)
     }).parse(JSON.parse(readFileSync(path,'utf8')));
     return calibrationOutcome(receipt.rows).adopt;
@@ -78,17 +87,29 @@ export async function runJudge(argv:string[], deps:JudgeDeps = {}) {
   const receipt = join(dir,'latest-calibration.json');
   const calibration = args.set === 'calibration-v1';
   const summary = {
-    runId, set:args.set, model:model || null, rubric:RUBRIC_VERSION, digest:plan.digest,
-    generationModel:replay.generationModel, evidenceSource:replay.evidenceSource,
-    total:replay.total, planned:plan.items.length, missingIds:plan.missing,
-    excluded:replay.excluded, fields:['question','answer','context'],
-    cost:null, pricing:'https://api-docs.deepseek.com/quick_start/pricing/',
+    runId,
+set: args.set,
+model: model || null,
+rubric: RUBRIC_VERSION,
+digest: plan.digest,
+    generationModel: replay.generationModel,
+evidenceSource: replay.evidenceSource,
+    total: replay.total,
+planned: plan.items.length,
+missingIds: plan.missing,
+    excluded: replay.excluded,
+fields: ['question','answer','context'],
+    cost: null,
+pricing: 'https://api-docs.deepseek.com/quick_start/pricing/',
     ...estimate(model,plan.items.length),
-    note:'费用按实际 token 结算。同系列模型可能有共同偏差。'
+    note: '费用按实际 token 结算。同系列模型可能有共同偏差。'
   };
   if (!args['confirm-judge-budget']) {
-    return {...summary, calls:0, preview:true, ready:plan.ready && !!model && (calibration || calibrated(receipt,model)),
-      selected:plan.items.map(({sampleId,human})=>({sampleId,proposedLabel:human}))};
+    return { ...summary,
+calls: 0,
+preview: true,
+ready: plan.ready && !!model && (calibration || calibrated(receipt,model)),
+      selected: plan.items.map(({ sampleId,human }) => ({ sampleId,proposedLabel: human })) };
   }
   if (!model || !plan.ready) throw new JudgeError('incomplete_judge_plan');
   if (args['approve-digest'] !== plan.digest) throw new JudgeError('preview_digest_required');
@@ -98,32 +119,32 @@ export async function runJudge(argv:string[], deps:JudgeDeps = {}) {
   if (!Number.isSafeInteger(maxCalls) || maxCalls < plan.items.length) throw new JudgeError('insufficient_budget');
   const apiKey = (deps.apiKey ?? process.env.DEEPSEEK_API_KEY)?.trim();
   if (!apiKey) throw new JudgeError('missing_api_key');
-  mkdirSync(dir,{recursive:true});
-  const judge = createRubricJudge({model,apiKey,confirmBudget:true,maxCalls,fetchImpl:deps.fetchImpl});
+  mkdirSync(dir,{ recursive: true });
+  const judge = createRubricJudge({ model,apiKey,confirmBudget: true,maxCalls,fetchImpl: deps.fetchImpl });
   try {
     const result = await scoreReview(plan, judge);
-    const file = join(dir,runId + '-' + randomUUID() + '.json');
-    const report = {...summary, ...result, createdAt:new Date().toISOString()};
-    const content = JSON.stringify(report,null,2) + '\n';
-    writeFileSync(file,content,{flag:'wx',mode:0o600});
+    const file = join(dir,`${runId}-${randomUUID()}.json`);
+    const report = { ...summary, ...result, createdAt: new Date().toISOString() };
+    const content = `${JSON.stringify(report,null,2)}\n`;
+    writeFileSync(file,content,{ flag: 'wx',mode: 0o600 });
     if (calibration) {
-      const temp = file + '.tmp';
-      writeFileSync(temp,content,{flag:'wx',mode:0o600});
+      const temp = `${file}.tmp`;
+      writeFileSync(temp,content,{ flag: 'wx',mode: 0o600 });
       renameSync(temp,receipt);
     }
-    return {...report, file, preview:false};
+    return { ...report, file, preview: false };
   } finally {
     await judge.close();
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  runJudge(process.argv.slice(2)).then(result => {
+  runJudge(process.argv.slice(2)).then((result) => {
     // 逐题排除原因保留在返回值/报告，终端只汇总数量。
-    const {excluded,...summary} = result;
+    const { excluded,...summary } = result;
     const counts: Record<string,number> = {};
-    for (const {reason} of excluded) counts[reason] = (counts[reason] ?? 0) + 1;
-    console.log(JSON.stringify({...summary,excluded:counts},null,2));
+    for (const { reason } of excluded) counts[reason] = (counts[reason] ?? 0) + 1;
+    console.log(JSON.stringify({ ...summary,excluded: counts },null,2));
   }).catch((error:unknown) => {
     console.error(error instanceof JudgeError ? error.message : 'judge_run_failed');
     process.exitCode = 1;

@@ -67,12 +67,12 @@ describe('检索策略逐题对照', () => {
     const report = compareStrategies(dataset.samples, {
       strategies: ['rule', 'bm25', 'vector', 'rrf'],
       vectorCandidates: (question) =>
-        question.includes('换货') ? ['faq-exchange-window', 'faq-return-window'] : []
+        (question.includes('换货') ? ['faq-exchange-window', 'faq-return-window'] : [])
     });
     expect(report.strategies).toEqual(['rule', 'bm25', 'vector', 'rrf']);
     const sample = report.samples.find((entry) => entry.sampleId === 'policy-window-01');
     expect(sample).toBeDefined();
-    const ids = sample!.candidates.rrf!.ids;
+    const { ids } = (sample!.candidates.rrf!);
     expect(ids[0]).toBe('faq-exchange-window');
     expect(new Set(ids).size).toBe(ids.length);
     expect(report.summary.rrf!.hitAt1.denominator).toBeGreaterThan(0);

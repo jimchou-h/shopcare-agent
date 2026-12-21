@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import {
   CHAT_ANSWER_STREAM_HEADER,
   CHAT_STREAM_ACCEPT,
@@ -62,7 +62,7 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
       status: string,
       attributes: TraceAttributes
     ): number => {
-      const itemId = attributes.itemId;
+      const { itemId } = attributes;
       const key = typeof itemId === 'string' ? `${name}#${itemId}` : name;
       if (status === 'running') {
         const value = nextSequence++;

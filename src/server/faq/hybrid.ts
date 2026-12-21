@@ -25,7 +25,7 @@ const RRF_K = 60;
  * version 取自调用方传入的语料版本，便于评测和出处核对。
  */
 export function reciprocalRankFusion(
-  lists: readonly (readonly RankedCandidate[])[],
+  lists: ReadonlyArray<readonly RankedCandidate[]>,
   version: string,
   budget = 10
 ): RankedCandidate[] {
@@ -71,7 +71,7 @@ export interface RerankResult {
 /** 可替换的重排适配器接口；后续可换硅基流动托管重排或其它实现。 */
 export interface RerankClient {
   readonly model: string;
-  rank(query: string, documents: readonly string[]): Promise<RerankResult[]>;
+  rank: (query: string, documents: readonly string[]) => Promise<RerankResult[]>;
 }
 
 export interface SiliconFlowRerankOptions {
@@ -194,8 +194,7 @@ export async function rerankCandidates(
       client.rank(
         query,
         limited.map((candidate) => candidate.excerpt)
-      )
-    );
+      ));
     if (ranked.length === 0) {
       return failure('重排服务返回空结果');
     }

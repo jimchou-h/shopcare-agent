@@ -18,8 +18,8 @@ import { loadJudgeReplay } from '../scripts/eval/promptfoo/judge-replay.js';
 const hash = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function fixture(run = 'public-run') {
-  const root = mkdtempSync(join(tmpdir(), 'judge-replay-')),
-    dir = join(root, run, 'policy');
+  const root = mkdtempSync(join(tmpdir(), 'judge-replay-'));
+    const dir = join(root, run, 'policy');
   mkdirSync(dir, { recursive: true });
   const data = loadExpandedPolicy();
   const manifest = manifestOf(
@@ -108,8 +108,8 @@ function fixture(run = 'public-run') {
     planned: 100,
     resultCount: 100,
   };
-  const save = (name: string, data: unknown) =>
-    writeFileSync(join(dir, name), JSON.stringify(data));
+  const save = (name: string, content: unknown) =>
+    writeFileSync(join(dir, name), JSON.stringify(content));
   save('report.json', report);
   save('review-answers.json', answers);
   save('promptfoo-results.json', results);

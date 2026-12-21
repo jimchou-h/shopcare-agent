@@ -68,31 +68,31 @@ export interface AddressFlowRecord {
 /** 改地址持久化接口；HTTP 与流程用例只依赖它，事务边界留在实现内。 */
 export interface AddressStore {
   /** 读取当前访客的未发货订单，没有则创建一笔合成订单。 */
-  ensureShippingOrder(visitorId: string, now: number): ShippingOrderRecord;
+  ensureShippingOrder: (visitorId: string, now: number) => ShippingOrderRecord;
   /** 按访客与订单共同定位未发货订单，越界与不存在返回相同结果。 */
-  findShippingOrder(visitorId: string, orderId: string): ShippingOrderRecord | null;
+  findShippingOrder: (visitorId: string, orderId: string) => ShippingOrderRecord | null;
   /** 只读统计某订单的地址变更次数，供评测核对实际写入。 */
-  countChanges(orderId: string): number;
+  countChanges: (orderId: string) => number;
   /** 按访客定位已受理的地址变更，回执恢复用。 */
-  findChangeByVisitor(visitorId: string): AddressChangeRecord | null;
+  findChangeByVisitor: (visitorId: string) => AddressChangeRecord | null;
   /** 读取仍有效的待确认摘要地址；供恢复时重建遮盖摘要。 */
-  findPendingAddress(visitorId: string, confirmationId: string): ShippingAddress | null;
+  findPendingAddress: (visitorId: string, confirmationId: string) => ShippingAddress | null;
   /** 替换当前唯一的待确认摘要，旧确认随之失效。 */
-  replacePreview(input: AddressPreviewInput): AddressPreviewRecord;
+  replacePreview: (input: AddressPreviewInput) => AddressPreviewRecord;
   /** 取得写锁后统一取时，复核会话、归属、发货状态与摘要有效期，再写入变更。 */
-  confirmChange(input: ConfirmAddressInput): ConfirmAddressResult;
+  confirmChange: (input: ConfirmAddressInput) => ConfirmAddressResult;
   /** 从地址步骤重新开始，返回新交互标识。 */
-  startFlow(input: { visitorId: string; orderId: string; now: number }): string;
-  findFlow(visitorId: string): AddressFlowRecord | null;
-  rotateFlowInteraction(visitorId: string, now: number): string | null;
-  setFlowConfirmation(
+  startFlow: (input: { visitorId: string; orderId: string; now: number }) => string;
+  findFlow: (visitorId: string) => AddressFlowRecord | null;
+  rotateFlowInteraction: (visitorId: string, now: number) => string | null;
+  setFlowConfirmation: (
     visitorId: string,
     confirmationId: string,
     expiresAt: number,
     now: number
-  ): void;
-  clearFlow(visitorId: string): void;
-  cancelFlow(visitorId: string, now: number): boolean;
+  ) => void;
+  clearFlow: (visitorId: string) => void;
+  cancelFlow: (visitorId: string, now: number) => boolean;
 }
 
 function createOrderId(): string {

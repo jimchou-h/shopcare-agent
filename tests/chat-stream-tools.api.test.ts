@@ -104,8 +104,7 @@ describe('SSE 换货路径', () => {
       const routeStages = events.map((list) =>
         list
           .filter((event) => event.type === 'stage' && event.stage === 'chat.route')
-          .flatMap((event) => (event.type === 'stage' ? [event.attributes.outcome] : []))
-      );
+          .flatMap((event) => (event.type === 'stage' ? [event.attributes.outcome] : [])));
       expect(routeStages[0]).toContain('step');
       expect(routeStages[2]).toContain('summary');
 

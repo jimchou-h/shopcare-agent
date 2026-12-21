@@ -9,7 +9,7 @@
  * 同一事实的等价写法。判分时只扩展期望事实，不改写回答正文，
  * 避免把「可以保修」这类相反表述误当成「不走保修」。
  */
-const EQUIVALENT_TERMS: readonly (readonly string[])[] = [
+const EQUIVALENT_TERMS: ReadonlyArray<readonly string[]> = [
   ['附件', '配件'],
   ['不适用保修', '不走保修']
 ];
@@ -32,8 +32,7 @@ function normalizeFactText(text: string): string {
 function acceptableVariants(fact: string): readonly string[] {
   const normalized = normalizeFactText(fact);
   const group = EQUIVALENT_TERMS.find((terms) =>
-    terms.some((term) => normalizeFactText(term) === normalized)
-  );
+    terms.some((term) => normalizeFactText(term) === normalized));
   return group ? group.map(normalizeFactText) : [normalized];
 }
 
@@ -140,6 +139,5 @@ export function keyFactsMatched(
 ): boolean {
   const answer = normalizeFactText(answerText);
   return expectedFacts.every((fact) =>
-    acceptableVariants(fact).some((variant) => matchesVariant(answer, variant))
-  );
+    acceptableVariants(fact).some((variant) => matchesVariant(answer, variant)));
 }

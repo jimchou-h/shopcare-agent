@@ -3,8 +3,7 @@ import { buildApp } from '../src/server/app';
 import { createRedisAnswerCacheStore } from '../src/server/chat/redis-answer-cache';
 import type {
   DeepSeekGeneration,
-  DeepSeekGenerator,
-  EvidenceCandidate
+  DeepSeekGenerator
 } from '../src/server/deepseek/client';
 import type { IntentClassifier } from '../src/server/chat/handoff';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
@@ -33,7 +32,7 @@ const question = '退货期限是多久？';
 
 function generator(): DeepSeekGenerator {
   return {
-    generate: vi.fn(async (_input: { question: string; candidates: readonly EvidenceCandidate[] }) => generation)
+    generate: vi.fn(async () => generation)
   };
 }
 
@@ -46,8 +45,7 @@ const embeddingClient: EmbeddingClient = {
 const rerankClient: RerankClient = {
   model: 'test-reranker',
   rank: vi.fn(async (_q: string, docs: readonly string[]) =>
-    docs.map((_d: string, index: number): RerankResult => ({ index, relevance: 0.9 }))
-  )
+    docs.map((_d: string, index: number): RerankResult => ({ index, relevance: 0.9 })))
 };
 
 const classifier: IntentClassifier = {

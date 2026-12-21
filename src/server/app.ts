@@ -6,6 +6,9 @@ import { openDatabase } from './db/database.js';
 import { registerChatRoute } from './chat/route.js';
 import { registerChatStreamRoute } from './chat/stream-route.js';
 import { registerChatContextRoute } from './chat/context-route.js';
+import { createFeedbackBindings } from './feedback/bindings.js';
+import { registerFeedbackRoute } from './feedback/route.js';
+import { createFeedbackStore, registerFeedbackRetention } from './feedback/store.js';
 import { createChatContextStore } from './chat/context-store.js';
 import { createHandoffStore } from './handoff/handoff-store.js';
 import { registerHandoffReadRoutes } from './handoff/handoff-route.js';
@@ -22,6 +25,7 @@ import {
   ConfigError,
   parsePolicyAnswerChain,
   parseRetrievalStrategy,
+  readServiceVersion,
   validateDemoMcpSecrets,
   type ServerConfig
 } from './config.js';
@@ -401,6 +405,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 咨询记忆：单实例进程内存储，只有同页咨询句柄能读写，不签发业务会话。
   const contextRateLimiter = createRateLimiter(rateLimitOptions);
   const chatContextStore = options.chatContextStore ?? createChatContextStore();
+  const feedbackNow = options.now ?? Date.now;
+  const feedbackBindings = createFeedbackBindings(repository, feedbackNow);
+  registerFeedbackRetention(app, returnDb, feedbackNow);
+  registerFeedbackRoute(app, {
+    bindings: feedbackBindings,
+    store: createFeedbackStore(returnDb, config.serviceVersion ?? config.answerCache?.serviceVersion ?? readServiceVersion() ?? 'unknown'),
+    rateLimiter: createRateLimiter(rateLimitOptions),
+    now: feedbackNow
+  });
   registerHandoffReadRoutes(app, { repository, store: handoffStore, rateLimiter: createRateLimiter(rateLimitOptions), now: options.now, addressDemoOnly: serverDemo, tracer: tracing.tracer });
 
   // 注册咨询上下文入口：为当前页签发只用于咨询隔离的句柄与浏览器 Cookie。
@@ -415,7 +428,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   registerDemoSessionRoute(app, {
     repository,
     rateLimiter: sessionRateLimiter,
-    now: options.now
+    now: options.now,
+    onSessionChanged: feedbackBindings.browserSessionChanged
   });
   // 注册问答入口：查单、对话换货与政策问答统一由 /api/chat 分发。
   // 预计算索引已显式纳入 ChatRouteDeps，JSON 与 SSE 两个入口共用同一份依赖对象。
@@ -467,6 +481,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           : undefined),
     productCatalog: options.productCatalog,
     chatContext: chatContextStore,
+    feedbackBindings,
     repository,
     handoffStore,
     rateLimiter: chatRateLimiter,

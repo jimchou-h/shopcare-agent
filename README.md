@@ -46,6 +46,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 跟读一次请求 | [从页面到业务处理与回归测试](docs/operations.md#项目结构与导航) · [前后端工程速查](docs/shopcare-knowledge.md) |
 | 理解方案和取舍 | [Agent 设计与流程图](docs/agent-design/README.md) · [实验结果与失败案例](docs/shopcare-tradeoffs-and-evaluation.md) · [架构决策](docs/adr/) |
 | 配置和部署 | [配置参考](docs/runtime-configuration.md) · [开发端口](docs/operations.md#开发模式热更新) · [Docker 部署](docs/operations.md#docker-部署) · [政策向量预计算](docs/deployment-policy-vectors.md) |
+| 复核未解决的回复 | [查看反馈与登记验证](docs/operations.md#未解决反馈) |
 | 排查回复异常 | [按 Trace ID 定位](docs/tracing.md) · [测试与构建](docs/operations.md#检查) |
 | 验证 AI 和售后流程 | [Promptfoo 快速回归](docs/operations.md#客服评测基线) · [扩展开发集](docs/operations.md#公开扩展开发集) · [语义裁判](docs/operations.md#政策语义复核) · [售后任务](docs/agent-task-baseline.md) |
 | 查行为约定 | [产品与验收基线](openspec/product-scope.md) · [生效规格](openspec/specs/) · [进行中的变更](openspec/changes/) · [历史记录](openspec/changes/archive/) |
@@ -142,6 +143,19 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [multi-plan.ts](src/server/policy-intent/multi-plan.ts) | 模型多事项计划的校验 |
 | [rule-intent.ts](src/server/policy-intent/rule-intent.ts) | 核对政策条件，复用可验证的条件判定与兼容回退依据 |
 | [types.ts](src/server/policy-intent/types.ts) | 意图提案的公共类型 |
+
+</details>
+
+<details>
+<summary>src/server/feedback · 未解决反馈</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [bindings.ts](src/server/feedback/bindings.ts) | 临时凭据签发、浏览器与访客绑定、切换时失效 |
+| [route.ts](src/server/feedback/route.ts) | 同源反馈提交、限流和固定错误响应 |
+| [store.ts](src/server/feedback/store.ts) | 反馈去重、保留期限与批量清理 |
+| [review.ts](src/server/feedback/review.ts) | 复核查询、状态转换及合成证据一致性校验 |
+| [cli.ts](src/server/feedback/cli.ts) | 维护者本地复核命令与数据库连接 |
 
 </details>
 
@@ -357,6 +371,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 文件 | 职责 |
 | --- | --- |
 | [chat.ts](src/shared/chat.ts) | 问答请求、响应与错误码契约 |
+| [feedback.ts](src/shared/feedback.ts) | 未解决反馈的提交、回执与短期凭据契约 |
 | [chat-stream.ts](src/shared/chat-stream.ts) | SSE 阶段、增量与终态事件契约 |
 | [context.ts](src/shared/context.ts) | 咨询上下文句柄与状态头契约 |
 | [exchange.ts](src/shared/exchange.ts) | 换货动作、摘要与回执契约 |
@@ -389,6 +404,8 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [customer-chat.tsx](src/web/chat/customer-chat.tsx) | 顾客对话页面：输入、滚动、草稿与人工订阅 |
 | [assistant-message.tsx](src/web/chat/assistant-message.tsx) | 助手消息按响应状态分发渲染 |
 | [failure-message.tsx](src/web/chat/failure-message.tsx) | 失败消息与单轮重试入口 |
+| [chat-icon.tsx](src/web/chat/chat-icon.tsx) | 顾客页服务、消息操作和处理阶段图标 |
+| [feedback-control.tsx](src/web/chat/feedback-control.tsx) | 单条答复的原因选择、提交与重试 |
 | [use-chat.ts](src/web/chat/use-chat.ts) | 聊天消息、草稿与请求状态管理 |
 | [context-client.ts](src/web/chat/context-client.ts) | 咨询上下文句柄的页面客户端 |
 | [policy-reply.tsx](src/web/chat/policy-reply.tsx) | 政策答复、出处与流式正文渲染 |

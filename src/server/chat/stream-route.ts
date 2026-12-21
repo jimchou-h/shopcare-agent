@@ -47,7 +47,8 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
       reply.raw.setHeader(CHAT_CONTEXT_STATE_HEADER, CHAT_CONTEXT_STATE_RESET);
     }
     reply.raw.setHeader('content-type', `${CHAT_STREAM_ACCEPT}; charset=utf-8`);
-    reply.raw.setHeader('cache-control', 'no-cache, no-transform');
+    // 阶段帧发出时尚未知道终态是否会携带只属于当前浏览器的反馈凭据。
+    reply.raw.setHeader('cache-control', 'no-store, no-cache, no-transform');
     reply.raw.setHeader('connection', 'keep-alive');
     reply.raw.setHeader('x-accel-buffering', 'no');
 
@@ -129,9 +130,10 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
       }
     };
     // 页面进度独立于遥测导出：trace off 时用只进度的句柄，照样发布阶段。
+    const recordingTracer = deps.tracer?.mode === 'off' ? undefined : deps.tracer;
     const trace =
-      deps.tracer && deps.tracer.mode !== 'off'
-        ? deps.tracer.start({ route: 'chat', onSpan })
+      recordingTracer
+        ? recordingTracer.start({ route: 'chat', onSpan })
         : createProgressOnlyTrace({ onSpan });
 
     if (trace.enabled) {
@@ -145,6 +147,7 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
 
     let failed = false;
     let captured: { status: number; body: unknown } | undefined;
+    const feedback = deps.feedbackBindings?.begin(request);
     try {
       // 业务处理共用 JSON 入口；结果通过 onResult 捕获，阶段事件已边产生边写出。
       await handleChatRequest(request, reply, deps, trace, (status, body) => {
@@ -174,7 +177,10 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
           response: payload
         });
         if (final.success) {
-          write(final.data);
+          const token = status === 200 && !controller.signal.aborted && !reply.raw.destroyed
+            ? feedback?.issue(final.data.response, recordingTracer ? trace : undefined)
+            : undefined;
+          write(token ? { ...final.data, feedbackToken: token } : final.data);
         }
       }
     } catch {
@@ -189,6 +195,7 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
         write(event.data);
       }
     } finally {
+      feedback?.close();
       if (!failed) {
         trace.setAttribute('httpStatus', reply.statusCode);
       }

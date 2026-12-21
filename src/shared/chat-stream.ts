@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { chatErrorResponseSchema, chatResponseSchema } from './chat.js';
+import { feedbackTokenSchema } from './feedback.js';
 
 /**
  * 流式聊天事件契约。
@@ -61,6 +62,8 @@ export const chatFinalEventSchema = z.object({
   traceId: z.string().min(1),
   /** 服务端从收到请求到结果就绪的整轮实测耗时。 */
   totalMs: z.number().nonnegative().optional(),
+  /** 仅随可评价的已完成咨询返回，供当前页面提交反馈。 */
+  feedbackToken: feedbackTokenSchema.optional(),
   response: chatResponseSchema
 });
 

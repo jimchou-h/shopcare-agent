@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/web/App';
-import { resetChatContext } from '../src/web/chat/context-client';
+import { noteChatContextState, resetChatContext } from '../src/web/chat/context-client';
 import type { ChatResponse } from '../src/shared/chat';
 import { CHAT_CONTEXT_HEADER, CHAT_CONTEXT_STATE_HEADER } from '../src/shared/context';
 import { sseResponse } from './support/sse-mock';
@@ -170,13 +170,31 @@ describe('顾客页的咨询上下文句柄', () => {
     expect(chatHeaders(fetchMock, 0)[CHAT_CONTEXT_HEADER]).toBe('ctx-page-1');
     // 本轮仍按原句作答，但页面要说明没有续记，避免顾客误以为旧型号仍在。
     const notice = await screen.findByTestId('chat-memory-notice');
-    expect(notice.textContent).toContain('未续记');
-    expect(notice.textContent).toContain('重新说明型号');
+    expect(notice).toHaveTextContent('咨询记忆已过期，如需继续咨询同一商品，请重新提供型号。');
 
     // 重置后下一轮重新初始化；旧句柄不得再次出现。
     await submit('它的配件有哪些');
     await vi.waitFor(() => expect(chatHeaders(fetchMock, 1)[CHAT_CONTEXT_HEADER]).toBe('ctx-page-2'));
-    expect(issued).toBe(2);  });
+    expect(issued).toBe(2);
+  });
+
+  it('连续过期只显示一个轻提示，从最后一次起计时 5 秒', async () => {
+    stubFetch({ context: async () => Response.json({ contextId: 'ctx-page-1' }, { status: 201 }) });
+    render(<App />);
+    vi.useFakeTimers();
+    try {
+      const reset = () => noteChatContextState(new Headers({ [CHAT_CONTEXT_STATE_HEADER]: 'reset' }));
+      await act(async () => reset());
+      act(() => { vi.advanceTimersByTime(3000); });
+      await act(async () => reset());
+      act(() => { vi.advanceTimersByTime(4999); });
+      expect(screen.getByTestId('chat-memory-notice')).toHaveTextContent('咨询记忆已过期');
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(screen.queryByTestId('chat-memory-notice')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('顾客页的「清除咨询记忆」', () => {

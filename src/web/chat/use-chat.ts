@@ -6,6 +6,7 @@ import {
   type AddressFlowAction,
   type ExchangeFlowAction
 } from '../../shared/chat';
+import { FEEDBACK_TOKEN_HEADER, feedbackTokenSchema } from '../../shared/feedback';
 import type { ReturnFlowAction } from '../../shared/returns';
 import {
   CHAT_ANSWER_STREAM_HEADER,
@@ -36,6 +37,7 @@ export type ChatMessage =
       question: string;
       /** 终态到达前同一条消息先占位；只有已通过校验的响应才写入 response。 */
       response?: ChatResponse;
+      feedbackToken?: string;
       streamedAnswer?: string;
       draftRevision?: number;
       process?: TurnProcess;
@@ -129,14 +131,16 @@ export function useChat() {
     let firstTokenMs: number | undefined;
     let streamedAnswer = '';
 
-    function complete(response: ChatResponse, finalProcess?: TurnProcess): void {
+    function complete(response: ChatResponse, finalProcess?: TurnProcess, token?: string | null): void {
       if (controller.signal.aborted) return;
       // 有正文流时等最后一段字显示完，其他终态随结果立即清除本轮输入。
       const waitForText = Boolean(streamedAnswer) &&
         (response.status === 'answered' || response.status === 'multi_policy');
+      const eligible = token && feedbackTokenSchema.safeParse(token).success &&
+        ['answered', 'multi_policy', 'insufficient_evidence'].includes(response.status);
       setMessages((current) => current.map((item) => (
         item.id === pendingId && item.role === 'assistant'
-          ? { ...item, response, process: finalProcess, draftRevision: waitForText ? options.draftRevision : undefined }
+          ? { ...item, response, ...(eligible ? { feedbackToken: token } : {}), process: finalProcess, draftRevision: waitForText ? options.draftRevision : undefined }
           : item
       )));
       if (!waitForText) clearSubmittedDraft(options.draftRevision);
@@ -193,7 +197,7 @@ export function useChat() {
       // 行为与既有页面一致，只是没有阶段流程。
       // 没有可读流但带 JSON 响应体时，直接按 JSON 入口消费（兼容旧部署与测试替身）。
       if (!response.body && response.ok && typeof response.json === 'function') {
-        complete(chatResponseSchema.parse(await response.json()));
+        complete(chatResponseSchema.parse(await response.json()), undefined, response.headers?.get(FEEDBACK_TOKEN_HEADER));
         return;
       }
       if (!response.ok || !response.body) {
@@ -221,7 +225,7 @@ export function useChat() {
         if (!fallback.ok) {
           throw new ChatRequestError(DEFAULT_FAILURE_MESSAGE);
         }
-        complete(chatResponseSchema.parse(await fallback.json()));
+        complete(chatResponseSchema.parse(await fallback.json()), undefined, fallback.headers?.get(FEEDBACK_TOKEN_HEADER));
         return;
       }
 
@@ -231,6 +235,7 @@ export function useChat() {
       const decoder = new TextDecoder();
       let buffer = '';
       let finalResponse: ChatResponse | undefined;
+      let finalToken: string | undefined;
       let streamError: string | undefined;
       let streamErrorStatus: string | undefined;
 
@@ -255,6 +260,7 @@ export function useChat() {
           }
           if (event.type === 'final') {
             finalResponse = event.response;
+            finalToken = event.feedbackToken;
             if (event.totalMs !== undefined) {
               process.totalMs = event.totalMs;
             }
@@ -305,7 +311,7 @@ export function useChat() {
       const parsed = chatResponseSchema.parse(finalResponse);
       process.firstTokenMs = firstTokenMs;
       process.endedStatus = 'completed';
-      complete(parsed, process);
+      complete(parsed, process, finalToken);
     } catch (error) {
       // 中止的请求不写回，但要恢复输入可用；其余失败追加可重试消息。
       if (controller.signal.aborted) {

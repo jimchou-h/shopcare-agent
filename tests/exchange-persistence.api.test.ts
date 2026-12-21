@@ -178,7 +178,9 @@ describe('换货申请在数据卷重建后恢复', () => {
           ALTER TABLE exchange_flows DROP COLUMN reason_note;
           ALTER TABLE exchange_summaries DROP COLUMN reason_note;
           ALTER TABLE exchange_applications DROP COLUMN reason_note;
-          DELETE FROM schema_migrations WHERE version = 14;
+          DROP TABLE production_feedback_review;
+          DROP TABLE production_feedback;
+          DELETE FROM schema_migrations WHERE version IN (14, 15);
         `);
         expect(legacy.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.version)
           .toBe(13);

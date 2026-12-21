@@ -1,3 +1,4 @@
+import { createSqliteDemoRepository } from '../src/server/demo-session/repository';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import { cachedResponse, readCachedAnswer, writeCachedAnswer, type AnswerCacheStore } from '../src/server/chat/answer-cache';
@@ -144,6 +145,50 @@ describe('重复政策单问复用近期答复（#54）', () => {
       expect(store.set).not.toHaveBeenCalled();
     } finally {
       await app.close();
+    }
+  });
+
+  it('同文缓存命中只复用答复，反馈和诊断分别归属本轮', async () => {
+    const { store, map } = memoryStore();
+    const generate = generator();
+    const { records, tracer } = recording();
+    const repository = createSqliteDemoRepository({ databasePath: ':memory:' });
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek', deepseekApiKey: 'sk-test',
+        retrievalStrategy: 'rrf-rerank', policyAnswerChain: 'simplified', rerankEnabled: true,
+        answerCache: { enabled: true, url: 'redis://test', ttlMs: 600000, timeoutMs: 50, namespace: 'test' }
+      },
+      repository, generate, embeddingClient, rerankClient, handoffClassifier: classifier,
+      answerCacheStore: store, tracer
+    });
+    try {
+      const init = await app.inject({ method: 'POST', url: '/api/chat/context', payload: {} });
+      const cookie = String(init.headers['set-cookie']).split(';')[0]!;
+      await ask(app, cachedQuestion);
+      const rounds = [];
+      for (const reason of ['incomplete', 'incorrect']) {
+        const reply = await app.inject({
+          method: 'POST', url: '/api/chat', headers: { cookie }, payload: { question: cachedQuestion }
+        });
+        const feedbackToken = reply.headers['x-shopcare-feedback-token'];
+        const traceId = reply.headers['x-shopcare-trace-id'];
+        expect(feedbackToken).toMatch(/^[a-f0-9]{64}$/);
+        expect(traceId).toMatch(/^[a-f0-9]{32}$/);
+        const saved = await app.inject({
+          method: 'POST', url: '/api/chat/feedback', headers: { cookie }, payload: { feedbackToken, reason }
+        });
+        expect(saved.statusCode).toBe(200);
+        expect(JSON.stringify([records, ...map.values()])).not.toContain(feedbackToken);
+        rounds.push({ reason, trace_id: traceId });
+      }
+      expect(generate.generate).toHaveBeenCalledTimes(1);
+      expect(rounds[0]!.trace_id).not.toBe(rounds[1]!.trace_id);
+      expect(repository.database!.prepare('SELECT reason, trace_id FROM production_feedback ORDER BY reason').all())
+        .toEqual(rounds);
+    } finally {
+      await app.close();
+      repository.close();
     }
   });
 

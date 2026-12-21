@@ -1,3 +1,5 @@
+import { ChatIcon } from './chat-icon';
+import { FeedbackControl } from './feedback-control';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { Button } from 'antd';
 import type { ChatResponse } from '../../shared/chat';
@@ -10,6 +12,7 @@ const MAX_REVEAL_STEPS = 30;
 
 /** 只逐步显示已收到的 SSE 正文。合批送达的终态也等正文显示完再补上出处。 */
 export function PolicyReply({
+  feedbackToken,
   response,
   streamedAnswer = '',
   modeLabel,
@@ -18,6 +21,7 @@ export function PolicyReply({
   onScrollToLatest,
   onCancel
 }: {
+  feedbackToken?: string;
   response?: PolicyResponse;
   streamedAnswer?: string;
   modeLabel?: string;
@@ -81,15 +85,16 @@ export function PolicyReply({
         <p className="policy-reply__waiting" data-testid="pending-stage" role="status">正在生成回复…</p>
       )}
       {!response && <Button className="policy-reply__cancel" size="small" type="text" onClick={onCancel}>取消</Button>}
-      {(sources.length > 0 || modeLabel) && final && (
+      {(sources.length > 0 || modeLabel || feedbackToken) && final && (
         <div className="policy-reply__footer">
           {sources.length > 0 && (
             <details className="policy-sources" data-testid={final.status === 'answered' ? 'answer-source' : 'multi-sources'}>
-              <summary>{sources.every((source) => source.kind === 'product') ? '商品资料' : '政策依据'}</summary>
+              <summary><ChatIcon name="book" size={16} />{sources.every((source) => source.kind === 'product') ? '商品资料' : '政策依据'}<ChatIcon name="down" size={14} /></summary>
               <SourceList sources={sources} />
             </details>
           )}
-          {modeLabel && <span data-testid="answer-mode">{modeLabel}</span>}
+          {feedbackToken && <FeedbackControl token={feedbackToken} />}
+          {modeLabel && <span className="answer-mode" data-testid="answer-mode">{modeLabel}</span>}
         </div>
       )}
     </div>

@@ -43,6 +43,7 @@ src/
     returns/ 对话中的退货选择、资格摘要与提交反馈
   server/    Fastify 启动、路由装配、业务用例和外部服务接入
     chat/    站内问答入口、共用分流、政策响应与咨询记忆
+    feedback/ 未解决反馈的归属、保留和本地复核
     policy/  政策候选收集、正式生成与证据结算、兼容回答及受控回放
     policy-intent/ 政策条件核对和历史拆问计划校验
     handoff/ 人工工单、消息、订阅、历史与暂停接续
@@ -59,6 +60,7 @@ openspec/    进行中的 Change 和归档后的行为规格
 - `src/web/` 经同源 HTTP 使用服务端。`src/shared/` 收录双方实际使用的站内契约。供应商协议和凭证配置属于服务端。
 - `src/server/index.ts` 负责启动，`src/server/app.ts` 负责应用装配。复杂问答、查单、换货和转人工按业务能力就近组织，路由负责把 HTTP 请求交给对应业务入口。
 - 改问答时，从 `src/web/App.tsx` 或 `POST /api/chat` 开始，经 `src/server/chat/handle-chat-request.ts` 查分流。普通政策看 `chat/policy-response.ts` 和 `policy/answer-question.ts`，正式 C 不依赖评测侧的影子与冻结选择。回放装配单查 `src/server/app.ts` 和 `policy/replay-intent.ts`。改换货时，从 `src/web/exchange/exchange-panel.tsx` 或 `POST /api/exchange/preview` 开始，沿 `src/shared/exchange.ts` 找到 `src/server/exchange/` 的资格与幂等用例，最后对照换货测试。新增业务目录时同步更新这里的实际导航。
+- 改未解决反馈时，从 `src/web/chat/feedback-control.tsx` 经 `src/shared/feedback.ts` 查看 `src/server/feedback/`。核对 JSON 与 SSE 的凭据签发、访客归属、重复提交和本地复核。公开回归只能使用合成样例，严禁复制反馈记录与生产诊断 ID。
 - 改退货时，从 `src/web/App.tsx` 的退货入口或 `POST /api/chat` 开始，沿 `src/shared/returns.ts` 找到 `src/server/returns/` 的办理步骤和资格判断。确认由 `POST /api/returns/confirm` 接收，按编号回读走 `GET /api/returns/receipts/:applicationId`，退货工具在 `src/server/orders-mcp/` 注册。用 `tests/return-flow.api.test.ts` 核对办理过程。
 - 改人工接待时，从 `src/web/handoff/agent-page.tsx` 或 `GET /api/handoff/conversation` 开始。沿 `src/shared/handoff.ts` 找到 `src/server/handoff/handoff-conversation-route.ts` 和工单存储；通用意图规则仍在 `src/server/chat/handoff.ts`。用 `tests/handoff-chat.api.test.ts` 验证消息和状态，用 `tests/handoff-intent.api.test.ts` 验证原办理接续。
 

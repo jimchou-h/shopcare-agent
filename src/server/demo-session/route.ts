@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { DEMO_SESSION_COOKIE, readCookie, serializeSessionCookie } from '../http/cookies.js';
 import type { RateLimiter } from '../http/rate-limit.js';
 import { isTrustedSameOrigin, trustedRequestProtocol } from '../http/same-origin.js';
@@ -13,6 +13,8 @@ export interface DemoSessionRouteDeps {
   rateLimiter: RateLimiter;
   ttlMs?: number;
   now?: () => number;
+  /** 换发会话时作废该浏览器旧的反馈归属。 */
+  onSessionChanged?: (request: FastifyRequest) => void;
 }
 
 /**
@@ -70,6 +72,7 @@ export function registerDemoSessionRoute(
 
       // Cookie 下发：新建或换发令牌时写回浏览器，复用旧令牌不重复下发；secure 随请求协议决定。
       if (!existingSession) {
+        deps.onSessionChanged?.(request);
         reply.header(
           'set-cookie',
           serializeSessionCookie(DEMO_SESSION_COOKIE, token, {

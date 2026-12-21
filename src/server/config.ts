@@ -183,6 +183,11 @@ function readPackageVersion(): string | undefined {
   }
 }
 
+/** 读取部署声明的版本，缺省取 CI 修订号或包版本；各调用方校验其使用边界。 */
+export function readServiceVersion(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.SERVICE_VERSION?.trim() || env.GIT_SHA?.trim() || readPackageVersion();
+}
+
 /**
  * 解析导出标识：服务名固定，版本与环境由部署提供。
  *
@@ -193,7 +198,7 @@ function parseResourceIdentity(env: NodeJS.ProcessEnv): {
   serviceVersion?: string;
   deploymentEnvironment: string;
 } {
-  const rawVersion = env.SERVICE_VERSION?.trim() || env.GIT_SHA?.trim() || readPackageVersion();
+  const rawVersion = readServiceVersion(env);
   if (rawVersion && !SERVICE_VERSION_PATTERN.test(rawVersion)) {
     throw new ConfigError('SERVICE_VERSION 只支持字母、数字、点、下划线、加号和连字符，最多 64 字符。');
   }
@@ -331,7 +336,7 @@ export function parseAnswerCacheConfig(
     throw new ConfigError('ANSWER_CACHE_NAMESPACE 只支持小写字母开头的标识符，最多 32 字符。');
   }
   // 发布版本只影响缓存键：追踪关闭时也解析，校验失败仍只报变量名。
-  const rawVersion = env.SERVICE_VERSION?.trim() || env.GIT_SHA?.trim() || readPackageVersion();
+  const rawVersion = readServiceVersion(env);
   if (rawVersion && !SERVICE_VERSION_PATTERN.test(rawVersion)) {
     // 值可能来自任一变量；错误只提变量名，不回显具体值。
     throw new ConfigError('SERVICE_VERSION / GIT_SHA 只支持字母、数字、点、下划线、加号和连字符，最多 64 字符。');

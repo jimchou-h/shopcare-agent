@@ -28,6 +28,7 @@ export function modeLabel(mode?: ChatMode): string {
 }
 
 export function AssistantMessage({
+  feedbackToken,
   response,
   streamedAnswer,
   draftRevision,
@@ -50,6 +51,7 @@ export function AssistantMessage({
   messageId,
   onExchangeSubmissionChange
 }: {
+  feedbackToken?: string;
   response?: ChatResponse;
   streamedAnswer?: string;
   draftRevision?: number;
@@ -82,6 +84,7 @@ export function AssistantMessage({
   if (!response || response.status === 'answered' || response.status === 'multi_policy' || response.status === 'insufficient_evidence') {
     return (
       <PolicyReply
+        feedbackToken={feedbackToken}
         response={response}
         streamedAnswer={streamedAnswer}
         draftRevision={draftRevision}

@@ -110,6 +110,8 @@ export interface ChatRouteDeps {
   productCatalog?: import('../products/catalog.js').ProductCatalog;
   /** 同页咨询记忆；缺省不启用，缺省时带句柄的请求按无记忆处理。 */
   chatContext?: ChatContextStore;
+  /** 由 JSON 与 SSE 出口使用，业务处理和缓存不持有反馈凭据。 */
+  feedbackBindings?: import('../feedback/bindings.js').FeedbackBindings;
   repository: DemoRepository;
   handoffStore: HandoffStore;
   rateLimiter: RateLimiter;

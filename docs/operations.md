@@ -13,6 +13,7 @@
 | 想查什么 | 按顺序读 | 验证 |
 | --- | --- | --- |
 | 从提问到展示 | [提问组件](../src/web/chat/customer-chat.tsx) → [请求状态](../src/web/chat/use-chat.ts) → [JSON](../src/server/chat/route.ts) 或 [SSE](../src/server/chat/stream-route.ts) → [共用处理](../src/server/chat/handle-chat-request.ts) → [消息展示](../src/web/chat/assistant-message.tsx) | [普通请求](../tests/chat.api.test.ts)、[流式请求](../tests/chat-stream.api.test.ts) |
+| 未解决反馈如何复核 | [选择原因](../src/web/chat/feedback-control.tsx) → [核对归属](../src/server/feedback/bindings.ts) → [保存](../src/server/feedback/store.ts) → [本地操作](#未解决反馈) | [接口和清理](../tests/production-feedback.api.test.ts)、[复核竞争](../tests/feedback-review.test.ts)、[合成回归](../tests/feedback-regression.test.ts) |
 | 为什么追问换了商品 | [句柄与代次](../src/server/chat/request-context.ts) → [意图判断](../src/server/chat/resolve-intent.ts) → [商品与联合问答焦点](../src/server/chat/conversation-focus.ts) | [并发基线](../tests/concurrency-baseline.test.ts) |
 | 政策回答引用了哪条依据 | [问答编排](../src/server/policy/answer-question.ts) → [召回与精排](../src/server/policy/collect-candidates.ts) → [生成核验](../src/server/policy/validate-generation.ts)。数据来自 [语料](../src/server/faq/corpus.ts) 和 [向量索引](../src/server/faq/policy-vectors/) | [候选保护](../tests/candidate-protection.test.ts)、[索引加载](../tests/policy-vector-runtime.test.ts) |
 | 商品参数与政策一起问 | [商品定位](../src/server/products/target.ts) → [模板答复](../src/server/products/answer.ts) → [联合问答](../src/server/products/joint-answer.ts) | [联合回归](../tests/product-policy-joint.api.test.ts) |
@@ -352,6 +353,70 @@ TRACE_MODE=local pnpm dev
 页面通过同源 `POST /api/chat/stream` 接收 SSE。阶段事件随处理进度到达。页面以 `x-shopcare-answer-stream: 1` 协商流式正文，DeepSeek 生成的完整句子经过服务端引文核验和脱敏后，随 `answer_delta` 追加到同一条助手回复。`final` 提供出处与最终结果，直答或缓存命中时可直接显示。默认 `POST /api/chat` 继续返回 JSON。用页面每轮流程里的 Trace ID 可在本地轨迹或 Langfuse 回查同一轮阶段。取消会终止本轮浏览器连接和在途生成，重试建立新请求并独立记录流程。
 
 启用后 `POST /api/chat` 与 `POST /api/exchange/confirm` 的响应头带 `x-shopcare-trace-id`；按该 ID 可看到护栏、检索实际路线与降级原因、重排前后候选名次、证据采纳或澄清原因、查单结果，以及换货首次写入与幂等回执。`TRACE_MODE=langfuse` 会把同一套脱敏 Span 导出到 Langfuse（需 `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`）。字段允许列表、两个诊断案例与评测联动见 [docs/tracing.md](../docs/tracing.md)。
+
+## 未解决反馈
+
+顾客可在已完成的咨询回复下点「未解决」，选择一项原因再提交。消息只在当前页保留提交状态。反馈不会转人工、重发原问或修改订单。遇到失败可重试同一条，同轮只记录先提交的原因。凭据最长有效 30 分钟，切换访客、服务重启或超过 5,000 个临时绑定时可能提前失效。办理卡片、拦截、人工消息和未完成回复没有入口。
+
+### 在服务器查看
+
+仅限有数据库访问权的维护者。顾客页和模拟坐席页均无管理入口。本地先启动新版服务完成迁移，在项目根目录执行下列命令。默认库为 `data/shopcare.sqlite`，自定义路径需在当前终端显式设置 `DATABASE_PATH`。运行容器内可将 `pnpm feedback` 换成 `docker compose exec -T app node dist/server/feedback/cli.js`。
+
+```sh
+pnpm feedback summary
+pnpm feedback list
+pnpm feedback list <上一页最后一条的created_at> <该条id>
+pnpm feedback show <id>
+```
+
+汇总分别统计顾客原因、复核状态与工程归因。没有全部回答的曝光分母，不能推算解决率。单条详情可用[脱敏轨迹排障](tracing.md#从未解决反馈定位)，禁止把返回值粘进公开票或评测集。未启用追踪仍可收集反馈。
+
+### 复核与同题验证
+
+以下为 PowerShell 示例。在有权限的终端输入列表里的记录编号。先核实证据，命令只校验手工登记的数据和状态一致性，不会下载报告、判断答案或证明已经上线。
+
+```powershell
+$id = Read-Host '记录编号'
+pnpm feedback review $id '{"state":"inconclusive","cause":"other"}'
+```
+
+证据不足时用上面的终态。若能复现，另取一条待处理记录，按下面的路径登记。归因可选 routing、product、knowledge、retrieval、generation、tool、other。先以独立构造的公开问法编写同题断言，固定数据、判据、模式和控制条件。用 `pnpm eval:view` 复核报告兼容性并核对逐题判定，或查看同名自动化测试前后的实际结果。不能只看总分。示例 `pnpm exec vitest run tests/feedback-regression.test.ts` 复用公开题 policy-expanded-028，核对错用退款发起条款和正确回答到账时间两种替身，不修改冻结分母。
+
+```powershell
+$id = Read-Host '另一条待处理记录编号'
+$proof = @{
+  sample='policy-expanded-028'
+  dataset=(Get-FileHash scripts/eval/promptfoo/dataset/expanded-v1/policy.json).Hash.ToLowerInvariant()
+  criterion='arrival-v1'
+  mode='stub'
+  controls='fixed-v1'
+  oldVersion='initiation-v1'
+  oldReport='arrival-before'
+  oldResult='fail'
+}
+$decision = @{ state='reproduced'; cause='generation'; evidence=$proof }
+pnpm feedback review $id ($decision | ConvertTo-Json -Compress)
+# 核对候选同题通过后才执行以下操作
+$decision.state='verified'
+$proof.newVersion='arrival-v2'
+$proof.newReport='arrival-after'
+$proof.newResult='pass'
+pnpm feedback verify $id ($decision | ConvertTo-Json -Compress)
+```
+
+版本、报告与控制条件示例须替换为真实的受控标识。只接受短标识和 64 位小写十六进制数据摘要，模式用 stub 或 service。只有旧版失败且候选通过才可登记为已验证。漏题、待复核或条件变化时保留原状态。同一决定重试无副作用，冲突先重读。合成题公开维护，保留来源与预期，不附生产记录 ID、Trace ID 或实际问答，已见题不再作盲题。
+
+### 保留与回滚
+
+迁移 15 新建独立反馈与复核表。升级前做 SQLite 一致性备份，确认备份轮换与追踪保留策略。在线反馈自首次提交满 30 天不可查询，启动时与每 24 小时分批删除并级联清理复核记录。定时失败会告警并重试。启动清理失败时检查数据库权限、磁盘和锁，排除后再启动，不跳过清理。
+
+停止采集可回滚到前一应用版本，保留当前业务库，旧页面刷新后不再显示入口。旧版本不会自动清理反馈，回滚期由维护者每天在有备份且启用外键的维护连接中执行下列语句，恢复备份后先清理再开放服务。不要用旧库覆盖新订单。
+
+```sql
+PRAGMA foreign_keys = ON;
+DELETE FROM production_feedback
+WHERE created_at <= unixepoch('now','subsec') * 1000 - 2592000000;
+```
 
 ## 客服评测基线
 

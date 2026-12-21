@@ -318,6 +318,28 @@ const MIGRATIONS: readonly Migration[] = [
         }
       }
     }
+  },
+  {
+    version: 15,
+    // 反馈独立于订单和访客。删除反馈时级联回收复核状态与合成验证引用。
+    sql: `
+      CREATE TABLE IF NOT EXISTS production_feedback (
+        id TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL,
+        reason TEXT NOT NULL CHECK (reason IN ('off_topic', 'incorrect', 'incomplete', 'unresolved', 'other')),
+        response_status TEXT NOT NULL CHECK (response_status IN ('answered', 'insufficient_evidence', 'multi_policy')),
+        release_version TEXT NOT NULL,
+        trace_id TEXT
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS production_feedback_created_idx ON production_feedback(created_at, id);
+      CREATE TABLE IF NOT EXISTS production_feedback_review (
+        feedback_id TEXT PRIMARY KEY REFERENCES production_feedback(id) ON DELETE CASCADE,
+        state TEXT NOT NULL CHECK (state IN ('inconclusive', 'reproduced', 'verified')),
+        cause TEXT NOT NULL,
+        evidence TEXT NOT NULL
+      ) STRICT;
+    `
   }
 ];
 

@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { FEEDBACK_TOKEN_HEADER } from '../../shared/feedback.js';
 import { NOOP_REQUEST_TRACE, TRACE_HEADER } from '../tracing/index.js';
 import { handleChatRequest, type ChatRouteDeps } from './handle-chat-request.js';
 
@@ -18,8 +19,17 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
       reply.header(TRACE_HEADER, trace.traceId);
     }
     let failed = false;
+    const feedback = deps.feedbackBindings?.begin(request);
     try {
-      return await handleChatRequest(request, reply, deps, trace);
+      const response = await handleChatRequest(request, reply, deps, trace);
+      if (reply.statusCode === 200 && !reply.sent && !reply.raw.destroyed && !request.raw.aborted) {
+        const token = feedback?.issue(response, trace);
+        if (token) {
+          reply.header('cache-control', 'no-store');
+          reply.header(FEEDBACK_TOKEN_HEADER, token);
+        }
+      }
+      return response;
     } catch (error) {
       // 未处理异常由 Fastify 转成 500，此时 reply.statusCode 还是默认 200；
       // 先标记失败，结束轨迹时写真实结果。
@@ -27,6 +37,7 @@ export function registerChatRoute(app: FastifyInstance, deps: ChatRouteDeps): vo
       trace.setAttribute('httpStatus', 500);
       throw error;
     } finally {
+      feedback?.close();
       if (!failed) {
         // 正常返回以框架最终状态码为准（200/429/403/400/502 等）。
         trace.setAttribute('httpStatus', reply.statusCode);

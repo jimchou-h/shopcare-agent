@@ -11,7 +11,7 @@ import {
   resolveDevelopmentEnvironment
 } from './config.js';
 import { injectCspNonce } from './http/csp.js';
-import { renderFilingFooter } from './http/site-filing.js';
+import { applyFilingFooter, renderFilingFooter } from './http/site-filing.js';
 
 // 构建产物由 Vite 输出到 dist/web，生产环境由 Fastify 同源提供，
 // 避免前后端跨域并确保页面和 API 使用同一个访问地址。
@@ -39,7 +39,7 @@ async function main(): Promise<void> {
   // 页脚在 React 挂载点之外，首屏 HTML 即可查到。每次请求仍独立注入 CSP nonce。
   async function sendIndexHtml(request: FastifyRequest, reply: FastifyReply) {
     const html = await readFile(indexHtmlPath, 'utf8');
-    const page = footer ? html.replace('</body>', footer + '</body>') : html;
+    const page = applyFilingFooter(html, footer);
     return reply.type('text/html; charset=utf-8').send(injectCspNonce(page, request.cspNonce));
   }
 

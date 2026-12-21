@@ -11,3 +11,8 @@ export function renderFilingFooter(value: string | undefined): string {
     '<a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">' +
     number + '</a></footer>';
 }
+
+/** 页面自带本站备案号，部署配置只替换既有页脚，避免重复展示。 */
+export function applyFilingFooter(html: string, footer: string): string {
+  return footer ? html.replace(/<footer class="site-filing">[\s\S]*?<\/footer>/, footer) : html;
+}

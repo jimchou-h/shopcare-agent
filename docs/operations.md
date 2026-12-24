@@ -316,7 +316,7 @@ RETRIEVAL_STRATEGY=rrf-rerank POLICY_ANSWER_CHAIN=simplified pnpm start
 
 简化版 C 默认启用 `POLICY_PRECLASSIFICATION_ENABLED`。当前语料版本下的 `content/policy-route-audit.json` 只授权审核完整单问跳过分类。有效直答优先，其次尝试公共缓存，仍未命中时继续由 C 检索和答复。设置 `POLICY_PRECLASSIFICATION_ENABLED=false` 并重启服务可恢复原分流。办理中、待补单号和带个案内容的提问沿原有入口分流。口语查询订单状态时，模型只选 `order_query`，服务端从原问提取单号、核验访客归属后调用 MCP。
 
-跨退货/换货的省略追问按 [政策维度映射](../content/policies/policy-aspects.v1.json) 与 [上下文改写](../src/server/policy/contextual-query-rewrite.ts) 生成固定模板改写，仅用于同页有效且唯一的上轮已核验条款。生产默认 B（仅改写）只在锚点与明确短问同时成立时使用改写问召回，未触发或失效沿用 A 原问链路；A 保留为显式回退与评测基线，C（两条查询各做 BM25/向量召回后一次加权 RRF）保留为服务端评测对照能力、暂不默认启用。客户端请求与公开响应都没有策略组字段。上下文依赖追问绕过公共缓存与审核直答，JSON 与 SSE 共用同一判断。B/C 的精排与生成提示只带三个枚举槽位和固定维度短语，原问始终优先；追踪只记固定组别、实际路径、降级原因、条款 ID、计数与耗时。采用依据与统计例外见 [上下文改写提案](../openspec/changes/add-contextual-query-rewrite/proposal.md#adoption)。定向验证用 `pnpm vitest run tests/contextual-query-rewrite.test.ts tests/contextual-query-rewrite.api.test.ts`。
+跨退货/换货的省略追问按 [政策维度映射](../content/policies/policy-aspects.v1.json) 与 [上下文改写](../src/server/policy/contextual-query-rewrite.ts) 生成固定模板改写，仅用于同页有效且唯一的上轮已核验条款。生产默认 B（仅改写）只在锚点与明确短问同时成立时使用改写问召回，未触发或失效沿用 A 原问链路；A 保留为显式回退与评测基线，C（两条查询各做 BM25/向量召回后一次加权 RRF）保留为服务端评测对照能力、暂不默认启用。客户端请求与公开响应都没有策略组字段。上下文依赖追问绕过公共缓存与审核直答，JSON 与 SSE 共用同一判断。B/C 的精排与生成提示只带三个枚举槽位和固定维度短语，原问始终优先；追踪只记固定组别、实际路径、降级原因、条款 ID、计数与耗时。采用依据与统计例外见 [上下文改写提案](../openspec/changes/archive/2026-12-24-add-contextual-query-rewrite/proposal.md#adoption)。定向验证用 `pnpm vitest run tests/contextual-query-rewrite.test.ts tests/contextual-query-rewrite.api.test.ts`。
 
 ## 检查
 

@@ -1,6 +1,6 @@
 # Promptfoo与评测指标
 
-🟢 已实现 · 核对日期 2026-12-21 · [返回目录](../README.md)
+🟢 已实现 · 核对日期 2026-12-24 · [返回目录](../README.md)
 
 > 先问这个指标在测哪一环、哪些题进入分母。找到一条依据、找全依据、最终回答正确是三种不同成绩。
 
@@ -15,6 +15,8 @@ Hit@5 看前五是否至少出现一条目标证据。MRR@5 取首个命中的�
 ## 项目当前实现
 
 从 [pnpm eval](../../../scripts/eval/promptfoo/entry.ts) 进入，默认离线快速回归。只跑扩展政策集用 `pnpm eval --profile=expanded-v1 --suite=rag`。Promptfoo 执行测试、断言并产出逐题结果。分类用原生 equals 等断言，项目补充[调用完整性](../../../scripts/eval/promptfoo/native-verdict.ts)。
+
+默认只运行 intent 和 policy 两套公开快速集（`--profile=expanded-v1` 切换到各 100 题的扩展集）；安全、对话、双问和任务专项仅在显式传入 `--suite=security|conversation|multi-policy|tasks` 时运行，不进入默认、`all` 或扩展集，也不接受 `--profile`。`pnpm eval --list` 只列出公开快速集与扩展集的版本和题量，不触发执行。`report.json` 同时给出阻断退出的 `outcome.executionPassed`（计划完整、身份一致、无未授权缺测）与 `outcome.qualityPassed`（业务质量门槛，未配置时标为未评估），两者分列才看得出是执行不完整还是业务未达标；逐题明细只保留在 `<suite>/promptfoo-results.json`，`report.json` 投影冻结分母、分组指标与结果引用。
 
 [政策指标](../../../scripts/eval/promptfoo/policy-metrics.ts)从同一次判定和观测派生，区分精排后名次、实际入模与最终引用。检索分母用预期可答题，缺测另计。
 
@@ -60,6 +62,8 @@ Hit 只看前五中有没有至少一条。倒数名次只看第一条正确依�
 **为什么正确率外还看分母？** 只统计成功返回的题会隐藏超时。对照[分母测试](../../../tests/promptfoo-denominator.test.ts)和[政策指标测试](../../../tests/promptfoo-policy-metrics.test.ts)，核实缺测与无答案组。
 
 **假如第一名正好是 A，B 却排在第六，会怎样？** 单题命中与倒数名次都为 1，召回率只有 1/2。若问题要求两份依据，仍需看整题完整性。[语义裁判](LLM-as-a-Judge.md)可以辅助解释同义表达，无法补回缺失的检索记录。
+
+**如何核对入口行为与新增题目？** [登记回归测试](../../../tests/promptfoo-registered.test.ts)覆盖在合成版本追加同结构题后只增相应计划键、旧版与发布决策不变；[保留入口复核](../../../tests/retained-entries-verification.test.ts)核对发布、留出、三路、专项、旧查看器与裁判的完整和缺必测证据路径。维护命令与例外见[操作指南](../../operations.md#新增同类题的最小步骤与例外要求)。
 
 [设计边界](../../../openspec/specs/support-evaluation-baseline/spec.md) · [返回专题目录](../README.md#模块目录)
 

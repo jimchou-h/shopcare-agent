@@ -10,6 +10,17 @@ const marker = 'SYNTHETIC_PRIVATE_PROMPTFOO_SENTINEL';
 const engine = pathToFileURL(resolve('scripts/eval/promptfoo/private-engine.ts')).href;
 const loader = pathToFileURL(resolve('node_modules/tsx/dist/loader.mjs')).href;
 
+async function treeFiles(directory: string, prefix = ''): Promise<string[]> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const files: string[] = [];
+  for (const entry of entries) {
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) files.push(...await treeFiles(join(directory, entry.name), relative));
+    else files.push(relative);
+  }
+  return files;
+}
+
 async function runEngine(statements: string) {
   const directory = await mkdtemp(join(tmpdir(), 'shopcare-private-engine-'));
   try {
@@ -29,7 +40,7 @@ async function runEngine(statements: string) {
       child.on('error', reject);
       child.on('close', (code) => done({ code, messages, output }));
     });
-    const files = await readdir(directory);
+    const files = await treeFiles(directory);
     const frameworkFiles = files.filter((name) => name !== 'synthetic.mjs');
     for (const file of frameworkFiles) {
       expect(await readFile(join(directory, file), 'utf8')).not.toContain(marker);
@@ -80,10 +91,10 @@ report: expect.objectContaining({
     }) })]);
   }, 60_000);
 
-  it('超时和异常保留场景分母，阻止网络调用，只有有限的失败类别', async () => {
+  it('超时、网络、解析失败和异常保留场景分母，阻止网络调用，只有有限的失败类别', async () => {
     const result = await runEngine(`
       const marker = ${JSON.stringify(marker)};
-      const rows = ['timeout', 'fetch', 'tcp', 'diagnostic', 'passed'].map((id) => ({
+      const rows = ['timeout', 'fetch', 'tcp', 'parse', 'diagnostic', 'passed'].map((id) => ({
         id, group: 'synthetic-policy', revision: 'revised', role: id === 'diagnostic' ? 'diagnostic' : 'required',
         adapter: 'policy', question: marker, expectation: { status: 'insufficient_evidence' }
       }));
@@ -94,6 +105,7 @@ report: expect.objectContaining({
         });
         if (row.id === 'fetch') await fetch('https://example.invalid/' + marker);
         if (row.id === 'tcp') net.connect(443, marker);
+        if (row.id === 'parse') JSON.parse('{' + marker);
         if (row.id === 'diagnostic') return { status: 'review', reason: 'facts_unconfirmed', metrics: {} };
         return { status: 'passed', reason: 'matched', metrics: {} };
       }, 30);
@@ -107,17 +119,17 @@ report: expect.objectContaining({
       ok: false,
       gateReasons: ['network_blocked', 'mandatory_execution_error'],
       total: {
-        counts: { planned: 5, passed: 1, failed: 0, execution_error: 3, needs_review: 1, not_executed: 0 },
-        failureCategories: { timeout: 1, request_error: 2, facts_unconfirmed: 1 },
+        counts: { planned: 6, passed: 1, failed: 0, execution_error: 4, needs_review: 1, not_executed: 0 },
+        failureCategories: { timeout: 1, request_error: 3, facts_unconfirmed: 1 },
         metrics: {
           hitAt5: { numerator: 0, denominator: 0, value: null },
           noEvidenceFalseAnswer: { numerator: 0, denominator: 0, value: null },
-          missingObservations: { noEvidenceFalseAnswer: 5, modelCorrectRefusal: 5 }
+          missingObservations: { noEvidenceFalseAnswer: 6, modelCorrectRefusal: 6 }
         }
       },
       roles: {
         diagnostic: { counts: { planned: 1, needs_review: 1 } },
-        required: { counts: { planned: 4, execution_error: 3, passed: 1 } }
+        required: { counts: { planned: 5, execution_error: 4, passed: 1 } }
       }
     }]);
   }, 60_000);

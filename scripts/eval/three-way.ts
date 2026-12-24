@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,9 +9,21 @@ import { loadLocalEnv } from '../../src/server/config.js';
 import type { RetrievalObservation } from '../../src/server/chat/retrieval-route.js';
 import {
   createDeepSeekClient,
+  DEEPSEEK_ENDPOINT,
+  DEFAULT_MODEL,
   type DeepSeekGenerator
 } from '../../src/server/deepseek/client.js';
+import { createSiliconFlowEmbeddings, type EmbeddingClient } from '../../src/server/faq/vector.js';
+import { createSiliconFlowRerank, type RerankClient } from '../../src/server/faq/hybrid.js';
 import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
+import { parseThreeWayArgs, threeWayDatasetSchema, type ThreeWayAnswer, type ThreeWayCliOptions, type ThreeWayGenerationStatus, type ThreeWayRoute } from './three-way-contracts.js';
+import {
+  authorizeExternalPlan,
+  createBudgetedFetch,
+  ExternalCallBudget,
+  type ConfirmArgs,
+  type ExternalCallPlan
+} from './external-call-guard.js';
 import { createShadowIntentObserver, type ShadowVerdict } from './policy-intent-shadow.js';
 import { FROZEN_POLICY_CANDIDATE_SELECTION } from './frozen-policy-candidates.js';
 import {
@@ -19,19 +32,78 @@ import {
   shadowResponseFromHttp,
   SHADOW_EVAL_CONFIG
 } from './shadow.js';
-import {
-  parseThreeWayArgs,
-  threeWayDatasetSchema,
-  type ThreeWayAnswer,
-  type ThreeWayGenerationStatus,
-  type ThreeWayRoute
-} from './three-way-contracts.js';
 import { formatThreeWayMarkdown, runThreeWayComparison } from './three-way-runner.js';
 import { resolveThreeWayRuntime, type ThreeWayRuntime } from './three-way-runtime.js';
 
 const HOST = 'three-way.shopcare.test';
 const ORIGIN = `http://${HOST}`;
 const ROUTES: readonly ThreeWayRoute[] = ['A', 'B', 'C'];
+const DEFAULT_DATASET_PATH = 'scripts/eval/dataset/shadow-v1.json';
+const SILICONFLOW_EMBEDDING_ENDPOINT = 'https://api.siliconflow.cn/v1/embeddings';
+const SILICONFLOW_RERANK_ENDPOINT = 'https://api.siliconflow.cn/v1/rerank';
+const DEFAULT_EMBEDDING_MODEL = 'BAAI/bge-large-zh-v1.5';
+const DEFAULT_RERANK_MODEL = 'BAAI/bge-reranker-v2-m3';
+
+function sha256Text(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function countThreeWaySamples(raw: unknown): number {
+  if (!raw || typeof raw !== 'object') throw new Error('三路题集结构无效');
+  const samples = (raw as { samples?: unknown }).samples;
+  if (!Array.isArray(samples) || samples.length === 0) throw new Error('三路题集缺少样本');
+  return samples.length;
+}
+
+/**
+ * 冻结三路真机对照的外呼计划。自定义题集在授权前只接受声明摘要与题量，不读取正文；
+ * 默认公开题集摘要从冻结文件计算；模型标识取自当前进程环境，加载 .env 后须与计划一致。
+ */
+export function buildThreeWayRealPlan(
+  options: ThreeWayCliOptions,
+  env: NodeJS.ProcessEnv = process.env
+): { plan: ExternalCallPlan; confirmArgs: ConfirmArgs } {
+  if (options.generationMode !== 'real') {
+    throw new Error('只有 --generation-mode=real 才需要外呼计划');
+  }
+  if (!options.maxCalls || !Number.isSafeInteger(options.maxCalls) || options.maxCalls < 1) {
+    throw new Error('真实模式必须显式传入 --max-calls=<正整数> 后再确认预算');
+  }
+  const isDefault = resolve(options.datasetPath) === resolve(DEFAULT_DATASET_PATH);
+  let datasetDigest: string;
+  let cases: number;
+  if (isDefault) {
+    const raw = readFileSync(resolve(DEFAULT_DATASET_PATH), 'utf8');
+    datasetDigest = sha256Text(raw);
+    cases = countThreeWaySamples(JSON.parse(raw) as unknown);
+  } else {
+    if (!options.datasetDigest) {
+      throw new Error('自定义题集必须同时提供 --dataset-digest=<64位sha256>，授权前不读取题面');
+    }
+    if (options.cases === undefined) {
+      throw new Error('自定义题集必须同时提供 --cases=<正整数>，授权前不读取题面');
+    }
+    datasetDigest = options.datasetDigest;
+    cases = options.cases;
+  }
+  const model = env.DEEPSEEK_MODEL?.trim() || DEFAULT_MODEL;
+  const embeddingModel = env.EMBEDDING_MODEL?.trim() || DEFAULT_EMBEDDING_MODEL;
+  const rerankModel = env.RERANK_MODEL?.trim() || DEFAULT_RERANK_MODEL;
+  return {
+    plan: {
+      entry: 'eval:three-way',
+      suite: 'three-way',
+      steps: ['embedding', 'rerank', 'generate'],
+      candidates: ['A', 'B', 'C'],
+      providers: ['deepseek', 'siliconflow'],
+      models: [model, embeddingModel, rerankModel],
+      datasetDigest,
+      maxCalls: options.maxCalls,
+      minRequiredCalls: cases
+    },
+    confirmArgs: options.confirmArgs ?? { confirmBudget: false }
+  };
+}
 
 /**
  * C 的证据来源：只消费原问经可核验字段硬过滤后的候选。
@@ -77,11 +149,14 @@ function createApp(
   route: ThreeWayRoute,
   state: () => RouteState,
   runtime: ThreeWayRuntime,
-  baseGenerator: DeepSeekGenerator | undefined
+  baseGenerator: DeepSeekGenerator | undefined,
+  clients: { embeddingClient?: EmbeddingClient; rerankClient?: RerankClient }
 ): FastifyInstance {
   return buildApp({
     config: runtime.config,
     generate: recordingGenerator(baseGenerator, (ids) => state().baselineCalls.push([...ids])),
+    ...(clients.embeddingClient ? { embeddingClient: clients.embeddingClient } : {}),
+    ...(clients.rerankClient ? { rerankClient: clients.rerankClient } : {}),
     observeRoute: (observation) => {
       state().observation = observation;
     },
@@ -115,18 +190,74 @@ function generationStatus(
 }
 
 async function main(): Promise<void> {
+  const options = parseThreeWayArgs(process.argv.slice(2));
+  let authorization: ReturnType<typeof authorizeExternalPlan> | undefined;
+  let realPlan: ReturnType<typeof buildThreeWayRealPlan>['plan'] | undefined;
+  if (options.generationMode === 'real') {
+    const built = buildThreeWayRealPlan(options, process.env);
+    realPlan = built.plan;
+    authorization = authorizeExternalPlan(built.plan, built.confirmArgs);
+  }
   // 与正式服务一样优先读取仓库根目录 .env；容器环境变量仍然优先。
   loadLocalEnv(resolve(process.cwd(), '.env'));
-  const options = parseThreeWayArgs(process.argv.slice(2));
   const runtime = resolveThreeWayRuntime({ generationMode: options.generationMode });
+  const raw: unknown = JSON.parse(await readFile(options.datasetPath, 'utf8'));
+  if (realPlan) {
+    const datasetFile = readFileSync(resolve(options.datasetPath), 'utf8');
+    if (sha256Text(datasetFile) !== realPlan.datasetDigest) {
+      throw new Error('dataset_digest_mismatch：授权后题集内容发生变化，未创建客户端或外呼');
+    }
+    if (
+      runtime.reportConfig.model !== realPlan.models[0] ||
+      runtime.reportConfig.embeddingModel !== realPlan.models[1] ||
+      runtime.reportConfig.rerankModel !== realPlan.models[2]
+    ) {
+      throw new Error('三路真机配置与已确认计划不一致（模型或检索模型在授权后变化）');
+    }
+  }
+  const budget = authorization ? new ExternalCallBudget(authorization.maxCalls) : undefined;
+  const sharedFetch = budget
+    ? createBudgetedFetch({
+        budget,
+        routes: [
+          { provider: 'deepseek', model: runtime.model, endpoints: [DEEPSEEK_ENDPOINT] },
+          {
+            provider: 'siliconflow',
+            model: runtime.reportConfig.embeddingModel!,
+            endpoints: [SILICONFLOW_EMBEDDING_ENDPOINT]
+          },
+          {
+            provider: 'siliconflow',
+            model: runtime.reportConfig.rerankModel!,
+            endpoints: [SILICONFLOW_RERANK_ENDPOINT]
+          }
+        ]
+      })
+    : undefined;
   const baseGenerator =
     runtime.reportConfig.generationMode === 'real'
       ? createDeepSeekClient({
           apiKey: runtime.config.deepseekApiKey!,
-          model: runtime.model
+          model: runtime.model,
+          fetchImpl: sharedFetch
         })
       : undefined;
-  const raw: unknown = JSON.parse(await readFile(options.datasetPath, 'utf8'));
+  const embeddingClient =
+    runtime.reportConfig.generationMode === 'real' && runtime.config.siliconFlowApiKey
+      ? createSiliconFlowEmbeddings({
+          apiKey: runtime.config.siliconFlowApiKey,
+          model: runtime.reportConfig.embeddingModel!,
+          fetchImpl: sharedFetch
+        })
+      : undefined;
+  const rerankClient =
+    runtime.reportConfig.generationMode === 'real' && runtime.config.siliconFlowApiKey
+      ? createSiliconFlowRerank({
+          apiKey: runtime.config.siliconFlowApiKey,
+          model: runtime.reportConfig.rerankModel!,
+          fetchImpl: sharedFetch
+        })
+      : undefined;
   const parsed = threeWayDatasetSchema.safeParse(raw);
   if (!parsed.success) {
     const issues = parsed.error.issues
@@ -142,7 +273,7 @@ async function main(): Promise<void> {
   const apps = Object.fromEntries(
     ROUTES.map((route) => [
       route,
-      createApp(route, () => states[route]!, runtime, baseGenerator)
+      createApp(route, () => states[route]!, runtime, baseGenerator, { embeddingClient, rerankClient })
     ])
   ) as Record<ThreeWayRoute, FastifyInstance>;
 

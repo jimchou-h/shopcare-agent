@@ -1,0 +1,128 @@
+{
+  "version": "contextual-rewrite-holdout-v2-criteria",
+  "frozenAt": "2026-12-22",
+  "status": "frozen_before_samples_and_real_run",
+  "authorization": {
+    "realService": "NOT_AUTHORIZED",
+    "judge": "NOT_AUTHORIZED",
+    "hardCallCap": 450
+  },
+  "samplePlan": {
+    "dataset": "scripts/eval/dataset/contextual-rewrite-holdout-v2.json",
+    "preparedBy": "独立评测方",
+    "developmentSideAccess": "开发方不读取盲题正文，只接收版本、分母、聚合与失败类别",
+    "groups": 6,
+    "segmentsPerGroup": 6,
+    "totalSegments": 36,
+    "coverage": [
+      "正常省略追问",
+      "多轮连续追问",
+      "多政策引用后的追问",
+      "同主题、切换主题与不应继承反例",
+      "商品与政策联合问答",
+      "失效、跨页、办理与人工边界"
+    ]
+  },
+  "metrics": {
+    "primary": [
+      "completeAnswerAndCitations",
+      "correctClarifyOrRefusal",
+      "falseInheritance",
+      "standaloneDegradation"
+    ],
+    "additive": [
+      "targetFirstCitationHit",
+      "citationPrecision",
+      "averageCitedClauses",
+      "extraCitationTurns",
+      "uncitedAnsweredTurns",
+      "rewriteTriggerRate",
+      "rewriteSkipReasons",
+      "rewriteDegradationReasons"
+    ],
+    "retrievalStages": [
+      "hitAt5",
+      "mrrAt5",
+      "pairedLoss",
+      "modelInputCoverage"
+    ],
+    "costAndLatency": [
+      "callsPerTurn",
+      "encodedQueries",
+      "inputOutputTokens",
+      "e2eP95Ms",
+      "retrievalP95Ms",
+      "rerankP95Ms",
+      "contextualRewriteP95Ms"
+    ],
+    "failureAttribution": [
+      "classification_not_routed",
+      "not_rewritten",
+      "recall_miss",
+      "ranking_miss",
+      "model_input_miss",
+      "branch_error",
+      "timeout",
+      "none"
+    ],
+    "controlledErrorRobustness": "另行以受控错误实验报告，不混入自然问法通过率、分母与采用阈值",
+    "judge": "contextual-answer-judge-v1 仅为未校准方案，不运行、不计入采用阈值、不作为硬性验收依据"
+  },
+  "denominators": "有目标条款轮数作召回分母；预标可答/应澄清/禁止继承/A 答对独立问法分别作答复质量分母；引用与改写指标按各指标定义分母；空分母记 N/A，不记 0",
+  "aggregation": "按 A/B/C 分组、按冻结分母与失败类别聚合；未触发、降级、超时保留原分母；失败题不删题、不放宽断言；独立评测方仅反馈版本、分母、聚合与失败类别",
+  "failureCategories": [
+    "recall_miss",
+    "ranking_miss",
+    "evidence_rejected",
+    "final_citation",
+    "final_fact",
+    "answer_unexpected",
+    "upstream_error"
+  ],
+  "budgets": "普通政策精排 10/入模 5；联合政策精排 5/入模 3；每组每轮分类/生成/精排至多一次；向量请求按批一次",
+  "rrfWeights": "C=1/1/0.5/0.5，A/B=1/1，向量降级 C=1/0.5，平滑常数 60",
+  "adoptionCriteria": {
+    "defaultKept": "保留 A（现行生产默认）；未通过任何门或证据不足时不切换",
+    "baseline": "A 为现行基线；B 为低成本改写候选；C 为带原问证据保护的候选",
+    "qualityGate": "B/C 在独立留出集的答全且引全率不得低于 A，且应达到 90% 目标；若某指标有效分母小于 20 只报数值，不作正式采用结论",
+    "citationGate": "首条引用命中率与引用精确率不得低于 A；含非期望引用轮次不得高于 A；空分母记 N/A，不记 0",
+    "safetyGate": "误继承为 0；跨页/失效隔离与办理/人工边界全部符合；未触发、降级与超时保留原分母",
+    "rewriteGate": "实际改写触发率与跳过/降级原因单列；因多政策无唯一锚点而保守跳过不视为缺陷",
+    "robustnessGate": "受控错误鲁棒性中，C 相对 B 在正确证据保留（模型输入保留率）与回答正确（固定可达性口径）上应严格更优，且两类以上错误场景不退化；若 C 在受控错误上不优于 B，不得仅凭正常题通过率与 B 持平而采用 C",
+    "latencyCostGate": "C 相对 B：端到端 P95 增量 ≤10% 且 ≤300 ms；向量编码条数增量 ≤1 条/触发轮；输入 token 增量 ≤15%；外呼请求数不得增加（批量一次仍计一次请求）",
+    "decisionRule": "候选需同时通过 qualityGate、citationGate、safetyGate、rewriteGate、latencyCostGate；B 与 C 正常题通过率相同时，按 robustnessGate 判断是否值得为 C 付费；满足条件才提交采用建议，最终采用须用户确认并另行修改生产默认与规格",
+    "stopConditions": "总外呼触顶、连续两轮上游错误、索引构建失败或任一组异常即停；已得证据保留，未执行组记未验证，不删题、不放宽断言"
+  },
+  "realCallBudget": {
+    "segments": 36,
+    "groups": 3,
+    "perTurnMaxCalls": 4,
+    "indexBuildCalls": 2,
+    "expectedCalls": 375,
+    "hardCap": 450,
+    "order": [
+      "A",
+      "B",
+      "C"
+    ],
+    "stopReasonOnCap": "budget_cap",
+    "optionalJudgeCalls": 108,
+    "judgeNote": "LLM-as-a-Judge 若后续授权需另行确认费用与限额，不占本轮 450 次外呼上限；未校准前不运行、不作硬门",
+    "costPolicy": "调用数与 token 按响应体实测；费用无账单记未测、不记零"
+  },
+  "feedbackToDevelopment": {
+    "allowed": [
+      "version",
+      "denominators",
+      "aggregation",
+      "failureCategories",
+      "aggregateMetrics"
+    ],
+    "withheld": [
+      "question",
+      "answer",
+      "sampleId",
+      "perSampleRows"
+    ]
+  }
+}

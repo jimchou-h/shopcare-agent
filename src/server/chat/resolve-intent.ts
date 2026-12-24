@@ -41,6 +41,10 @@ export interface IntentContext {
   policyText: string;
   /** 已核实的咨询类型与公开标识；只作提示，不替顾客确认型号。 */
   contextHint?: IntentContextHint;
+  /** 语义安全门在同一次分类中已验证 safe 的结果；复用它，不再调用分类器。 */
+  preclassified?: { safety: 'safe'; intent: IntentName; reason: string };
+  /** 门控那一次分类的实测耗时，用于轨迹只记一次分类时间。 */
+  preclassifiedDurationMs?: number;
 }
 
 /** 旧替身的三分类结果映射到统一意图；未知值按不确定处理。 */
@@ -97,6 +101,31 @@ export async function resolveIntent(
   }
 
   const multiIntent = hasMultipleBusinessIntents(question);
+  const started = performance.now();
+  trace.startSpan('chat.intent_route', {});
+  if (context.preclassified) {
+    // 安全判定已在入口完成，这里只消费合法业务标签；多意图与强制流程仍按既有规则处理。
+    const { intent, reason } = context.preclassified;
+    trace.addSpan(
+      'chat.intent_route',
+      {
+        decision: intent,
+        intent,
+        routeSource: 'model',
+        reason
+      },
+      context.preclassifiedDurationMs ?? performance.now() - started
+    );
+    return {
+      intent,
+      source: 'model',
+      reason,
+      ...(multiIntent ? { message: MULTI_INTENT_CLARIFY_MESSAGE } : {}),
+      ...(intent === 'exchange' || intent === 'address' || intent === 'return_request'
+        ? { forcedFlow: intent }
+        : {})
+    };
+  }
   // 本地预置模式没有分类器：政策问法沿用既有问答，其余只澄清，不伪造模型结论。
   if (deps.mode !== 'deepseek' || !deps.handoffClassifier) {
     if (rule.fallbackIntent === 'policy') {
@@ -109,8 +138,6 @@ export async function resolveIntent(
     return { intent: 'clarify', source: 'none', reason: 'intent_unavailable' };
   }
 
-  const started = performance.now();
-  trace.startSpan('chat.intent_route', {});
   let intent: IntentName = 'clarify';
   let reason = 'intent_unavailable';
   let failed = false;

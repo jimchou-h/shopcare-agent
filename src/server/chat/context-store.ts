@@ -20,8 +20,8 @@ export type ChatFocusKind = 'product' | 'joint' | 'policy';
 /**
  * 一条可自动沿用的咨询焦点。
  *
- * 只保存服务端可核验的公开身份：SKU 与目录指纹、或公开政策主题。
- * 不保存问句、答复、订单号、手机号等原文，也不保存任何资格结论。
+ * 只保存服务端可核验的公开身份：SKU 与目录指纹、或公开政策主题及已核验条款 ID。
+ * 不保存问句、答复、顾客条件、订单号、手机号等自由文本，也不保存任何资格结论。
  */
 export interface ChatFocus {
   kind: ChatFocusKind;
@@ -29,6 +29,13 @@ export interface ChatFocus {
   catalogFingerprint?: string;
   policyTopic?: string;
   corpusVersion?: string;
+  /**
+   * 上轮最终政策出处去重后唯一、且在维度映射中登记的公开条款 ID。
+   * 仅用于下一轮判断省略追问的维度，不由客户端自填或从候选第一名推导。
+   */
+  verifiedPolicyId?: string;
+  /** 语料版本与映射指纹的组合身份；语料或映射换版后旧条款 ID 不再可用。 */
+  policyAspectVersion?: string;
 }
 
 /** 读取时核验过的归属摘要；只在服务端内部回传，不外发给页面、模型或轨迹。 */
@@ -72,6 +79,13 @@ export interface ChatContextStore {
   read: (input: ReadChatContextInput) => ChatContextSnapshot | undefined;
   /** 省略 focus 表示清除可沿用的焦点；代次或归属不符时不写入。 */
   commit: (snapshot: ChatContextSnapshot, change: { focus?: ChatFocus; now: number }) => boolean;
+  /**
+   * 仅失效本轮维度锚点：保留焦点其余字段（含仍有效的商品绑定），不写新焦点、不续期。
+   *
+   * 与 commit 共用过期、归属和代次校验：迟到结果不能清除更新的维度，也不能重建记录。
+   * 已发布澄清/证据不足走这里；取消、护栏、限流和未发布失败不调用任何提交方式。
+   */
+  invalidateAspect: (snapshot: ChatContextSnapshot, now: number) => boolean;
   /**
    * 按当前归属作废页句柄，供顾客主动清除。
    *
@@ -234,6 +248,27 @@ export function createChatContextStore(
       entry.lastAccessedAt = change.now;
       touch(key, entry);
       evictOverflow();
+      return true;
+    },
+
+    invalidateAspect(snapshot, now) {
+      const key = hashContextToken(snapshot.contextId);
+      const entry = entries.get(key);
+      if (!entry) return false;
+      // 与 commit 同口径：过期、绑定变化或代次不符都不能改动当前记录。
+      if (entry.expiresAt <= now) {
+        entries.delete(key);
+        return false;
+      }
+      if (entry.cookieDigest !== snapshot.binding.cookieDigest) return false;
+      if (anonymous(entry.visitorId) !== anonymous(snapshot.binding.visitorId)) return false;
+      if (entry.sequence !== snapshot.sequence) return false;
+      if (!entry.focus) return true;
+      // corpusVersion 还用于校验 policyTopic，不能顺带删除；只移除维度身份字段。
+      const focus = { ...entry.focus };
+      delete focus.verifiedPolicyId;
+      delete focus.policyAspectVersion;
+      entry.focus = focus;
       return true;
     },
 

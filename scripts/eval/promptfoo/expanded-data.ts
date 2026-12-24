@@ -260,11 +260,11 @@ function policyData(dir: URL) {
 }
 
 /** 供复核后生成冻结清单。只返摘要，不提供绕过运行前校验的样本入口。 */
-export function expandedFingerprint(suite: PromptfooSuite, dir = root) {
+export function expandedFingerprint(suite: 'intent' | 'policy', dir = root) {
   return fingerprint(suite === 'intent' ? intentData(dir) : policyData(dir));
 }
 
-function verify<T>(suite: PromptfooSuite, dir: URL, data: T): T {
+function verify<T>(suite: 'intent' | 'policy', dir: URL, data: T): T {
   const manifest = parse(frozen, read(new URL('manifest.json', dir)), 'manifest.json');
   if (manifest[suite] !== fingerprint(data)) throw new Error(`manifest.json ${suite} 冻结摘要不符`);
   return data;

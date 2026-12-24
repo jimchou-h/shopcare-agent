@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { FAQ_CORPUS_VERSION } from '../src/server/faq/corpus.js';
+import { loadPolicyAspects } from '../src/server/policy/policy-aspects.js';
 import {
   CHAT_CONTEXT_TTL_MS,
   createChatContextStore,
@@ -177,5 +179,89 @@ describe('咨询上下文存储：容量边界', () => {
     expect(store.read({ contextId: second.contextId, cookieDigest: COOKIE, now: T0 })).toBeUndefined();
     expect(store.read({ contextId: first.contextId, cookieDigest: COOKIE, now: T0 })).toBeDefined();
     expect(store.read({ contextId: third.contextId, cookieDigest: COOKIE, now: T0 })).toBeDefined();
+  });
+});
+
+/** 仅由服务端按已核验出处写入的维度锚点；不携带自由文本或顾客事实。 */
+const POLICY_FOCUS: ChatFocus = {
+  kind: 'policy',
+  policyTopic: '退货',
+  corpusVersion: '2026-12-02.1',
+  verifiedPolicyId: 'faq-return-shipping',
+  policyAspectVersion: 'policy-aspects.v1@4228ae4ca5c7cdc7'
+};
+
+describe('咨询上下文存储：政策维度锚点归属与失效', () => {
+  it('本人同页可沿用已核验条款，另一页、另一访客与伪造句柄不可读写或探测', () => {
+    const store = createChatContextStore();
+    const seeded = seed(store);
+    expect(
+      store.commit(seeded.snapshot!, { focus: POLICY_FOCUS, now: T0 })
+    ).toBe(true);
+
+    const samePage = store.read({
+      contextId: seeded.contextId, cookieDigest: COOKIE, now: T0 + 1000
+    });
+    expect(samePage?.focus).toEqual(POLICY_FOCUS);
+
+    const anotherPage = store.issue({ cookieDigest: COOKIE, now: T0 + 1000 });
+    expect(store.read({ contextId: anotherPage.contextId, cookieDigest: COOKIE, now: T0 + 1000 })?.focus)
+      .toBeUndefined();
+    // 复制句柄但缺少 Cookie 摘要或换成另一访客，均读不到任何字段。
+    expect(store.read({ contextId: seeded.contextId, cookieDigest: OTHER_COOKIE, now: T0 + 1000 }))
+      .toBeUndefined();
+    expect(store.read({ contextId: seeded.contextId, now: T0 + 1000 })).toBeUndefined();
+    expect(store.read({
+      contextId: seeded.contextId, cookieDigest: COOKIE, visitorId: 'visitor-b', now: T0 + 1000
+    })).toBeUndefined();
+    expect(store.commit(seeded.snapshot!, {
+      focus: { ...POLICY_FOCUS, verifiedPolicyId: 'faq-return-window' }, now: T0 + 1000
+    })).toBe(false);
+    expect(store.read({ contextId: seeded.contextId, cookieDigest: COOKIE, now: T0 + 1000 })?.focus)
+      .toEqual(POLICY_FOCUS);
+    expect(store.invalidate({
+      contextId: seeded.contextId, cookieDigest: OTHER_COOKIE, now: T0 + 1000
+    })).toBe(false);
+  });
+
+  it('清除后迟到提交不重建维度；30 分钟到期与容量淘汰均使旧条款不可用', () => {
+    const store = createChatContextStore();
+    const seeded = seed(store);
+    expect(store.commit(seeded.snapshot!, { focus: POLICY_FOCUS, now: T0 })).toBe(true);
+    expect(store.invalidate({ contextId: seeded.contextId, cookieDigest: COOKIE, now: T0 + 1000 })).toBe(true);
+    expect(store.commit(seeded.snapshot!, { focus: POLICY_FOCUS, now: T0 + 2000 })).toBe(false);
+    expect(store.read({ contextId: seeded.contextId, cookieDigest: COOKIE, now: T0 + 2000 }))
+      .toBeUndefined();
+
+    const expiring = createChatContextStore();
+    const old = seed(expiring);
+    expect(expiring.commit(old.snapshot!, { focus: POLICY_FOCUS, now: T0 })).toBe(true);
+    expect(expiring.read({
+      contextId: old.contextId, cookieDigest: COOKIE, now: T0 + CHAT_CONTEXT_TTL_MS
+    })).toBeUndefined();
+
+    const bounded = createChatContextStore({ maxEntries: 1 });
+    const evicted = seed(bounded);
+    expect(bounded.commit(evicted.snapshot!, { focus: POLICY_FOCUS, now: T0 })).toBe(true);
+    bounded.issue({ cookieDigest: COOKIE, now: T0 + 1000 });
+    expect(bounded.read({ contextId: evicted.contextId, cookieDigest: COOKIE, now: T0 + 1000 }))
+      .toBeUndefined();
+  });
+
+  it('语料或映射换版后旧锚点身份不符，读取方按无维度处理', () => {
+    const store = createChatContextStore();
+    const seeded = seed(store);
+    expect(store.commit(seeded.snapshot!, { focus: POLICY_FOCUS, now: T0 })).toBe(true);
+    const focus = store.read({ contextId: seeded.contextId, cookieDigest: COOKIE, now: T0 + 1000 })?.focus;
+    const aspects = loadPolicyAspects();
+    expect(aspects.ok).toBe(true);
+    if (!aspects.ok || !focus) return;
+
+    const usable = (candidate: ChatFocus | undefined) =>
+      candidate?.corpusVersion === FAQ_CORPUS_VERSION &&
+      candidate?.policyAspectVersion === aspects.map.identity;
+    expect(usable(focus)).toBe(true);
+    expect(usable({ ...focus, corpusVersion: '2027-01-01.1' })).toBe(false);
+    expect(usable({ ...focus, policyAspectVersion: 'policy-aspects.v2@another-fp' })).toBe(false);
   });
 });

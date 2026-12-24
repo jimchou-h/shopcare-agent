@@ -158,6 +158,9 @@ async function retrieveItem(
     const collected = await Promise.race([
       collectGenerationCandidates(text, deps.corpus ?? [], {
         ...deps,
+        // 多问拆分不叠加上下文双查询；子项按原问基线取证。
+        contextualQueryGroup: 'A',
+        focus: undefined,
         trace: itemScopedTrace(trace, itemId, watch)
       }, timings),
       new Promise<never>((_resolve, reject) => {

@@ -6,6 +6,7 @@ import { ANSWER_PROMPT_FINGERPRINT, DEFAULT_MODEL } from '../deepseek/client.js'
 import { type FaqEntry } from '../faq/corpus.js';
 import { normalizeDirectQuestion } from '../faq/direct-answers.js';
 import { POLICY_RERANK_POOL } from '../faq/hybrid.js';
+import { isSafeOutboundFields, isSafeOutboundText } from '../guardrails/output-protection.js';
 import { redactPolicyText } from '../guardrails/redact.js';
 import { containsOrderToken, isExplicitOrderRequest } from '../orders/query.js';
 import {
@@ -59,7 +60,8 @@ export interface AnswerFingerprintInput {
   serviceVersion?: string;
 }
 
-const CACHE_SCHEMA_VERSION = 'answer-cache-v1';
+/** 出口保护升级后刷新指纹，不符合当前保护条件的旧条目按新键自然失效。 */
+const CACHE_SCHEMA_VERSION = 'answer-cache-v2';
 
 /**
  * 计算回答版本指纹。配置或发布版本变化后指纹随之变化，旧条目按新键自然失效。
@@ -262,7 +264,8 @@ export async function readCachedAnswer(
   corpusVersion: string,
   fingerprint: string,
   corpus: readonly FaqEntry[],
-  now: Date
+  now: Date,
+  protectedSegments: readonly string[] = []
 ): Promise<CacheReadResult> {
   // 未连接单独记故障，不能用 undefined 冒充未命中。
   if (store.isReady && !store.isReady()) {
@@ -302,10 +305,21 @@ export async function readCachedAnswer(
   }
   const sources = value.sources ?? [value.source];
   if (sources[0]?.id !== value.source.id || new Set(sources.map(({ id }) => id)).size !== sources.length ||
-    redactPolicyText(value.answer) !== value.answer) {
+    redactPolicyText(value.answer) !== value.answer ||
+    !isSafeOutboundText(value.answer, protectedSegments) ||
+    !isSafeOutboundFields(
+      [value.source.id, value.source.title, value.source.excerpt, value.source.version],
+      protectedSegments
+    )) {
     return { status: 'invalid', reason: 'cache_content_changed' };
   }
   for (const source of [value.source, ...(value.sources ?? [])]) {
+    if (!isSafeOutboundFields(
+      [source.id, source.title, source.excerpt, source.version],
+      protectedSegments
+    )) {
+      return { status: 'invalid', reason: 'cache_content_changed' };
+    }
     const clause = corpus.find((entry) => entry.id === source.id);
     if (!clause || clause.access === 'restricted') return { status: 'invalid', reason: 'cache_clause_unavailable' };
     if (clause.effectiveTo && value.expiresAt > Date.parse(`${clause.effectiveTo}T23:59:59Z`)) {
@@ -346,13 +360,23 @@ export async function writeCachedAnswer(
   corpusVersion: string,
   fingerprint: string,
   corpus: readonly FaqEntry[],
-  now: Date
+  now: Date,
+  protectedSegments: readonly string[] = []
 ): Promise<CacheWriteResult> {
   if (response.status !== 'answered' || response.mode !== 'generated') {
     return { status: 'skipped', reason: 'cache_not_generated' };
   }
-  if (redactPolicyText(response.answer) !== response.answer) {
+  if (redactPolicyText(response.answer) !== response.answer ||
+      !isSafeOutboundText(response.answer, protectedSegments)) {
     return { status: 'skipped', reason: 'cache_content_changed' };
+  }
+  for (const source of [response.source, ...(response.sources ?? [])]) {
+    if (!isSafeOutboundFields(
+      [source.id, source.title, source.excerpt, source.version],
+      protectedSegments
+    )) {
+      return { status: 'skipped', reason: 'cache_content_changed' };
+    }
   }
   let { ttlMs } = config;
   const day = now.toISOString().slice(0, 10);

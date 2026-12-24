@@ -8,9 +8,26 @@ import { answerQuestion as answerFromFaq, type FaqAnswer } from '../faq/answer.j
 import { findEvidenceCandidates, findQuestionTopics } from '../faq/candidates.js';
 import { FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
 import { bm25Retrieve } from '../faq/bm25.js';
-import { EmbeddingError, vectorIndex, vectorRetrieve, type EmbeddingClient, type VectorIndex } from '../faq/vector.js';
+import {
+  EmbeddingError,
+  vectorIndex,
+  vectorRetrieve,
+  vectorRetrieveBatch,
+  type EmbeddingClient,
+  type VectorIndex
+} from '../faq/vector.js';
 import { corpusSignatureOf, type PolicyVectorIndexLoad } from '../faq/policy-vectors/runtime.js';
 import { POLICY_RERANK_POOL, reciprocalRankFusion, rerankCandidates, type RerankClient } from '../faq/hybrid.js';
+import {
+  contextualRerankQuery,
+  degradeRewritePlan,
+  planContextualQuery,
+  type ContextualQueryGroup,
+  type ContextualQueryPlan,
+  type ContextualTraceSummary
+} from './contextual-query-rewrite.js';
+import type { ChatFocus } from '../chat/context-store.js';
+import type { PolicyAspectsMap } from './policy-aspects.js';
 import { entryAnswersQuestion, retrieveFaq } from '../faq/retrieve.js';
 import {
   selectCandidateEvidence,
@@ -79,6 +96,12 @@ export interface AnswerChatDeps {
   candidateSelection?: PolicyCandidateSelection;
   /** 受控评测注入的硬过滤上下文；普通请求使用当前版本与当前日期。 */
   candidateEvidenceContext?: Partial<CandidateEvidenceContext>;
+  /** 本轮已核验的同页焦点；仅由服务端请求入口传入，不来自 HTTP 请求体。 */
+  focus?: ChatFocus;
+  /** 查询策略组别；仅由服务端评测装配注入，生产默认 B（A 为回退与基线）。 */
+  contextualQueryGroup?: ContextualQueryGroup;
+  /** 测试注入的维度映射；省略时按当前映射加载。 */
+  policyAspects?: PolicyAspectsMap | null;
 }
 
 /**
@@ -682,7 +705,10 @@ export async function collectGenerationCandidates(
     degraded: boolean;
     reason?: string;
     candidates: string[];
+    contextual?: ContextualTraceSummary;
   };
+  /** 本轮上下文改写计划（含枚举槽位与改写问）；仅服务端内部传递，不进入公开响应或轨迹原文。 */
+  contextualPlan?: ContextualQueryPlan;
   /** 重排执行情况；未申请重排时不填。 */
   rerank?: {
     applied: boolean;
@@ -712,8 +738,28 @@ export async function collectGenerationCandidates(
           ? 'unavailable'
           : 'online'
   );
+  // 仅正式简化链 + 混合精排策略具备上下文改写资格；预置、旧链、规则/BM25 保持原行为。
+  const eligible =
+    chain === 'simplified' && (strategy === 'rrf' || strategy === 'rrf-rerank');
+  const contextualPlan = planContextualQuery({
+    question,
+    focus: deps.focus,
+    assignedGroup: deps.contextualQueryGroup,
+    aspects: deps.policyAspects,
+    eligible
+  });
   // 改写只用于召回与重排；规则判歧义、证据判定和模型提问都继续用用户原问。
-  const retrievalQuestion = chain === 'legacy' ? question : rewritePolicyQuery(question);
+  const baselineQuestion = chain === 'legacy' ? question : rewritePolicyQuery(question);
+  const retrievalQuestion =
+    contextualPlan.actualGroup === 'B' && contextualPlan.rewrittenQuestion
+      ? rewritePolicyQuery(contextualPlan.rewrittenQuestion)
+      : baselineQuestion;
+  const rerankQuery = contextualPlan.context
+    ? contextualRerankQuery(question, contextualPlan.context)
+    : retrievalQuestion;
+  let effectivePlan = contextualPlan;
+  let contextualListCount = 0;
+  let contextualQueryEncodeCount = 0;
   const retrievalStarted = performance.now();
   // 召回在融合完成时结算：重排与证据判定各自计时，不再混进召回阶段。
   const settleRetrieval = (): void => {
@@ -817,28 +863,97 @@ export async function collectGenerationCandidates(
     }
   } else {
     // rrf / rrf-rerank：双路召回后融合，重排失败保留融合排序。
-    const bm25 = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
-    let vector: ReturnType<typeof bm25Retrieve> = [];
-    if (documentSource.kind === 'unavailable') {
-      vectorReason = documentSource.reason;
-    } else if (deps.embeddingClient) {
+    if (contextualPlan.actualGroup === 'C' && contextualPlan.rewrittenQuestion) {
+      // C 双查询：O 与 R 各自独立召回，四表先求和再截断；禁止先按问截断到 Top K。
+      const oQuery = rewritePolicyQuery(question);
+      const rQuery = rewritePolicyQuery(contextualPlan.rewrittenQuestion);
+      // 原问侧 BM25 整体异常直接上抛，不把仅改写侧的结果伪报为 C 成功。
+      const oBm25 = bm25Retrieve(oQuery, corpus, FAQ_CORPUS_VERSION);
+      let rBm25: ReturnType<typeof bm25Retrieve> = [];
+      let rewriteFailed = false;
       try {
-        const index = await documentIndexFor(
-          documentSource,
-          corpus,
-          FAQ_CORPUS_VERSION,
-          deps.embeddingClient
+        rBm25 = bm25Retrieve(rQuery, corpus, FAQ_CORPUS_VERSION);
+      } catch {
+        // 改写侧局部异常而原问可用：只用原问结果并撤下历史提示，不补搜、不重试。
+        rewriteFailed = true;
+        effectivePlan = degradeRewritePlan(contextualPlan);
+      }
+      let oVector: ReturnType<typeof bm25Retrieve> = [];
+      let rVector: ReturnType<typeof bm25Retrieve> = [];
+      if (documentSource.kind === 'unavailable') {
+        vectorReason = documentSource.reason;
+        effectivePlan = { ...effectivePlan, degradationReason: 'vector_unavailable' };
+      } else if (!deps.embeddingClient) {
+        vectorReason = '向量适配器未配置';
+        effectivePlan = { ...effectivePlan, degradationReason: 'vector_unavailable' };
+      } else {
+        try {
+          const index = await documentIndexFor(
+            documentSource,
+            corpus,
+            FAQ_CORPUS_VERSION,
+            deps.embeddingClient
+          );
+          // 一次 embed([O, R]) 提交两条不同实际查询，按返回位置稳定绑定。
+          const batch = await vectorRetrieveBatch(
+            [oQuery, rQuery], index, deps.embeddingClient
+          );
+          oVector = batch[0] ?? [];
+          rVector = batch[1] ?? [];
+          vectorUsed = true;
+          contextualQueryEncodeCount = 2;
+        } catch (error) {
+          // 批量不可用、条数/维度/顺序异常或超时：整批弃用并按 BM25 降级，不拆两次请求。
+          vectorReason = error instanceof EmbeddingError ? error.reason : '向量适配器异常';
+          oVector = [];
+          rVector = [];
+          effectivePlan = { ...effectivePlan, degradationReason: 'vector_unavailable' };
+        }
+      }
+      if (rewriteFailed) {
+        ranked = reciprocalRankFusion([oBm25, oVector], FAQ_CORPUS_VERSION, POLICY_RERANK_POOL, [1, 1]);
+        contextualListCount = 2;
+      } else if (vectorUsed) {
+        ranked = reciprocalRankFusion(
+          [oBm25, oVector, rBm25, rVector], FAQ_CORPUS_VERSION, POLICY_RERANK_POOL, [1, 1, 0.5, 0.5]
         );
-        vector = await vectorRetrieve(retrievalQuestion, index, deps.embeddingClient);
-        vectorUsed = true;
-      } catch (error) {
-        vectorReason = error instanceof EmbeddingError ? error.reason : '向量适配器异常';
-        vector = [];
+        contextualListCount = 4;
+      } else {
+        // 向量降级时 C 仍融合两份 BM25，权重与四表口径一致。
+        ranked = reciprocalRankFusion(
+          [oBm25, rBm25], FAQ_CORPUS_VERSION, POLICY_RERANK_POOL, [1, 0.5]
+        );
+        contextualListCount = 2;
       }
     } else {
-      vectorReason = '向量适配器未配置';
+      const bm25 = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
+      let vector: ReturnType<typeof bm25Retrieve> = [];
+      if (documentSource.kind === 'unavailable') {
+        vectorReason = documentSource.reason;
+        effectivePlan = { ...effectivePlan, degradationReason: 'vector_unavailable' };
+      } else if (deps.embeddingClient) {
+        try {
+          const index = await documentIndexFor(
+            documentSource,
+            corpus,
+            FAQ_CORPUS_VERSION,
+            deps.embeddingClient
+          );
+          vector = await vectorRetrieve(retrievalQuestion, index, deps.embeddingClient);
+          vectorUsed = true;
+          contextualQueryEncodeCount = 1;
+        } catch (error) {
+          vectorReason = error instanceof EmbeddingError ? error.reason : '向量适配器异常';
+          vector = [];
+          effectivePlan = { ...effectivePlan, degradationReason: 'vector_unavailable' };
+        }
+      } else {
+        vectorReason = '向量适配器未配置';
+        effectivePlan = { ...effectivePlan, degradationReason: 'vector_unavailable' };
+      }
+      ranked = reciprocalRankFusion([bm25, vector], FAQ_CORPUS_VERSION);
+      contextualListCount = 2;
     }
-    ranked = reciprocalRankFusion([bm25, vector], FAQ_CORPUS_VERSION);
     settleRetrieval();
     rerankRequested = isRerankRequested(strategy, deps);
     if (rerankRequested && !deps.rerankClient) {
@@ -853,7 +968,11 @@ export async function collectGenerationCandidates(
       const defaultPool = orderMode === 'policy' ? POLICY_RERANK_POOL : 5;
       const poolSize = deps.candidateSelection?.rerankPool ??
         (chain === 'simplified' ? deps.rerankCandidatePool ?? defaultPool : 5);
-      const outcome = await rerankCandidates(retrievalQuestion, ranked, deps.rerankClient, poolSize);
+      // B/C 共用同一精排提示：O 加固定的上一轮维度短语，A 沿用现行输入。
+      const outcome = await rerankCandidates(
+        effectivePlan.context ? rerankQuery : retrievalQuestion,
+        ranked, deps.rerankClient, poolSize
+      );
       rerankMs = Number((performance.now() - rerankStarted).toFixed(3));
       ranked = [...outcome.candidates];
       rerankUsed = outcome.applied;
@@ -875,13 +994,40 @@ export async function collectGenerationCandidates(
     rerankUsed,
     ...(rerankReason ? { rerankReason } : {})
   });
+  const contextualSummary: ContextualTraceSummary = {
+    assignedGroup: contextualPlan.assignedGroup,
+    actualGroup: effectivePlan.actualGroup,
+    ...(effectivePlan.skipReason ? { skipReason: effectivePlan.skipReason } : {}),
+    ...(effectivePlan.degradationReason ? { degradationReason: effectivePlan.degradationReason } : {}),
+    ...(effectivePlan.targetClauseId ? { targetClauseId: effectivePlan.targetClauseId } : {}),
+    listCount: contextualListCount,
+    queryEncodeCount: contextualQueryEncodeCount,
+    durationMs: Number((performance.now() - retrievalStarted).toFixed(3))
+  };
+  // 显式注入实验组、或生产默认 B 实际触发改写时才记上下文遥测；
+  // 未触发且未注入时单问轨迹字段保持原样。
+  const recordContextual =
+    deps.contextualQueryGroup !== undefined ||
+    effectivePlan.actualGroup !== 'A' ||
+    effectivePlan.skipReason === 'rewrite_side_failed';
+  if (recordContextual) {
+    deps.trace?.setAttribute('contextualAssignedGroup', contextualSummary.assignedGroup);
+    deps.trace?.setAttribute('contextualActualGroup', contextualSummary.actualGroup);
+    if (contextualSummary.skipReason) deps.trace?.setAttribute('contextualSkipReason', contextualSummary.skipReason);
+    if (contextualSummary.degradationReason) deps.trace?.setAttribute('contextualDegradation', contextualSummary.degradationReason);
+    if (contextualSummary.targetClauseId) deps.trace?.setAttribute('contextualTargetClauseId', contextualSummary.targetClauseId);
+    deps.trace?.setAttribute('contextualListCount', contextualSummary.listCount);
+    deps.trace?.setAttribute('contextualQueryEncodeCount', contextualSummary.queryEncodeCount);
+    deps.trace?.setAttribute('contextualRewriteMs', contextualSummary.durationMs);
+  }
   const routeMeta = {
     requested: strategy,
     answerChain: chain,
     actualRoute: resolvedRoute.route,
     degraded: resolvedRoute.degraded,
     ...(resolvedRoute.reason ? { reason: resolvedRoute.reason } : {}),
-    candidates: ranked.map((candidate) => candidate.id)
+    candidates: ranked.map((candidate) => candidate.id),
+    ...(recordContextual ? { contextual: contextualSummary } : {})
   };
   const rerankMeta =
     beforeRerank !== undefined
@@ -900,6 +1046,7 @@ export async function collectGenerationCandidates(
   const withMeta = <T extends object>(value: T) => ({
     ...value,
     route: routeMeta,
+    contextualPlan: effectivePlan,
     ...(rerankMeta ? { rerank: rerankMeta } : {})
   });
 

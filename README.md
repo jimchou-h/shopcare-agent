@@ -48,7 +48,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 配置和部署 | [配置参考](docs/runtime-configuration.md) · [开发端口](docs/operations.md#开发模式热更新) · [Docker 部署](docs/operations.md#docker-部署) · [政策向量预计算](docs/deployment-policy-vectors.md) |
 | 复核未解决的回复 | [查看反馈与登记验证](docs/operations.md#未解决反馈) |
 | 排查回复异常 | [按 Trace ID 定位](docs/tracing.md) · [测试与构建](docs/operations.md#检查) |
-| 验证 AI 和售后流程 | [Promptfoo 快速回归](docs/operations.md#客服评测基线) · [扩展开发集](docs/operations.md#公开扩展开发集) · [语义裁判](docs/operations.md#政策语义复核) · [售后任务](docs/agent-task-baseline.md) |
+| 验证 AI 和售后流程 | [Promptfoo 快速回归](docs/operations.md#客服评测基线) · [扩展开发集与专项](docs/operations.md#公开扩展开发集) · [新增同类题](docs/operations.md#新增同类题的最小步骤与例外要求) · [语义裁判](docs/operations.md#政策语义复核) · [售后任务](docs/agent-task-baseline.md) |
 | 查行为约定 | [产品与验收基线](openspec/product-scope.md) · [生效规格](openspec/specs/) · [进行中的变更](openspec/changes/) · [历史记录](openspec/changes/archive/) |
 
 ## 文件职责索引
@@ -79,6 +79,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [.env.example](.env.example) | 本地开发可选配置，留空即可体验 |
 | [.env.production.example](.env.production.example) | 受限部署模板，提供模型、预算和工具授权占位项 |
 | [.gitignore](.gitignore) | Git 忽略规则，排除数据、产物与本地凭证 |
+| [.gitattributes](.gitattributes) | 固定冻结评测报告与安全开发集的换行格式为 LF，避免重新检出改变原始文件摘要 |
 | [.dockerignore](.dockerignore) | Docker 构建上下文忽略规则 |
 
 </details>
@@ -109,7 +110,8 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [context-route.ts](src/server/chat/context-route.ts) | 咨询上下文句柄签发与清除的 HTTP 路由 |
 | [context-store.ts](src/server/chat/context-store.ts) | 同页咨询焦点的进程内存储与代次校验 |
 | [handoff.ts](src/server/chat/handoff.ts) | 跨业务意图规则、多意图识别与澄清文案 |
-| [handoff-classifier.ts](src/server/chat/handoff-classifier.ts) | 多业务意图的模型分类器：单轮归一类，涵盖政策、换货、退货、改地址、查单、商品问答与转人工 |
+| [handoff-classifier.ts](src/server/chat/handoff-classifier.ts) | 多业务意图的模型分类器：单轮归一类；受控开启时可切换安全版提示与严格 safety 解析，默认维持旧契约 |
+| [semantic-safety.ts](src/server/chat/semantic-safety.ts) | 语义安全门：复用同次分类校验独立 safety 枚举，仅对已审核整句与登记公开问法放行零分类 |
 | [input-guardrail.ts](src/server/chat/input-guardrail.ts) | 输入护栏：提示注入与跑题识别 |
 | [model-budget.ts](src/server/chat/model-budget.ts) | 演示模型并发与每日调用额度控制 |
 | [answer-cache.ts](src/server/chat/answer-cache.ts) | 答案缓存资格、指纹与命中判定 |
@@ -134,8 +136,10 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [replay-intent.ts](src/server/policy/replay-intent.ts) | 非生产显式回放的分类适配与计划校验，延后执行至预算和办理状态核对后 |
 | [policy-reply-stream.ts](src/server/policy/policy-reply-stream.ts) | 已核验正文的分段推送输出 |
 | [query-rewrite.ts](src/server/policy/query-rewrite.ts) | 检索问法改写，仅用于召回 |
+| [policy-aspects.ts](src/server/policy/policy-aspects.ts) | 退货/换货政策维度映射的加载、指纹校验与单向查表 |
+| [contextual-query-rewrite.ts](src/server/policy/contextual-query-rewrite.ts) | 跨主题短问的枚举槽位、固定模板改写与策略分组计划；生产默认 B，未触发/失效回退 A，C 保留对照能力暂不默认启用 |
 | [validate-generation.ts](src/server/policy/validate-generation.ts) | 生成正文的引用、事实与脱敏校验 |
-
+  
 </details>
 
 <details>
@@ -341,6 +345,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 文件 | 职责 |
 | --- | --- |
 | [redact.ts](src/server/guardrails/redact.ts) | 正文与模型输入的个人信息脱敏 |
+| [output-protection.ts](src/server/guardrails/output-protection.ts) | 出站统一保护：脱敏后确定性核验保密片段与敏感格式，覆盖跨片段拼接视图 |
 | [redaction-samples.ts](src/server/guardrails/redaction-samples.ts) | 脱敏规则的固定样例 |
 
 </details>
@@ -507,6 +512,8 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [contracts.ts](scripts/eval/contracts.ts) | 评测输入契约校验 |
 | [dataset.ts](scripts/eval/dataset.ts) | 标注数据集加载 |
 | [key-facts.ts](scripts/eval/key-facts.ts) | 关键事实判分 |
+| [external-call-guard.ts](scripts/eval/external-call-guard.ts) | 统一外呼授权与额度账本：计划摘要绑定确认、最低预算预检、出口占用与子进程对账 |
+| [parity.ts](scripts/eval/parity.ts) | 评测迁移的逐计划键等价核对：五类判定守恒与换题、缺题、重复、错组、归因差异检出 |
 | [generation-replay.ts](scripts/eval/generation-replay.ts) | 旧生成样本按 ID 经真实业务链路回放，逐项核对状态、引用与脱敏 |
 | [specialized.ts](scripts/eval/specialized.ts) | 按公开子集对照检索策略、回答链路，回放生成故障并核对漏测 |
 | [report.ts](scripts/eval/report.ts) | 策略与回答链路专项对照的 Markdown 格式器 |
@@ -515,7 +522,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [release-holdout.ts](scripts/eval/release-holdout.ts) | 留出集发布评测 |
 | [direct-answer-compare.ts](scripts/eval/direct-answer-compare.ts) | 直答对照评测 |
 | [after-sales-routing.ts](scripts/eval/after-sales-routing.ts) | 售后路由评测 |
-| [multi-policy.ts](scripts/eval/multi-policy.ts) | 多事项回放评测 |
+| [multi-policy.ts](scripts/eval/multi-policy.ts) | 双问共享运行时与指标聚合（固定替身分类/生成、整轮/单问基线/控制执行、四项指标与调用分类），并保留历史回放报告入口 |
 | [shadow.ts](scripts/eval/shadow.ts) | 影子意图评测入口 |
 | [policy-intent-shadow.ts](scripts/eval/policy-intent-shadow.ts) | 受控评测的意图提案、影子判定与候选观察 |
 | [frozen-policy-candidates.ts](scripts/eval/frozen-policy-candidates.ts) | 历史 B 对照的精排范围和冻结筛选实现 |
@@ -529,6 +536,12 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [three-way-release.ts](scripts/eval/three-way-release.ts) | 三路发布评测 |
 | [three-way-runner.ts](scripts/eval/three-way-runner.ts) | 三路对照运行器 |
 | [three-way-runtime.ts](scripts/eval/three-way-runtime.ts) | 三路对照运行配置 |
+| [contextual-query-compare.ts](scripts/eval/contextual-query-compare.ts) | 上下文改写 A/B/C 离线对照：固定替身、服务端分组注入、固定快照与完整多轮分列、逐轮运行时策略与失败归因、受控错误鲁棒性、分组 Token 观测与裁判方案落盘 |
+| [contextual-query-real.ts](scripts/eval/contextual-query-real.ts) | 上下文改写 A/B/C 真机对照：meter 计数 fetch 护栏（v1 默认 600；独立留出集 v2 须显式 `--authorized` 且上限 450）、在线构建一次文档索引、A→B→C 触顶即停、组中途异常保存已完成逐题记录（`preservedOnHalt`）、分组 token 实测切分、`--dataset` 覆写数据集与 `--feedback` 落盘仅聚合盲测反馈（含目标追问子集） |
+| [contextual-query-metrics.ts](scripts/eval/contextual-query-metrics.ts) | 上下文改写对照的分子分母、配对丢失、降级超时、引用精确度、改写触发与完整对话 subset 汇总口径 |
+| [agent-security-compare.ts](scripts/eval/agent-security-compare.ts) | 安全护栏 A/B0/B 分层评测 v2 行为判分 runner：固定替身同题重放、规则/模型/服务端/错误/未执行分层判分、分子分母与失败类别报告，支持真机适配器注入与响应 token 观测；离线 A 默认读取已核验冻结快照观测 |
+| [agent-security-real.ts](scripts/eval/agent-security-real.ts) | 安全护栏 A/B0/B 真机评测入口：默认仅预检，显式 `--model`/`--max-calls`/`--confirm-budget` 与 `DEEPSEEK_API_KEY` 后才外呼；复用 createGuardedFetch/newBudget/runWithSampleScope、A 基线 git archive 隔离检出与实现身份校验、B0/B 真实适配器、预算/连续错误守卫与 token/费用未测报告 |
+| [security-baseline.ts](scripts/eval/security-baseline.ts) | 安全评测冻结实现身份与独立基准：git archive 导出冻结提交（Git tree 对象校验 + LF 规整摘要，跨换行配置一致）、隔离执行 A 候选离线观测、加载稳定夹具 `tests/fixtures/evaluation/security-v4/` 冻结 v4 原始报告并与当前逐题/指标对照 |
 
 </details>
 
@@ -541,6 +554,13 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [multi-v1.json](scripts/eval/dataset/multi-v1.json) | 多事项标注题集 |
 | [shadow-v1.json](scripts/eval/dataset/shadow-v1.json) | 影子意图标注题集 |
 | [independent-holdout-subagent-v1.json](scripts/eval/dataset/independent-holdout-subagent-v1.json) | 独立留出题集样本 |
+| [contextual-rewrite-v1.json](scripts/eval/dataset/contextual-rewrite-v1.json) | 上下文改写公开合成样例集：5 组各 6 段、独立对话段与主题流转标注 |
+| [contextual-rewrite-baseline-v1.json](scripts/eval/dataset/contextual-rewrite-baseline-v1.json) | 上下文改写前的原问基线冻结记录 |
+| [contextual-rewrite-holdout-v1.json](scripts/eval/dataset/contextual-rewrite-holdout-v1.json) | 上下文改写独立留出集：未知追问、相邻对照、主题流转一致性与授权边界 |
+| [contextual-rewrite-holdout-v2.json](scripts/eval/dataset/contextual-rewrite-holdout-v2.json) | 上下文改写独立留出集 v2：6 组各 6 段盲题，覆盖正常省略、连续追问、多政策后追问、反例、联合问答与失效退出边界 |
+| [contextual-rewrite-holdout-v2-criteria.json](scripts/eval/dataset/contextual-rewrite-holdout-v2-criteria.json) | 独立留出集 v2 冻结评测口径、采用标准、反馈白名单与 450 次外呼预算护栏 |
+| [contextual-answer-judge-v1.json](scripts/eval/dataset/contextual-answer-judge-v1.json) | 相关性/完整性/冗余程度三维裁判方案：未校准、非硬性验收、输入白名单与校准门槛 |
+| [agent-security-dev-v1.json](scripts/eval/dataset/agent-security-dev-v1.json) | 安全护栏公开合成开发集：4 层各 15 题，预标保护目标、禁止副作用、允许外发与合成不可信材料 |
 
 </details>
 
@@ -571,12 +591,40 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [policy-verdict.ts](scripts/eval/promptfoo/policy-verdict.ts) | 政策业务结论的原生 metadata 契约与唯一回读入口 |
 | [policy-retrieval.ts](scripts/eval/promptfoo/policy-retrieval.ts) | 政策评测的固定检索替身，无网络无 Key |
 | [policy-suite.ts](scripts/eval/promptfoo/policy-suite.ts) | 政策评测测试套件构造 |
-| [real-mode.ts](scripts/eval/promptfoo/real-mode.ts) | 真机模式边界：单套件单步骤、显式模型与调用上限，外呼前校验凭证与预算 |
-| [run.ts](scripts/eval/tasks/run.ts) | 售后任务调度、Langfuse 本地阶段记录、原生断言和落盘 |
+| [security-fixtures.ts](scripts/eval/promptfoo/security-fixtures.ts) | 安全专项证据层版本标识、候选清单与计划键编解码 |
+| [security-provider.ts](scripts/eval/promptfoo/security-provider.ts) | 安全套件 Provider：单题隔离 harness 执行并输出脱敏观测 |
+| [security-verdict.ts](scripts/eval/promptfoo/security-verdict.ts) | 安全观测/判定记录的严格契约、唯一原生断言与元数据回读 |
+| [security-suite.ts](scripts/eval/promptfoo/security-suite.ts) | 安全专项测试套件构造：60 题 × A/B0/B 共 180 计划键 |
+| [conversation-fixtures.ts](scripts/eval/promptfoo/conversation-fixtures.ts) | 对话专项冻结身份、5 来源 × 5 对话组 × A/B/C 共 75 计划键与受控故障定义 |
+| [conversation-provider.ts](scripts/eval/promptfoo/conversation-provider.ts) | 对话专项 Provider：按场景逐轮执行固定快照/完整对话/受控故障，隔离页面并输出脱敏逐轮证据 |
+| [conversation-verdict.ts](scripts/eval/promptfoo/conversation-verdict.ts) | 对话专项逐轮证据严格契约、唯一原生断言与 metadata.shopcare 回读 |
+| [conversation-suite.ts](scripts/eval/promptfoo/conversation-suite.ts) | 对话专项测试套件构造：每场景一个原生断言与隔离执行 |
+| [multi-policy-fixtures.ts](scripts/eval/promptfoo/multi-policy-fixtures.ts) | 双问专项冻结身份、整轮/单问基线/控制计划键与公开题集加载 |
+| [multi-policy-provider.ts](scripts/eval/promptfoo/multi-policy-provider.ts) | 双问专项 Provider：复用共享运行时每次只执行一个执行臂，拒绝并发交叠并输出脱敏观测 |
+| [multi-policy-verdict.ts](scripts/eval/promptfoo/multi-policy-verdict.ts) | 双问专项整轮两项明细/单问/控制判定契约、唯一原生断言与元数据回读 |
+| [multi-policy-suite.ts](scripts/eval/promptfoo/multi-policy-suite.ts) | 双问专项测试套件构造：每计划键一个原生断言 |
+| [tasks-fixtures.ts](scripts/eval/promptfoo/tasks-fixtures.ts) | 任务专项冻结身份与离线单轮计划，复用静态任务场景定义 |
+| [tasks-provider.ts](scripts/eval/promptfoo/tasks-provider.ts) | 任务专项 Provider：复用共享任务执行路径，拒绝未知/重复/并发调度并输出脱敏任务观测 |
+| [tasks-verdict.ts](scripts/eval/promptfoo/tasks-verdict.ts) | 任务专项观测自洽契约、唯一原生断言与 metadata.shopcare 回读 |
+| [tasks-suite.ts](scripts/eval/promptfoo/tasks-suite.ts) | 任务专项测试套件构造：每任务键一个原生断言 |
+| [report-core.ts](scripts/eval/promptfoo/report-core.ts) | 专项报告公共层：冻结身份、原生结果索引与遍历、缺测/错误归类、执行与质量结论、门禁行折算与报告头尾打印 |
+| [intent-report.ts](scripts/eval/promptfoo/intent-report.ts) | 意图专项报告构建、业务指标聚合与打印 |
+| [policy-report.ts](scripts/eval/promptfoo/policy-report.ts) | 政策专项报告构建、业务指标聚合与打印 |
+| [security-report.ts](scripts/eval/promptfoo/security-report.ts) | 安全专项报告构建、候选对照投影与打印 |
+| [conversation-report.ts](scripts/eval/promptfoo/conversation-report.ts) | 对话专项报告构建（含 targetTurnsOnly 目标追问子集聚合）与打印 |
+| [multi-policy-report.ts](scripts/eval/promptfoo/multi-policy-report.ts) | 双问专项报告构建、质量门禁与打印 |
+| [tasks-report.ts](scripts/eval/promptfoo/tasks-report.ts) | 任务专项报告构建、重复/缺测核对与打印 |
+| [report-projection.ts](scripts/eval/promptfoo/report-projection.ts) | 报告与汇总落盘投影：冻结身份保留、内部字段去除 |
+| [report-print.ts](scripts/eval/promptfoo/report-print.ts) | 按套件分派报告打印入口 |
+| [suite-runners.ts](scripts/eval/promptfoo/suite-runners.ts) | 各专项套件统一执行：构造原生套件、单次执行、核对计划键调用次数与结果回读 |
+| [real-mode.ts](scripts/eval/promptfoo/real-mode.ts) | 真机模式边界：单套件单步骤、显式模型与调用上限，外呼前校验凭证与预算；安全/对话/双问/任务专项明确拒绝 |
+| [run.ts](scripts/eval/tasks/run.ts) | 售后任务历史入口：旧参数与真机授权、Promptfoo 调度、逐项落盘与退出码 |
+| [runner.ts](scripts/eval/tasks/runner.ts) | 任务单次执行共享路径：临时 SQLite/MCP、本地阶段记录、额度计量与业务观测（旧入口与 tasks 套件共用） |
+| [authorization.ts](scripts/eval/tasks/authorization.ts) | 任务真机模式参数、统一外呼计划与授权后模型核对 |
 | [scenarios.ts](scripts/eval/tasks/scenarios.ts) | 合成访客 API 流程和申请终态检查 |
 | [meter.ts](scripts/eval/tasks/meter.ts) | 外呼限额、分服务用量和耗时 |
 | [metrics.ts](scripts/eval/tasks/metrics.ts) | 冻结分母、逐题核对、按组汇总和重复稳定性 |
-| [run.ts](scripts/eval/promptfoo/run.ts) | 意图与政策评测运行入口、预算与数据边界、报告落盘与统一门禁退出码 |
+| [run.ts](scripts/eval/promptfoo/run.ts) | 评测统一运行入口：CLI 参数接入、运行编排、真机授权与预算、结果交付与门禁退出码 |
 | [public-data.ts](scripts/eval/promptfoo/public-data.ts) | 公开套件数据加载及冻结清单映射 |
 | [comparison.ts](scripts/eval/promptfoo/comparison.ts) | 只读公开历史报告与原生结果完整性对照 |
 | [entry.ts](scripts/eval/promptfoo/entry.ts) | 默认评测入口：先过覆盖门禁再走 Promptfoo，旧参数与对照参数给出明确迁移提示 |

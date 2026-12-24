@@ -10,13 +10,25 @@ import {
 import { createSiliconFlowEmbeddings } from '../../../src/server/faq/vector.js';
 import { createSiliconFlowRerank } from '../../../src/server/faq/hybrid.js';
 
+export const DEFAULT_EMBEDDING_MODEL = 'BAAI/bge-large-zh-v1.5';
+export const DEFAULT_RERANK_MODEL = 'BAAI/bge-reranker-v2-m3';
+
 const endpoints = {
   classification: DEEPSEEK_ENDPOINT,
   generation: DEEPSEEK_ENDPOINT,
   embedding: 'https://api.siliconflow.cn/v1/embeddings',
   rerank: 'https://api.siliconflow.cn/v1/rerank'
 };
-type Kind = keyof typeof endpoints;
+export type MeterRequestKind = 'classification' | 'generation' | 'embedding' | 'rerank';
+type Kind = MeterRequestKind;
+export interface MeterRequestObservation {
+  kind: MeterRequestKind;
+  model: string;
+  ms: number;
+  status: number;
+  input?: number;
+  output?: number;
+}
 interface Observation {
   kind: Kind;
   model: string;
@@ -94,8 +106,8 @@ export function createMeter(limit: number, environment?: NodeJS.ProcessEnv, upst
     const apiKey = env.DEEPSEEK_API_KEY?.trim();
     const siliconKey = env.SILICONFLOW_API_KEY?.trim();
     if (env.CHAT_MODE !== 'deepseek' || !apiKey || !siliconKey) throw new Error('real_credentials_required');
-    const vector = env.EMBEDDING_MODEL?.trim() || 'BAAI/bge-large-zh-v1.5';
-    const rerank = env.RERANK_MODEL?.trim() || 'BAAI/bge-reranker-v2-m3';
+    const vector = env.EMBEDDING_MODEL?.trim() || DEFAULT_EMBEDDING_MODEL;
+    const rerank = env.RERANK_MODEL?.trim() || DEFAULT_RERANK_MODEL;
     // 只有合法的模型标识可进入报告；避免配置错位时把凭证当作模型名记录。
     for (const name of [vector, rerank]) {
       if (
@@ -147,7 +159,7 @@ export function createMeter(limit: number, environment?: NodeJS.ProcessEnv, upst
       output,
       covered,
       denied,
-      requests: requests.map((row) => ({ ...row }))
+      requests: requests.map((row): MeterRequestObservation => ({ ...row }))
     };
   }
   return { options, snapshot };

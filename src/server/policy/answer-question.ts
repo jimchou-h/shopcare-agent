@@ -221,11 +221,12 @@ export async function answerChatQuestion(
       ? { hardFilteredCandidateIds: [...collected.hardFilteredCandidateIds] }
       : {}),
     ...(collected.hardFilterReasons ? { hardFilterReasons: collected.hardFilterReasons } : {}),
+    ...(collected.route.contextual ? { contextual: collected.route.contextual } : {}),
     retrievalMs: timings.retrievalMs,
     rerankMs: collected.rerank?.durationMs ?? 0
   });
 
-  const { candidates, ...routeAttributes } = collected.route;
+  const { candidates, contextual: _contextual, ...routeAttributes } = collected.route;
   deps.trace?.addSpan(
     'retrieval.candidates',
     { ...routeAttributes, candidateIds: candidates, candidateCount: candidates.length },
@@ -261,6 +262,7 @@ export async function answerChatQuestion(
       question,
       protectedCandidateIds: collected.hardFilteredCandidateIds ?? collected.protectedCandidateIds ?? modelInputCandidateIds,
       verifiedIntent,
+      ...(collected.contextualPlan?.context ? { context: collected.contextualPlan.context } : {}),
       generate: deps.generate,
       policyReply: deps.policyReply,
       corpus

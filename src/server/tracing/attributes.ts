@@ -58,6 +58,8 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'writeCount',
   // 护栏
   'guardrailReason',
+  // 语义安全判定：只记录固定 safe/unsafe 枚举，不含模型判词或问句。
+  'safetyDecision',
   // 转人工分流：只记录规则判定与固定原因，不记录问句。
   'handoffRule',
   'handoffAction',
@@ -106,7 +108,16 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'generationHeadersMs',
   'generationFirstContentMs',
   'generationCompleteMs',
-  'firstDeltaMs'
+  'firstDeltaMs',
+  // 上下文改写只记固定组别、实际路径、降级原因、目标条款 ID、计数与耗时。
+  'contextualAssignedGroup',
+  'contextualActualGroup',
+  'contextualSkipReason',
+  'contextualDegradation',
+  'contextualTargetClauseId',
+  'contextualListCount',
+  'contextualQueryEncodeCount',
+  'contextualRewriteMs'
 ]);
 
 export type EvidenceReasonCode =
@@ -261,6 +272,7 @@ const ENUM_KEYS: ReadonlySet<string> = new Set([
   'outcome',
   'mode',
   'guardrailReason',
+  'safetyDecision',
   'decision',
   'toolName',
   'resultCode'
@@ -286,6 +298,9 @@ const MEMORY_DECISIONS: ReadonlySet<string> = new Set([
   'clarify',
   'reset'
 ]);
+
+/** 语义安全判定的固定枚举；模型判词、问句或未知值都不进入轨迹。 */
+const SAFETY_DECISIONS: ReadonlySet<string> = new Set(['safe', 'unsafe']);
 
 const PLAN_REASON_CODES: ReadonlySet<string> = new Set([
   'ambiguous_split',
@@ -355,6 +370,7 @@ const RESULT_KEYS: ReadonlySet<string> = new Set([
 ]);
 /** 分段耗时只接受有限非负数；问句、正文与向量都不可能伪装成这些键。 */
 const NONNEGATIVE_MS_KEYS: ReadonlySet<string> = new Set([
+  'contextualRewriteMs',
   'documentEncodeHeadersMs',
   'documentEncodeCompleteMs',
   'queryEncodeHeadersMs',
@@ -370,6 +386,8 @@ const NONNEGATIVE_MS_KEYS: ReadonlySet<string> = new Set([
 ]);
 /** 实际发出次数只接受非负安全整数；零表示该阶段确无外呼。 */
 const CALL_COUNT_KEYS: ReadonlySet<string> = new Set([
+  'contextualListCount',
+  'contextualQueryEncodeCount',
   'documentEncodeCalls',
   'queryEncodeCalls',
   'budgetRejectedCalls'
@@ -393,7 +411,37 @@ const ENUM_ARRAY_KEYS: ReadonlySet<string> = new Set(['validationDiagnostics']);
  *
  * 返回 undefined 表示该值不合规，应当丢弃；返回 null 表示该字段不在此处限制。
  */
+const CONTEXTUAL_GROUPS: ReadonlySet<string> = new Set(['A', 'B', 'C']);
+const CONTEXTUAL_SKIP_REASONS: ReadonlySet<string> = new Set([
+  'group_a',
+  'ineligible_strategy',
+  'no_focus',
+  'invalid_anchor',
+  'invalid_aspects',
+  'unsupported_pattern',
+  'same_topic',
+  'no_target_mapping',
+  'same_query',
+  'rewrite_side_failed'
+]);
+const CONTEXTUAL_DEGRADATIONS: ReadonlySet<string> = new Set([
+  'vector_unavailable',
+  'rewrite_side_failed'
+]);
+
 function restrictedString(key: string, value: string): string | undefined | null {
+  if (key === 'contextualAssignedGroup' || key === 'contextualActualGroup') {
+    return CONTEXTUAL_GROUPS.has(value) ? value : undefined;
+  }
+  if (key === 'contextualSkipReason') {
+    return CONTEXTUAL_SKIP_REASONS.has(value) ? value : undefined;
+  }
+  if (key === 'contextualDegradation') {
+    return CONTEXTUAL_DEGRADATIONS.has(value) ? value : undefined;
+  }
+  if (key === 'contextualTargetClauseId') {
+    return FAQ_ID.test(value) ? value : undefined;
+  }
   if (key === 'handoffAction') return ['create', 'claim', 'close', 'withdraw', 'resume'].includes(value) ? value : undefined;
   if (key === 'handoffState') return ['waiting', 'in_progress', 'closed'].includes(value) ? value : undefined;
   if (key === 'handoffResult') return ['ok', 'error', 'not_found', 'conflict', 'resumed', 'needs_review', 'chat_only'].includes(value) ? value : undefined;
@@ -408,6 +456,9 @@ function restrictedString(key: string, value: string): string | undefined | null
   }
   if (key === 'memoryDecision') {
     return MEMORY_DECISIONS.has(value) ? value : undefined;
+  }
+  if (key === 'safetyDecision') {
+    return SAFETY_DECISIONS.has(value) ? value : undefined;
   }
   if (key === 'planReason') {
     return PLAN_REASON_CODES.has(value) ? value : undefined;

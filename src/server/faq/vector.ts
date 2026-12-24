@@ -233,28 +233,8 @@ function cosine(left: readonly number[], right: readonly number[]): number {
   return dot / (Math.sqrt(leftNorm) * Math.sqrt(rightNorm));
 }
 
-/**
- * 在内存向量索引上做精确余弦检索。
- *
- * 小语料下比近似向量库更准、无需额外服务；候选结构与 BM25 一致，
- * 便于 RRF 融合与评测按同一口径核对出处。
- */
-export async function vectorRetrieve(
-  question: string,
-  index: VectorIndex,
-  client: EmbeddingClient,
-  budget = 10
-): Promise<RankedCandidate[]> {
-  // 只编码本轮问题，标记与文档编码分开；预计算命中时这里仍是一次真实外呼。
-  const [queryVector] = await withUpstreamCall('query_embed', () =>
-    client.embed([question]));
-  if (!queryVector) {
-    throw new EmbeddingError('invalid_response');
-  }
-  if (queryVector.length !== client.dimensions || queryVector.length !== index.dimensions) {
-    throw new EmbeddingError('dimension_mismatch');
-  }
-
+/** 在内存索引上按单个查询向量精确余弦检索；结构与 BM25 一致。 */
+function rankByVector(queryVector: readonly number[], index: VectorIndex, budget: number): RankedCandidate[] {
   const candidates: RankedCandidate[] = [];
   for (let i = 0; i < index.entries.length; i += 1) {
     const entry = index.entries[i]!;
@@ -279,4 +259,60 @@ export async function vectorRetrieve(
     return left.id.localeCompare(right.id);
   });
   return candidates.slice(0, Math.max(0, budget));
+}
+
+/**
+ * 在内存向量索引上做精确余弦检索。
+ *
+ * 小语料下比近似向量库更准、无需额外服务；候选结构与 BM25 一致，
+ * 便于 RRF 融合与评测按同一口径核对出处。
+ */
+export async function vectorRetrieve(
+  question: string,
+  index: VectorIndex,
+  client: EmbeddingClient,
+  budget = 10
+): Promise<RankedCandidate[]> {
+  // 只编码本轮问题，标记与文档编码分开；预计算命中时这里仍是一次真实外呼。
+  const [queryVector] = await withUpstreamCall('query_embed', () =>
+    client.embed([question]));
+  if (!queryVector) {
+    throw new EmbeddingError('invalid_response');
+  }
+  if (queryVector.length !== client.dimensions || queryVector.length !== index.dimensions) {
+    throw new EmbeddingError('dimension_mismatch');
+  }
+  return rankByVector(queryVector, index, budget);
+}
+
+/**
+ * 一次批量请求编码两个不同实际查询，并分别独立召回。
+ *
+ * 适配器按供应商返回的 index 稳定绑定输入位置；这里核对条数、顺序维度与数值，
+ * 任一异常整批抛出 EmbeddingError，由调用方按 BM25 降级，绝不拆成两次请求。
+ * 返回列表与输入问题按位置一一对应。
+ */
+export async function vectorRetrieveBatch(
+  questions: readonly string[],
+  index: VectorIndex,
+  client: EmbeddingClient,
+  budget = 10
+): Promise<RankedCandidate[][]> {
+  if (questions.length === 0) return [];
+  // 与单查询共用 query_embed 预算口径：一次外呼，不编码任何文档。
+  const vectors = await withUpstreamCall('query_embed', () => client.embed(questions));
+  if (!Array.isArray(vectors) || vectors.length !== questions.length) {
+    throw new EmbeddingError('invalid_response');
+  }
+  for (const vector of vectors) {
+    if (
+      !Array.isArray(vector) ||
+      vector.length !== client.dimensions ||
+      vector.length !== index.dimensions ||
+      vector.some((value) => typeof value !== 'number' || !Number.isFinite(value))
+    ) {
+      throw new EmbeddingError(vector.length === client.dimensions ? 'invalid_response' : 'dimension_mismatch');
+    }
+  }
+  return vectors.map((vector) => rankByVector(vector, index, budget));
 }

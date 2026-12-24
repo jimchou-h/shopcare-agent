@@ -21,6 +21,9 @@ export interface Observation extends Task {
   wrongOrder?: boolean;
   premature?: boolean;
   cited?: boolean;
+  /** 本地阶段追踪（内存导出）与本机耗时；只用于排障，不参与业务判分。 */
+  stages?: string[];
+  apiMs?: number[];
   requests?: Array<{ kind: string; input?: number; output?: number; status: number }>;
 }
 

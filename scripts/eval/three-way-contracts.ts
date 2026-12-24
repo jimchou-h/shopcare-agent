@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ConfirmArgs } from './external-call-guard.js';
 import type { RetrievalObservation } from '../../src/server/chat/retrieval-route.js';
 import type { ShadowVerdict } from './policy-intent-shadow.js';
 import {
@@ -152,6 +153,10 @@ export interface ThreeWayCliOptions {
   evaluationSet: 'public_dev' | 'independent_holdout';
   evaluator: string;
   generationMode: 'stub' | 'real';
+  maxCalls?: number;
+  confirmArgs?: ConfirmArgs;
+  datasetDigest?: string;
+  cases?: number;
 }
 
 export function parseThreeWayArgs(argv: readonly string[]): ThreeWayCliOptions {
@@ -164,6 +169,9 @@ export function parseThreeWayArgs(argv: readonly string[]): ThreeWayCliOptions {
     evaluator: 'local',
     generationMode: 'stub'
   };
+  let hasRealFlags = false;
+  let confirmBudget = false;
+  let confirmDigest: string | undefined;
   for (const arg of argv) {
     if (arg.startsWith('--dataset=')) {
       options.datasetPath = arg.slice('--dataset='.length);
@@ -195,9 +203,40 @@ export function parseThreeWayArgs(argv: readonly string[]): ThreeWayCliOptions {
         throw new Error('--generation-mode 只支持 stub 或 real。');
       }
       options.generationMode = value;
+    } else if (arg.startsWith('--max-calls=')) {
+      const value = Number(arg.slice('--max-calls='.length));
+      if (!Number.isSafeInteger(value) || value < 1) {
+        throw new Error('--max-calls 需要正整数');
+      }
+      options.maxCalls = value;
+      hasRealFlags = true;
+    } else if (arg === '--confirm-budget') {
+      confirmBudget = true;
+      hasRealFlags = true;
+    } else if (arg.startsWith('--confirm-digest=')) {
+      const value = arg.slice('--confirm-digest='.length);
+      if (!/^[0-9a-f]{24}$/.test(value)) throw new Error('--confirm-digest 格式无效（已脱敏）');
+      confirmDigest = value;
+      hasRealFlags = true;
+    } else if (arg.startsWith('--dataset-digest=')) {
+      const value = arg.slice('--dataset-digest='.length);
+      if (!/^[0-9a-f]{64}$/.test(value)) throw new Error('--dataset-digest 需要 64 位小写 sha256');
+      options.datasetDigest = value;
+      hasRealFlags = true;
+    } else if (arg.startsWith('--cases=')) {
+      const value = Number(arg.slice('--cases='.length));
+      if (!Number.isSafeInteger(value) || value < 1) throw new Error('--cases 需要正整数');
+      options.cases = value;
+      hasRealFlags = true;
     } else {
       throw new Error(`未知评测参数：${arg}`);
     }
+  }
+  if (options.generationMode !== 'real' && hasRealFlags) {
+    throw new Error('离线模式不接受真机参数；请显式使用 --generation-mode=real');
+  }
+  if (hasRealFlags) {
+    options.confirmArgs = { confirmBudget, ...(confirmDigest ? { confirmDigest } : {}) };
   }
   return options;
 }

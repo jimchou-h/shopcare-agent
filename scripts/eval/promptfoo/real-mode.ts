@@ -81,6 +81,7 @@ export interface RealModeArgs {
   model?: string;
   maxCalls?: number;
   confirmBudget?: boolean;
+  confirmDigest?: string;
 }
 
 export function parseRealModeArgs(argv: readonly string[], out: RealModeArgs = {}): RealModeArgs {
@@ -99,6 +100,10 @@ export function parseRealModeArgs(argv: readonly string[], out: RealModeArgs = {
       out.maxCalls = value;
     } else if (arg === '--confirm-budget') {
       out.confirmBudget = true;
+    } else if (arg.startsWith('--confirm-digest=')) {
+      const digest = arg.slice('--confirm-digest='.length);
+      if (!/^[0-9a-f]{24}$/.test(digest)) throw new Error('--confirm-digest 格式无效（已脱敏）');
+      out.confirmDigest = digest;
     }
   }
   return out;
@@ -106,7 +111,12 @@ export function parseRealModeArgs(argv: readonly string[], out: RealModeArgs = {
 
 const STEP_BY_SUITE: Record<PromptfooSuite, RealStep> = {
   intent: 'classify',
-  policy: 'generate'
+  policy: 'generate',
+  // 安全/对话/双问/任务专项真机模式尚未承接；入口在到达这里前明确拒绝，保留映射仅为穷尽类型。
+  security: 'generate',
+  conversation: 'generate',
+  'multi-policy': 'generate',
+  tasks: 'generate'
 };
 
 /** 校验与估算都发生在构造 provider 之前，失败时不产生任何上游调用。 */
@@ -116,6 +126,18 @@ export function resolveRealMode(
   env: NodeJS.ProcessEnv = process.env
 ): RealModeRequest {
   if (!args.suite) throw new Error('真实模式必须显式指定单个套件：--suite intent 或 --suite policy');
+  if (args.suite === 'security') {
+    throw new Error('安全专项真机模式尚未承接；请使用保留的 eval:agent-security:real（同受统一授权约束）');
+  }
+  if (args.suite === 'conversation') {
+    throw new Error('对话专项真机模式尚未承接；本轮仅支持离线固定替身');
+  }
+  if (args.suite === 'multi-policy') {
+    throw new Error('双问专项真机模式尚未承接；本轮仅支持离线固定替身');
+  }
+  if (args.suite === 'tasks') {
+    throw new Error('任务专项真机模式尚未承接；请使用保留的 eval:tasks --real（同受统一授权约束）');
+  }
   const expectedStep = STEP_BY_SUITE[args.suite];
   if (args.step && args.step !== expectedStep) {
     throw new Error(`套件 ${args.suite} 只允许步骤 ${expectedStep}，收到 ${args.step}`);

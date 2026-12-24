@@ -1,0 +1,77 @@
+# F 阶段实际清理清单（2026-12-24 第六轮最终整改更新）
+
+本清单对应设计[决策 7](../design.md#7-f-阶段实际清理清单)、[决策 8](../design.md#8-评测架构职责边界与整改验收2026-12-24)与任务 6.3「逐项退出无消费者的旧注入、重复写报告和判分路径」。前四轮核实消费者并退出 F-02 组合壳；第五轮完成 6.1/6.2/6.4 收口。**第六轮按最终整改要求重新逐项审查 F-01 至 F-11**：区分历史报告读取兼容、独立对照基准、共享执行引擎与迁移期重复实现；对有旧 CLI 消费者的入口保留参数/输出契约，确认执行、判分与指标聚合均复用共享模块；对具备等价证据且无独立消费者的重复实现继续清理（本轮清理 `run.ts` 中六套重复报告/遍历/门禁/投影实现，未删除任何旧实现文件，原因逐项登记）。所有验证零真实外呼、仅公开数据/离线替身/合成夹具/固定历史结果。
+
+## 0. 计量口径与整改前后对照
+
+- 范围：`scripts/eval/**/*.ts`（不含 `scripts/eval/tasks/*.json`、`dataset/*.json`、`tests/` 与 `src/`）；行数为按换行符统计的源码行。
+- 整改前（第五轮末，2026-12-24）：**98 文件 / 27,105 行**——root 35 文件 15,350 行、promptfoo 57 文件 10,803 行、tasks 6 文件 952 行；`promptfoo/run.ts` **2,192 行**。
+- 整改后（第六轮，2026-12-24）：**108 文件 / 27,867 行**——root 35 文件 15,498 行、promptfoo 67 文件 11,417 行、tasks 6 文件 952 行；`promptfoo/run.ts` **508 行**（净减 1,684 行）。
+- 净变化说明：新增 10 个 promptfoo 模块——`report-core.ts`、`intent-report.ts`、`policy-report.ts`、`security-report.ts`、`conversation-report.ts`、`multi-policy-report.ts`、`tasks-report.ts`、`report-projection.ts`、`report-print.ts`、`suite-runners.ts`；promptfoo 从 10,803 行增至 11,417 行（+614，含上述共享层、`run.ts` 减量与回报/门禁细节统一）；root 增加 148 行（安全冻结基线改异步 `loadFrozenSecurityArtifactAsync`、上下文固定计时注入、对话目标轮聚合、旧专项入口复用共享层等）；tasks 不变。测试侧另新增 `tests/support/async-process.ts`（105 行，异步子进程替代同步调用，不计入 `scripts/eval` 计量）。**代码量仅作架构参考，不设机械行数门槛。**
+- 重复路径数量（按「同一职责的实现路径」计，不计 CLI 薄入口）：
+  - 核心入口内各专项重复的报告构建/结果遍历/缺测与错误归类/执行与质量结论/门禁折算/落盘投影/打印：整改前 **6 套**（intent/policy/security/conversation/multi-policy/tasks 各写一套）→ 整改后 **0 套**（统一由 `report-core.ts` + 各专项报告模块 + `report-projection.ts` + `report-print.ts` 承担）。
+  - 专项套件执行与计划键调用次数核对：整改前分散在 `run.ts` 六个分支 → 整改后统一 `suite-runners.ts` 一处适配层（新增专项仅在报告模块与适配层登记，不在核心入口重复报告/门禁逻辑）。
+  - 观测/判分/指标聚合重复业务实现：整改后 **0 处**——安全 `observeSecuritySample`/`judgeSecurityObservation`/`aggregateSecurityMetrics`、上下文 `makeGroupHarness`/`executeTurn`/`aggregateContextualComparison`、双问 `createMultiEvaluationRuntime`/`aggregateMultiEvaluation`、任务 `executeTask`/`planTasks`/`reconcile`/`summarize` 均为新旧共用唯一实现；F-02 组合壳已退出。
+  - 保留的旧 CLI 并行调度入口：**4 个**——`eval:agent-security`、`eval:contextual-compare`、`eval:multi-policy`、`eval:tasks`；均仅在参数解析/历史输出格式/冻结快照子进程或真机授权边界上保留适配，不复制观测、判分或聚合口径（详见第 1、2 节保留原因与退出条件）。
+- 实际删除/替换清单（第六轮）：
+  - **未删除任何 `scripts/eval` 旧实现文件**；F-02（`executeSecuritySample`）仍为唯一整项退出的旧实现，退出记录见第 4 节。
+  - 从 `promptfoo/run.ts` 删除并由共享模块替代的重复实现：六套专项报告构建（`buildReport`/`buildPolicyReport`/`buildSecurityReport`/`buildConversationReport`/`buildMultiPolicyReport`/`buildTasksReport` 内联实现）、各专项结果遍历与缺测/错误归类、各专项 `outcome` 组装、`projectReportForDisk`/`projectSummaryForDisk`、各专项 `print*Report`、`withOutcome` 等（共约 1,684 行）；对应实现现在只存在于各专项模块与 `report-core.ts`/`report-projection.ts`/`report-print.ts` 各一份。
+  - 删除 `run.ts` 内重复的套件执行分支与 `writeLatestResults`/输出路径装配（迁入 `suite-runners.ts` 一处，仍精确保持六处 `writeLatestResults: true`）。
+  - 未删除且保留原因：`agent-security-compare.ts`（冻结快照子进程 runner、旧 CLI 与独立 v4 对照）、`contextual-query-compare.ts`（对话套件共享 harness 与旧独立基线）、`multi-policy.ts`（双问共享运行时/聚合与旧 CLI 历史回放）、`tasks/run.ts`（135 行薄调度，复用共享 `tasks/runner.ts`/`metrics.ts`/`scenarios.ts`/`authorization.ts`）、`security-baseline.ts` 冻结身份与快照、`contextual-query-real.ts`/`agent-security-real.ts` 仍承担未承接的真机能力、`parity.ts` 仍为等价验收工具。逐项消费者与退出条件见第 1、2 节。
+- 消费者核对方式（2026-12-24 第六轮）：`grep -rn` 覆盖 `scripts/`、`src/`、`tests/`、`package.json`、`docs/`、`README.md`；核对 `package.json` 18 个评测入口、README 文件职责索引、`pnpm check:structure`、以及测试中对旧入口函数/子进程的直接引用；未发现无消费者的隐藏执行器。
+
+## 1. 新实现已承接的旧执行器 / 旧判分（逐项重审）
+
+| 编号 | 对象 | 现状与消费者（2026-12-24 第六轮） | 处置与状态 | 保留原因 / 退出条件 | 负责人 | 验证方式 |
+| --- | --- | --- | --- | --- | --- | --- |
+| F-01 | `agent-security-compare.ts` 的 `runSecurityComparison`、旧 CLI `main`、旧 Markdown/终端输出写入 | 消费者：`tests/promptfoo-security.test.ts`（3.2 新旧 180 键逐题对照）、`tests/security-frozen-identity.test.ts`（冻结基准对照）、`tests/agent-security-eval.test.ts`（观测/判分）、`pnpm eval:agent-security`（`package.json`/`docs/operations.md`）、以及 `loadFrozenSecurityArtifact` 隔离快照子进程必须从此文件的 frozen 副本运行；`agent-security-real.ts` 仍复用共享观测/判分/聚合/Markdown | **保留（薄兼容/独立基准；F-02 已拆分）** | 执行/判分已全部复用共享 `observeSecuritySample`/`judgeSecurityObservation`/`aggregateSecurityMetrics`；保留的是 CLI 参数、历史 v4 报告复现/只读目录、冻结快照子进程入口与测试对照基准。不得删除冻结快照 runner（K-02）。退出条件：冻结快照改为独立 runner 且历史目录转为只读 fixture、`tests/promptfoo-security.test.ts`/`security-frozen-identity.test.ts` 改用稳定冻结结果后，再评估 CLI 转发 `eval --suite=security`；需独立验收归档 | 整合者（本轮复核代记，未分派外部） | `tests/promptfoo-security.test.ts`、`tests/security-frozen-identity.test.ts`、`tests/agent-security-eval.test.ts`；`grep -rn "runSecurityComparison" scripts tests src`；旧报告只读回读；`pnpm check:structure` |
+| F-02 | `agent-security-compare.ts` 的 `executeSecuritySample`（旧组合壳） | 原 4 处消费者均已改为显式拆分 | **已退出（2026-12-24 第四轮）**；第六轮复核 `grep` 归零 | 组合壳无剩余消费者；不得再新增组合壳 | 整合者（第四轮执行） | 见[第四轮退出记录](#第四轮退出记录f-02) |
+| F-03 | `agent-security-compare.ts` 的旧 Markdown 渲染 `renderMarkdownReport` | `agent-security-real.ts` 真机报告写 `.md`、`tests/agent-security-eval.test.ts`、`tests/agent-security-real.test.ts`；旧 CLI 报告输出 | 保留 | 真机报告与历史 `.md` 读回契约仍依赖；退出条件：真机报告改新结构或只读兼容稳定后随 F-01 评估；若历史报告须原样重现则保留最小只读渲染 | 整合者（代记，未分派外部） | `tests/agent-security-eval.test.ts`、`tests/agent-security-real.test.ts`、`tests/promptfoo-security.test.ts`；历史 md 读取回归 |
+| F-04 | `agent-security-compare.ts` 冻结 A 观测、v4 对照代码与 `security-baseline.ts` | 冻结 A 观测由 `loadFrozenSecurityArtifact` 提供；第六轮新增异步入口 `loadFrozenSecurityArtifactAsync` 供测试/Provider/套件预加载（旧同步入口保留给已预热缓存与冻结子进程）；`tests/security-frozen-identity.test.ts` 使用冻结基准对照；`tests/fixtures/evaluation/security-v4/` 六份原报告只读 | **保留（K-02 保护项）** | 冻结实现身份、A 快照执行与 v4 基线对照为不可重造的安全保护，不得删除；异步入口只消除工作线程阻塞，摘要/身份/判分口径不变。退出条件：无（随项目交付长期保留）；如未来替换冻结提交，须同步更新登记摘要、夹具与独立验收证据 | 整合者（代记，未分派外部） | `tests/security-frozen-identity.test.ts`（9/9）、`pnpm eval --suite=security` 报告 `implementation.kind=frozen_snapshot`；`sourceTreeDigest`/`runnerFilesDigest` 换行一致测试 |
+| F-05 | 执行/质量结论与报告投影（原在 `promptfoo/run.ts`） | 已迁入 `report-core.ts` 的 `outcomeOfReport`/`QualityOutcome` 与 `report-projection.ts`；`run.ts`、各专项报告、`tests/promptfoo-outcome.test.ts`、`promptfoo-native-gate.test.ts`、`promptfoo-storage.test.ts` 复用 | **保留（重构后唯一实现，非重复）** | 执行门禁 `native-gate.ts` 与各套件退出码兼容依赖区分 `executionPassed`/`qualityPassed`；报告落盘投影保留冻结身份并去除内部字段。退出条件：仅当原生结果直接支持同口径质量结论且历史 `outcome` 字段只读兼容 | 整合者（本轮重构） | `tests/promptfoo-outcome.test.ts`、`tests/promptfoo-native-gate.test.ts`、`tests/promptfoo-storage.test.ts`、`tests/promptfoo-security.test.ts` |
+
+## 2. 待退出或保留的重复统计 / 报告生成 / 兼容代码（逐项重审）
+
+| 编号 | 对象 | 现状与消费者（2026-12-24 第六轮） | 处置与状态 | 保留原因 / 退出条件 | 负责人 | 验证方式 |
+| --- | --- | --- | --- | --- | --- | --- |
+| F-06 | `promptfoo/real-mode.ts` 的 `createGuardedFetch`/`newBudget`/`RealModeBudget`/`RealModeBudgetError` | 消费者：`promptfoo/run.ts` 真机模式、`agent-security-real.ts` 逐题端点/模型校验与预算事件、`tests/promptfoo-real-mode.test.ts`、`promptfoo-event-source.test.ts`、`promptfoo-failure-stages.test.ts`、`agent-security-real.test.ts`、`eval-external-call-isolation.test.ts` | 保留 | 真机入口仍依赖端点/模型校验、预算事件与错误语义；本轮未新增消费者，也未改变任何授权/隐私边界。退出条件：四条真机调用链全部迁到 `external-call-guard.ts` 的 `authorizeExternalPlan` + `ExternalCallBudget`/`createBudgetedFetch` 等新传输入口，并保留未授权前零外呼与官方端点/模型/POST 校验证据 | 整合者（代记，未分派外部） | `tests/external-call-guard.test.ts`、`tests/promptfoo-real-mode.test.ts`、`tests/promptfoo-event-source.test.ts`、`tests/promptfoo-failure-stages.test.ts`、`tests/agent-security-real.test.ts`、`tests/eval-external-call-isolation.test.ts` |
+| F-07 | 旧安全报告落盘路径 `reports/eval/agent-security-compare/` 与旧 CLI 指标调用 | 旧 CLI 仍写历史目录；新套件写 `reports/eval/promptfoo/<runId>/security/`；历史目录既有报告只读保留 | 保留 | 旧命令与历史报告读取兼容尚未被替代；指标聚合已共用 `aggregateSecurityMetrics`，非重复实现。退出条件：F-01 旧命令转发/只读完成后只保留新入口写入点；旧目录加入文档只读说明 | 整合者（代记，未分派外部） | `tests/security-frozen-identity.test.ts` 逐字段对照；`tests/promptfoo-security.test.ts` 指标断言；旧目录只读回读 |
+| F-08 | 上下文专项旧三脚本：`contextual-query-compare.ts`、`contextual-query-real.ts`、`contextual-query-metrics.ts` | 消费者：`package.json` 两个 `eval:contextual-*` 入口、`tests/contextual-query-compare.test.ts`、`tests/contextual-rewrite-holdout-v2.test.ts`、`tests/eval-baseline-parity.test.ts`、`tests/eval-entry-guards.test.ts`、`tests/promptfoo-conversation.test.ts`（直接用旧 `runSnapshotReplay`/`runFullDialogue`/`aggregateContextualComparison` 作逐轮等价参照）、`conversation-provider.ts`（导入共享 harness `makeGroupHarness`/`executeTurn` 等）、`docs/`、`README.md`。第六轮为共享 harness 增加固定计时注入并恢复 targetTurnsOnly 口径，旧新共用同一引擎 | 保留 | 旧文件不是重复执行器，而是**新对话套件的共享执行引擎** + 旧 CLI/含真机留出反馈的独立能力 + 等价对照基准；删除会同时破坏新套件与独立基准。退出条件：D 独立验收通过；旧离线入口改为只读/转发且不再独立调度；测试改用冻结基线 fixture/归档证据；真机留出能力另行承接后移除旧真机入口 | 整合者（代记，未分派外部） | `tests/promptfoo-conversation.test.ts`（9/9，含 30 轮/8 目标轮与固定计时）、`tests/contextual-query-compare.test.ts`、`tests/eval-baseline-parity.test.ts`、`tests/contextual-rewrite-holdout-v2.test.ts` |
+| F-09 | 双问与任务旧入口：`multi-policy.ts`、`tasks/run.ts`、`tasks/metrics.ts` 等 | 消费者：`package.json` `eval:multi-policy`/`eval:tasks`、`tests/multi-policy-eval.test.ts`（`runMultiEvaluation`/`formatMultiReport`）、`tests/promptfoo-multi-policy.test.ts`（旧口径逐项对照）、`tests/tasks-real-authorization.test.ts`（真机预检）、`tests/promptfoo-tasks.test.ts`（旧入口执行对照）、`docs/agent-task-baseline.md`；新套件复用 `multi-policy.ts` 的 `createMultiEvaluationRuntime`/`aggregateMultiEvaluation` 与 `tasks/runner.ts`/`metrics.ts`/`scenarios.ts`/`authorization.ts`；`tasks/run.ts` 仅 135 行旧参数/报告适配 | 保留（执行/判分/聚合已共享） | 旧 CLI 保留统一外呼授权（`--real`）、历史 `reports/eval/multi-policy/` 与 `reports/eval/tasks/<uuid>/` 报告契约；新旧共用任务执行与汇总实现，无重复业务判据。退出条件：E 独立验收通过；旧入口改只读/转发且不再独立调度；新旧对照改用冻结 fixture/归档结果；真实任务授权与历史目录另行验证 | 整合者（代记，未分派外部） | `tests/promptfoo-multi-policy.test.ts`、`tests/promptfoo-tasks.test.ts`、`tests/multi-policy-eval.test.ts`、`tests/tasks-real-authorization.test.ts`、`tests/task-scenarios.test.ts` |
+| F-10 | `scripts/eval/promptfoo/run.ts` 中旧专项开关/报告分支与兼容参数解析 | **第六轮完成重构**：`run.ts` 由 2,192 行降至 508 行，专项报告构建/遍历/门禁/投影/打印全部迁入 `report-core.ts`、`*-report.ts`、`report-projection.ts`、`report-print.ts`，套件执行集中在 `suite-runners.ts`；旧参数拒绝、`--list`/默认/`expanded-v1` 不扩容、真机预检与安全/任务不支持真机等兼容语义保留 | **部分退出（旧重复分支已删除；参数/运行编排保留）** | 旧参数拒绝与运行编排仍有测试消费者（`promptfoo-collection`、`eval-entry-guards`、`promptfoo-storage`、`promptfoo-cli-entry`、`promptfoo-offline` 等）；不得静默接受应拒绝参数。退出条件：仅在新入口统一替代参数兼容且历史调用迁移完成后评估；新增专项不得再向核心入口添加报告/判分/门禁分支 | 整合者（本轮重构） | `tests/promptfoo-collection.test.ts`、`tests/promptfoo-native-gate.test.ts`、`tests/eval-entry-guards.test.ts`、`tests/promptfoo-storage.test.ts`、`tests/promptfoo-offline.test.ts`、`tests/promptfoo-cli-entry.test.ts` |
+| F-11 | 迁移期对照工具 `scripts/eval/parity.ts` 与测试 `tests/eval-baseline-parity.test.ts` | 仍被 `tests/eval-baseline-parity.test.ts` 直接使用；不参与生产或外呼 | 保留 | 等价验收与最终独立验收尚未归档；不得为减行数删除独立对照基准。退出条件：等价验收全部完成且证据归档后，若仅剩历史价值则移入归档说明后删除；若 CI 仍需守恒断言则保留最小部分 | 整合者（代记，未分派外部） | `tests/eval-baseline-parity.test.ts`；`pnpm check:structure` |
+
+## 3. 必须保留的业务观测与历史复现能力（不得随清理删除）
+
+| 编号 | 对象 | 保留原因 | 守护方式 |
+| --- | --- | --- | --- |
+| K-01 | `observeSecuritySample` / `judgeSecurityObservation` 拆分、`promptfoo/security-verdict.ts` schema、`aggregateSecurityMetrics`、`security-fixtures.ts`/`security-suite.ts` | 业务观测与判分唯一来源；A/B0 反例与 60×3 计划键依赖其口径；F-02 退出后组合壳不再存在 | `tests/security-frozen-identity.test.ts`、`tests/promptfoo-security.test.ts`、`tests/agent-security-eval.test.ts` |
+| K-02 | `scripts/eval/security-baseline.ts`（冻结快照导出、实现身份 `srcDigest=d184a297…`（LF 规整）/`runnerDigest`、同步与异步 `loadFrozenSecurityArtifact*`、`loadFrozenV4Baseline`、`compareSecurityAgainstFrozenBaseline`） | P1 #2/#3：真实冻结 A 可复现、独立等价基准不可重造；第六轮异步入口仅消除事件循环阻塞，不改变身份校验与判分 | `tests/security-frozen-identity.test.ts`；登记摘要见 `tests/fixtures/evaluation/security-v4/`（来源 `records/frozen-v4-baseline-provenance.md`） |
+| K-03 | `tests/fixtures/evaluation/security-v4/` 六份原始报告与 `records/incident-2026-12-24-unintended-real-calls.md` | 原始 v4 基线来源、摘要与事故记录；Change 归档后仍可加载；禁止重造旧基线 | `loadFrozenV4Baseline` 逐文件校验 sha256；事故记录只追加不改写 |
+| K-04 | `external-call-guard.ts`、`promptfoo/offline-guard.ts`、`tasks/meter.ts`、`tests/support/deny-external-network.cjs` + `test-network-guard.ts`、`tests/setup.ts` 预加载；`.gitattributes` 固定数据集与冻结报告为 LF；`tests/support/async-process.ts` 统一异步子进程与超时清理 | 外呼授权、预算、默认拒绝与零真实外呼守卫；不依赖清空 env；子进程网络守卫经 `NODE_OPTIONS` 继承；异步子进程避免阻塞 Vitest worker RPC | `tests/external-call-guard.test.ts`、`tests/eval-external-call-isolation.test.ts`、`tests/promptfoo-offline.test.ts`、`tests/private-group-isolation.test.ts`、`tests/security-frozen-identity.test.ts` |
+| K-05 | 私有组隔离（`regression-cli`/`private-*`）、Promptfoo 原生历史与只读 Viewer、`judge-rubric`/`judge-replay` | 私有题防泄漏、裁判独立授权与只读回放 | `tests/private-promptfoo-engine.test.ts`、`tests/private-group-isolation.test.ts`、`tests/judge-rubric.test.ts`、`tests/judge-cli.test.ts` |
+| K-06 | 策略/链路/生成、三路、发布与留出、影子、直答与售后受控回放（`shadow.ts`、`three-way.ts`、`release-holdout.ts`、`direct-answer-compare.ts`、`after-sales-routing.ts`、`strategy-runner.ts` 等） | 6.2 逐项复核后保持/只改授权/切换；当前只完成授权接线与受控传输对照 | `tests/three-way-real-entry.test.ts`、`tests/eval-route-replay.test.ts`、`tests/release-decision.test.ts`、`tests/promptfoo-real-mode.test.ts`、`tests/shadow-isolation.test.ts` |
+| K-07 | `tests/agent-security-eval.test.ts`、`tests/security-regression.test.ts` 行为快照与行为回归 | 公开回归与历史行为基线；不得用新套件结果反改 | 测试自身与 6.2 复核 |
+| K-08 | D/E 新套件共享与观测入口：`conversation-*`、`multi-policy-*`、`tasks-*`、`tasks/runner.ts`、`tasks/metrics.ts`、`contextual-query-metrics.ts`、`multi-policy.ts` 共享运行时/聚合 | D/E 迁移后唯一新增观测/判定/执行路径；旧入口与新旧对照共用，不得误删；第六轮补齐 `conversation-report` 的 `targetTurnsOnly` 与固定计时注入 | `tests/promptfoo-conversation.test.ts`、`tests/promptfoo-multi-policy.test.ts`、`tests/promptfoo-tasks.test.ts`、`tests/task-*.test.ts` |
+| K-09 | 报告公共层：`report-core.ts`、各专项 `*-report.ts`、`report-projection.ts`、`report-print.ts`、`suite-runners.ts`、`run.ts` | 统一结果索引/完整性/outcome/门禁折算/投影/打印与套件执行适配；新增专项不重复实现核心逻辑 | `tests/promptfoo-outcome.test.ts`、`tests/promptfoo-native-gate.test.ts`、`tests/promptfoo-storage.test.ts`、`tests/promptfoo-security.test.ts`、`tests/promptfoo-conversation.test.ts`、`tests/promptfoo-multi-policy.test.ts`、`tests/promptfoo-tasks.test.ts`、`tests/promptfoo-intent.test.ts`、`tests/promptfoo-policy.test.ts` |
+
+## 4. 执行纪律
+
+1. 每次删除前先更新 `records/1.1-entry-inventory.md` 的消费者清单，写明本清单编号、负责人（当前未分派外部执行者，由整合者代记）、删除依据与复验命令。
+2. 删除必须成对更新：代码删除 + `README.md` 文件职责索引/`AGENTS.md` 导航/`docs/operations.md` 同步 + 既有测试改读历史 fixture 或显式拆分入口；`pnpm check:structure` 必须零错误。
+3. 仍存在消费者、只有注释/文件名证据、或未完成独立验收的项一律保留并登记「保留原因」和「退出条件」，不提前删。
+4. 任何清理都不得触碰生产业务逻辑（`src/server`、`src/web`）、冻结历史报告、`tests/fixtures/evaluation/security-v4/`、评测标准与默认策略；不得为减行数删除独立对照基准或安全保护。
+5. 复验一律零真实外呼：合成凭证、本地替身与测试网络默认拒绝守卫；若守卫不可用则停止验证并登记缺口。
+6. 测试中的子进程优先异步调用（`tests/support/async-process.ts`），保留必要真实 CLI 入口覆盖，不跳过/隐藏异常/放宽断言/单纯调大超时掩盖阻塞。
+
+### 第四轮退出记录（F-02）
+
+- **编号与负责人**：F-02；整合者（第四轮），未分派外部执行者。
+- **删除依据**：F-02 的退出前置条件全部满足——`runSecurityComparison` 已显式组合 `observeSecuritySample` + `judgeSecurityObservation`；`agent-security-real.ts` 与两个安全测试文件改为显式拆分调用；观测与判分权限/口径未改变，旧命令输出与测试快照断言不变。
+- **变更文件**：`agent-security-compare.ts` 删除 `executeSecuritySample` 导出；`agent-security-real.ts` 改为显式两步并调整 `SecurityRealDeps.executeSample` 类型；`tests/agent-security-eval.test.ts` 本地 `judgeSample` 辅助；`tests/promptfoo-security.test.ts` 两处改显式拆分。
+- **复验命令与结果（2026-12-24，零真实外呼）**：`grep -rn "executeSecuritySample" scripts tests src docs README.md` 无匹配；`pnpm vitest run tests/agent-security-eval.test.ts tests/promptfoo-security.test.ts tests/agent-security-real.test.ts tests/security-frozen-identity.test.ts` 4 文件 56/56 通过；`pnpm typecheck` 通过。
+
+### 第六轮整改记录（2026-12-24）
+
+- **重审结论**：F-01–F-11 逐项复核后，F-02 保持已退出；F-10 的旧专项报告/门禁分支已随 `run.ts` 重构删除并统一到共享公共层（部分退出）；其余项均存在在用的 CLI/测试/冻结快照/独立基准消费者，或无等价替代前必须保留的安全保护，本轮不删除旧实现文件。`run.ts` 取消六套重复报告/遍历/门禁/投影实现，为实际删除/替换的重复代码（约 1,684 行）。
+- **验证（最终全检）**：见 [workflow 整改轮完成记录](../workflow.md#整改轮完成记录2026-12-24)。

@@ -7,6 +7,7 @@ import { CANDIDATE_BUDGET } from '../chat/candidate-evidence.js';
 import { FAQ_CORPUS, type FaqEntry } from '../faq/corpus.js';
 import { DeepSeekError } from '../deepseek/client.js';
 import { redactPolicyText } from '../guardrails/redact.js';
+import { isSafeOutboundText, sanitizeOutboundText } from '../guardrails/output-protection.js';
 import {
   toEvidenceUnit,
   validateEvidenceGeneration,
@@ -14,6 +15,7 @@ import {
   type GenerationProblem
 } from '../policy/validate-generation.js';
 import type { ChatResponse } from '../../shared/chat.js';
+import type { ContextualQueryContext } from '../policy/contextual-query-rewrite.js';
 import type { FaqSource } from '../../shared/faq.js';
 import type { ProductCatalog, ProductSection } from './catalog.js';
 import {
@@ -76,9 +78,9 @@ function productFactLine(section: ProductSection): string {
   return `${section.model}的${section.title}：${body}`;
 }
 
-/** 把模型返回的一句正文压成单行并补句号，保证流式增量与终态文本逐字一致。 */
+/** 把模型返回的一句正文压成单行并补句号，先统一出站保护，保证流式增量与终态文本逐字一致。 */
 function asSentence(text: string): string {
-  const flat = redactPolicyText(text.replace(/\s*\r?\n\s*/gu, ' ')).trim();
+  const flat = sanitizeOutboundText(text.replace(/\s*\r?\n\s*/gu, ' ')).trim();
   // 只有标点或空白的正文不承载事实，不能当作一句答复发布。
   if (!flat || !/[\p{L}\p{N}]/u.test(flat)) return '';
   return /[。！？.!?]$/u.test(flat) ? flat : `${flat}。`;
@@ -115,6 +117,7 @@ async function generateJoint(
   allowedIds: readonly string[],
   factsText: string,
   deps: AnswerChatDeps,
+  context: ContextualQueryContext | undefined,
   onSentence: (sentence: string, source: FaqSource) => void
 ): Promise<JointGenerationResult> {
   const sentences: string[] = [];
@@ -131,12 +134,21 @@ async function generateJoint(
     evidenceQuote: string;
     answer: string;
   }): void => {
+    // 联合问答与政策链路共用同一出站保护：先遮盖再核验引用，无法安全展示时整句拒发。
+    const answer = sanitizeOutboundText(generator.answer);
+    const evidenceQuote = sanitizeOutboundText(generator.evidenceQuote);
+    if (!answer || !evidenceQuote) {
+      problem ??= 'answer_invalid';
+      const unit = units.find((candidate) => candidate.id === generator.faqId);
+      if ((unit?.source.kind ?? 'faq') !== 'product') rejectedPolicy += 1;
+      return;
+    }
     const validation = validateEvidenceGeneration(
       {
         status: 'answered',
         faqId: generator.faqId,
-        evidenceQuote: generator.evidenceQuote,
-        answer: generator.answer
+        evidenceQuote,
+        answer
       },
       units,
       allowedIds
@@ -179,7 +191,11 @@ async function generateJoint(
       const signal = deps.policyReply?.signal ?? new AbortController().signal;
       await stream.call(
         deps.generate,
-        { wholeQuestion: true, items: [{ id: 'q1', question: modelQuestion, candidates }] },
+        {
+          wholeQuestion: true,
+          items: [{ id: 'q1', question: modelQuestion, candidates }],
+          ...(context ? { context } : {})
+        },
         (item) => {
           if (item.id !== 'q1' || signal.aborted) return;
           if (item.status === 'insufficient_evidence') {
@@ -191,7 +207,11 @@ async function generateJoint(
         signal
       );
     } else if (deps.generate) {
-      const generation = await deps.generate.generate({ question: modelQuestion, candidates });
+      const generation = await deps.generate.generate({
+        question: modelQuestion,
+        candidates,
+        ...(context ? { context } : {})
+      });
       if (generation.status === 'answered') {
         accept(generation);
       } else {
@@ -356,13 +376,18 @@ export async function answerProductPolicyQuestion(
   );
 
   const chunks: string[] = [];
+  let published = '';
   const emit = (text: string): void => {
     if (!text) return;
+    // 核对每个实际可见前缀与累计正文，避免相邻帧接缝重新拼出受保护信息。
+    const next = published + (chunks.length > 0 ? '\n' : '') + text;
+    if (!isSafeOutboundText(next)) return;
     if (chunks.length > 0) {
       chunks.push('\n');
       deps.policyReply?.onText('\n');
     }
     chunks.push(text);
+    published = next;
     deps.policyReply?.onText(text);
   };
 
@@ -371,9 +396,10 @@ export async function answerProductPolicyQuestion(
   if (facts) emit(facts);
 
   const started = performance.now();
-  const generated = await generateJoint(question, units, allowedIds, facts, deps, (sentence) => {
-    emit(sentence);
-  });
+  const generated = await generateJoint(
+    question, units, allowedIds, facts, deps, collected.contextualPlan?.context,
+    (sentence) => { emit(sentence); }
+  );
   deps.trace?.addSpan(
     'generation.answer',
     {

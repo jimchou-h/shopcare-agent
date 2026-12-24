@@ -4,7 +4,7 @@ import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../faq/corpus.js';
 import { answerChatQuestion, ChatUpstreamError, type AnswerChatDeps } from '../policy/answer-question.js';
 import type { RequestTrace } from '../tracing/index.js';
 import { writeCachedAnswer } from './answer-cache.js';
-import { commitChatFocus, policyFocusOf } from './conversation-focus.js';
+import { commitChatFocus, invalidateAspectChatFocus, policyFocusOf } from './conversation-focus.js';
 import type { ChatRouteDeps } from './handle-chat-request.js';
 import type { ResolvedChatContext } from './request-context.js';
 
@@ -39,6 +39,7 @@ export async function respondToPolicy(
       ...deps.policy,
       trace,
       policyReply,
+      ...(chatContext.snapshot?.focus ? { focus: chatContext.snapshot.focus } : {}),
       ...(deps.policyPreclassificationEnabled
         ? { candidateEvidenceContext: { corpusVersion: FAQ_CORPUS_VERSION, now: cacheNow } }
         : {})
@@ -65,11 +66,12 @@ export async function respondToPolicy(
       );
     }
     // 已确认成功的纯政策答复一律切换话题并清除 SKU：缓存与直答的资格限制只决定
-    // 是否读写公共资源，不决定记忆是否更新。商品联合分支由自己的提交边界保留 SKU；
-    // 证据不足与上游故障不提交、也不续期。
+    // 是否读写公共资源，不决定记忆是否更新。商品联合分支由自己的提交边界保留 SKU。
+    // 已发布的证据不足仅失效维度、不续期；上游故障与取消不写、不续期。
     if (!policyReply?.signal.aborted) {
-      const focus = policyFocusOf(answer, PUBLIC_POLICY_CORPUS);
-      if (focus.commit) commitChatFocus(deps, chatContext, focus.focus, now());
+      const decision = policyFocusOf(answer, PUBLIC_POLICY_CORPUS);
+      if (decision.commit) commitChatFocus(deps, chatContext, decision.focus, now());
+      else if (decision.invalidateAspect) invalidateAspectChatFocus(deps, chatContext, now());
     }
     onResult?.(reply.statusCode, answer);
     return answer;

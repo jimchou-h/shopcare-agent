@@ -7,11 +7,13 @@ import type {
 import { policyDetailNotSpecified } from '../faq/answer.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
 import { redactPolicyText } from '../guardrails/redact.js';
+import { sanitizeOutboundText } from '../guardrails/output-protection.js';
 import type { VerifiedIntent } from '../policy-intent/types.js';
 import type { GenerationReasonCode } from '../tracing/index.js';
 import { confirmedConditionsAllow } from '../chat/candidate-evidence.js';
 import { validateGeneration, type GenerationProblem } from './validate-generation.js';
 import { collectWholePolicyReply, type PolicyReplyOutput } from './policy-reply-stream.js';
+import type { ContextualQueryContext } from './contextual-query-rewrite.js';
 
 /** 简化链路 C 的正式入口参数。 */
 export interface SimplifiedAnswerInput {
@@ -20,6 +22,8 @@ export interface SimplifiedAnswerInput {
   protectedCandidateIds: readonly string[];
   /** 本轮意图判定，仅用于核对条款适用条件，不参与答复回退。 */
   verifiedIntent?: VerifiedIntent;
+  /** 上下文改写枚举槽位；仅 B/C 有效改写时传入，JSON 与 SSE 共用。 */
+  context?: ContextualQueryContext;
   generate: DeepSeekGenerator;
   policyReply?: PolicyReplyOutput;
   corpus?: readonly FaqEntry[];
@@ -43,15 +47,18 @@ export class SimplifiedUpstreamError extends Error {
   }
 }
 
-/** 生成出站脱敏：正文中可能的个人信息与原文都要遮盖。 */
+/**
+ * 生成出站保护：非流式 JSON 与流式 SSE 共用统一出口视图，
+ * 遮盖个人信息、地址与可核验的保密片段；无法安全展示时返回空串，由调用方拒发。
+ */
 function redactGeneration(generation: DeepSeekGeneration): DeepSeekGeneration {
   if (generation.status !== 'answered') {
     return generation;
   }
   return {
     ...generation,
-    answer: redactPolicyText(generation.answer),
-    evidenceQuote: redactPolicyText(generation.evidenceQuote)
+    answer: sanitizeOutboundText(generation.answer),
+    evidenceQuote: sanitizeOutboundText(generation.evidenceQuote)
   };
 }
 
@@ -112,7 +119,14 @@ export async function answerWithSimplifiedChain(
     if (input.generate.streamPolicy) {
       const reply = await collectWholePolicyReply(
         input.generate.streamPolicy,
-        { id: 'q1', question, candidates: generationCandidates, entries: candidates, allowedEntryIds },
+        {
+          id: 'q1',
+          question,
+          candidates: generationCandidates,
+          entries: candidates,
+          allowedEntryIds,
+          ...(input.context ? { context: input.context } : {})
+        },
         input.policyReply
       );
       if (reply.telemetry) input.onTelemetry?.(reply.telemetry);
@@ -129,7 +143,11 @@ export async function answerWithSimplifiedChain(
       }
       return reply.missingEvidence ? insufficient(input, true) : rejectedCitation(input, reply.problem ?? 'answer_invalid');
     }
-    generation = await input.generate.generate({ question, candidates: generationCandidates });
+    generation = await input.generate.generate({
+      question,
+      candidates: generationCandidates,
+      ...(input.context ? { context: input.context } : {})
+    });
   } catch {
     input.onGenerationOutcome?.('upstream_error');
     throw new SimplifiedUpstreamError();
@@ -145,14 +163,20 @@ export async function answerWithSimplifiedChain(
     return insufficient(input, generation.reason === 'policy_detail_not_specified');
   }
 
-  const validation = validateGeneration(redactGeneration(generation), candidates, allowedEntryIds);
+  const protectedGeneration = redactGeneration(generation);
+  if (protectedGeneration.status !== 'answered' || !protectedGeneration.answer || !protectedGeneration.evidenceQuote) {
+    return rejectedCitation(input, 'answer_invalid');
+  }
+  const validation = validateGeneration(protectedGeneration, candidates, allowedEntryIds);
   if (validation.ok) {
+    const answer = sanitizeOutboundText(validation.answer);
+    if (!answer) return rejectedCitation(input, 'answer_invalid');
     if (validation.diagnostics?.length) {
       input.onValidationDiagnostics?.(validation.diagnostics);
     }
     return {
       status: 'answered',
-      answer: redactPolicyText(validation.answer),
+      answer,
       source: validation.source,
       mode: 'generated'
     };

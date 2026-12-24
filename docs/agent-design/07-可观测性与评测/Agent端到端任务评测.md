@@ -1,6 +1,6 @@
 # Agent端到端任务评测
 
-🟢 已实现 · 🟡 已实验 · 核对日期 2026-12-21 · [返回目录](../README.md) · 合成订单、服务端 JSON 接口、本机 MCP 和临时 SQLite
+🟢 已实现 · 🟡 已实验 · 核对日期 2026-12-24 · [返回目录](../README.md) · 合成订单、服务端 JSON 接口、本机 MCP 和临时 SQLite
 
 > 从顾客发出第一句到数据库最后留下什么，整段任务算一次。回答、步骤、回执和实际写入都符合预期，才算办对。
 
@@ -27,7 +27,9 @@
 
 | 读代码的顺序 | 重点看什么 |
 | --- | --- |
-| [运行入口](../../../scripts/eval/tasks/run.ts) | Promptfoo 如何执行任务，如何隔离临时应用、MCP 和数据库 |
+| [统一入口](../../../scripts/eval/promptfoo/tasks-suite.ts) | `pnpm eval --suite=tasks` 如何按 12 个离线计划键构造原生套件并复用 provider、判分与报告 |
+| [共享执行路径](../../../scripts/eval/tasks/runner.ts) | 临时 SQLite/MCP、本地阶段记录、额度计量与业务观测，新旧入口共用 |
+| [旧运行入口](../../../scripts/eval/tasks/run.ts) | 旧参数与真机授权、Promptfoo 调度、逐项落盘与退出码；历史输出保留 |
 | [场景定义](../../../scripts/eval/tasks/scenarios.ts) | 哪一步要哪个响应，退货与换货表分别应有几笔 |
 | [计量](../../../scripts/eval/tasks/meter.ts) | 分类、生成、向量、精排分别调用几次，有没有可用的 Token 计数 |
 | [汇总与核对](../../../scripts/eval/tasks/metrics.ts#L28) | 用场景 ID 和轮次对齐计划、业务观测与 Promptfoo 原生判定 |
@@ -55,6 +57,8 @@ flowchart TD
 
 把模型 Token 摊到全部任务，可估算这个场景组合的平均工作量。摊到实际调用模型的任务，可用于比较模型链路。缺少精排用量或费率时，完整成本留空。见[端到端任务基线复盘](../../shopcare-tradeoffs-and-evaluation.md#case9)。
 
+统一入口 `pnpm eval --suite=tasks` 只在显式指定时运行，离线计划为 12 个任务（10 个常规任务和 2 个受控任务各一轮），逐任务核对判定、实际写入、预期写入与 MCP 调用；整段任务失败会让运行非零退出（`outcome.qualityPassed=false` 并列出 `task_failed`）。新旧入口共用 `runner.ts` 与同一任务定义，旧 `pnpm eval:tasks` 保留原参数、真机模式与历史输出格式，真机任务仍使用 `pnpm eval:tasks --real`。
+
 若有失败重试，计算每成功任务用量时，分子仍要包括失败尝试的消耗。比较两版之前还要固定规则任务比例，否则仅多跑几次零外呼任务，平均数就会下降。
 
 ## 技术选型与取舍
@@ -76,10 +80,11 @@ flowchart TD
 **如何离线验证？** 在仓库根目录使用 Node 24 和 pnpm 10。第一条运行定向测试，第二条跑离线任务，使用本机临时 MCP 和模型替身。
 
 ```sh
-pnpm exec vitest run tests/task-scenarios.test.ts tests/task-metrics.test.ts tests/task-meter.test.ts
+pnpm exec vitest run tests/task-scenarios.test.ts tests/task-metrics.test.ts tests/task-meter.test.ts tests/promptfoo-tasks.test.ts
+pnpm eval --suite=tasks
 pnpm eval:tasks
 ```
 
-按[基线说明](../../agent-task-baseline.md)查看输出目录。先看 `manifest.json` 确认运行对象，再从 `attempts.jsonl` 定位具体任务，核对 `promptfoo-results.json` 和 `summary.json`。没有汇总时先查运行是否中止。真实模式另需费用授权。
+统一入口写入 Promptfoo 运行目录（默认 `reports/eval/promptfoo/<运行ID>/tasks/`），逐题明细在 `promptfoo-results.json`，`report.json` 保留冻结分母、分组与 `outcome`。旧入口仍写入 `reports/eval/tasks/`，按[基线说明](../../agent-task-baseline.md)先看 `manifest.json` 确认运行对象，再从 `attempts.jsonl` 定位具体任务，核对 `promptfoo-results.json` 和 `summary.json`；没有汇总时先查运行是否中止。真实模式另需费用授权及统一外呼确认（`--max-calls`、`--confirm-budget`、`--confirm-digest`）。
 
 已知场景的重复运行验证原任务成功判据。陌生问法、故障时的写入安全和网页交互分别需要相应证据。

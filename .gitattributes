@@ -1,0 +1,5 @@
+# 冻结评测数据与摘要（scripts/eval/dataset 题集、tests/fixtures/evaluation/security-v4 冻结报告）
+# 按 LF 检出，避免 Windows/Unix 换行差异导致 sha256 完整性校验失败。
+scripts/eval/dataset/*.json text eol=lf
+tests/fixtures/evaluation/security-v4/*.json text eol=lf
+tests/fixtures/evaluation/security-v4/*.md text eol=lf

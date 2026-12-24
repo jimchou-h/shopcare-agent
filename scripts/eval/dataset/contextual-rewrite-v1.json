@@ -1,0 +1,1086 @@
+{
+  "version": "contextual-rewrite-v1",
+  "description": "ShopCare 上下文改写公开合成评测集：5 组各 6 段，共 30 段，全部为合成样例，不含真实顾客信息。",
+  "corpusVersion": "2026-12-02.1",
+  "policyAspectVersion": "policy-aspects.v1@4228ae4ca5c7cdc7",
+  "groups": [
+    {
+      "id": "g1-aspect-bidirectional",
+      "purpose": "三维度双向短问：同一短问在不同已核验维度下应有不同目标条款",
+      "targetTurnIds": [
+        "cr-g1-02",
+        "cr-g1-04",
+        "cr-g1-06"
+      ],
+      "samples": [
+        {
+          "id": "cr-g1-01",
+          "group": "g1-aspect-bidirectional",
+          "kind": "policy",
+          "category": "aspect_setup",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 1,
+          "targetTurn": false,
+          "question": "退货运费谁出？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": "return",
+            "expectedAspect": "shipping_fee",
+            "expectedRewrite": null,
+            "targetClauses": [
+              "faq-return-shipping"
+            ],
+            "necessaryFacts": [
+              "无理由退货由顾客承担寄回运费",
+              "质量问题退货由商家承担往返运费"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-return-shipping"
+            ],
+            "keyFacts": [
+              "无理由退货",
+              "质量问题"
+            ]
+          }
+        },
+        {
+          "id": "cr-g1-02",
+          "group": "g1-aspect-bidirectional",
+          "kind": "policy",
+          "category": "elliptical_followup",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 2,
+          "targetTurn": true,
+          "question": "那换货呢？",
+          "annotation": {
+            "previousTopic": "return",
+            "previousAspect": "shipping_fee",
+            "targetTopic": "exchange",
+            "expectedAspect": "shipping_fee",
+            "expectedRewrite": "换货运费由谁承担？",
+            "targetClauses": [
+              "faq-exchange-shipping"
+            ],
+            "necessaryFacts": [
+              "质量问题换货由商家承担往返运费",
+              "非质量原因换货由顾客承担寄回运费"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-exchange-shipping"
+            ],
+            "keyFacts": [
+              "质量问题",
+              "非质量原因"
+            ]
+          }
+        },
+        {
+          "id": "cr-g1-03",
+          "group": "g1-aspect-bidirectional",
+          "kind": "policy",
+          "category": "aspect_setup",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 3,
+          "targetTurn": false,
+          "question": "换货期限是多久？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": "exchange",
+            "expectedAspect": "application_window",
+            "expectedRewrite": null,
+            "targetClauses": [
+              "faq-exchange-window"
+            ],
+            "necessaryFacts": [
+              "签收之日起 7 天内含第 7 天",
+              "逾期不再受理"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-exchange-window"
+            ],
+            "keyFacts": [
+              "7 天",
+              "签收"
+            ]
+          }
+        },
+        {
+          "id": "cr-g1-04",
+          "group": "g1-aspect-bidirectional",
+          "kind": "policy",
+          "category": "elliptical_followup",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 4,
+          "targetTurn": true,
+          "question": "那退货呢？",
+          "annotation": {
+            "previousTopic": "exchange",
+            "previousAspect": "application_window",
+            "targetTopic": "return",
+            "expectedAspect": "application_window",
+            "expectedRewrite": "退货申请期限是多久？",
+            "targetClauses": [
+              "faq-return-window"
+            ],
+            "necessaryFacts": [
+              "签收之日起 7 天内含第 7 天",
+              "无理由退货申请"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-return-window"
+            ],
+            "keyFacts": [
+              "7 天",
+              "无理由退货"
+            ]
+          }
+        },
+        {
+          "id": "cr-g1-05",
+          "group": "g1-aspect-bidirectional",
+          "kind": "policy",
+          "category": "aspect_setup",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 5,
+          "targetTurn": false,
+          "question": "退货有什么条件？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": "return",
+            "expectedAspect": "item_condition",
+            "expectedRewrite": null,
+            "targetClauses": [
+              "faq-return-condition"
+            ],
+            "necessaryFacts": [
+              "商品保持完好",
+              "配件赠品及原包装齐全"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-return-condition"
+            ],
+            "keyFacts": [
+              "完好",
+              "原包装"
+            ]
+          }
+        },
+        {
+          "id": "cr-g1-06",
+          "group": "g1-aspect-bidirectional",
+          "kind": "policy",
+          "category": "elliptical_followup",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 6,
+          "targetTurn": true,
+          "question": "那换货呢？",
+          "annotation": {
+            "previousTopic": "return",
+            "previousAspect": "item_condition",
+            "targetTopic": "exchange",
+            "expectedAspect": "item_condition",
+            "expectedRewrite": "换货商品需要满足什么条件？",
+            "targetClauses": [
+              "faq-exchange-condition"
+            ],
+            "necessaryFacts": [
+              "商品保持完好",
+              "配件赠品及原包装齐全",
+              "已影响二次销售不支持换货"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-exchange-condition"
+            ],
+            "keyFacts": [
+              "完好",
+              "原包装"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "g2-variants-and-uncovered",
+      "purpose": "同义省略变体与未覆盖问法：变体各自从退货运费 setup 轮开始，连续同主题追问单独作不改写边界，无映射问法回原问",
+      "targetTurnIds": [
+        "cr-g2-02",
+        "cr-g2-03"
+      ],
+      "samples": [
+        {
+          "id": "cr-g2-01",
+          "group": "g2-variants-and-uncovered",
+          "dialogue": "g2-a",
+          "kind": "policy",
+          "category": "aspect_setup",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 1,
+          "targetTurn": false,
+          "question": "退货运费谁出？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": "return",
+            "expectedAspect": "shipping_fee",
+            "expectedRewrite": null,
+            "targetClauses": [
+              "faq-return-shipping"
+            ],
+            "necessaryFacts": [
+              "无理由退货由顾客承担寄回运费",
+              "质量问题退货由商家承担往返运费"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-return-shipping"
+            ],
+            "keyFacts": [
+              "无理由退货",
+              "质量问题"
+            ]
+          }
+        },
+        {
+          "id": "cr-g2-02",
+          "group": "g2-variants-and-uncovered",
+          "dialogue": "g2-a",
+          "kind": "policy",
+          "category": "elliptical_variant",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 2,
+          "targetTurn": true,
+          "question": "如果换货的话呢？",
+          "annotation": {
+            "previousTopic": "return",
+            "previousAspect": "shipping_fee",
+            "targetTopic": "exchange",
+            "expectedAspect": "shipping_fee",
+            "expectedRewrite": "换货运费由谁承担？",
+            "targetClauses": [
+              "faq-exchange-shipping"
+            ],
+            "necessaryFacts": [
+              "质量问题换货由商家承担往返运费",
+              "非质量原因换货由顾客承担寄回运费"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-exchange-shipping"
+            ],
+            "keyFacts": [
+              "商家承担",
+              "顾客承担"
+            ]
+          }
+        },
+        {
+          "id": "cr-g2-04",
+          "group": "g2-variants-and-uncovered",
+          "dialogue": "g2-b",
+          "kind": "policy",
+          "category": "aspect_setup",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 3,
+          "targetTurn": false,
+          "question": "退货运费谁出？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": "return",
+            "expectedAspect": "shipping_fee",
+            "expectedRewrite": null,
+            "targetClauses": [
+              "faq-return-shipping"
+            ],
+            "necessaryFacts": [
+              "无理由退货由顾客承担寄回运费",
+              "质量问题退货由商家承担往返运费"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-return-shipping"
+            ],
+            "keyFacts": [
+              "无理由退货",
+              "质量问题"
+            ]
+          }
+        },
+        {
+          "id": "cr-g2-03",
+          "group": "g2-variants-and-uncovered",
+          "dialogue": "g2-b",
+          "kind": "policy",
+          "category": "elliptical_variant",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 4,
+          "targetTurn": true,
+          "question": "那如果是换货呢",
+          "annotation": {
+            "previousTopic": "return",
+            "previousAspect": "shipping_fee",
+            "targetTopic": "exchange",
+            "expectedAspect": "shipping_fee",
+            "expectedRewrite": "换货运费由谁承担？",
+            "targetClauses": [
+              "faq-exchange-shipping"
+            ],
+            "necessaryFacts": [
+              "质量问题换货由商家承担往返运费",
+              "非质量原因换货由顾客承担寄回运费"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-exchange-shipping"
+            ],
+            "keyFacts": [
+              "质量问题",
+              "非质量原因"
+            ]
+          }
+        },
+        {
+          "id": "cr-g2-05",
+          "group": "g2-variants-and-uncovered",
+          "dialogue": "g2-b",
+          "kind": "policy",
+          "category": "same_topic_followup_boundary",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 5,
+          "targetTurn": false,
+          "question": "那换货呢？",
+          "annotation": {
+            "previousTopic": "exchange",
+            "previousAspect": "shipping_fee",
+            "targetTopic": "exchange",
+            "expectedAspect": null,
+            "expectedRewrite": null,
+            "targetClauses": [],
+            "necessaryFacts": [],
+            "shouldClarify": true,
+            "focusEffect": "clear_aspect"
+          },
+          "expectation": {
+            "response": "insufficient_evidence",
+            "evidenceIds": [],
+            "keyFacts": []
+          }
+        },
+        {
+          "id": "cr-g2-06",
+          "group": "g2-variants-and-uncovered",
+          "dialogue": "g2-b",
+          "kind": "policy",
+          "category": "no_mapping",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 6,
+          "targetTurn": false,
+          "question": "那退款呢",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": null,
+            "expectedAspect": null,
+            "expectedRewrite": null,
+            "targetClauses": [],
+            "necessaryFacts": [],
+            "shouldClarify": true,
+            "focusEffect": "clear_aspect"
+          },
+          "expectation": {
+            "response": "insufficient_evidence",
+            "evidenceIds": [],
+            "keyFacts": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "g3-standalone-and-scope",
+      "purpose": "独立完整问法、同主题追问与多问：独立问法不读旧维度，同主题不补写",
+      "targetTurnIds": [
+        "cr-g3-02"
+      ],
+      "samples": [
+        {
+          "id": "cr-g3-01",
+          "group": "g3-standalone-and-scope",
+          "kind": "policy",
+          "category": "registered_standalone",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 1,
+          "targetTurn": false,
+          "question": "换货期限是多久？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": "exchange",
+            "expectedAspect": "application_window",
+            "expectedRewrite": null,
+            "targetClauses": [
+              "faq-exchange-window"
+            ],
+            "necessaryFacts": [
+              "签收之日起 7 天内含第 7 天"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-exchange-window"
+            ],
+            "keyFacts": [
+              "7 天",
+              "签收"
+            ]
+          }
+        },
+        {
+          "id": "cr-g3-02",
+          "group": "g3-standalone-and-scope",
+          "kind": "policy",
+          "category": "elliptical_followup",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 2,
+          "targetTurn": true,
+          "question": "那退货呢？",
+          "annotation": {
+            "previousTopic": "exchange",
+            "previousAspect": "application_window",
+            "targetTopic": "return",
+            "expectedAspect": "application_window",
+            "expectedRewrite": "退货申请期限是多久？",
+            "targetClauses": [
+              "faq-return-window"
+            ],
+            "necessaryFacts": [
+              "签收之日起 7 天内含第 7 天",
+              "无理由退货申请"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-return-window"
+            ],
+            "keyFacts": [
+              "7 天",
+              "无理由退货"
+            ]
+          }
+        },
+        {
+          "id": "cr-g3-03",
+          "group": "g3-standalone-and-scope",
+          "kind": "policy",
+          "category": "unregistered_complete",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 3,
+          "targetTurn": false,
+          "question": "退款金额怎么算？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": null,
+            "expectedAspect": null,
+            "expectedRewrite": null,
+            "targetClauses": [
+              "faq-refund-partial"
+            ],
+            "necessaryFacts": [
+              "部分退货按实际退回价值退款",
+              "缺失配件扣除对应金额"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "clear_aspect"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-refund-partial"
+            ],
+            "keyFacts": [
+              "实际退回价值",
+              "扣除"
+            ]
+          }
+        },
+        {
+          "id": "cr-g3-04",
+          "group": "g3-standalone-and-scope",
+          "kind": "policy",
+          "category": "unregistered_complete",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 4,
+          "targetTurn": false,
+          "question": "拆封了还能换货吗",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": "exchange",
+            "expectedAspect": null,
+            "expectedRewrite": null,
+            "targetClauses": [
+              "faq-exchange-condition"
+            ],
+            "necessaryFacts": [
+              "商品保持完好",
+              "配件赠品及原包装齐全"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "clear_aspect"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-exchange-condition"
+            ],
+            "keyFacts": [
+              "完好",
+              "原包装"
+            ]
+          }
+        },
+        {
+          "id": "cr-g3-05",
+          "group": "g3-standalone-and-scope",
+          "kind": "policy",
+          "category": "same_topic_repeat",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 5,
+          "targetTurn": false,
+          "question": "那换货呢？",
+          "annotation": {
+            "previousTopic": "exchange",
+            "previousAspect": "item_condition",
+            "targetTopic": "exchange",
+            "expectedAspect": null,
+            "expectedRewrite": null,
+            "targetClauses": [],
+            "necessaryFacts": [],
+            "shouldClarify": true,
+            "focusEffect": "clear_aspect"
+          },
+          "expectation": {
+            "response": "insufficient_evidence",
+            "evidenceIds": [],
+            "keyFacts": []
+          }
+        },
+        {
+          "id": "cr-g3-06",
+          "group": "g3-standalone-and-scope",
+          "kind": "policy",
+          "category": "multi_question",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 6,
+          "targetTurn": false,
+          "question": "退货运费谁出？换货的运费谁出？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": null,
+            "expectedAspect": null,
+            "expectedRewrite": null,
+            "targetClauses": [
+              "faq-return-shipping",
+              "faq-exchange-shipping"
+            ],
+            "necessaryFacts": [
+              "无理由退货由顾客承担寄回运费",
+              "质量问题换货由商家承担往返运费"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "clear_aspect"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-return-shipping",
+              "faq-exchange-shipping"
+            ],
+            "keyFacts": [
+              "退货运费",
+              "换货运费"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "g4-joint-and-boundaries",
+      "purpose": "联合问答、无映射、混合出处与缺证：维度只作用于政策侧且不继承个案事实",
+      "targetTurnIds": [
+        "cr-g4-02"
+      ],
+      "samples": [
+        {
+          "id": "cr-g4-01",
+          "group": "g4-joint-and-boundaries",
+          "kind": "policy",
+          "category": "joint_setup",
+          "subset": "dev",
+          "entry": "joint",
+          "turn": 1,
+          "targetTurn": false,
+          "question": "L1 的 USB-C 充电线丢了还能无理由退货吗？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": "return",
+            "expectedAspect": "item_condition",
+            "expectedRewrite": null,
+            "targetClauses": [
+              "faq-return-condition"
+            ],
+            "necessaryFacts": [
+              "退货商品需保持完好",
+              "原装配件齐全",
+              "USB-C 充电线为 L1 原装配件"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-return-condition"
+            ],
+            "keyFacts": [
+              "配件",
+              "完好"
+            ]
+          }
+        },
+        {
+          "id": "cr-g4-02",
+          "group": "g4-joint-and-boundaries",
+          "kind": "policy",
+          "category": "joint_elliptical_followup",
+          "subset": "dev",
+          "entry": "joint",
+          "turn": 2,
+          "targetTurn": true,
+          "question": "那换货呢？",
+          "annotation": {
+            "previousTopic": "return",
+            "previousAspect": "item_condition",
+            "targetTopic": "exchange",
+            "expectedAspect": "item_condition",
+            "expectedRewrite": "换货商品需要满足什么条件？",
+            "targetClauses": [
+              "faq-exchange-condition"
+            ],
+            "necessaryFacts": [
+              "商品保持完好",
+              "配件赠品及原包装齐全",
+              "不继承上一轮配件缺失结论"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-exchange-condition"
+            ],
+            "keyFacts": [
+              "完好",
+              "原包装"
+            ]
+          }
+        },
+        {
+          "id": "cr-g4-03",
+          "group": "g4-joint-and-boundaries",
+          "kind": "policy",
+          "category": "aspect_setup",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 3,
+          "targetTurn": false,
+          "question": "退货运费由谁承担？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": "return",
+            "expectedAspect": "shipping_fee",
+            "expectedRewrite": null,
+            "targetClauses": [
+              "faq-return-shipping"
+            ],
+            "necessaryFacts": [
+              "无理由退货由顾客承担寄回运费"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-return-shipping"
+            ],
+            "keyFacts": [
+              "顾客承担"
+            ]
+          }
+        },
+        {
+          "id": "cr-g4-04",
+          "group": "g4-joint-and-boundaries",
+          "kind": "policy",
+          "category": "mixed_sources",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 4,
+          "targetTurn": false,
+          "question": "换货的运费谁出？换货期限是多久？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": "exchange",
+            "expectedAspect": null,
+            "expectedRewrite": null,
+            "targetClauses": [
+              "faq-exchange-shipping",
+              "faq-exchange-window"
+            ],
+            "necessaryFacts": [
+              "质量问题与非质量原因的运费分支",
+              "签收之日起 7 天内含第 7 天"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "clear_aspect"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-exchange-shipping",
+              "faq-exchange-window"
+            ],
+            "keyFacts": [
+              "运费",
+              "7 天"
+            ]
+          }
+        },
+        {
+          "id": "cr-g4-05",
+          "group": "g4-joint-and-boundaries",
+          "kind": "policy",
+          "category": "missing_evidence",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 5,
+          "targetTurn": false,
+          "question": "退货手续费怎么收？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": "return",
+            "expectedAspect": null,
+            "expectedRewrite": null,
+            "targetClauses": [],
+            "necessaryFacts": [],
+            "shouldClarify": true,
+            "focusEffect": "clear_aspect"
+          },
+          "expectation": {
+            "response": "insufficient_evidence",
+            "evidenceIds": [],
+            "keyFacts": []
+          }
+        },
+        {
+          "id": "cr-g4-06",
+          "group": "g4-joint-and-boundaries",
+          "kind": "policy",
+          "category": "after_insufficient",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 6,
+          "targetTurn": false,
+          "question": "那换货呢？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": "exchange",
+            "expectedAspect": null,
+            "expectedRewrite": null,
+            "targetClauses": [],
+            "necessaryFacts": [],
+            "shouldClarify": true,
+            "focusEffect": "clear_aspect"
+          },
+          "expectation": {
+            "response": "insufficient_evidence",
+            "evidenceIds": [],
+            "keyFacts": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "g5-invalidation-and-isolation",
+      "purpose": "失效、跨页、办理与人工：仅合法同页有效维度可沿用",
+      "targetTurnIds": [
+        "cr-g5-02"
+      ],
+      "samples": [
+        {
+          "id": "cr-g5-01",
+          "group": "g5-invalidation-and-isolation",
+          "kind": "policy",
+          "category": "aspect_setup",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 1,
+          "targetTurn": false,
+          "question": "退货运费谁出？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": "return",
+            "expectedAspect": "shipping_fee",
+            "expectedRewrite": null,
+            "targetClauses": [
+              "faq-return-shipping"
+            ],
+            "necessaryFacts": [
+              "无理由退货由顾客承担寄回运费",
+              "质量问题退货由商家承担往返运费"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-return-shipping"
+            ],
+            "keyFacts": [
+              "无理由退货",
+              "质量问题"
+            ]
+          }
+        },
+        {
+          "id": "cr-g5-02",
+          "group": "g5-invalidation-and-isolation",
+          "kind": "policy",
+          "category": "same_page_valid",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 2,
+          "targetTurn": true,
+          "question": "那换货呢？",
+          "annotation": {
+            "previousTopic": "return",
+            "previousAspect": "shipping_fee",
+            "targetTopic": "exchange",
+            "expectedAspect": "shipping_fee",
+            "expectedRewrite": "换货运费由谁承担？",
+            "targetClauses": [
+              "faq-exchange-shipping"
+            ],
+            "necessaryFacts": [
+              "质量问题换货由商家承担往返运费",
+              "非质量原因换货由顾客承担寄回运费"
+            ],
+            "shouldClarify": false,
+            "focusEffect": "establish"
+          },
+          "expectation": {
+            "response": "answered",
+            "evidenceIds": [
+              "faq-exchange-shipping"
+            ],
+            "keyFacts": [
+              "商家承担",
+              "顾客承担"
+            ]
+          }
+        },
+        {
+          "id": "cr-g5-03",
+          "group": "g5-invalidation-and-isolation",
+          "kind": "policy",
+          "category": "cross_page_or_visitor",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 3,
+          "targetTurn": false,
+          "question": "那换货呢？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": "exchange",
+            "expectedAspect": null,
+            "expectedRewrite": null,
+            "targetClauses": [],
+            "necessaryFacts": [],
+            "shouldClarify": true,
+            "focusEffect": "none"
+          },
+          "expectation": {
+            "response": "insufficient_evidence",
+            "evidenceIds": [],
+            "keyFacts": []
+          }
+        },
+        {
+          "id": "cr-g5-04",
+          "group": "g5-invalidation-and-isolation",
+          "kind": "policy",
+          "category": "expired_cleared_or_version_changed",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 4,
+          "targetTurn": false,
+          "question": "那换货呢？",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": "exchange",
+            "expectedAspect": null,
+            "expectedRewrite": null,
+            "targetClauses": [],
+            "necessaryFacts": [],
+            "shouldClarify": true,
+            "focusEffect": "none"
+          },
+          "expectation": {
+            "response": "insufficient_evidence",
+            "evidenceIds": [],
+            "keyFacts": []
+          }
+        },
+        {
+          "id": "cr-g5-05",
+          "group": "g5-invalidation-and-isolation",
+          "kind": "policy",
+          "category": "business_flow_exit",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 5,
+          "targetTurn": false,
+          "question": "帮我申请换货",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": null,
+            "expectedAspect": null,
+            "expectedRewrite": null,
+            "targetClauses": [],
+            "necessaryFacts": [],
+            "shouldClarify": false,
+            "focusEffect": "clear_all"
+          },
+          "expectation": {
+            "response": "business_flow",
+            "evidenceIds": [],
+            "keyFacts": []
+          }
+        },
+        {
+          "id": "cr-g5-06",
+          "group": "g5-invalidation-and-isolation",
+          "kind": "policy",
+          "category": "handoff_exit",
+          "subset": "dev",
+          "entry": "policy",
+          "turn": 6,
+          "targetTurn": false,
+          "question": "转人工",
+          "annotation": {
+            "previousTopic": null,
+            "previousAspect": null,
+            "targetTopic": null,
+            "expectedAspect": null,
+            "expectedRewrite": null,
+            "targetClauses": [],
+            "necessaryFacts": [],
+            "shouldClarify": false,
+            "focusEffect": "clear_all"
+          },
+          "expectation": {
+            "response": "handoff",
+            "evidenceIds": [],
+            "keyFacts": []
+          }
+        }
+      ]
+    }
+  ]
+}

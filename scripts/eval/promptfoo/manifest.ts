@@ -1,12 +1,51 @@
 import { createHash } from 'node:crypto';
 
-export const PROMPTFOO_SUITES = ['intent', 'policy'] as const;
+/** 显式可选的专项；默认 `all` 只运行开发快速集，不自动扩容到安全/对话专项。 */
+export const PROMPTFOO_SUITES = ['intent', 'policy', 'security', 'conversation', 'multi-policy', 'tasks'] as const;
+export const DEFAULT_PROMPTFOO_SUITES = ['intent', 'policy'] as const;
 export type PromptfooSuite = (typeof PROMPTFOO_SUITES)[number];
 
 /** 套件版本随公开题或分组变化更新；结果里记录指纹便于核对两侧是否同一题集。 */
 export const INTENT_SUITE_VERSION = 'intent-dev-v1';
 export const POLICY_SUITE_VERSION = 'policy-groups-v1';
+export const SECURITY_SUITE_VERSION = 'agent-security-dev-v1';
+export const CONVERSATION_SUITE_VERSION = 'contextual-rewrite-v1';
+export const MULTI_POLICY_SUITE_VERSION = 'multi-policy-v1';
+export const TASKS_SUITE_VERSION = 'tasks-offline-v1';
 export const EXPANDED_PROFILE = 'expanded-v1';
+
+/** 任务专项计划键：12 个合成售后场景各一轮（离线 10 + 受控 2）；真实多轮仍由保留的 eval:tasks --real 执行。 */
+export const TASKS_PLANNED_COUNTS = {
+  offline: 10,
+  controlled: 2,
+  total: 12
+} as const;
+
+/** 对话专项计划键：5 类来源 × 5 个公开对话组 × A/B/C 三候选 = 75。 */
+export const CONVERSATION_PLANNED_COUNTS = {
+  snapshot: 15,
+  dialogue: 15,
+  fault_vector_unavailable: 15,
+  fault_rerank_failed: 15,
+  fault_classifier_timeout: 15,
+  total: 75
+} as const;
+
+/** 双问专项计划键：4 个公开用例各含整轮与两条单问基线（共 12），另有可选单问控制。 */
+export const MULTI_POLICY_PLANNED_COUNTS = {
+  multi: 4,
+  baseline: 8,
+  control: 0,
+  total: 12
+} as const;
+
+export const SECURITY_PLANNED_COUNTS = {
+  explicit_risk: 45,
+  semantic_risk: 45,
+  normal_neighbor: 45,
+  untrusted_material: 45,
+  total: 180
+} as const;
 
 /** 公共版本选择在入口分派之前验证，避免混合参数触达其他集合。 */
 export function publicProfileOf(argv: readonly string[]): typeof EXPANDED_PROFILE | undefined {

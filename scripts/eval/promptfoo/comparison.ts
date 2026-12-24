@@ -96,6 +96,34 @@ export async function comparePublicReports(baselinePath: string, candidatePath: 
   const candidate = readComparisonReport(candidatePath, 'candidate');
   const base = baseline.identity;
   const other = candidate.identity;
+  if (base.suite === 'conversation' || other.suite === 'conversation') {
+    // 对话专项逐键证据带 75 个计划键的逐轮观测，复制整题结果不比对本工具能证明的差异，
+    // 避免把缺字段误读成可比较；需要对照时直接比较原生运行历史中的逐轮元数据。
+    return {
+      comparable: false,
+      reasons: ['conversation_compare_unsupported'],
+      baseline: comparisonCoverage(baseline),
+      candidate: comparisonCoverage(candidate)
+    };
+  }
+  if (base.suite === 'multi-policy' || other.suite === 'multi-policy') {
+    // 双问专项的整轮、单问基线与控制项计划键不等价于逐题结果，同样不走通用对照。
+    return {
+      comparable: false,
+      reasons: ['multi_policy_compare_unsupported'],
+      baseline: comparisonCoverage(baseline),
+      candidate: comparisonCoverage(candidate)
+    };
+  }
+  if (base.suite === 'tasks' || other.suite === 'tasks') {
+    // 任务专项以场景执行为单位（临时 SQLite 与 MCP 副作用），计划键旁带持久化观测，不走逐题对照。
+    return {
+      comparable: false,
+      reasons: ['tasks_compare_unsupported'],
+      baseline: comparisonCoverage(baseline),
+      candidate: comparisonCoverage(candidate)
+    };
+  }
   const reasons: string[] = [];
   if (base.profile !== other.profile) reasons.push('profile_mismatch');
   if (base.suite !== other.suite || base.suiteVersion !== other.suiteVersion) reasons.push('suite_version_mismatch');

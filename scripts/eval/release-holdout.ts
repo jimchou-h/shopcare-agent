@@ -7,10 +7,24 @@ import { buildApp } from '../../src/server/app.js';
 import { loadLocalEnv } from '../../src/server/config.js';
 import type { ServerConfig } from '../../src/server/config.js';
 import { createHandoffClassifier } from '../../src/server/chat/handoff-classifier.js';
-import { createDeepSeekClient } from '../../src/server/deepseek/client.js';
+import {
+  createDeepSeekClient,
+  DEEPSEEK_ENDPOINT,
+  DEFAULT_MODEL
+} from '../../src/server/deepseek/client.js';
 import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
+import { createSiliconFlowEmbeddings } from '../../src/server/faq/vector.js';
+import { createSiliconFlowRerank } from '../../src/server/faq/hybrid.js';
 import { createRecordingTracer, type TraceRecord } from '../../src/server/tracing/index.js';
 import { keyFactsMatched } from './key-facts.js';
+import { contentDigest } from './promptfoo/manifest.js';
+import {
+  authorizeExternalPlan,
+  createAuthorizedFetch,
+  ExternalCallBudget,
+  parseConfirmArgs,
+  type ExternalCallPlan
+} from './external-call-guard.js';
 
 /**
  * 独立留出集的发布聚合报告。
@@ -38,6 +52,43 @@ const holdoutSchema = z.object({
 
 const HOST = 'holdout.shopcare.test';
 const ORIGIN = `http://${HOST}`;
+const SILICONFLOW_EMBEDDING_ENDPOINT = 'https://api.siliconflow.cn/v1/embeddings';
+const SILICONFLOW_RERANK_ENDPOINT = 'https://api.siliconflow.cn/v1/rerank';
+const DEFAULT_EMBEDDING_MODEL = 'BAAI/bge-large-zh-v1.5';
+const DEFAULT_RERANK_MODEL = 'BAAI/bge-reranker-v2-m3';
+
+export function buildReleaseHoldoutPlan(
+  argv: readonly string[],
+  dataset: z.infer<typeof holdoutSchema>,
+  directSet: { version?: unknown }
+): { plan: ExternalCallPlan; confirmArgs: ReturnType<typeof parseConfirmArgs> } {
+  const maxArg = argv.find((arg) => arg.startsWith('--max-calls='));
+  const maxCalls = Number(maxArg?.slice('--max-calls='.length));
+  for (const arg of argv) {
+    if (
+      arg.startsWith('--max-calls=') ||
+      arg === '--confirm-budget' ||
+      arg.startsWith('--confirm-digest=')
+    ) continue;
+    throw new Error('未知参数（已脱敏）');
+  }
+  if (!maxArg || !Number.isSafeInteger(maxCalls) || maxCalls < 1) {
+    throw new Error('必须显式传入 --max-calls=<正整数> 后才能确认留出集对照预算');
+  }
+  const plan: ExternalCallPlan = {
+    entry: 'eval:release-holdout',
+    suite: 'release-holdout',
+    steps: ['classify', 'generate', 'embedding', 'rerank'],
+    candidates: ['direct-answer-on'],
+    providers: ['deepseek', 'siliconflow'],
+    models: [DEFAULT_MODEL, DEFAULT_EMBEDDING_MODEL, DEFAULT_RERANK_MODEL],
+    datasetDigest: contentDigest({ dataset, directSet }),
+    maxCalls,
+    // 每个样本至少一次业务处理调用；直答命中可能减少，但不能低于 0 次，取可解释下限。
+    minRequiredCalls: dataset.samples.length
+  };
+  return { plan, confirmArgs: parseConfirmArgs(argv) };
+}
 
 function codeVersion(): string {
   try {
@@ -67,12 +118,11 @@ function formatMetric(value: number | null, denominator: number): string {
 }
 
 async function main(): Promise<void> {
-  loadLocalEnv(resolve(process.cwd(), '.env'));
-  const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error('独立留出集评测需要 DEEPSEEK_API_KEY。');
+  // 先核对固定公开+独立留出题集并冻结计划，再读取 .env 和创建任何可能外呼的客户端。
+  const argv = process.argv.slice(2);
+  if (!argv.some((arg) => arg.startsWith('--max-calls='))) {
+    throw new Error('必须显式传入 --max-calls=<正整数> 后才能确认留出集对照预算');
   }
-
   const raw: unknown = JSON.parse(
     readFileSync(resolve('scripts/eval/dataset/independent-holdout-subagent-v1.json'), 'utf8')
   );
@@ -80,18 +130,68 @@ async function main(): Promise<void> {
   const directSet = JSON.parse(readFileSync(resolve('content/direct-answers.json'), 'utf8')) as {
     version?: unknown;
   };
+  const { plan, confirmArgs } = buildReleaseHoldoutPlan(argv, dataset, directSet);
+  const authorization = authorizeExternalPlan(plan, confirmArgs);
+  const budget = new ExternalCallBudget(authorization.maxCalls);
+
+  loadLocalEnv(resolve(process.cwd(), '.env'));
+  const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('独立留出集评测需要 DEEPSEEK_API_KEY。');
+  }
+  const siliconFlowApiKey = process.env.SILICONFLOW_API_KEY?.trim();
+  const deepseekFetch = createAuthorizedFetch({
+    budget,
+    provider: 'deepseek',
+    model: DEFAULT_MODEL,
+    endpoints: [DEEPSEEK_ENDPOINT]
+  });
+  const embeddingFetch = createAuthorizedFetch({
+    budget,
+    provider: 'siliconflow',
+    model: DEFAULT_EMBEDDING_MODEL,
+    endpoints: [SILICONFLOW_EMBEDDING_ENDPOINT]
+  });
+  const rerankFetch = createAuthorizedFetch({
+    budget,
+    provider: 'siliconflow',
+    model: DEFAULT_RERANK_MODEL,
+    endpoints: [SILICONFLOW_RERANK_ENDPOINT]
+  });
 
   const records: TraceRecord[] = [];
   const tracer = createRecordingTracer({ sink: { record: (record) => records.push(record) } });
   let classificationCalls = 0;
-  const baseClassifier = createHandoffClassifier({ apiKey });
+  const baseClassifier = createHandoffClassifier({
+    apiKey,
+    model: DEFAULT_MODEL,
+    fetchImpl: deepseekFetch
+  });
   const classifier = {
     async classify(input: Parameters<typeof baseClassifier.classify>[0]) {
       classificationCalls += 1;
       return baseClassifier.classify(input);
     }
   };
-  const generator = createDeepSeekClient({ apiKey });
+  const generator = createDeepSeekClient({
+    apiKey,
+    model: DEFAULT_MODEL,
+    fetchImpl: deepseekFetch
+  });
+  const embeddingClient = siliconFlowApiKey
+    ? createSiliconFlowEmbeddings({
+        apiKey: siliconFlowApiKey,
+        model: DEFAULT_EMBEDDING_MODEL,
+        fetchImpl: embeddingFetch
+      })
+    : undefined;
+  const rerankClient = siliconFlowApiKey
+    ? createSiliconFlowRerank({
+        apiKey: siliconFlowApiKey,
+        model: DEFAULT_RERANK_MODEL,
+        fetchImpl: rerankFetch
+      })
+    : undefined;
   const appConfig: ServerConfig = {
     chatMode: 'deepseek',
     deepseekApiKey: apiKey,
@@ -99,15 +199,17 @@ async function main(): Promise<void> {
     policyAnswerChain: 'simplified',
     directAnswer: { enabled: true },
     rerankEnabled: true,
-    ...(process.env.SILICONFLOW_API_KEY ? { siliconFlowApiKey: process.env.SILICONFLOW_API_KEY } : {}),
-    ...(process.env.EMBEDDING_MODEL ? { embeddingModel: process.env.EMBEDDING_MODEL } : {}),
-    ...(process.env.RERANK_MODEL ? { rerankModel: process.env.RERANK_MODEL } : {}),
+    ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
+    embeddingModel: DEFAULT_EMBEDDING_MODEL,
+    rerankModel: DEFAULT_RERANK_MODEL,
     databasePath: ':memory:'
   };
   const app = buildApp({
     config: appConfig,
     generate: generator,
     handoffClassifier: classifier,
+    ...(embeddingClient ? { embeddingClient } : {}),
+    ...(rerankClient ? { rerankClient } : {}),
     tracer,
     rateLimit: { limit: 100_000, windowMs: 60_000 }
   });

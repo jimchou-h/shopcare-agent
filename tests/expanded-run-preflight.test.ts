@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readIntentDataset } from '../scripts/eval/promptfoo/dataset';
 import { runEvalEntry } from '../scripts/eval/promptfoo/entry';
 import { loadExpandedIntent, loadExpandedPolicy } from '../scripts/eval/promptfoo/expanded-data';
-import { runPromptfooEval } from '../scripts/eval/promptfoo/run';
+import { loadSuite } from '../scripts/eval/promptfoo/public-data';
+import { buildPromptfooRealPlan, runPromptfooEval } from '../scripts/eval/promptfoo/run';
+import { externalPlanDigest } from '../scripts/eval/external-call-guard';
 import { removeTempDir } from './support/temp';
 
 vi.mock('../scripts/eval/promptfoo/expanded-data', async (importOriginal) => ({
@@ -87,6 +89,15 @@ describe('公开扩展集执行前检查', () => {
         )
     );
     const deps = { fetchImpl, env: { DEEPSEEK_API_KEY: 'test-only-key' } };
+    // 摘要必须按 mock 后的 100 条合成样本计算；真实公开集的 15 题会得到不同的数据集摘要。
+    const expanded = await import('../scripts/eval/promptfoo/expanded-data');
+    const suite = await loadSuite('intent', expanded);
+    const planDigest = (maxCalls: number) => externalPlanDigest(buildPromptfooRealPlan(suite, {
+      suite: 'intent',
+      model: 'deepseek-chat',
+      maxCalls,
+      confirmBudget: true
+    }));
     const argv = [
       profile,
       '--suite=intent',
@@ -96,12 +107,16 @@ describe('公开扩展集执行前检查', () => {
       `--out=${dir}`
     ];
     try {
-      await expect(runPromptfooEval([...argv, '--max-calls=99', '--run-id=too-small'], deps)).rejects.toThrow(
+      await expect(runPromptfooEval([
+        ...argv, '--max-calls=99', `--confirm-digest=${planDigest(99)}`, '--run-id=too-small'
+      ], deps)).rejects.toThrow(
         /预算不足.*100/
       );
       expect(fetchImpl).not.toHaveBeenCalled();
       expect(existsSync(join(dir, 'too-small'))).toBe(false);
-      await expect(runPromptfooEval([...argv, '--max-calls=100'], deps)).resolves.toMatchObject({
+      await expect(runPromptfooEval([
+        ...argv, '--max-calls=100', `--confirm-digest=${planDigest(100)}`
+      ], deps)).resolves.toMatchObject({
         suite: 'intent',
         real: { planned: 100, calls: 100, maxCalls: 100 }
       });

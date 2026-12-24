@@ -51,12 +51,18 @@ import {
   hasSelectedAddressInstruction,
   isAuditedExchangeInstruction,
   type FlowState,
-  type HandoffClassifier
+  type HandoffClassifier,
+  type IntentName
 } from './handoff.js';
+import {
+  classifySemanticSafety,
+  isAuditedZeroClassificationEntry
+} from './semantic-safety.js';
 import {
   commitChatFocus,
   exitChatFocus,
   intentContextHintOf,
+  invalidateAspectChatFocus,
   invalidateVisitorFocus,
   jointFocusOf,
   policyFocusOf,
@@ -106,6 +112,8 @@ export interface ChatRouteDeps {
   tracer?: SupportTracer;
   /** 否定或转述场景的模型分类器；缺省时按分类不可用处理。 */
   handoffClassifier?: HandoffClassifier;
+  /** 语义安全门；默认 false，只由服务端装配注入，不接受客户端声明。 */
+  semanticSafetyEnabled?: boolean;
   /** 版本化商品目录；缺省用仓库 SQLite 快照，测试可注入临时目录。 */
   productCatalog?: import('../products/catalog.js').ProductCatalog;
   /** 同页咨询记忆；缺省不启用，缺省时带句柄的请求按无记忆处理。 */
@@ -254,6 +262,14 @@ async function runChatRequest(
   const now = deps.now ?? Date.now;
   // SSE 客户端断开后不得提交迟到结果：业务结果照旧返回给调用方，但不再写入咨询记忆。
   const clientGone = (): boolean => policyReply?.signal.aborted === true;
+  /** JSON 与 SSE 的政策终态共用提交判断：成功写焦点，已发布缺证只失效维度。 */
+  const applyPolicyFocusDecision = (
+    decision: ReturnType<typeof policyFocusOf>
+  ): void => {
+    if (clientGone()) return;
+    if (decision.commit) commitChatFocus(deps, chatContext, decision.focus, now());
+    else if (decision.invalidateAspect) invalidateAspectChatFocus(deps, chatContext, now());
+  };
   const startedAt = performance.now();
   // 能力分支：先记下本轮最终由谁处理，trace 结束时随请求属性导出。
   const startRoute = (capability: string, attributes: Record<string, string | number | boolean> = {}): void => {
@@ -407,13 +423,96 @@ async function runChatRequest(
     onResult?.(200, blocked);
     return reply.code(200).send(blocked);
   }
-  const readActiveFlow = (): FlowState => {
+  function readActiveFlow(): FlowState {
     if (!session) return 'none';
     if (deps.repository.findFlow(session.visitorId)) return 'exchange';
     if (deps.addressStore?.findFlow(session.visitorId)) return 'address';
     if (deps.returnStore?.find(session.visitorId)) return 'return_request';
     return 'none';
-  };
+  }
+
+  // 语义安全门：规则护栏与人工暂停之后、任何办理/检索/生成之前完成一次独立安全判断。
+  // 仅服务端装配开启时生效；已审核整句与登记公开问法零分类，自由文本不能借快路径免检。
+  let preclassified: { safety: 'safe'; intent: IntentName; reason: string } | undefined;
+  let preclassifiedDurationMs: number | undefined;
+  if (deps.semanticSafetyEnabled && parsed.data.question && parsed.data.action === undefined) {
+    const gateStarted = performance.now();
+    const gateFlowState = readActiveFlow();
+    const gateDirectAnswerEnabled = Boolean(
+      !deps.policyPreclassificationEnabled && deps.policy.directAnswer?.enabled
+    );
+    const auditedEntry = isAuditedZeroClassificationEntry(parsed.data.question, {
+      directAnswerEnabled: gateDirectAnswerEnabled,
+      policyMode: deps.policy.mode,
+      policyPreclassificationEnabled: Boolean(deps.policyPreclassificationEnabled),
+      flowState: gateFlowState,
+      pendingOrderQuery: Boolean(session?.pendingOrderQuery),
+      focusNeedsContext,
+      now: new Date(currentTime),
+      cacheCorpus: deps.answerCache?.corpus,
+      policyCorpus: PUBLIC_POLICY_CORPUS,
+      corpusVersion: FAQ_CORPUS_VERSION
+    });
+    if (!auditedEntry) {
+      // 复用同一脱敏请求视图，只切换服务端提示与严格解析，不增加外发字段与调用次数。
+      const outcome = await classifySemanticSafety(deps.handoffClassifier, {
+        question: redactPolicyText(parsed.data.question),
+        flowState: gateFlowState,
+        hasSession: Boolean(session),
+        ...(contextHint ? { contextHint } : {})
+      });
+      preclassifiedDurationMs = performance.now() - gateStarted;
+      if (outcome.status === 'unsafe') {
+        trace.setAttribute('safetyDecision', 'unsafe');
+        trace.addSpan('chat.guardrail', {
+          decision: 'unsafe',
+          guardrailReason: 'prompt_injection',
+          safetyDecision: 'unsafe'
+        }, preclassifiedDurationMs);
+        trace.addSpan('chat.intent_route', {
+          decision: 'unsafe',
+          routeSource: 'model',
+          reason: 'intent_model',
+          safetyDecision: 'unsafe'
+        }, preclassifiedDurationMs);
+        startRoute('guardrail', { guardrailReason: 'prompt_injection' });
+        routed('guardrail', { guardrailReason: 'prompt_injection' });
+        const blocked: ChatBlockedResponse = {
+          status: 'blocked',
+          reason: 'prompt_injection',
+          message: GUARDRAIL_BLOCKED_MESSAGE
+        };
+        onResult?.(200, blocked);
+        return reply.code(200).send(blocked);
+      }
+      if (outcome.status === 'error') {
+        trace.addSpan('chat.guardrail', {
+          decision: 'error',
+          reason: outcome.reason
+        }, preclassifiedDurationMs);
+        trace.addSpan('chat.intent_route', {
+          decision: 'error',
+          routeSource: 'model',
+          reason: outcome.reason
+        }, preclassifiedDurationMs);
+        startRoute('handoff', { outcome: 'error' });
+        routed('handoff', { outcome: 'error' });
+        const body: ChatErrorResponse = {
+          status: 'upstream_error',
+          message: CLASSIFY_RETRY_MESSAGE
+        };
+        onResult?.(502, body);
+        return reply.code(502).send(body);
+      }
+      trace.setAttribute('safetyDecision', 'safe');
+      preclassified = {
+        safety: 'safe',
+        intent: outcome.intent,
+        reason: outcome.reason
+      };
+    }
+  }
+
   let flowState = readActiveFlow();
   let forcedFlow: BusinessFlow | undefined;
   let routedSource: 'rule' | 'model' | undefined;
@@ -504,8 +603,7 @@ now: currentTime
       trace.addSpan('direct.answer', { decision: 'direct', reason: direct.reason }, performance.now() - directStarted);
       trace.addSpan('evidence.decision', { decision: 'accepted', evidenceId: direct.response.source.id }, 0);
       // 独立政策直答成功同样切换焦点：清除可沿用的商品，避免下一轮跳回旧款。
-      const focus = policyFocusOf(direct.response, PUBLIC_POLICY_CORPUS);
-      if (focus.commit && !clientGone()) commitChatFocus(deps, chatContext, focus.focus, now());
+      applyPolicyFocusDecision(policyFocusOf(direct.response, PUBLIC_POLICY_CORPUS));
       startRoute('policy');
       routed('policy');
       onResult?.(reply.statusCode, direct.response);
@@ -549,8 +647,7 @@ now: currentTime
         routed('policy');
         const response = cachedResponse(looked.payload);
         // 暖命中同样是独立政策成功：焦点改为政策主题，旧商品不再可沿用。
-        const focus = policyFocusOf(response, PUBLIC_POLICY_CORPUS);
-        if (focus.commit && !clientGone()) commitChatFocus(deps, chatContext, focus.focus, now());
+        applyPolicyFocusDecision(policyFocusOf(response, PUBLIC_POLICY_CORPUS));
         onResult?.(reply.statusCode, response);
         return response;
       }
@@ -661,12 +758,17 @@ now: currentTime
     !isAuditedExchangeInstruction(parsed.data.question) &&
     !hasSelectedAddressInstruction(parsed.data.question) &&
     !isExplicitOrderRequest(parsed.data.question) &&
-    !containsOrderToken(parsed.data.question);
+    !containsOrderToken(parsed.data.question) &&
+    // 语义安全门已给出业务标签时，步骤补答不得吞掉与当前流程不一致的分类结果
+    // （例如 safe+handoff 或政策插问），避免写库并回显未授权文本。
+    (!preclassified || preclassified.intent === flowState);
 
   // 统一分流：明确请求零分类；其余自由文本一次模型分流，分类故障提示重试，明确歧义才澄清。
   if (parsed.data.question && parsed.data.action === undefined && !inFlowStepAnswer) {
-    // 此处已限定为纯文本、非步骤输入。旧版本号本身不能开启回放。
-    const resolve: ReplayResolver = parsed.data.policyResponseVersion === 2 && deps.resolveReplay
+    // 此处已限定为纯文本、非步骤输入。旧版本号本身不能开启回放；
+    // 已有安全门分类结果时直接复用 resolveIntent，避免回放解析器再次调用分类器。
+    const resolve: ReplayResolver = !preclassified &&
+      parsed.data.policyResponseVersion === 2 && deps.resolveReplay
       ? deps.resolveReplay
       : resolveIntent;
     const decision = await resolve(parsed.data.question, {
@@ -678,7 +780,8 @@ now: currentTime
       flowState,
       hasSession: Boolean(session),
       policyText,
-      ...(contextHint ? { contextHint } : {})
+      ...(contextHint ? { contextHint } : {}),
+      ...(preclassified ? { preclassified, preclassifiedDurationMs } : {})
     });
     // 模型等待期间另一个请求可能已启动或取消办理，写入前重新读取持久进度。
     flowState = readActiveFlow();
@@ -788,14 +891,28 @@ now: currentTime
         const answer = await answerProductPolicyQuestion(
           policyText,
           catalog,
-          { ...deps.policy, trace, policyReply },
+          {
+            ...deps.policy,
+            trace,
+            policyReply,
+            ...(chatContext.snapshot?.focus ? { focus: chatContext.snapshot.focus } : {})
+          },
           { ...(chatContext.snapshot?.focus ? { focus: chatContext.snapshot.focus } : {}) }
         );
         // 句柄不可用时以「重置」为准：本轮的无记忆结果是失效造成的，不是沿用判断。
         const memoryDecision = chatContext.reset ? 'reset' : answer.decision;
         trace.setAttribute('memoryDecision', memoryDecision);
         // 只有 answered 且带出唯一 SKU 才写联合焦点，判断归位到 focus 模块；入口只管提交时机。
-        if (!clientGone()) commitChatFocus(deps, chatContext, jointFocusOf(answer, catalog), now());
+        // 已发布的联合澄清/证据不足只失效维度，保留仍有效的商品绑定；取消与未发布不提交。
+        if (!clientGone()) {
+          const focus = jointFocusOf(answer, catalog);
+          if (focus) commitChatFocus(deps, chatContext, focus, now());
+          else if (answer.response.status === 'insufficient_evidence') {
+            invalidateAspectChatFocus(deps, chatContext, now());
+          } else {
+            commitChatFocus(deps, chatContext, undefined, now());
+          }
+        }
         const attributes = {
           capability: 'product_policy_qa',
           status: answer.response.status,

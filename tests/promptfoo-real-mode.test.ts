@@ -10,7 +10,9 @@ import {
   resolveRealMode,
   runWithSampleScope
 } from '../scripts/eval/promptfoo/real-mode';
-import { runPromptfooEval, type PromptfooReport } from '../scripts/eval/promptfoo/run';
+import { buildPromptfooRealPlan, runPromptfooEval, type PromptfooReport } from '../scripts/eval/promptfoo/run';
+import { loadSuite } from '../scripts/eval/promptfoo/public-data';
+import { externalPlanDigest } from '../scripts/eval/external-call-guard';
 import { removeTempDir } from './support/temp';
 
 process.env.PROMPTFOO_DISABLE_TELEMETRY = '1';
@@ -106,6 +108,13 @@ describe('3.1 预算守卫', () => {
   it('显式真机模式逐题外发，本地结果与导出不含合成凭证', async () => {
     const dir = tempDir();
     const spy = vi.fn(async () => classifierResponse());
+    const intentSuite = await loadSuite('intent');
+    const digest = externalPlanDigest(buildPromptfooRealPlan(intentSuite, {
+      suite: 'intent',
+      model: 'deepseek-chat',
+      maxCalls: 15,
+      confirmBudget: true
+    }));
     try {
       const report = await runPromptfooEval(
         [
@@ -114,6 +123,7 @@ describe('3.1 预算守卫', () => {
           '--model=deepseek-chat',
           '--max-calls=15',
           '--confirm-budget',
+          `--confirm-digest=${digest}`,
           '--run-id=real',
           `--out=${dir}`
         ],

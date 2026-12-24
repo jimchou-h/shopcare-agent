@@ -2,7 +2,9 @@ import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { parsePromptfooArgs, runPromptfooEval } from '../scripts/eval/promptfoo/run';
+import { parsePromptfooArgs, buildPromptfooRealPlan, runPromptfooEval } from '../scripts/eval/promptfoo/run';
+import { loadSuite } from '../scripts/eval/promptfoo/public-data';
+import { externalPlanDigest } from '../scripts/eval/external-call-guard';
 import { createPolicyTransport, readPolicyFixtures } from '../scripts/eval/promptfoo/policy-fixtures';
 import { removeTempDir } from './support/temp';
 import { redactReviewAnswer } from '../scripts/eval/promptfoo/policy-provider';
@@ -33,11 +35,19 @@ it('公开政策复核只单独保存脱敏终态，原生记录和报告不含�
   record.answer = '复核哨兵，签收后 7 天内可以申请换货。';
   const { fetchImpl } = createPolicyTransport(fixtures, { apiKey: key });
   const deps = { env: { DEEPSEEK_API_KEY: key }, fetchImpl };
+  const policySuite = await loadSuite('policy');
+  const digest = externalPlanDigest(buildPromptfooRealPlan(policySuite, {
+    suite: 'policy',
+    model: 'deepseek-chat',
+    maxCalls: 12,
+    confirmBudget: true
+  }));
   const args = [
     '--suite=rag',
     '--mode=real',
     '--max-calls=12',
     '--confirm-budget',
+    `--confirm-digest=${digest}`,
     '--model=deepseek-chat',
     `--out=${dir}`
   ];

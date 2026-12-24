@@ -1,6 +1,6 @@
 # Query改写
 
-🟢 已实现 · 核对日期 2026-12-21 · [返回目录](../README.md)
+🟢 已实现 · 核对日期 2026-12-23 · [返回目录](../README.md)
 
 > 把口语补成知识库熟悉的说法，但保留顾客说过的每一个条件。改写只服务于查找。
 
@@ -17,6 +17,8 @@ Query 改写可以补指代、扩同义词或拆出子查询。它们都服务�
 [rewritePolicyQuery](../../../src/server/policy/query-rewrite.ts) 按固定顺序最多追加 4 个不同于原文的扩展项，支持必要语境和跳过条件。上例的检索串在问号后加一个空格和“质量问题”。“不想要了”要有退货语境才扩展，没匹配就原样返回。
 
 [候选收集](../../../src/server/policy/collect-candidates.ts) 把扩展串用于检索及有配置的精排，生成仍看到原问。商品“那 Pro 呢”走[咨询对象定位](对话记忆与指代消解.md)，这里不会替顾客拼一段新聊天记录。
+
+跨退货/换货的省略追问另走[上下文改写](../../../src/server/policy/contextual-query-rewrite.ts)：只把同页有效且唯一的上轮已核验政策条款映射到主题与维度，再从本轮“那换货呢”等有限句式取目标主题，按固定模板生成独立的召回问。**生产默认 B** 仅在有效锚点与明确短问同时成立时使用改写问召回；未触发、锚点失效或改写侧失效沿用 A 原问链路。A 保留为显式回退与评测基线，C 的双查询实现保留为受控评测能力、暂不默认启用，原问 O 始终保留。未知问法、完整问法、同主题、退款、否定、办理和人工都不改写。采用 B 的依据、小样本例外与历史复测记录见 [Change 决策记录](../../../openspec/changes/add-contextual-query-rewrite/proposal.md#adoption)。
 
 ## 执行流程
 
@@ -53,7 +55,7 @@ flowchart TD
 
 ## 局限与演进方向
 
-⚪ 待演进 · 如果跨轮省略导致的漏召回反复出现，可实验独立查询生成。先验证型号、否定、数字和动作是否保真，再衡量额外延迟。
+🟢 默认采用 B · 跨轮省略的独立查询已按枚举槽位与固定模板接入生产默认，未触发或失效回退 A。A 保留回退与基线，C 保留双查询对照能力、暂不默认启用；后续引入 LLM Query Rewrite 时再评估。采用依据受小样本限制，不宣称所有原冻结门槛通过，见[决策记录](../../../openspec/changes/add-contextual-query-rewrite/design.md#adoption-decision-2026-12-23)。本次不扩展句式或改写范围。
 
 ## 验证要点
 
@@ -64,5 +66,5 @@ flowchart TD
 [设计边界](../../../openspec/specs/hybrid-policy-retrieval/spec.md) · [返回专题目录](../README.md#模块目录)
 
 ```sh
-pnpm exec vitest run tests/policy-answer-chain.test.ts
+pnpm exec vitest run tests/policy-answer-chain.test.ts tests/contextual-query-rewrite.test.ts
 ```

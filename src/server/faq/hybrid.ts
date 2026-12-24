@@ -23,20 +23,29 @@ const RRF_K = 60;
  *
  * 分数只用于当前区分，融合排名由各路名次决定；结果的 strategy 统一标为 rrf，
  * version 取自调用方传入的语料版本，便于评测和出处核对。
+ * 可选 weights 与 lists 一一对应（缺省均 1）；每表按条款 ID 保留首次出现，
+ * 仅在全部贡献求和后再按预算截断，禁止先按问截断再融合。
  */
 export function reciprocalRankFusion(
   lists: ReadonlyArray<readonly RankedCandidate[]>,
   version: string,
-  budget = 10
+  budget = 10,
+  weights: readonly number[] = []
 ): RankedCandidate[] {
   const scores = new Map<string, { score: number; candidate: RankedCandidate }>();
-  for (const list of lists) {
-    list.forEach((candidate, index) => {
-      const contribution = 1 / (RRF_K + index + 1);
+  lists.forEach((list, listIndex) => {
+    const weight = weights[listIndex] ?? 1;
+    const seen = new Set<string>();
+    let rank = 0;
+    for (const candidate of list) {
+      if (seen.has(candidate.id)) continue;
+      seen.add(candidate.id);
+      rank += 1;
+      const contribution = weight / (RRF_K + rank);
       const existing = scores.get(candidate.id);
       if (existing) {
         existing.score += contribution;
-        return;
+        continue;
       }
       scores.set(candidate.id, {
         score: contribution,
@@ -47,8 +56,8 @@ export function reciprocalRankFusion(
           score: 0
         }
       });
-    });
-  }
+    }
+  });
 
   const fused = [...scores.values()].map(({ score, candidate }) => ({
     ...candidate,

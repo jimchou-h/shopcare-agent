@@ -3,31 +3,73 @@ import { mkdirSync, readFileSync, writeFileSync, appendFileSync, readdirSync } f
 import { resolve } from 'node:path';
 import type { ApiProvider, EvaluateResult, EvaluateTestSuite } from 'promptfoo';
 import { codeCommit } from '../promptfoo/code-version.js';
-import { createRecordingTracer } from '../../../src/server/tracing/index.js';
-import { createLangfuseExporter } from '../../../src/server/tracing/langfuse.js';
+import { resolveDevelopmentEnvironment } from '../../../src/server/config.js';
+import { DEEPSEEK_ENDPOINT } from '../../../src/server/deepseek/client.js';
+import {
+  authorizeExternalPlan,
+  createBudgetedFetch,
+  ExternalCallBudget
+} from '../external-call-guard.js';
+import { buildTasksRealPlan, parseTasksArgs, tasksRuntimeModels } from './authorization.js';
 import { planTasks, reconcile, summarize, type Observation } from './metrics.js';
-import { scenarios, runScenario } from './scenarios.js';
+import { scenarios } from './scenarios.js';
 import { createMeter } from './meter.js';
+import { executeTask } from './runner.js';
 
-const args = process.argv.slice(2);
-const real = args.length === 1 && args[0] === '--real';
-if (args.length && !real) throw Error('仅支持无参数或 --real');
-if (real) createMeter(0).options(); // 只核对开发凭证和配置，尚不外呼
+const cli = parseTasksArgs(process.argv.slice(2));
+const real = cli.real;
+const hash = createHash('sha256');
+for (const file of readdirSync('scripts/eval/tasks').sort()) {
+  if (file.endsWith('.ts')) hash.update(file).update(readFileSync(`scripts/eval/tasks/${file}`));
+}
+const suiteHash = hash.digest('hex');
+let externalBudget: ExternalCallBudget | undefined;
+let budgetedFetch: typeof fetch | undefined;
+let environment: NodeJS.ProcessEnv | undefined;
+if (real) {
+  // 参数、计划摘要与确认先于 .env 凭证读取；后续检索模型变化不得沿用旧确认。
+  const built = buildTasksRealPlan(cli, suiteHash, process.env);
+  const authorization = authorizeExternalPlan(built.plan, built.confirmArgs);
+  environment = resolveDevelopmentEnvironment(resolve('.env'));
+  const runtimeModels = tasksRuntimeModels(environment);
+  if (
+    runtimeModels.deepseek !== authorization.plan.models[0] ||
+    runtimeModels.embedding !== authorization.plan.models[1] ||
+    runtimeModels.rerank !== authorization.plan.models[2]
+  ) {
+    throw new Error('任务真机模型与已确认计划不一致（授权后环境发生变化）');
+  }
+  // 只核对开发凭证和配置，尚不外呼。
+  createMeter(0, environment).options();
+  externalBudget = new ExternalCallBudget(authorization.maxCalls);
+  budgetedFetch = createBudgetedFetch({
+    budget: externalBudget,
+    routes: [
+      { provider: 'deepseek', model: runtimeModels.deepseek, endpoints: [DEEPSEEK_ENDPOINT] },
+      {
+        provider: 'siliconflow',
+        model: runtimeModels.embedding,
+        endpoints: ['https://api.siliconflow.cn/v1/embeddings']
+      },
+      {
+        provider: 'siliconflow',
+        model: runtimeModels.rerank,
+        endpoints: ['https://api.siliconflow.cn/v1/rerank']
+      }
+    ]
+  });
+}
 const plan = planTasks(scenarios, real);
 const dir = resolve('reports/eval/tasks', randomUUID());
 mkdirSync(dir, { recursive: true });
 const save = (name: string, data: unknown) =>
   writeFileSync(resolve(dir, name), JSON.stringify(data, null, 2));
-const hash = createHash('sha256');
-for (const file of readdirSync('scripts/eval/tasks').sort()) {
-  if (file.endsWith('.ts')) hash.update(file).update(readFileSync(`scripts/eval/tasks/${file}`));
-}
 const identity = {
   suite: 'shopcare-tasks-v1',
   commit: codeCommit(),
-  suiteHash: hash.digest('hex'),
+  suiteHash,
   started: new Date().toISOString(),
-  limit: real ? 240 : 0,
+  limit: real ? externalBudget!.maxCalls : 0,
   plan
 };
 save('manifest.json', identity);
@@ -41,30 +83,6 @@ Object.assign(process.env, {
 const { default: promptfoo } = await import('promptfoo');
 const rows: Observation[] = [];
 const seen = new Set<string>();
-let remaining = identity.limit;
-
-// 复用 Langfuse 原生阶段映射，导出到内存。只保留阶段与数值，不记录问句、访客标识或回执。
-function localTrace() {
-  const stages: string[] = [];
-  const apiMs: number[] = [];
-  const trace = createLangfuseExporter({
-    publicKey: 'pk-lf-local',
-    secretKey: 'sk-lf-local',
-    baseUrl: 'http://127.0.0.1:9',
-    exporter: {
-      export(items, done) {
-        for (const span of items) {
-          stages.push(span.name);
-          if (span.name === 'shopcare.request') apiMs.push(Math.round(span.duration[0] * 1000 + span.duration[1] / 1e6));
-        }
-        done({ code: 0 });
-      },
-      shutdown: async () => {},
-      forceFlush: async () => {}
-    }
-  });
-  return { tracer: createRecordingTracer({ sink: trace.sink }), stages, apiMs, close: trace.shutdown };
-}
 
 const provider: ApiProvider = {
   id: () => 'shopcare-tasks',
@@ -73,30 +91,11 @@ const provider: ApiProvider = {
     const task = plan.find((x) => x.key === key);
     if (!task || seen.has(key)) throw Error('任务不在清单中或重复调度');
     seen.add(key);
-    const meter = createMeter(task.mode === 'real' ? remaining : 0);
-    const options = task.mode === 'real' ? meter.options() : {};
-    const trace = localTrace();
-    const start = performance.now();
-    const result = await runScenario(task.id, { ...options, tracer: trace.tracer }).catch(() => ({
-      pass: false,
-      reason: 'execution_error',
-      turns: 0,
-      writes: -1,
-      expectedWrites: -1,
-      toolCalls: 0
-    }));
-    const ms = Math.round(performance.now() - start);
-    const usage = meter.snapshot();
-    remaining -= usage.calls;
-    await trace.close();
-    const row = { ...task, ...result, ms, ...usage, stages: trace.stages, apiMs: trace.apiMs };
-    if (usage.denied) {
-      row.pass = false;
-      row.reason = 'budget_denied';
-    }
+    // 与 tasks 套件共用同一任务执行路径：只有 real 任务读取凭证并共享额度账本。
+    const row = await executeTask(task, { externalBudget, environment, budgetedFetch });
     rows.push(row);
     appendFileSync(resolve(dir, 'attempts.jsonl'), `${JSON.stringify(row)}\n`);
-    console.log(key, row.pass, row.reason, usage.calls, ms);
+    console.log(key, row.pass, row.reason, row.calls, row.ms);
     return { output: row.pass ? 'PASS' : 'FAIL', metadata: { key, reason: row.reason } };
   }
 };
@@ -126,6 +125,11 @@ const groups = Object.fromEntries(
     summarize(ordered.filter((r) => r.mode === mode))
   ])
 );
-save('summary.json', { ...identity, groups, finished: new Date().toISOString() });
+save('summary.json', {
+  ...identity,
+  groups,
+  ...(externalBudget ? { budget: externalBudget.snapshot() } : {}),
+  finished: new Date().toISOString()
+});
 console.log(groups);
 if (ordered.some((r) => !r.pass)) process.exitCode = 1;

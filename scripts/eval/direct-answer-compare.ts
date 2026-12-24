@@ -7,9 +7,23 @@ import { buildApp } from '../../src/server/app.js';
 import { loadLocalEnv } from '../../src/server/config.js';
 import type { ServerConfig } from '../../src/server/config.js';
 import { createHandoffClassifier } from '../../src/server/chat/handoff-classifier.js';
-import { createDeepSeekClient } from '../../src/server/deepseek/client.js';
+import {
+  createDeepSeekClient,
+  DEEPSEEK_ENDPOINT,
+  DEFAULT_MODEL
+} from '../../src/server/deepseek/client.js';
 import { FAQ_CORPUS_VERSION } from '../../src/server/faq/corpus.js';
+import { createSiliconFlowEmbeddings } from '../../src/server/faq/vector.js';
+import { createSiliconFlowRerank } from '../../src/server/faq/hybrid.js';
 import { createRecordingTracer, type TraceRecord } from '../../src/server/tracing/index.js';
+import { contentDigest } from './promptfoo/manifest.js';
+import {
+  authorizeExternalPlan,
+  createAuthorizedFetch,
+  ExternalCallBudget,
+  parseConfirmArgs,
+  type ExternalCallPlan
+} from './external-call-guard.js';
 
 /**
  * 冻结直答问法的单独收益对照。
@@ -33,6 +47,58 @@ const directSetSchema = z.object({
 
 const HOST = 'direct-compare.shopcare.test';
 const ORIGIN = `http://${HOST}`;
+const SILICONFLOW_EMBEDDING_ENDPOINT = 'https://api.siliconflow.cn/v1/embeddings';
+const SILICONFLOW_RERANK_ENDPOINT = 'https://api.siliconflow.cn/v1/rerank';
+const DEFAULT_EMBEDDING_MODEL = 'BAAI/bge-large-zh-v1.5';
+const DEFAULT_RERANK_MODEL = 'BAAI/bge-reranker-v2-m3';
+
+export function parseDirectAnswerArgs(argv: readonly string[]): {
+  maxCalls: number;
+  confirmArgs: ReturnType<typeof parseConfirmArgs>;
+} {
+  const maxCallsArg = argv.find((arg) => arg.startsWith('--max-calls='));
+  const maxCalls = Number(maxCallsArg?.slice('--max-calls='.length));
+  for (const arg of argv) {
+    if (
+      arg.startsWith('--max-calls=') ||
+      arg === '--confirm-budget' ||
+      arg.startsWith('--confirm-digest=')
+    ) continue;
+    throw new Error('未知参数（已脱敏）');
+  }
+  if (!maxCallsArg || !Number.isSafeInteger(maxCalls) || maxCalls < 1) {
+    throw new Error('必须显式传入 --max-calls=<正整数> 后才能确认直答对照预算');
+  }
+  return { maxCalls, confirmArgs: parseConfirmArgs(argv) };
+}
+
+/**
+ * 直答对照的外呼计划：冻结两条公开问法，off/on 共享额度。
+ * 已知最低调用为 off 侧两题各一次分类与生成（4 次）；索引与重排再计入共享上限。
+ */
+export function buildDirectAnswerPlan(
+  argv: readonly string[],
+  env: NodeJS.ProcessEnv,
+  directSet: z.infer<typeof directSetSchema>
+): { plan: ExternalCallPlan; confirmArgs: ReturnType<typeof parseConfirmArgs>; maxCalls: number } {
+  const { maxCalls, confirmArgs } = parseDirectAnswerArgs(argv);
+  const plan: ExternalCallPlan = {
+    entry: 'eval:direct-answer-compare',
+    suite: 'direct-answer',
+    steps: ['classify', 'generate', 'embedding', 'rerank'],
+    candidates: ['off', 'on'],
+    providers: ['deepseek', 'siliconflow'],
+    models: [
+      env.DEEPSEEK_MODEL?.trim() || DEFAULT_MODEL,
+      env.EMBEDDING_MODEL?.trim() || DEFAULT_EMBEDDING_MODEL,
+      env.RERANK_MODEL?.trim() || DEFAULT_RERANK_MODEL
+    ],
+    datasetDigest: contentDigest(directSet),
+    maxCalls,
+    minRequiredCalls: directSet.entries.length * 2
+  };
+  return { plan, confirmArgs, maxCalls };
+}
 
 function codeVersion(): string {
   try {
@@ -53,15 +119,78 @@ function p95(values: readonly number[]): number {
   return Number(sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)]!.toFixed(3));
 }
 
-async function main(): Promise<void> {
-  loadLocalEnv(resolve(process.cwd(), '.env'));
-  const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error('直答收益对照需要 DEEPSEEK_API_KEY。');
-  }
+export interface DirectAnswerCompareDeps {
+  /** 测试注入的环境；提供时不读取 .env。 */
+  env?: NodeJS.ProcessEnv;
+  /** 测试注入的受控底层传输；只用于授权、端点与额度校验之后的真实发送。 */
+  fetchImpl?: typeof fetch;
+  /** 输出目录；默认沿用历史报告位置。 */
+  outDir?: string;
+  stdout?: (text: string) => void;
+}
+
+/**
+ * 执行冻结直答问法的 on/off 对照。参数、计划摘要和预算确认先于 .env/凭证读取；
+ * 两侧共享同一授权出口和额度账本，输出只含聚合指标与脱敏轨迹计数。
+ */
+export async function runDirectAnswerCompare(
+  argv: readonly string[],
+  deps: DirectAnswerCompareDeps = {}
+): Promise<{ report: Record<string, unknown>; markdown: string; outputDir: string }> {
+  // 参数与最低额度先于读取 .env 和构造任何客户端；未获显式确认时零外呼退出。
+  parseDirectAnswerArgs(argv);
   const directSet = directSetSchema.parse(
     JSON.parse(readFileSync(resolve('content/direct-answers.json'), 'utf8'))
   );
+  const { plan, confirmArgs } = buildDirectAnswerPlan(argv, deps.env ?? process.env, directSet);
+  const authorization = authorizeExternalPlan(plan, confirmArgs);
+  const env = deps.env ?? (() => {
+    loadLocalEnv(resolve(process.cwd(), '.env'));
+    return process.env;
+  })();
+  const runtimeModels = [
+    env.DEEPSEEK_MODEL?.trim() || DEFAULT_MODEL,
+    env.EMBEDDING_MODEL?.trim() || DEFAULT_EMBEDDING_MODEL,
+    env.RERANK_MODEL?.trim() || DEFAULT_RERANK_MODEL
+  ];
+  if (
+    runtimeModels[0] !== plan.models[0] ||
+    runtimeModels[1] !== plan.models[1] ||
+    runtimeModels[2] !== plan.models[2]
+  ) {
+    throw new Error('直答对照模型与已确认计划不一致（授权后环境发生变化）');
+  }
+  const budget = new ExternalCallBudget(authorization.maxCalls);
+  const apiKey = env.DEEPSEEK_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('直答收益对照需要 DEEPSEEK_API_KEY。');
+  }
+  const deepseekModel = plan.models[0]!;
+  const vectorModel = plan.models[1]!;
+  const rerankModel = plan.models[2]!;
+  const upstream = deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {};
+  const deepseekFetch = createAuthorizedFetch({
+    budget,
+    provider: 'deepseek',
+    model: deepseekModel,
+    endpoints: [DEEPSEEK_ENDPOINT],
+    ...upstream
+  });
+  const siliconFlowApiKey = env.SILICONFLOW_API_KEY?.trim();
+  const embeddingFetch = createAuthorizedFetch({
+    budget,
+    provider: 'siliconflow',
+    model: vectorModel,
+    endpoints: [SILICONFLOW_EMBEDDING_ENDPOINT],
+    ...upstream
+  });
+  const rerankFetch = createAuthorizedFetch({
+    budget,
+    provider: 'siliconflow',
+    model: rerankModel,
+    endpoints: [SILICONFLOW_RERANK_ENDPOINT],
+    ...upstream
+  });
 
   interface VariantResult {
     directHits: number;
@@ -88,14 +217,22 @@ async function main(): Promise<void> {
   for (const variant of ['off', 'on'] as const) {
     const records: TraceRecord[] = [];
     const tracer = createRecordingTracer({ sink: { record: (record) => records.push(record) } });
-    const baseGenerator = createDeepSeekClient({ apiKey });
+    const baseGenerator = createDeepSeekClient({
+      apiKey,
+      model: deepseekModel,
+      fetchImpl: deepseekFetch
+    });
     const generator = {
       async generate(input: Parameters<typeof baseGenerator.generate>[0]) {
         results[variant]!.generationCalls += 1;
         return baseGenerator.generate(input);
       }
     };
-    const classifier = createHandoffClassifier({ apiKey });
+    const classifier = createHandoffClassifier({
+      apiKey,
+      model: deepseekModel,
+      fetchImpl: deepseekFetch
+    });
     const appConfig: ServerConfig = {
       chatMode: 'deepseek',
       deepseekApiKey: apiKey,
@@ -103,11 +240,25 @@ async function main(): Promise<void> {
       policyAnswerChain: 'simplified',
       rerankEnabled: true,
       ...(variant === 'on' ? { directAnswer: { enabled: true } } : {}),
-      ...(process.env.SILICONFLOW_API_KEY ? { siliconFlowApiKey: process.env.SILICONFLOW_API_KEY } : {}),
-      ...(process.env.EMBEDDING_MODEL ? { embeddingModel: process.env.EMBEDDING_MODEL } : {}),
-      ...(process.env.RERANK_MODEL ? { rerankModel: process.env.RERANK_MODEL } : {}),
+      ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
+      embeddingModel: vectorModel,
+      rerankModel,
       databasePath: ':memory:'
     };
+    const embeddingClient = siliconFlowApiKey
+      ? createSiliconFlowEmbeddings({
+          apiKey: siliconFlowApiKey,
+          model: vectorModel,
+          fetchImpl: embeddingFetch
+        })
+      : undefined;
+    const rerankClient = siliconFlowApiKey
+      ? createSiliconFlowRerank({
+          apiKey: siliconFlowApiKey,
+          model: rerankModel,
+          fetchImpl: rerankFetch
+        })
+      : undefined;
     const app = buildApp({
       config: appConfig,
       generate: generator,
@@ -117,6 +268,8 @@ async function main(): Promise<void> {
           return classifier.classify(input);
         }
       },
+      ...(embeddingClient ? { embeddingClient } : {}),
+      ...(rerankClient ? { rerankClient } : {}),
       tracer,
       rateLimit: { limit: 100_000, windowMs: 60_000 }
     });
@@ -170,7 +323,7 @@ async function main(): Promise<void> {
       codeVersion: codeVersion(),
       generatedAt: new Date().toISOString(),
       evaluator: '开发侧自动复跑（冻结问法 on/off 对照）',
-      model: process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-chat',
+      model: deepseekModel,
       answerChain: 'simplified',
       retrievalStrategy: 'rrf-rerank'
     },
@@ -222,12 +375,18 @@ async function main(): Promise<void> {
     '只包含聚合指标；问句、答复正文与逐题明细不写入交付文件。'
   ].join('\n');
 
-  const outputDir = resolve('reports/eval/direct-answer-compare');
+  const outputDir = resolve(deps.outDir ?? 'reports/eval/direct-answer-compare');
   mkdirSync(outputDir, { recursive: true });
   writeFileSync(resolve(outputDir, 'aggregate.json'), `${JSON.stringify(report, null, 2)}\n`);
   writeFileSync(resolve(outputDir, 'aggregate.md'), `${markdown}\n`);
-  process.stdout.write(`${markdown}\n`);
-  process.stdout.write(`对照报告：${outputDir}\n`);
+  const write = deps.stdout ?? ((text: string) => { process.stdout.write(text); });
+  write(`${markdown}\n`);
+  write(`对照报告：${outputDir}\n`);
+  return { report, markdown, outputDir };
+}
+
+async function main(): Promise<void> {
+  await runDirectAnswerCompare(process.argv.slice(2));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

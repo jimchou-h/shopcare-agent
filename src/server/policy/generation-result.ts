@@ -40,7 +40,7 @@ export function conclude(
 
 /** 仅记录实际发生的生成调用。上游故障交给 HTTP 层映射，不复用兼容链路的预置回退。 */
 export async function generateSimplified(
-  input: Pick<SimplifiedAnswerInput, 'question' | 'protectedCandidateIds' | 'verifiedIntent' | 'generate' | 'policyReply' | 'corpus'>,
+  input: Pick<SimplifiedAnswerInput, 'question' | 'protectedCandidateIds' | 'verifiedIntent' | 'context' | 'generate' | 'policyReply' | 'corpus'>,
   trace: RequestTrace | undefined
 ): Promise<ChatResponse> {
   const simplifiedStarted = performance.now();

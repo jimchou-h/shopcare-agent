@@ -79,6 +79,8 @@ export interface BuildAppOptions {
   rerankClient?: RerankClient;
   /** 仅用于同题评测。只变更交给精排器的候选数，生成预算不变。 */
   rerankCandidatePool?: 5 | 10;
+  /** 查询策略组别；仅服务端评测装配注入，生产缺省 B，不接受客户端指定。 */
+  contextualQueryGroup?: import('./policy/contextual-query-rewrite.js').ContextualQueryGroup;
   /** 实际检索路线观测器；评测注入，生产不设置。 */
   observeRoute?: RouteObserver;
   /** 受控评测使用的候选观测回调，仅在非生产装配中接入。 */
@@ -102,7 +104,9 @@ export interface BuildAppOptions {
   /** 追踪器替身；未提供时按配置构造，默认关闭。 */
   tracer?: SupportTracer;
   /** 转人工歧义分类器替身；未提供且真实模式时构造官方客户端。 */
-  handoffClassifier?: import('./chat/handoff.js').HandoffClassifier;
+  handoffClassifier?: import('./chat/semantic-safety.js').SafetyCapableClassifier;
+  /** 语义安全门；默认 false，仅服务端装配开启，不接受客户端声明。 */
+  semanticSafetyEnabled?: boolean;
   /** 订单工具客户端替身；未提供时按配置构造真实 MCP 客户端。 */
   orderToolClient?: OrderToolClient;
   /** 退货写工具替身，未配置真实 MCP 时不回退到本地写入。 */
@@ -436,6 +440,38 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 仅显式注入的非生产分类器可启用历史回放，正式服务不加载计划校验和多问执行模块。
   const replay = !options.production && options.handoffClassifier && config.chatMode === 'deepseek'
     && options.policyPlanReplay?.enabled ? options.policyPlanReplay : undefined;
+  const semanticSafetyEnabled = options.semanticSafetyEnabled === true;
+  // 语义安全版与旧版共用同一脱敏请求体，只切换服务端提示、严格解析与替身包装。
+  const resolveHandoffClassifier = ():
+    import('./chat/semantic-safety.js').SafetyCapableClassifier | undefined => {
+    if (options.handoffClassifier) {
+      return options.handoffClassifier;
+    }
+    if (options.generate) {
+      const classify = async (
+        input: Parameters<NonNullable<BuildAppOptions['handoffClassifier']>['classify']>[0]
+      ) => {
+        const question = typeof input === 'string' ? input : input.question;
+        const flowState = typeof input === 'string' ? 'none' : input.flowState;
+        // 受控替身要接住办理中的步骤补答，同时保留政策插问的既有路径。
+        if (flowState !== 'none' && !/期限|条件|政策|规则|怎么|怎么办|吗|呢|？/u.test(question)) {
+          return flowState;
+        }
+        return 'policy';
+      };
+      return semanticSafetyEnabled
+        ? { classify, classifyWithSafety: async (input) => classify(input) }
+        : { classify };
+    }
+    if (config.chatMode === 'deepseek' && config.deepseekApiKey) {
+      return createHandoffClassifier({
+        apiKey: config.deepseekApiKey,
+        fetchImpl: budgetedFetch,
+        ...(semanticSafetyEnabled ? { safetyEnabled: true } : {})
+      });
+    }
+    return undefined;
+  };
   const chatRouteDeps: import('./chat/route.js').ChatRouteDeps = {
     policy: {
       mode: config.chatMode,
@@ -445,6 +481,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       rerankEnabled: config.rerankEnabled,
       rerankClient,
       rerankCandidatePool,
+      contextualQueryGroup: options.contextualQueryGroup,
       directAnswer: config.directAnswer,
       observeRoute: options.observeRoute,
       observePolicyCandidates: options.production ? undefined : options.observePolicyCandidates,
@@ -459,26 +496,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       return resolveReplayIntent(replay, ...args);
     } : undefined,
     tracer: tracing.tracer,
-    handoffClassifier:
-      options.handoffClassifier ??
-      // 注入模型替身的是受控测试/评测，分类器也用本地替身，避免替身链路误发真实请求。
-      (options.generate
-        ? {
-            classify: async (
-              input: Parameters<NonNullable<BuildAppOptions['handoffClassifier']>['classify']>[0]
-            ) => {
-              const question = typeof input === 'string' ? input : input.question;
-              const flowState = typeof input === 'string' ? 'none' : input.flowState;
-              // 受控替身要接住办理中的步骤补答，同时保留政策插问的既有路径。
-              if (flowState !== 'none' && !/期限|条件|政策|规则|怎么|怎么办|吗|呢|？/u.test(question)) {
-                return flowState;
-              }
-              return 'policy';
-            }
-          }
-        : config.chatMode === 'deepseek' && config.deepseekApiKey
-          ? createHandoffClassifier({ apiKey: config.deepseekApiKey, fetchImpl: budgetedFetch })
-          : undefined),
+    handoffClassifier: resolveHandoffClassifier(),
+    semanticSafetyEnabled,
     productCatalog: options.productCatalog,
     chatContext: chatContextStore,
     feedbackBindings,

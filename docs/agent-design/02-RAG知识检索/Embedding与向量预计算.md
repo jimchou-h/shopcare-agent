@@ -1,6 +1,6 @@
 # Embedding与向量预计算
 
-🟢 已实现 · 核对日期 2026-12-21 · [返回目录](../README.md)
+🟢 已实现 · 核对日期 2026-12-23 · [返回目录](../README.md)
 
 > 提前算好不常变的政策向量。顾客下一次换种问法，仍要为这句话计算查询向量。
 
@@ -41,6 +41,8 @@ flowchart TD
 
 想象有 100 段政策和一个问题。第一次可把 100 段编码成矩阵，之后每轮只将问题向量和矩阵中的各行比较。100 段不等于 100 次 HTTP 请求，供应商可以批量编码。预计算减少文档编码工作，本地比较依然存在。
 
+生产默认 B 触发时只编码改写问 R 一条；A 回退链路编码原问。上下文双查询 C 仅由显式评测装配启用，在有效快照下用一次 `embed([O, R])` 提交两条不同查询，按返回位置稳定绑定原问与改写问；条数、顺序、维度或超时任一异常整批弃用并按 BM25 降级，不拆两次请求。A/B 仍各编码一条，命中直答、缓存或索引无效时问题编码为零。
+
 ## 技术选型与取舍
 
 有效快照节约文档编码时间，仍需请求问题向量，精排与生成也各有成本。已指定的快照损坏时走降级，避免请求突然触发大批远程建库。
@@ -64,5 +66,5 @@ flowchart TD
 [设计边界](../../../openspec/specs/hybrid-policy-retrieval/spec.md) · [返回专题目录](../README.md#模块目录)
 
 ```sh
-pnpm exec vitest run tests/policy-vector-runtime.test.ts
+pnpm exec vitest run tests/policy-vector-runtime.test.ts tests/contextual-query-rewrite.test.ts
 ```

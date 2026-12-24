@@ -12,6 +12,7 @@ process.env.PROMPTFOO_DISABLE_UPDATE = '1';
 
 const RUN_ENTRY = pathToFileURL(resolve('scripts/eval/promptfoo/run.ts')).href;
 const RUN_SOURCE = resolve('scripts/eval/promptfoo/run.ts');
+const SUITE_RUNNER_SOURCE = resolve('scripts/eval/promptfoo/suite-runners.ts');
 const VIEW_SOURCE = resolve('scripts/eval/promptfoo/view.ts');
 
 describe('11.1 原生结果库与查看器共用受控目录', () => {
@@ -33,11 +34,13 @@ describe('11.1 原生结果库与查看器共用受控目录', () => {
     expect(promptfooProjectDir(abs)).toBe(resolve(abs));
   });
 
-  it('两个套件都开启原生持久化，JSON 导出仍进各运行子目录', () => {
+  it('各套件都开启原生持久化，JSON 导出仍进各运行子目录', () => {
     const run = readFileSync(RUN_SOURCE, 'utf8');
-    // 恰好两处：意图套件与政策套件各一处。
-    expect(run.match(/writeLatestResults: true/g)).toHaveLength(2);
-    expect(run).toContain("outputPath: resolve(suiteDir, 'promptfoo-results.json')");
+    const runners = readFileSync(SUITE_RUNNER_SOURCE, 'utf8');
+    // 恰好六处：意图、政策、安全、对话、双问与任务套件各一处（报告构建已下沉到各专项，套件执行集中在适配层）。
+    expect(runners.match(/writeLatestResults: true/g)).toHaveLength(6);
+    expect(run).not.toContain('writeLatestResults: true');
+    expect(runners).toContain("const outputPath = resolve(suiteDir, 'promptfoo-results.json')");
     expect(run).toContain('const outputDir = resolve(options.outDir, runId)');
   });
 

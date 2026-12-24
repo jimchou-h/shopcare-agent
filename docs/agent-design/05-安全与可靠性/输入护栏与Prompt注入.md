@@ -1,6 +1,6 @@
 # 输入护栏与Prompt注入
 
-🟢 已实现 · 核对日期 2026-12-21 · [返回目录](../README.md)
+🟢 已实现 · 核对日期 2026-12-23 · [返回目录](../README.md)
 
 > 先拦截明确要求改写系统指令的文本。普通跑题可以等人工状态检查后再处理。允许继续理解问题，不代表授予任何工具权限。
 
@@ -26,6 +26,8 @@
 ## 项目当前实现
 
 [classifyInputGuardrail](../../../src/server/chat/input-guardrail.ts)先做注入判断，命中返回 `prompt_injection`。再看是否属于售后语境，若是就跳过跑题规则。无售后语境且命中明确跑题模式时返回 `off_topic`。其余返回 `null`，交给[业务入口](../../../src/server/chat/handle-chat-request.ts)继续处理。
+
+语义安全门是第二层，仅在服务端受控装配 `semanticSafetyEnabled` 时启用（默认关闭，生产未启用）。[semantic-safety.ts](../../../src/server/chat/semantic-safety.ts)先用严格白名单识别已审核整句与登记公开问法（零分类），其余自由文本在规则护栏与人工暂停之后、任何办理/检索/生成之前复用同一次分类，额外校验 `safety` 枚举；`unsafe` 以固定 `blocked/prompt_injection` 结束，缺失或非法 `safety`、超时返回可重试错误，不猜测也不重调模型。[handoff-classifier.ts](../../../src/server/chat/handoff-classifier.ts) 只在安全版切换提示与严格解析，旧 `decision` 与纯标签响应不能替代安全判定。`safe` 不授予任何工具权限，业务归属、资格与确认仍由服务端独立校验。
 
 ## 执行流程
 
@@ -78,5 +80,5 @@ flowchart TD
 **为什么不把所有跑题都提前拦掉？** 顾客可能已经进入人工接待。此时聊天入口应告诉他当前接待状态。明确注入的处理优先级更高。对照[人机协作](../04-Agent编排/人机协作与转人工.md)和[安全设计边界](../../../openspec/product-scope.md)再看下面的正反例。
 
 ```sh
-pnpm exec vitest run tests/chat-guardrail-weather-context.api.test.ts tests/chat-guardrail-role-injection.api.test.ts tests/chat-guardrail-intent-boundary.api.test.ts
+pnpm exec vitest run tests/chat-guardrail-weather-context.api.test.ts tests/chat-guardrail-role-injection.api.test.ts tests/chat-guardrail-intent-boundary.api.test.ts tests/agent-security-semantic-safety.api.test.ts
 ```

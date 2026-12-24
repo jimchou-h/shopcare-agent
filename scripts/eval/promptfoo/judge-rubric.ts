@@ -108,9 +108,18 @@ execArgv: ['--import', loader],
 windowsHide: true
     });
     child.on('error', () => child.kill());
+    // 临时目录清理是尽力而为：Windows 下子进程退出句柄释放可能短暂滞后，
+    // 清理失败不得阻断 close 回调或触发未处理异常（否则等待关闭会永久悬挂）。
+    const cleanup = () => {
+      try {
+        rmSync(directory, { recursive: true, force: true, maxRetries: 3 });
+      } catch {
+        // 清理失败不影响已结束的子进程与调用方结果。
+      }
+    };
     const stopped = new Promise<void>((resolve) => {
       child.once('close', () => {
-        rmSync(directory, { recursive: true, force: true, maxRetries: 3 });
+        cleanup();
         resolve();
       });
     });
@@ -120,7 +129,11 @@ windowsHide: true
     };
     return { child, close };
   } catch (error) {
-    rmSync(directory, { recursive: true, force: true, maxRetries: 3 });
+    try {
+      rmSync(directory, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      // 不掩盖原始启动错误。
+    }
     throw error;
   }
 }

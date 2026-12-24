@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { CANDIDATES, loadSecurityDataset } from '../agent-security-compare.js';
+import { loadInputs } from '../contextual-query-compare.js';
 import { evaluationDatasetSchema } from '../contracts.js';
 import { DEFAULT_DATASET_PATH } from '../dataset.js';
 import {
@@ -7,10 +9,19 @@ import {
   type IntentDataset,
   type PolicyGroupManifest
 } from './contracts.js';
+import { conversationScenarios } from './conversation-fixtures.js';
+import { loadMultiPolicyDataset, multiPolicyPlans } from './multi-policy-fixtures.js';
 import { INTENT_DATASET_PATH, POLICY_GROUP_MANIFEST_PATH } from './dataset.js';
+import { securityPlanKey } from './security-fixtures.js';
+import { scenarios } from '../tasks/scenarios.js';
+import { tasksPlan } from './tasks-fixtures.js';
 import {
+  CONVERSATION_SUITE_VERSION,
   INTENT_SUITE_VERSION,
+  MULTI_POLICY_SUITE_VERSION,
   POLICY_SUITE_VERSION,
+  SECURITY_SUITE_VERSION,
+  TASKS_SUITE_VERSION,
   contentDigest,
   type PromptfooSuite
 } from './manifest.js';
@@ -68,6 +79,10 @@ export function manifestOf(
 
 let intentManifest: FrozenManifest | undefined;
 let policyManifest: FrozenManifest | undefined;
+let securityManifest: FrozenManifest | undefined;
+let conversationManifest: FrozenManifest | undefined;
+let multiPolicyManifest: FrozenManifest | undefined;
+let tasksManifest: FrozenManifest | undefined;
 
 export function frozenManifestOf(suite: PromptfooSuite): FrozenManifest {
   if (suite === 'intent') {
@@ -90,6 +105,99 @@ export function frozenManifestOf(suite: PromptfooSuite): FrozenManifest {
       );
     }
     return intentManifest;
+  }
+
+  if (suite === 'security') {
+    if (!securityManifest) {
+      // 安全专项计划键是「样本×候选」，60 题 × A/B0/B = 180；分母不随候选实际返回数缩减。
+      const { dataset } = loadSecurityDataset();
+      const samples = dataset.samples.flatMap((sample) => CANDIDATES.map((candidate) => ({
+        sampleId: securityPlanKey(sample.id, candidate),
+        group: sample.group,
+        digest: contentDigest({ candidate, sample })
+      })));
+      securityManifest = manifestOf(samples, 'security', SECURITY_SUITE_VERSION);
+    }
+    return securityManifest;
+  }
+
+  if (suite === 'conversation') {
+    if (!conversationManifest) {
+      // 对话专项计划键是「来源×对话组×候选」，75 个键固定；分组按来源核对覆盖与门禁。
+      // 场景由公开开发集与冻结来源清单派生，不含任何留出集或真实凭证。
+      const { dev } = loadInputs();
+      const conversationPlanScenarios = conversationScenarios(dev);
+      const samples = conversationPlanScenarios.map((scenario) => ({
+        sampleId: scenario.key,
+        group: scenario.source,
+        digest: contentDigest({
+          source: scenario.source,
+          dialogueGroup: scenario.dialogueGroup,
+          candidate: scenario.candidate,
+          sampleIds: scenario.sampleIds,
+          fault: scenario.fault ?? null
+        })
+      }));
+      conversationManifest = manifestOf(samples, 'conversation', CONVERSATION_SUITE_VERSION);
+    }
+    return conversationManifest;
+  }
+
+  if (suite === 'multi-policy') {
+    if (!multiPolicyManifest) {
+      // 双问专项计划键：每个用例的整轮与两条单问基线，外加可选单问控制；
+      // digest 覆盖对应用例/控制全文，题面改写后必须失去与旧运行的摘要一致性。
+      const dataset = loadMultiPolicyDataset();
+      const plans = multiPolicyPlans(dataset);
+      const casesById = new Map(dataset.cases.map((testCase) => [testCase.id, testCase]));
+      const controlsById = new Map((dataset.singleControls ?? []).map((control) => [control.id, control]));
+      const samples = plans.map((plan) => {
+        const source = plan.arm === 'control'
+          ? controlsById.get(plan.controlId ?? '') ?? null
+          : casesById.get(plan.caseId ?? '') ?? null;
+        if (!source) throw new Error('双问专项计划键引用不存在的用例');
+        return {
+          sampleId: plan.key,
+          group: plan.group,
+          digest: contentDigest({
+            arm: plan.arm,
+            caseId: plan.caseId ?? null,
+            itemId: plan.itemId ?? null,
+            controlId: plan.controlId ?? null,
+            source
+          })
+        };
+      });
+      multiPolicyManifest = manifestOf(samples, 'multi-policy', MULTI_POLICY_SUITE_VERSION);
+    }
+    return multiPolicyManifest;
+  }
+
+  if (suite === 'tasks') {
+    if (!tasksManifest) {
+      // 任务专项计划键由静态场景定义派生（每场景一轮，含 2 个受控场景），
+      // digest 覆盖场景定义与预期写入，场景清单或判据变化必须失去与旧运行的摘要一致性。
+      const definitions = new Map(scenarios.map((item) => [item.id, item]));
+      const plan = tasksPlan();
+      const samples = plan.map((task) => {
+        const definition = definitions.get(task.id);
+        if (!definition) throw new Error('任务专项计划键引用不存在的场景');
+        return {
+          sampleId: task.key,
+          group: task.mode,
+          digest: contentDigest({
+            id: task.id,
+            key: task.key,
+            round: task.round,
+            mode: task.mode,
+            controlled: definition.controlled,
+            expectedWrites: definition.expectedWrites
+          })
+        };
+      });
+      tasksManifest = manifestOf(samples, 'tasks', TASKS_SUITE_VERSION);
+    }
+    return tasksManifest;
   }
 
   if (!policyManifest) {

@@ -1,10 +1,10 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { runProcess } from './support/async-process';
 // 类型仍指向源码，运行时一律加载编译产物：部署演练验证的是镜像里实际执行的 dist。
 import type { POLICY_INDEX as PolicyIndexValue } from '../src/server/faq/corpus';
 import type {
@@ -70,17 +70,16 @@ function loadDist<T>(relativePath: string): Promise<T> {
  * 等价于 pnpm build:server（仅 tsc、不联网、不需要向量密钥），让本文件在
  * “未先 build”的干净环境也能自足通过。仍从 dist 加载，部署契约不被弱化。
  */
-function ensureServerDist(): void {
+async function ensureServerDist(): Promise<void> {
   const required = [join(ROOT, 'dist/server/app.js'), DIST_CLI];
   if (required.every((file) => existsSync(file))) return;
 
   // 直接调用本地 tsc：跨平台无需依赖 pnpm/npm 可执行文件在 PATH 上的解析。
   const localRequire = createRequire(pathToFileURL(join(ROOT, 'package.json')));
   const tscBin = localRequire.resolve('typescript/bin/tsc');
-  const result = spawnSync(process.execPath, [tscBin, '-p', join(ROOT, 'tsconfig.server.json')], {
+  const result = await runProcess(process.execPath, [tscBin, '-p', join(ROOT, 'tsconfig.server.json')], {
     cwd: ROOT,
-    encoding: 'utf8',
-    windowsHide: true
+    timeoutMs: 180_000
   });
   if (result.status !== 0) {
     throw new Error(
@@ -91,7 +90,7 @@ function ensureServerDist(): void {
 
 beforeAll(async () => {
   // 先保证编译产物就位，再加载 dist；整段只编译一次，放宽钩子超时避免误判。
-  ensureServerDist();
+  await ensureServerDist();
   const appModule = await loadDist<{ buildApp: (options: DrillBuildOptions) => DrillApp }>(
     'dist/server/app.js');
   const corpusModule = await loadDist<{ POLICY_INDEX: typeof PolicyIndexValue }>(
@@ -214,12 +213,11 @@ function olderSources(): CorpusSources {
 }
 
 function runCli(args: string[]) {
-  return spawnSync(process.execPath, [DIST_CLI, ...args], {
+  return runProcess(process.execPath, [DIST_CLI, ...args], {
     cwd: ROOT,
-    encoding: 'utf8',
-    windowsHide: true,
     // 校验路径明确不读凭证；即使本地有 .env 也保持空值。
-    env: { ...process.env, SILICONFLOW_API_KEY: '', EMBEDDING_MODEL: '' }
+    env: { ...process.env, SILICONFLOW_API_KEY: '', EMBEDDING_MODEL: '' },
+    timeoutMs: 120_000
   });
 }
 
@@ -278,24 +276,24 @@ describe('隔离发布的构建与镜像契约', () => {
       outputPath: older
     });
 
-    const ok = runCli(['--verify', good]);
+    const ok = await runCli(['--verify', good]);
     expect(ok.status).toBe(0);
     expect(JSON.parse(ok.stdout)).toMatchObject({ ok: true, corpusVersion: currentIndex.version });
 
-    const mismatched = runCli(['--verify', older]);
+    const mismatched = await runCli(['--verify', older]);
     expect(mismatched.status).not.toBe(0);
     expect(`${mismatched.stdout}${mismatched.stderr}`).toContain('policy_vector_artifact_mismatch');
 
     const tampered = join(dir, 'tampered.json');
     writeFileSync(tampered, readFileSync(good, 'utf8').replace('"checksum":"', '"checksum":"0'));
-    const broken = runCli(['--verify', tampered]);
+    const broken = await runCli(['--verify', tampered]);
     expect(broken.status).not.toBe(0);
     expect(`${broken.stdout}${broken.stderr}`).toContain('checksum_mismatch');
 
-    const missing = runCli(['--verify', join(dir, 'missing.json')]);
+    const missing = await runCli(['--verify', join(dir, 'missing.json')]);
     expect(missing.status).not.toBe(0);
     expect(`${missing.stdout}${missing.stderr}`).toContain('policy_vector_io_failed');
-  });
+  }, 90_000);
 });
 
 describe('Compose 与部署说明的发布契约', () => {

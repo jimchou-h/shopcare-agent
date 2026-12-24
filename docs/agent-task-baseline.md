@@ -2,7 +2,9 @@
 
 在项目根目录用 Node 24 和 pnpm 10 执行 `pnpm eval:tasks`。默认离线，只连接同机临时 MCP 服务。每个任务新建临时 SQLite，退出时清理。与现有 `pnpm eval` 和独立评测分开。
 
-有费用授权时，用开发环境配置 DeepSeek 和硅基流动凭证，选择 deepseek 模式，再执行 `pnpm eval:tasks --real`。每次启动都是新一轮，最多 240 次供应商请求。采用简化链、混合检索与重排，串行执行，无 Promptfoo 缓存。Langfuse 阶段只导到内存。日志和结果不保存原始回答或凭证。
+离线任务也可经统一入口 `pnpm eval --suite=tasks` 运行：计划键为 12 个合成场景（10 个常规、2 个受控，各一轮），与旧入口共用 [runner.ts](../scripts/eval/tasks/runner.ts) 和同一场景定义，逐题明细在 `promptfoo-results.json`，`report.json` 保留冻结分母、分组与执行/质量结论。旧入口保留原参数、真机模式和历史输出格式，真机仍用 `pnpm eval:tasks --real`。
+
+有费用授权时，用开发环境配置 DeepSeek 和硅基流动凭证，选择 deepseek 模式，再执行 `pnpm eval:tasks --real --max-calls=<正整数> --confirm-budget --confirm-digest=<计划摘要>`。`--max-calls` 省略时沿用 240 次上限；缺任一确认、预算低于真实任务最低需求或摘要与当前计划不一致时，在读取 `.env` 和发出请求前退出。每次启动都是新一轮，所有真实任务共享同一额度账本。采用简化链、混合检索与重排，串行执行，无 Promptfoo 缓存。Langfuse 阶段只导到内存。日志和结果不保存原始回答或凭证。
 
 ## 结果怎么看
 

@@ -149,7 +149,7 @@ export interface RoundResult {
   latencyMs: number;
 }
 
-interface PolicyPlanObservation {
+export interface PolicyPlanObservation {
   group: 'shared_support' | 'model_only' | 'outside' | 'single_control' | 'uncategorized';
   expected: 'single' | 'multiple';
   modelKind?: string;
@@ -457,15 +457,48 @@ export function itemPassed(
   return found?.status === 'insufficient_evidence';
 }
 
-/** 在固定样例和替身上跑一轮复评；返回可直接落盘的结构化报告。 */
-export async function runMultiEvaluation(
-  dataset: MultiDataset,
-  options: { subset?: 'dev' | 'holdout' | 'all' } = {}
-): Promise<MultiEvaluationReport> {
-  const subset = options.subset ?? 'all';
-  const selected = dataset.cases.filter(
-    (testCase) => subset === 'all' || testCase.subset === subset
-  );
+export interface MultiCaseRunResult {
+  round: RoundResult;
+  plan: PolicyPlanObservation;
+}
+
+export interface MultiBaselineRunResult {
+  caseId: string;
+  itemId: 'q1' | 'q2';
+  subset: 'dev' | 'holdout';
+  actualStatus: string;
+  evidenceId?: string;
+  passed: boolean;
+  latencyMs: number;
+}
+
+export interface MultiControlRunResult {
+  plan: PolicyPlanObservation;
+  status: string;
+}
+
+export interface MultiCallCounts {
+  multiClassifyCalls: number;
+  multiGenerationCalls: number;
+  fallbackGenerationCalls: number;
+  singleClassifyCalls: number;
+  singleGenerationCalls: number;
+}
+
+export interface MultiEvaluationRuntime {
+  runCase(testCase: MultiCase): Promise<MultiCaseRunResult>;
+  runBaseline(testCase: MultiCase, index: number): Promise<MultiBaselineRunResult>;
+  runControl(control: NonNullable<MultiDataset['singleControls']>[number]): Promise<MultiControlRunResult>;
+  callCounts(): MultiCallCounts;
+  observations(): readonly PolicyPlanObservation[];
+  close(): Promise<void>;
+}
+
+/**
+ * 双诉求执行运行时：旧复评脚本与 Promptfoo multi-policy 套件共用同一份
+ * 分类/生成替身、策略规划观测与单问基线执行定义，避免两套入口各自重写。
+ */
+export function createMultiEvaluationRuntime(): MultiEvaluationRuntime {
   const records: TraceRecord[] = [];
   const tracer: SupportTracer = createRecordingTracer({
     sink: { record: (record) => records.push(record) }
@@ -476,13 +509,14 @@ export async function runMultiEvaluation(
   let currentSingle:
     | { item: MultiItemAnnotation; question: string }
     | undefined;
-  const calls = {
+  const calls: MultiCallCounts = {
     multiClassifyCalls: 0,
     multiGenerationCalls: 0,
     fallbackGenerationCalls: 0,
     singleClassifyCalls: 0,
     singleGenerationCalls: 0
   };
+  const observations: PolicyPlanObservation[] = [];
 
   const classifier: IntentClassifier = {
     classify: async (input) => {
@@ -495,7 +529,7 @@ export async function runMultiEvaluation(
       // 旧本地样例的规则结果用于固定替身。新版样例可注入显式的分类输出。
       const baseline = splitPolicyQuestions(input.question);
       return { intent: 'policy',
-policyPlan: baseline
+        policyPlan: baseline
         ? { kind: 'multiple', items: baseline.items.map((item) => item.question.quote) }
         : { kind: 'single' } };
     }
@@ -525,7 +559,6 @@ policyPlan: baseline
       return { items: currentCase?.items.map(generationFor) ?? [] };
     }
   };
-
   const app = buildApp({
     config: {
       chatMode: 'deepseek',
@@ -540,25 +573,31 @@ policyPlan: baseline
     rateLimit: { limit: 100_000, windowMs: 60_000 }
   });
 
-  const rounds: RoundResult[] = [];
-  const observations: PolicyPlanObservation[] = [];
-  const singleLatencies: number[] = [];
-  function observePlan(group: PolicyPlanObservation['group'], expected: PolicyPlanObservation['expected'],
-    traceId: string | undefined, served: boolean, finalMulti: boolean): void {
+  function observePlan(
+    group: PolicyPlanObservation['group'],
+    expected: PolicyPlanObservation['expected'],
+    traceId: string | undefined,
+    served: boolean,
+    finalMulti: boolean
+  ): PolicyPlanObservation {
     const attributes = spansFor(records, traceId, 'chat.policy_plan').at(-1)?.attributes;
-    observations.push({ group,
-expected,
-served,
-finalMulti,
-classificationCalls: planningCalls,
+    const observation: PolicyPlanObservation = {
+      group,
+      expected,
+      served,
+      finalMulti,
+      classificationCalls: planningCalls,
       ...(typeof attributes?.modelPlanKind === 'string' ? { modelKind: attributes.modelPlanKind } : {}),
       ...(typeof attributes?.splitConfidence === 'number' ? { confidence: attributes.splitConfidence } : {}),
       ...(typeof attributes?.planDetail === 'string' ? { planDetail: attributes.planDetail } : {}),
-      invalidPlan: attributes?.planReason === 'invalid_plan'
-    });
+      invalidPlan: Boolean(attributes?.planReason === 'invalid_plan')
+    };
+    observations.push(observation);
+    return observation;
   }
-  try {
-    for (const testCase of selected) {
+
+  return {
+    async runCase(testCase) {
       currentCase = testCase;
       currentSingle = undefined;
       planningCalls = 0;
@@ -572,7 +611,13 @@ classificationCalls: planningCalls,
       const latencyMs = Number((performance.now() - started).toFixed(3));
       const body = response.json() as ChatResponse;
       const traceId = traceIdOf(response.headers as Record<string, unknown>);
-      observePlan(testCase.coverageGroup ?? 'uncategorized', 'multiple', traceId, response.statusCode === 200, body.status === 'multi_policy');
+      const plan = observePlan(
+        testCase.coverageGroup ?? 'uncategorized',
+        'multiple',
+        traceId,
+        response.statusCode === 200,
+        body.status === 'multi_policy'
+      );
       const items: ItemResult[] = testCase.items.map((item) => {
         const found =
           body.status === 'multi_policy'
@@ -603,7 +648,7 @@ classificationCalls: planningCalls,
           firstTokenMs: latencyMs
         };
       });
-      rounds.push({
+      const round: RoundResult = {
         caseId: testCase.id,
         subset: testCase.subset,
         passed: items.every((item) => item.passed),
@@ -613,40 +658,154 @@ classificationCalls: planningCalls,
         ...(traceId ? { traceId } : {}),
         items,
         latencyMs
-      });
-
-      // 同一 C 配置下的单问基线：固定题集、固定替身，不做第二轮模型调用。
-      for (const [index, question] of testCase.baselineQuestions.entries()) {
-        currentSingle = { item: testCase.items[index]!, question };
-        const singleStarted = performance.now();
-        await app.inject({
+      };
+      return { round, plan };
+    },
+    async runBaseline(testCase, index) {
+      const item = testCase.items[index];
+      const question = testCase.baselineQuestions[index];
+      if (!item || !question) throw new Error('单问基线下标越界');
+      currentCase = testCase;
+      currentSingle = { item, question };
+      const singleStarted = performance.now();
+      try {
+        const response = await app.inject({
           method: 'POST',
           url: '/api/chat',
           headers: { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test' },
           payload: { question }
         });
-        singleLatencies.push(Number((performance.now() - singleStarted).toFixed(3)));
+        const latencyMs = Number((performance.now() - singleStarted).toFixed(3));
+        const body = response.json() as ChatResponse;
+        let found: PolicyItem | undefined;
+        if (body.status === 'answered') {
+          found = {
+            id: item.id,
+            label: item.id,
+            status: 'answered',
+            answer: body.answer,
+            source: body.source,
+            mode: 'generated'
+          };
+        } else if (body.status === 'insufficient_evidence') {
+          found = {
+            id: item.id,
+            label: item.id,
+            status: 'insufficient_evidence',
+            message: body.message,
+            reason: 'no_evidence'
+          };
+        }
+        // 单问只回答了一个子项；缺失/不可用统一按未通过处理，不伪装整轮通过。
+        const passed = found ? itemPassed(item, found) : false;
+        return {
+          caseId: testCase.id,
+          itemId: item.id,
+          subset: testCase.subset,
+          actualStatus: body.status,
+          ...(found?.status === 'answered' ? { evidenceId: found.source.id } : {}),
+          passed,
+          latencyMs
+        };
+      } finally {
+        currentSingle = undefined;
       }
-      currentSingle = undefined;
-    }
-    currentCase = undefined;
-    for (const control of dataset.singleControls ?? []) {
-      if (subset !== 'all' && control.subset !== subset) continue;
+    },
+    async runControl(control) {
       currentControl = control;
+      currentSingle = undefined;
       planningCalls = 0;
-      const response = await app.inject({ method: 'POST',
-url: '/api/chat',
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
         headers: { host: 'eval.shopcare.test', origin: 'http://eval.shopcare.test' },
         payload: { question: control.question, policyResponseVersion: 2 }
       });
-      const { status } = response.json();
-      observePlan('single_control', 'single', traceIdOf(response.headers as Record<string, unknown>),
-        response.statusCode === 200 && (status === 'answered' || status === 'insufficient_evidence'), status === 'multi_policy');
+      const { status } = response.json() as { status?: string };
+      const plan = observePlan(
+        'single_control',
+        'single',
+        traceIdOf(response.headers as Record<string, unknown>),
+        response.statusCode === 200 && (status === 'answered' || status === 'insufficient_evidence'),
+        status === 'multi_policy'
+      );
+      return { plan, status: String(status ?? 'missing') };
+    },
+    callCounts: () => ({ ...calls }),
+    observations: () => observations,
+    close: () => app.close()
+  };
+}
+
+/** 在固定样例和替身上跑一轮复评；返回可直接落盘的结构化报告。 */
+export async function runMultiEvaluation(
+  dataset: MultiDataset,
+  options: { subset?: 'dev' | 'holdout' | 'all' } = {}
+): Promise<MultiEvaluationReport> {
+  const subset = options.subset ?? 'all';
+  const selected = dataset.cases.filter(
+    (testCase) => subset === 'all' || testCase.subset === subset
+  );
+  const runtime = createMultiEvaluationRuntime();
+  const rounds: RoundResult[] = [];
+  const singleLatencies: number[] = [];
+  try {
+    for (const testCase of selected) {
+      const { round } = await runtime.runCase(testCase);
+      rounds.push(round);
+      // 同一 C 配置下的单问基线：固定题集、固定替身，不做第二轮模型调用。
+      for (let index = 0; index < testCase.baselineQuestions.length; index += 1) {
+        const baseline = await runtime.runBaseline(testCase, index);
+        singleLatencies.push(baseline.latencyMs);
+      }
+    }
+    for (const control of dataset.singleControls ?? []) {
+      if (subset !== 'all' && control.subset !== subset) continue;
+      await runtime.runControl(control);
     }
   } finally {
-    await app.close();
+    await runtime.close();
   }
+  const calls = runtime.callCounts();
+  const observations = runtime.observations();
+  const summary = aggregateMultiEvaluation({ rounds, calls, observations, singleLatencies });
 
+  return {
+    version: 'multi-eval-v1',
+    mode: 'local-fixture',
+    config: {
+      answerChain: 'simplified',
+      strategy: 'rrf-rerank',
+      multiPolicyEnabled: true,
+      corpusVersion: FAQ_CORPUS_VERSION
+    },
+    subset,
+    cases: rounds.length,
+    ...summary,
+    rounds
+  };
+}
+
+export interface MultiAggregateSummary {
+  metrics: MultiEvaluationReport['metrics'];
+  calls: MultiEvaluationReport['calls'];
+  latencyMs: MultiEvaluationReport['latencyMs'];
+  planning: MultiEvaluationReport['planning'];
+  fixtureThresholdsMet: boolean;
+  releaseDecision: 'hold';
+}
+
+/**
+ * 由逐轮证据、调用计数与策略观测聚合旧口径指标；旧脚本报告与 Promptfoo 报告共用，
+ * 保证分子分母、调用分类与拆分可信度统计只有一份定义。
+ */
+export function aggregateMultiEvaluation(input: {
+  rounds: readonly RoundResult[];
+  calls: MultiCallCounts;
+  observations: readonly PolicyPlanObservation[];
+  singleLatencies: readonly number[];
+}): MultiAggregateSummary {
+  const { rounds, calls, observations, singleLatencies } = input;
   const allItems = rounds.flatMap((round) => round.items);
   const answerItems = allItems.filter((item) => item.expectation === 'answered');
   const noAnswerItems = allItems.filter((item) => item.expectation === 'no_answer');
@@ -675,18 +834,7 @@ url: '/api/chat',
     toNumber(metrics.itemCitationAccuracy) >= 0.9 &&
     toNumber(metrics.roundPassRate) >= 0.8 &&
     toNumber(metrics.noAnswerFalseAnswerRate) <= 0.05;
-
   return {
-    version: 'multi-eval-v1',
-    mode: 'local-fixture',
-    config: {
-      answerChain: 'simplified',
-      strategy: 'rrf-rerank',
-      multiPolicyEnabled: true,
-      corpusVersion: FAQ_CORPUS_VERSION
-    },
-    subset,
-    cases: rounds.length,
     metrics,
     calls,
     latencyMs: {
@@ -694,7 +842,6 @@ url: '/api/chat',
       multiEndToEndP95: p95(rounds.map((round) => round.latencyMs)),
       singleEndToEndP95: p95(singleLatencies)
     },
-    rounds,
     planning: summarizePlanning(observations),
     fixtureThresholdsMet,
     releaseDecision: 'hold'

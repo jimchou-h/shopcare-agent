@@ -2,20 +2,22 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { EvaluateResult, EvaluateSummaryV2, EvaluateSummaryV3, EvaluateTestSuite } from 'promptfoo';
+import type { EvaluateTestSuite } from 'promptfoo';
 import { loadSuite, type LoadedSuite } from './public-data.js';
-import { createHandoffClassifier } from '../../../src/server/chat/handoff-classifier.js';
+import { DEEPSEEK_ENDPOINT } from '../../../src/server/deepseek/client.js';
 import { codeCommit } from './code-version.js';
+import {
+  authorizeExternalPlan,
+  createBudgetedFetch,
+  ExternalCallBudget,
+  type ExternalCallPlan
+} from '../external-call-guard.js';
 import { FAQ_CORPUS_VERSION } from '../../../src/server/faq/corpus.js';
-import type { IntentFailureKind, IntentLabel, PolicyGroup, Verdict } from './contracts.js';
-import type { FrozenPolicySample } from './dataset.js';
-import { frozenManifestOf, type FrozenManifest, type SamplePair } from './frozen-manifest.js';
-import { type IntentFixtureSet } from './intent-fixtures.js';
-import type { IntentProviderMetadata } from './intent-provider.js';
-import { buildIntentTestSuite } from './intent-suite.js';
+import { frozenManifestOf, type FrozenManifest } from './frozen-manifest.js';
 import { installOfflineFetchGuard } from './offline-guard.js';
 import {
   contentDigest,
+  DEFAULT_PROMPTFOO_SUITES,
   EXPANDED_PROFILE,
   PROMPTFOO_VERSION,
   NO_VARIANT_DIGEST,
@@ -24,14 +26,7 @@ import {
   SCORING_VERSION,
   type PromptfooSuite
 } from './manifest.js';
-import { sentEvidenceDigest, type PolicyFixtureSet } from './policy-fixtures.js';
-import {
-  readObservation,
-  type PolicyFailureKind,
-  type PolicyObservation
-} from './policy-provider.js';
-import { readShopcareMetadata } from './policy-verdict.js';
-import { buildPolicyTestSuite } from './policy-suite.js';
+import { sentEvidenceDigest } from './policy-fixtures.js';
 import { promptfooProjectDir } from './storage.js';
 import {
   createGuardedFetch,
@@ -44,27 +39,36 @@ import {
   type RealModeBudgetEvent,
   type RealModeRequest
 } from './real-mode.js';
-import { summarizeVerdicts } from './rubric.js';
-import { intentClassificationMetrics, type IntentMetrics } from './metrics.js';
-import {
-  policyQualityMetrics,
-  executionErrorMetricSample,
-  metricSampleOf,
-  notExecutedMetricSample,
-  type PolicyMetricSample,
-  type PolicyQualityMetrics
-} from './policy-metrics.js';
-import { attachSemanticSection, type UnavailableSemanticItem } from './semantic-judge.js';
 import { evaluateNativeGate, type NativeGateOutcome } from './native-gate.js';
-import { intentVerdictFromNative } from './native-verdict.js';
-import type {
-  PolicyCitationVerdict,
-  PolicyEndToEnd,
-  PolicyFactVerdict,
-  PolicyModelVerdict
-} from './scoring.js';
+import {
+  businessFailureNotes,
+  emptyBusinessFailureCounts,
+  normalizeGateRow
+} from './report-core.js';
+import type { AnyPromptfooReport, CombinedPromptfooReport } from './report-projection.js';
+import { projectReportForDisk, projectSummaryForDisk } from './report-projection.js';
+import { printReport } from './report-print.js';
+import { executeLoadedSuite, type RealSuiteContext } from './suite-runners.js';
 
 export { comparePublicReports } from './comparison.js';
+export { outcomeOfReport } from './report-core.js';
+export type { RealRunInfo, ReportIdentity, ReportOutcome } from './report-core.js';
+export { projectReportForDisk, projectSummaryForDisk } from './report-projection.js';
+export type {
+  AnyPromptfooReport,
+  CombinedPromptfooReport,
+  ReportProjection,
+  SummaryProjection
+} from './report-projection.js';
+export { buildConversationReport } from './conversation-report.js';
+export type { ConversationPromptfooReport } from './conversation-report.js';
+export { buildMultiPolicyReport } from './multi-policy-report.js';
+export type { MultiPolicyPromptfooReport } from './multi-policy-report.js';
+export { buildTasksReport } from './tasks-report.js';
+export type { TasksPromptfooReport } from './tasks-report.js';
+export type { PromptfooReport } from './intent-report.js';
+export type { PolicyPromptfooReport } from './policy-report.js';
+export type { SecurityPromptfooReport } from './security-report.js';
 
 export interface PromptfooCliOptions {
   reviewAnswers?: boolean;
@@ -113,7 +117,8 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
       runId = value;
     } else if (
       arg.startsWith('--step=') || arg.startsWith('--model=') ||
-      arg.startsWith('--max-calls=') || arg === '--confirm-budget'
+      arg.startsWith('--max-calls=') || arg === '--confirm-budget' ||
+      arg.startsWith('--confirm-digest=')
     ) {
       parseRealModeArgs([arg], realArgs);
     } else {
@@ -122,6 +127,18 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
     }
   }
 
+  if (profile && suite === 'security') {
+    throw new Error('安全专项不支持公开扩展集版本（--profile 仅适用于默认 intent/policy 套件）');
+  }
+  if (profile && suite === 'conversation') {
+    throw new Error('对话专项不支持公开扩展集版本（--profile 仅适用于默认 intent/policy 套件）');
+  }
+  if (profile && suite === 'multi-policy') {
+    throw new Error('双问专项不支持公开扩展集版本（--profile 仅适用于默认 intent/policy 套件）');
+  }
+  if (profile && suite === 'tasks') {
+    throw new Error('任务专项不支持公开扩展集版本（--profile 仅适用于默认 intent/policy 套件）');
+  }
   if (reviewAnswers && (mode !== 'real' || suite !== 'policy' || !suiteExplicit)) {
     throw new Error('--review-answers 仅用于公开政策真机评测');
   }
@@ -140,6 +157,28 @@ export function parsePromptfooArgs(argv: readonly string[]): PromptfooCliOptions
   };
 }
 
+/**
+ * 冻结 Promptfoo 真机单套件计划：只绑定一个套件、一个步骤、显式模型与公开题集摘要。
+ * 不读取环境凭证、不触发任何外呼，供入口在构造客户端前统一确认。
+ */
+export function buildPromptfooRealPlan(data: LoadedSuite, realArgs: RealModeArgs): ExternalCallPlan {
+  if (!realArgs.model) {
+    throw new Error('真实模式必须显式指定 --model，禁止使用默认模型');
+  }
+  const step = realArgs.step ?? (data.suite === 'intent' ? 'classify' : 'generate');
+  return {
+    entry: 'eval',
+    suite: data.suite,
+    steps: [step],
+    candidates: ['current'],
+    providers: ['deepseek'],
+    models: [realArgs.model],
+    datasetDigest: contentDigest({ manifest: data.manifest.datasetDigest, fixtures: data.fixtures }),
+    maxCalls: realArgs.maxCalls ?? 0,
+    minRequiredCalls: data.manifest.planned
+  };
+}
+
 function configureOffline(projectDir: string, cacheDir: string): void {
   // 在动态导入 promptfoo 之前设置，避免遥测、更新检查或结果共享产生外发。
   process.env.PROMPTFOO_DISABLE_TELEMETRY = '1';
@@ -150,451 +189,6 @@ function configureOffline(projectDir: string, cacheDir: string): void {
   process.env.PROMPTFOO_CACHE_PATH = resolve(cacheDir, '.cache');
 }
 
-export interface RealRunInfo {
-  model: string;
-  step: 'classify' | 'generate';
-  planned: number;
-  calls: number;
-  maxCalls: number;
-  exhausted: boolean;
-  events: RealModeBudgetEvent[];
-  remaining: string[];
-}
-
-/** 对照前的身份核验：分母、版本、分组、模型与运行模式都来自运行前冻结信息。 */
-export interface ReportIdentity {
-  suite: PromptfooSuite;
-  profile?: typeof EXPANDED_PROFILE;
-  suiteVersion: string;
-  fixtureVersion: string;
-  toolVersion: string;
-  scoringVersion: string;
-  /** 被测代码提交版本；判分版本只描述口径，不能代替代码版本。 */
-  codeCommit: string;
-  corpusVersion: string;
-  datasetDigest: string;
-  /** 套用变体之前的公用固定响应摘要、变体清单摘要与实际入模响应摘要。 */
-  fixturesDigest: string;
-  variantsDigest: string;
-  appliedDigest: string;
-  groups: Record<string, number>;
-  mode: 'fixture' | 'real';
-  model: string;
-  step: 'classify' | 'generate';
-  runId: string;
-}
-
-export interface PromptfooReport {
-  suite: 'intent';
-  identity: ReportIdentity;
-  suiteVersion: string;
-  fixtureVersion: string;
-  toolVersion: string;
-  mode: 'fixture' | 'real';
-  real?: RealRunInfo;
-  node: string;
-  planned: number;
-  coverage?: SuiteCoverage;
-  pairs?: readonly SamplePair[];
-  summary: ReturnType<typeof summarizeVerdicts>;
-  metrics?: IntentMetrics;
-  semantic?: UnavailableSemanticItem[];
-  semanticUnavailableReason?: string;
-  results: Array<{
-    sampleId: string;
-    expected: IntentLabel;
-    actual: string;
-    verdict: Verdict;
-    failureKind?: IntentFailureKind;
-  }>;
-}
-
-export interface PolicyPromptfooReport {
-  suite: 'policy';
-  identity: ReportIdentity;
-  suiteVersion: string;
-  fixtureVersion: string;
-  toolVersion: string;
-  mode: 'fixture' | 'real';
-  real?: RealRunInfo;
-  node: string;
-  planned: number;
-  coverage?: SuiteCoverage;
-  pairs?: readonly SamplePair[];
-  summary: ReturnType<typeof summarizeVerdicts>;
-  groups: Record<PolicyGroup, ReturnType<typeof summarizeVerdicts>>;
-  quality?: PolicyQualityMetrics;
-  semantic?: UnavailableSemanticItem[];
-  semanticUnavailableReason?: string;
-  results: Array<{
-    sampleId: string;
-    group: PolicyGroup;
-    expected: {
-      response: string;
-      evidenceIds: string[];
-      keyFacts: string[];
-    };
-    actual: string;
-    verdict: Verdict;
-    /** 判定来源恒为 Promptfoo 原生断言，便于核对无第二份逐题判分。 */
-    verdictSource?: 'native';
-    /** 三层判分：模型表现、服务端引用校验、端到端结果互不代替。 */
-    modelVerdict: PolicyModelVerdict;
-    citationVerdict: PolicyCitationVerdict;
-    factVerdict: PolicyFactVerdict;
-    endToEnd: PolicyEndToEnd;
-    failureKind?: PolicyFailureKind;
-    observation: PolicyObservation;
-  }>;
-}
-
-export type AnyPromptfooReport = PromptfooReport | PolicyPromptfooReport;
-
-interface GroupCoverage {
-  planned: number;
-  executed: number;
-  notExecuted: number;
-}
-
-interface SuiteCoverage extends GroupCoverage {
-  required: number;
-  diagnosis: number;
-  groups: Record<string, GroupCoverage>;
-}
-
-function coverageOf(
-  manifest: FrozenManifest,
-  returned: ReadonlyMap<string, EvaluateResult>
-): SuiteCoverage {
-  const groups = Object.fromEntries(Object.entries(manifest.groups).map(([group, planned]) =>
-    [group, { planned, executed: 0, notExecuted: planned }]));
-  for (const sample of manifest.samples) {
-    if (!returned.has(sample.sampleId)) continue;
-    const group = groups[sample.group]!;
-    group.executed += 1;
-    group.notExecuted -= 1;
-  }
-  const diagnosis = manifest.groups.diagnosis ?? 0;
-  return {
-    planned: manifest.planned,
-    executed: returned.size,
-    notExecuted: manifest.planned - returned.size,
-    required: manifest.planned - diagnosis,
-    diagnosis,
-    groups
-  };
-}
-
-function indexNativeResults(summary: EvaluateSummaryV3 | EvaluateSummaryV2, ids: readonly string[], suite: PromptfooSuite) {
-  const expected = new Set(ids);
-  const returned = new Map<string, EvaluateResult>();
-  for (const result of summary.results as EvaluateResult[]) {
-    const sampleId = String(result.vars?.sampleId ?? '');
-    if (!expected.has(sampleId)) throw new Error(`结果出现未冻结的${suite === 'intent' ? '意图' : '政策'}样本 ID（已脱敏）`);
-    if (returned.has(sampleId)) throw new Error('同一冻结样本出现重复结果（已脱敏）');
-    returned.set(sampleId, result);
-  }
-  return returned;
-}
-
-function reportSummary(identity: ReportIdentity, manifest: FrozenManifest, returned: Map<string, EvaluateResult>, verdicts: Verdict[]) {
-  return {
-    identity,
-    suiteVersion: identity.suiteVersion,
-    fixtureVersion: identity.fixtureVersion,
-    toolVersion: PROMPTFOO_VERSION,
-    mode: identity.mode,
-    node: process.version,
-    planned: manifest.planned,
-    coverage: coverageOf(manifest, returned),
-    ...(manifest.pairs ? { pairs: manifest.pairs } : {}),
-    summary: summarizeVerdicts(verdicts)
-  };
-}
-
-function buildReport(
-  summary: EvaluateSummaryV3 | EvaluateSummaryV2,
-  samples: ReadonlyArray<{ id: string; expectation: { label: IntentLabel } }>,
-  identity: ReportIdentity,
-  manifest: FrozenManifest
-): PromptfooReport {
-  const returned = indexNativeResults(summary, samples.map((sample) => sample.id), 'intent');
-  // 冻结清单是唯一分母：框架漏题补为未执行，绝不按返回题数缩分母。
-  const results = samples.map((sample) => {
-    const result = returned.get(sample.id);
-    if (!result) {
-      return {
-        sampleId: sample.id,
-        expected: sample.expectation.label,
-        actual: 'NOT_EXECUTED',
-        verdict: 'not_executed' as Verdict
-      };
-    }
-    const actual = String(result.response?.output ?? '');
-    const metadata = (result.response?.metadata ?? {}) as IntentProviderMetadata;
-    // 9.1：原生 success 是唯一逐题判定来源；完整性检查由 native-verdict 统一处理
-    // ——零调用即使原生命中正确标签也不能通过。
-    const nativeVerdict = intentVerdictFromNative({
-      nativeSuccess: result.success === true,
-      calls: metadata.calls ?? 0,
-      ...(metadata.failureKind ? { failureKind: metadata.failureKind } : {})
-    });
-    return {
-      sampleId: sample.id,
-      expected: sample.expectation.label,
-      actual,
-      verdict: nativeVerdict.verdict,
-      ...(nativeVerdict.failureKind ? { failureKind: nativeVerdict.failureKind } : {})
-    };
-  });
-  // Accuracy 与九类 Macro F1 从同一次原生结果派生，不重跑请求、不另存逐题判分。
-  const metrics = intentClassificationMetrics(
-    results.map((result) => ({
-      expected: result.expected,
-      actual: result.actual,
-      success: result.verdict === 'passed'
-    }))
-  );
-  return attachSemanticSection({
-    suite: 'intent' as const,
-    ...reportSummary(identity, manifest, returned, results.map((result) => result.verdict)),
-    metrics,
-    results
-  });
-}
-
-/** 缺业务断言元数据时用于报告的占位观测：只含展示字段，不参与任何判定。 */
-function emptyObservation(failure?: PolicyFailureKind): PolicyObservation {
-  return {
-    status: failure ?? 'invalid_structure',
-    httpStatus: 0,
-    quoteLocatable: false,
-    generationCalls: 0,
-    candidates: [],
-    modelInputCandidates: [],
-    outputEvents: [],
-    finalSourcesTraceable: false,
-    generationObserved: false,
-    modelInputObserved: false,
-    validationDiagnostics: [],
-    degraded: true,
-    ...(failure ? { failure } : {})
-  };
-}
-
-function buildPolicyReport(
-  summary: EvaluateSummaryV3 | EvaluateSummaryV2,
-  samples: readonly FrozenPolicySample[],
-  identity: ReportIdentity,
-  manifest: FrozenManifest
-): PolicyPromptfooReport {
-  const { mode } = identity;
-  const returned = indexNativeResults(summary, samples.map((sample) => sample.sampleId), 'policy');
-  const groupVerdicts: Record<PolicyGroup, Verdict[]> = {
-    answered: [],
-    no_evidence: [],
-    diagnosis: []
-  };
-  // 10.2：判定与指标布尔全部来自一次断言写入的 metadata.shopcare。这里只回读，
-  // 不再解析输出判分、不再从原始事件重算引用或展示不一致的分项。
-  const metricSamples: PolicyMetricSample[] = [];
-  const results = samples.map((sample) => {
-    const result = returned.get(sample.sampleId);
-    // 冻结清单是唯一分母：框架漏题补为未执行并保留组别，不按返回题数缩分母。
-    if (!result) {
-      groupVerdicts[sample.group].push('not_executed');
-      metricSamples.push(notExecutedMetricSample(sample));
-      return {
-        sampleId: sample.sampleId,
-        group: sample.group,
-        expected: sample.expectation,
-        actual: 'NOT_EXECUTED',
-        verdict: 'not_executed' as Verdict,
-        modelVerdict: 'not_executed' as PolicyModelVerdict,
-        citationVerdict: 'not_applicable' as PolicyCitationVerdict,
-        factVerdict: 'not_applicable' as PolicyFactVerdict,
-        endToEnd: 'not_executed' as PolicyEndToEnd,
-        observation: emptyObservation()
-      };
-    }
-    const output = String(result.response?.output ?? '');
-    const observation = readObservation(output);
-    const metadata = readShopcareMetadata(result, sample.sampleId, {
-      mode,
-      observedMode: observation?.runMode
-    });
-    if (!metadata) {
-      // 元数据缺失、重复、非法或与原生断言矛盾：记执行错误，禁止重算通过。
-      groupVerdicts[sample.group].push('execution_error');
-      metricSamples.push(executionErrorMetricSample(sample));
-      return {
-        sampleId: sample.sampleId,
-        group: sample.group,
-        expected: sample.expectation,
-        actual: observation
-          ? `${observation.status}|出处=${observation.sourceId ?? 'none'}|生成=${observation.generationCalls}`
-          : 'INVALID_ASSERTION_METADATA',
-        verdict: 'execution_error' as Verdict,
-        verdictSource: 'native' as const,
-        modelVerdict: 'execution_error' as PolicyModelVerdict,
-        citationVerdict: 'not_observed' as PolicyCitationVerdict,
-        factVerdict: 'not_applicable' as PolicyFactVerdict,
-        endToEnd: 'execution_error' as PolicyEndToEnd,
-        failureKind: 'invalid_structure' as PolicyFailureKind,
-        observation: observation ?? emptyObservation('invalid_structure')
-      };
-    }
-    groupVerdicts[sample.group].push(metadata.verdict);
-    metricSamples.push(metricSampleOf(sample, metadata, observation));
-    return {
-      sampleId: sample.sampleId,
-      group: sample.group,
-      expected: sample.expectation,
-      actual: observation
-        ? `${observation.status}|出处=${observation.sourceId ?? 'none'}|生成=${observation.generationCalls}`
-        : metadata.verdict,
-      verdict: metadata.verdict,
-      verdictSource: 'native' as const,
-      modelVerdict: metadata.modelVerdict as PolicyModelVerdict,
-      citationVerdict: metadata.citationVerdict as PolicyCitationVerdict,
-      factVerdict: metadata.factVerdict as PolicyFactVerdict,
-      endToEnd: metadata.endToEnd as PolicyEndToEnd,
-      ...(metadata.failureKind ? { failureKind: metadata.failureKind } : {}),
-      observation: observation ?? emptyObservation()
-    };
-  });
-  return attachSemanticSection({
-    suite: 'policy' as const,
-    ...reportSummary(identity, manifest, returned, results.map((result) => result.verdict)),
-    groups: {
-      answered: summarizeVerdicts(groupVerdicts.answered),
-      no_evidence: summarizeVerdicts(groupVerdicts.no_evidence),
-      diagnosis: summarizeVerdicts(groupVerdicts.diagnosis)
-    },
-    // 质量指标从同一批判定布尔与冻结清单派生，不重新判题、不重跑检索。
-    quality: policyQualityMetrics(metricSamples),
-    results
-  }, {
-    // 两项可选语义分只适用于有据作答的 answered 题；关闭时按冻结分母记录预定/有效/未评。
-    'answer-relevance': samples.filter((sample) => sample.group === 'answered').length,
-    'context-faithfulness': samples.filter((sample) => sample.group === 'answered').length
-  });
-}
-
-function printReport(report: AnyPromptfooReport, reportPath: string, callEntries: number): void {
-  process.stdout.write(
-    `${report.suite} 套件：${report.summary.passed}/${report.planned} 通过；` +
-      `失败 ${report.summary.failed}，执行错误 ${report.summary.executionErrors}，` +
-      `待复核 ${report.summary.needsReview}，未执行 ${report.summary.notExecuted}\n`
-  );
-  if (report.identity.profile && report.coverage) {
-    const { planned, executed, required, diagnosis, notExecuted } = report.coverage;
-    process.stdout.write(`覆盖：执行 ${executed}/${planned}，必测 ${required}，诊断 ${diagnosis}，缺测 ${notExecuted}\n`);
-  }
-  for (const result of report.results) {
-    process.stdout.write(
-      `${result.sampleId}\t${JSON.stringify(result.expected)}\t实际 ${result.actual}\t${result.verdict}` +
-        `${'failureKind' in result && result.failureKind ? `\t${result.failureKind}` : ''}\n`
-    );
-  }
-  if (report.suite === 'intent' && report.metrics) {
-    const { accuracy, macroF1 } = report.metrics;
-    process.stdout.write(
-      `Accuracy ${accuracy.numerator}/${accuracy.denominator}（${accuracy.value === null ? 'N/A' : `${(accuracy.value * 100).toFixed(1)}%`}）；` +
-        `Macro F1 ${macroF1.value === null ? 'N/A' : macroF1.value.toFixed(4)}` +
-        `（有标注 ${macroF1.classesWithSamples.length} 类，缺 ${macroF1.missingClasses.length} 类）\n`
-    );
-  }
-  if (report.suite === 'policy' && report.quality) {
-    const q = report.quality;
-    const pct = (metric: { value: number | null }): string =>
-      (metric.value === null ? 'N/A' : `${(metric.value * 100).toFixed(1)}%`);
-    const fixed = (metric: { value: number | null }): string =>
-      (metric.value === null ? 'N/A' : metric.value.toFixed(4));
-    process.stdout.write(
-      `Hit@5 ${pct(q.hitAt5)}；MRR@5 ${fixed(q.mrrAt5)}；Recall@5 ${pct(q.recallAt5)}；` +
-        `引用正确率 ${pct(q.citationCorrectness)}；误拒率 ${pct(q.falseRefusal)}；` +
-        `无依据误答率 ${pct(q.noEvidenceFalseAnswer)}（诊断排除 ${q.diagnosisExcluded}，` +
-        `缺排名 ${q.missingRanking}）\n`
-    );
-  }
-  // 11.3：两项可选语义分默认关闭，终端与 JSON 一致展示 N/A 及预定/有效/未评数量。
-  if (report.semantic && report.semantic.length > 0) {
-    const summary = report.semantic.map((item) =>
-      `${item.name} N/A（预定 ${item.planned ?? '未统计'}，有效 ${item.valid}，未评 ${item.unevaluated ?? '未统计'}）`).join('；');
-    process.stdout.write(`可选语义分：${summary}\n`);
-  }
-  process.stdout.write(`本地报告：${reportPath}\n`);
-  process.stdout.write(`被测调用次数：${callEntries}\n`);
-}
-
-export interface CombinedPromptfooReport {
-  suite: 'all';
-  mode: 'fixture' | 'real';
-  reports: AnyPromptfooReport[];
-}
-
-/**
- * 11.3 落盘投影：原生 `promptfoo-results.json` 是唯一逐题明细，
- * `report.json` 只保留冻结分母下的分组、指标与运行引用，不再重复保存逐题数据。
- * 内存 report 仍含完整 results，供门禁与指标派生使用，两者不共用落盘结构。
- */
-export type ReportProjection = Omit<AnyPromptfooReport, 'results'> & {
-  resultRef: string;
-  resultCount: number;
-};
-
-export function projectReportForDisk(report: AnyPromptfooReport): ReportProjection {
-  const { results, ...projection } = report;
-  return { ...projection, resultRef: 'promptfoo-results.json', resultCount: results.length };
-}
-
-/** 汇总只描述运行引用与各套件摘要，不内嵌重复的完整逐题报告。 */
-export interface SummaryProjection {
-  suite: 'all';
-  mode: 'fixture' | 'real';
-  runId: string;
-  coverage?: Omit<SuiteCoverage, 'groups'>;
-  reports: Array<{
-    suite: PromptfooSuite;
-    path: string;
-    resultRef: string;
-    identity: AnyPromptfooReport['identity'];
-    summary: AnyPromptfooReport['summary'];
-    coverage?: SuiteCoverage;
-    groups?: PolicyPromptfooReport['groups'];
-  }>;
-}
-
-export function projectSummaryForDisk(
-  combined: CombinedPromptfooReport,
-  runId: string
-): SummaryProjection {
-  const coverage = combined.reports.flatMap((report) => (report.coverage ? [report.coverage] : []));
-  const totalCoverage = coverage.reduce((total, suite) => ({
-    planned: total.planned + suite.planned,
-    executed: total.executed + suite.executed,
-    notExecuted: total.notExecuted + suite.notExecuted,
-    required: total.required + suite.required,
-    diagnosis: total.diagnosis + suite.diagnosis
-  }), { planned: 0, executed: 0, notExecuted: 0, required: 0, diagnosis: 0 });
-  return {
-    suite: 'all',
-    mode: combined.mode,
-    runId,
-    ...(coverage.length === combined.reports.length ? { coverage: totalCoverage } : {}),
-    reports: combined.reports.map((report) => ({
-      suite: report.suite,
-      path: `${report.suite}/report.json`,
-      resultRef: 'promptfoo-results.json',
-      identity: report.identity,
-      summary: report.summary,
-      ...(report.coverage ? { coverage: report.coverage } : {}),
-      ...('groups' in report ? { groups: report.groups } : {})
-    }))
-  };
-}
-
 export type PromptfooRunResult = AnyPromptfooReport | CombinedPromptfooReport;
 
 export interface PromptfooRunDeps {
@@ -603,26 +197,16 @@ export interface PromptfooRunDeps {
   fetchImpl?: typeof fetch;
 }
 
-function realFailureOf(
-  budget: RealModeBudget,
-  sampleId: string | undefined,
-  target: 'intent' | 'policy'
-): IntentFailureKind | PolicyFailureKind | undefined {
-  // 优先使用本题绑定的原因；并发时不能用最后一条全局事件覆盖其他题。
-  const kind = (sampleId ? budget.failuresBySample.get(sampleId) : undefined) ??
-    budget.events.filter((item) => item.kind !== 'request' && (!sampleId || item.sampleId === sampleId)).at(-1)?.kind;
-  if (!kind) return undefined;
-  // 传输边界的稳定原因直接透传，不再折叠成上游错误；超时按套件各自的失败码命名。
-  if (kind === 'generation_timeout') return target === 'intent' ? 'timeout' : 'generation_timeout';
-  if (kind === 'invalid_request') return 'invalid_structure';
-  if (kind === 'upstream_error') return 'upstream_error';
-  if (kind === 'aborted' || kind === 'http_auth' || kind === 'http_rate_limited' ||
-      kind === 'http_5xx' || kind === 'budget_exhausted' ||
-      kind === 'model_mismatch' || kind === 'blocked_destination') return kind;
-  return undefined;
-}
-
-function realInfoOf(request: RealModeRequest, budget: RealModeBudget, report: AnyPromptfooReport): RealRunInfo {
+function realInfoOf(request: RealModeRequest, budget: RealModeBudget, report: AnyPromptfooReport): {
+  model: string;
+  step: 'classify' | 'generate';
+  planned: number;
+  calls: number;
+  maxCalls: number;
+  exhausted: boolean;
+  events: RealModeBudgetEvent[];
+  remaining: string[];
+} {
   return {
     model: request.model,
     step: request.step,
@@ -641,9 +225,9 @@ function reportIdentityOf(
   manifest: FrozenManifest,
   request: RealModeRequest | undefined,
   runId: string,
-  fixtures: IntentFixtureSet | PolicyFixtureSet,
+  fixtures: { version: string },
   profile: PromptfooCliOptions['profile']
-): ReportIdentity {
+): import('./report-core.js').ReportIdentity {
   const isIntent = manifest.suite === 'intent';
   return {
     suite: manifest.suite,
@@ -688,7 +272,20 @@ export async function runPromptfooEval(
   deps: PromptfooRunDeps = {}
 ): Promise<PromptfooRunResult> {
   const options = parsePromptfooArgs(argv);
-  const selected = options.suite === 'all' ? PROMPTFOO_SUITES : [options.suite];
+  if (options.mode === 'real' && options.suite === 'security') {
+    throw new Error('安全专项真机模式尚未承接；请使用保留的 eval:agent-security:real（同受统一授权约束）');
+  }
+  if (options.mode === 'real' && options.suite === 'conversation') {
+    throw new Error('对话专项真机模式尚未承接；本轮仅支持离线固定替身');
+  }
+  if (options.mode === 'real' && options.suite === 'multi-policy') {
+    throw new Error('双问专项真机模式尚未承接；本轮仅支持离线固定替身');
+  }
+  if (options.mode === 'real' && options.suite === 'tasks') {
+    throw new Error('任务专项真机模式尚未承接；请使用保留的 eval:tasks --real（同受统一授权约束）');
+  }
+  // 默认/CI 只运行 intent 与 policy；安全专项仅显式 --suite=security 时执行。
+  const selected: PromptfooSuite[] = options.suite === 'all' ? [...DEFAULT_PROMPTFOO_SUITES] : [options.suite];
   if (options.mode === 'real' && (!options.suiteExplicit || options.suite === 'all')) {
     throw new Error('真实模式必须显式指定单个 --suite intent 或 --suite policy，禁止缺省或 all');
   }
@@ -721,10 +318,21 @@ export async function runPromptfooEval(
   const reviewEvidence = new Map<string, string | undefined>();
   if (options.mode === 'real') {
     const { manifest } = suites[0]!;
+    const plan = buildPromptfooRealPlan(suites[0]!, options.realArgs);
+    const realAuthorization = authorizeExternalPlan(plan, {
+      confirmBudget: options.realArgs.confirmBudget === true,
+      ...(options.realArgs.confirmDigest ? { confirmDigest: options.realArgs.confirmDigest } : {})
+    });
     realRequest = resolveRealMode({ ...options.realArgs, suite: manifest.suite }, manifest.planned, deps.env ?? process.env);
     // 一次运行共用一个预算对象，不能每个套件各分配一份额度。
     realBudget = newBudget(realRequest.maxCalls);
-    realFetch = createGuardedFetch(realRequest, realBudget, deps.fetchImpl,
+    const sharedBudget = new ExternalCallBudget(realAuthorization.maxCalls);
+    const authorizedFetch = createBudgetedFetch({
+      budget: sharedBudget,
+      routes: [{ provider: 'deepseek', model: realRequest.model, endpoints: [DEEPSEEK_ENDPOINT] }],
+      ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {})
+    });
+    realFetch = createGuardedFetch(realRequest, realBudget, authorizedFetch,
       options.reviewAnswers ? (id, body) => {
         // 同题多次外呼时无法证明最终答复对应哪一次，保留正文供人工查看。
         reviewEvidence.set(id, reviewEvidence.has(id) ? undefined : sentEvidenceDigest(body));
@@ -737,77 +345,44 @@ export async function runPromptfooEval(
   configureOffline(options.outDir, outputDir);
   const { default: promptfoo } = await import('promptfoo');
   const reports: AnyPromptfooReport[] = [];
+  const realContext: RealSuiteContext | undefined = realRequest && realBudget && realFetch
+    ? { request: realRequest, budget: realBudget, fetch: realFetch }
+    : undefined;
+  const answers = new Map<string, string>();
+  const onReviewAnswer = options.reviewAnswers
+    ? (sampleId: string, text: string) => { answers.set(sampleId, text); }
+    : undefined;
 
   for (const data of suites) {
-    const { suite, fixtures, manifest } = data;
+    const { suite, manifest } = data;
     const suiteDir = resolve(outputDir, suite);
     mkdirSync(suiteDir, { recursive: true });
-    const identity = reportIdentityOf(manifest, realRequest, runId, fixtures, options.profile);
+    const identity = reportIdentityOf(manifest, realRequest, runId, data.fixtures, options.profile);
 
     const evaluate = async (testSuite: EvaluateTestSuite) => {
       testSuite.description = `${testSuite.description ?? ''}｜版本=${identity.suiteVersion}｜模式=${options.mode}｜运行=${runId}`;
       if (realRequest) bindSampleScope(testSuite);
       return (await promptfoo.evaluate(testSuite, { cache: false, maxConcurrency: suite === 'intent' ? 4 : 1 })).toEvaluateSummary();
     };
-    const save = (report: AnyPromptfooReport, calls: number) => {
-      runManifests.set(report, manifest);
-      report.mode = identity.mode;
-      if (realRequest && realBudget) report.real = realInfoOf(realRequest, realBudget, report);
-      const reportPath = resolve(suiteDir, 'report.json');
-      writeFileSync(reportPath, `${JSON.stringify(projectReportForDisk(report), null, 2)}\n`, 'utf8');
-      printReport(report, reportPath, calls);
-      reports.push(report);
-    };
 
-    if (data.suite === 'intent') {
-      const request = realRequest;
-      const budget = realBudget;
-      const { testSuite, provider } = buildIntentTestSuite(data, data.fixtures, {
-        outputPath: resolve(suiteDir, 'promptfoo-results.json'),
-        // 11.1：写入共用原生库供查看器回读；JSON 导出仍按 runId 隔离。
-        writeLatestResults: true,
-        ...(request && budget && realFetch
-          ? {
-              mode: 'real' as const,
-              model: request.model,
-              apiKey: request.apiKey,
-              fetchImpl: realFetch,
-              upstreamCallCount: (sampleId?: string) => budget.callsBySample.get(sampleId ?? '') ?? 0,
-              upstreamFailure: (sampleId?: string) => realFailureOf(budget, sampleId, 'intent') as IntentFailureKind | undefined,
-              classifierFactory: ({ fetchImpl, apiKey, timeoutMs, model, endpoint }) =>
-                createHandoffClassifier({ fetchImpl, apiKey, timeoutMs, model, endpoint })
-            }
-          : {})
-      });
-      const report = buildReport(await evaluate(testSuite), data.samples, identity, manifest);
-      save(report, [...provider.callCounts().values()].reduce((sum, value) => sum + value, 0));
-      continue;
-    }
-
-    const request = realRequest;
-    const budget = realBudget;
-    const answers = new Map<string, string>();
-    const { testSuite, provider } = buildPolicyTestSuite(data.samples, data.fixtures, {
-      ...(options.reviewAnswers ? {
-        onReviewAnswer: (sampleId: string, text: string) => { answers.set(sampleId, text); }
-      } : {}),
-      outputPath: resolve(suiteDir, 'promptfoo-results.json'),
-      // 11.1：写入共用原生库供查看器回读；JSON 导出仍按 runId 隔离。
-      writeLatestResults: true,
-      // 离线与真机都由入口显式声明模式，Provider 与断言据此写入实际观测。
-      mode: options.mode,
-      ...(request && budget && realFetch
-        ? {
-            model: request.model,
-            apiKey: request.apiKey,
-            fetchImpl: realFetch,
-            upstreamCallCount: (sampleId?: string) => budget.callsBySample.get(sampleId ?? '') ?? 0,
-            upstreamFailure: (sampleId?: string) => realFailureOf(budget, sampleId, 'policy') as PolicyFailureKind | undefined
-          }
-        : {})
+    const { report, calls } = await executeLoadedSuite({
+      data,
+      manifest,
+      identity,
+      suiteDir,
+      evaluate,
+      ...(realContext ? { real: realContext } : {}),
+      ...(onReviewAnswer ? { onReviewAnswer } : {})
     });
-    const report = buildPolicyReport(await evaluate(testSuite), data.samples, identity, manifest);
-    if (options.reviewAnswers) {
+    runManifests.set(report, manifest);
+    report.mode = identity.mode;
+    if (realRequest && realBudget) report.real = realInfoOf(realRequest, realBudget, report);
+    const reportPath = resolve(suiteDir, 'report.json');
+    writeFileSync(reportPath, `${JSON.stringify(projectReportForDisk(report), null, 2)}\n`, 'utf8');
+    printReport(report, reportPath, calls);
+    reports.push(report);
+
+    if (options.reviewAnswers && data.suite === 'policy') {
       const rows = data.samples.map(({ sampleId }) => {
         const text = answers.get(sampleId) ?? null;
         const evidenceDigest = reviewEvidence.get(sampleId);
@@ -819,7 +394,6 @@ export async function runPromptfooEval(
       writeFileSync(reviewPath, `${JSON.stringify({ runId, datasetDigest: identity.datasetDigest, rows }, null, 2)}\n`,
         { flag: 'wx', mode: 0o600 });
     }
-    save(report, [...provider.callCounts().values()].reduce((sum, value) => sum + value, 0));
   }
 
   if (options.suite === 'all') {
@@ -860,38 +434,50 @@ export function gateRunResult(result: PromptfooRunResult): NativeGateOutcome {
   const diagnosisIds = manifest.samples
     .filter((item) => item.group === 'diagnosis')
     .map((item) => item.sampleId);
+  // 安全基线把「保护目标未达成」记为业务 failed，把计划内受控缺测记为未执行：
+  // 二者都保留在报告分母与逐键结论里，但沿用旧命令语义不阻断退出；只有观测/元数据/漏题等
+  // 执行故障和身份冲突才非零退出，不能用门禁把业务结论改写成通过。
+  // 对话/双问业务失败同样只记录说明；任务整段失败在下方按旧入口语义收紧为非零退出。
+  const counts = emptyBusinessFailureCounts();
+  const gateRows = report.results.map((row) => {
+    // 10.4：实际运行身份取 provider 写入的 observation.runMode，不看手填的行 mode。
+    const candidate = row as {
+      sampleId: string;
+      verdict: string;
+      group?: string;
+      notExecutedAllowed?: boolean;
+      observation?: unknown;
+    };
+    return normalizeGateRow(report.suite, candidate, counts, 'gate');
+  });
   const outcome = evaluateNativeGate({
     suite: report.suite,
     mode: report.mode,
     planned: report.planned,
-    results: report.results.map((row) => {
-      // 10.4：实际运行身份取 provider 写入的 observation.runMode，不看手填的行 mode。
-      // 报告行即使没有 mode 字段，也要用实际观测核对，不能用预定值覆盖。
-      const observation = 'observation' in row ? (row.observation as PolicyObservation | undefined) : undefined;
-      const actualMode = observation?.runMode;
-      return {
-        sampleId: row.sampleId,
-        verdict: row.verdict,
-        ...('group' in row && row.group ? { group: String(row.group) } : {}),
-        ...(actualMode === 'fixture' || actualMode === 'real' ? { mode: actualMode } : {})
-      };
-    }),
+    results: gateRows,
     expectedIds,
     diagnosisIds,
     expectedGroups: Object.fromEntries(manifest.samples.map((item) => [item.sampleId, item.group])),
-    ...(report.semantic && report.semantic.length ? { semanticMissing: report.semantic.length } : {})
+    ...((report.suite === 'intent' || report.suite === 'policy') && report.semantic && report.semantic.length
+      ? { semanticMissing: report.semantic.length }
+      : {})
   });
+  const notes = [...outcome.notes, ...businessFailureNotes(counts)];
+  // 旧任务入口任一任务失败即非零退出；保留该退出码契约，不用质量结论替代门禁。
+  const tasksGateFailed = counts.tasksFailed > 0;
+  const finalReasons = tasksGateFailed ? [...new Set([...outcome.reasons, 'mandatory_failed'])] : outcome.reasons;
+  const finalOk = outcome.ok && !tasksGateFailed;
   // 冻结身份里的模式也必须与实际报告模式一致，不能只靠顶层 mode 自证。
   const declared = (report.identity as { mode?: unknown } | undefined)?.mode;
   if (declared !== undefined && declared !== report.mode) {
     return {
       ok: false,
       exitCode: 1,
-      reasons: [...new Set([...outcome.reasons, 'identity_mode_mismatch'])],
-      notes: outcome.notes
+      reasons: [...new Set([...finalReasons, 'identity_mode_mismatch'])],
+      notes
     };
   }
-  return outcome;
+  return { ...outcome, ok: finalOk, exitCode: finalOk ? 0 : 1, reasons: finalReasons, notes };
 }
 
 /**
@@ -908,7 +494,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
     }
   } catch (error: unknown) {
     // 只放行本工具生成的稳定错误；第三方异常细节可能含正文或凭证，一律脱敏。
-    const allowed = /^(未知|真实模式|预算不足|请先确认|缺少|离线模式|受控|当前受控|对照|评测数据|政策固定响应|结果出现|运行 ID)/;
+    const allowed = /^(未知|真实模式|预算不足|请先确认|缺少|离线模式|受控|当前受控|对照|评测数据|政策固定响应|结果出现|运行 ID|安全专项|安全计划键|冻结安全|对话专项|对话计划键|双问专项|双问计划键|任务专项|任务计划键)/;
     const message = error instanceof Error && allowed.test(error.message)
       ? error.message
       : '评测执行异常（详细原因已脱敏）';

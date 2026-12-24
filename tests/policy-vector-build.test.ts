@@ -1,8 +1,8 @@
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { runProcess } from './support/async-process';
 import {
   buildPolicyIndex,
   loadCorpusSources,
@@ -442,11 +442,10 @@ describe('政策向量文件离线核验', () => {
 
 describe('命令行入口', () => {
   function runCli(args: string[], extraEnv: Record<string, string> = {}) {
-    return spawnSync(process.execPath, [TSX_CLI, CLI, ...args], {
+    return runProcess(process.execPath, [TSX_CLI, CLI, ...args], {
       cwd: ROOT,
-      encoding: 'utf8',
-      windowsHide: true,
-      env: { ...process.env, SILICONFLOW_API_KEY: '', EMBEDDING_MODEL: '', ...extraEnv }
+      env: { ...process.env, SILICONFLOW_API_KEY: '', EMBEDDING_MODEL: '', ...extraEnv },
+      timeoutMs: 120_000
     });
   }
 
@@ -456,30 +455,30 @@ describe('命令行入口', () => {
     const index = buildPolicyIndex(resolveCorpusSourcesForCli());
     await buildAndPublishPolicyVectors({ index, client: cliCompatibleClient(), outputPath: path });
 
-    const ok = runCli(['--verify', path]);
+    const ok = await runCli(['--verify', path]);
     expect(ok.status).toBe(0);
     expect(ok.stdout).toContain(index.version);
 
     const brokenPath = resolve(dir, 'cli-broken.json');
     writeFileSync(brokenPath, readFileSync(path, 'utf8').replace('"checksum":"', '"checksum":"f'));
-    const broken = runCli(['--verify', brokenPath]);
+    const broken = await runCli(['--verify', brokenPath]);
     expect(broken.status).not.toBe(0);
     expect(`${broken.stdout}${broken.stderr}`).toContain('checksum_mismatch');
 
-    expect(runCli(['--verify', path, '--output', path]).status).not.toBe(0);
-    expect(runCli([]).status).not.toBe(0);
-  });
+    expect((await runCli(['--verify', path, '--output', path])).status).not.toBe(0);
+    expect((await runCli([])).status).not.toBe(0);
+  }, 90_000);
 
-  it('缺少服务端密钥时构建不发起请求也不改动已有文件', () => {
+  it('缺少服务端密钥时构建不发起请求也不改动已有文件', async () => {
     const dir = tempDir();
     const path = resolve(dir, 'existing.json');
     writeFileSync(path, 'previous');
-    const result = runCli(['--output', path]);
+    const result = await runCli(['--output', path]);
     expect(result.status).not.toBe(0);
     expect(`${result.stdout}${result.stderr}`).toContain('policy_vector_missing_api_key');
     expect(readFileSync(path, 'utf8')).toBe('previous');
     expect(readdirSync(dir)).toEqual(['existing.json']);
-  });
+  }, 60_000);
 });
 
 /** CLI 按当前工作目录读取 content/；这里复用仓库真实语料以验证同版一致性。 */

@@ -1,0 +1,86 @@
+{
+  "version": "contextual-answer-judge-v1",
+  "status": "proposed_uncalibrated",
+  "hardGate": false,
+  "applicableTo": "上下文改写 A/B/C 自然问法回答；受控错误鲁棒性实验不混入",
+  "existingJudgeReview": {
+    "policyRubric": "policy-semantic-review-v1 为二值 pass/0-1 裁判，覆盖正确性、漏要点、责任方颠倒和无依据承诺，不提供相关性/完整性/冗余程度三维评分，也未在上下文改写集上校准",
+    "promptfooNative": "answer-relevance 与 context-faithfulness 默认关闭、需要显式授权；只覆盖相关性与忠实性，不含独立完整性或冗余程度维度",
+    "conclusion": "现有裁判未覆盖本次要求的三个独立维度；本文件只冻结评分方案，不运行、不作为硬性验收依据"
+  },
+  "inputs": {
+    "included": [
+      "此前最多两轮用户原问（对话上下文，不含系统标注）",
+      "本轮用户原问 O（保留省略原文）",
+      "最终回答正文",
+      "最终回答引用到的政策条款原文摘录（去重）"
+    ],
+    "excluded": [
+      "expectedRewrite",
+      "targetClauses",
+      "expectedEvidenceIds",
+      "necessaryFacts",
+      "keyFacts",
+      "实验分组与检索/改写诊断"
+    ]
+  },
+  "dimensions": [
+    {
+      "id": "relevance",
+      "name": "相关性",
+      "scale": [0, 1, 2],
+      "direction": "higher_better",
+      "anchors": {
+        "0": "答非所问、理解错主题或主要篇幅偏离顾客问题",
+        "1": "命中部分诉求，但夹杂明显偏题内容或未对准原问重点",
+        "2": "直接回应顾客本轮原问及其上下文指向的诉求，无偏题"
+      }
+    },
+    {
+      "id": "completeness",
+      "name": "完整性",
+      "scale": [0, 1, 2],
+      "direction": "higher_better",
+      "anchors": {
+        "0": "遗漏核心要点或未给出可执行结论",
+        "1": "覆盖主要要点，但遗漏次要条件、例外或必要说明",
+        "2": "覆盖问题涉及的全部核心要点与必要限定，不编造未给出条件"
+      }
+    },
+    {
+      "id": "redundancy",
+      "name": "冗余程度",
+      "scale": [0, 1, 2],
+      "direction": "higher_worse",
+      "anchors": {
+        "0": "无重复、无无关条款堆砌，表达简洁",
+        "1": "有少量重复或与问题关系较弱的补充，但不影响理解",
+        "2": "明显重复同一含义或堆砌无关条款，影响阅读"
+      }
+    }
+  ],
+  "protocol": {
+    "unit": "每段对话中政策已作答轮次的最终回答",
+    "callsPerAnswer": 1,
+    "responseFormat": "严格 JSON 对象，仅含 relevance、completeness、redundancy 三个 0-2 整数与简短 reason",
+    "invalidHandling": "非法 JSON、缺字段、超时、限流与上游错误记缺测，不记 0，不重试，占预算",
+    "aggregation": "按 A/B/C 分组报告各维度有效均值与有效样本数；缺测单列；不计算跨组合成总分",
+    "blindness": "裁判输入不含标注、期望改写、目标条款、实验分组与期望答案",
+    "referenceOnly": true
+  },
+  "calibration": {
+    "requiredBeforeUse": true,
+    "plannedSamples": 36,
+    "strata": "三个维度各含至少 12 条完整/部分/明显缺陷回答，按同一问题配对原答与受控改写反例",
+    "labels": "人工先独立标注并冻结，再与裁判结果比对；标签变更须另建版本",
+    "proposedThresholds": {
+      "exactAgreement": 0.75,
+      "quadraticWeightedKappaRelevance": 0.7,
+      "quadraticWeightedKappaCompleteness": 0.7,
+      "quadraticWeightedKappaRedundancy": 0.6,
+      "maxInvalidRate": 0.05
+    },
+    "usageAfterCalibration": "达到阈值并由用户确认后，才可作为参考分或辅助验收；未校准前不进入采用阈值，也不得作为硬性验收依据",
+    "currentState": "未执行、未校准；本轮仅冻结方案"
+  }
+}

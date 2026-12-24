@@ -1,0 +1,128 @@
+{
+  "version": "contextual-rewrite-baseline-v1",
+  "recordedAt": "2026-12-22",
+  "description": "上下文改写前的冻结基线：CHAT_MODE=preset 与固定候选替身，无真实模型调用，全部为合成问法。耗时为采集机实测，复跑只核对状态与条款，不逐毫秒断言。",
+  "corpusVersion": "2026-12-02.1",
+  "corpusFingerprint": "36ccfcb3d59a15ab",
+  "policyAspectVersion": "policy-aspects.v1@4228ae4ca5c7cdc7",
+  "fixedDouble": "CHAT_MODE=preset（rule/bm25）；collectGenerationCandidates 使用 bm25 与零生成替身，不调用真实模型",
+  "cacheInitialState": "cold：公共答案缓存未启用、审核直答未启用、页级焦点为空、无预计算向量",
+  "calls": {
+    "classify": 0,
+    "generate": 0,
+    "rerank": 0,
+    "queryEmbedding": 0,
+    "documentEmbedding": 0
+  },
+  "httpOrigin": "http://eval.shopcare.test",
+  "questions": [
+    {
+      "question": "那换货呢",
+      "presetRule": { "status": "insufficient_evidence", "sourceId": null, "durationMs": 1.919 },
+      "presetBm25": { "status": "insufficient_evidence", "sourceId": null, "durationMs": 1.352 },
+      "candidatesBm25": {
+        "actualRoute": "bm25",
+        "reason": "insufficient_support",
+        "candidates": ["faq-exchange-process", "faq-exchange-multiple", "faq-exchange-condition", "faq-exchange-window", "faq-exchange-shipping", "faq-warranty-damage"],
+        "modelInputCandidateIds": [],
+        "durationMs": 1.935
+      },
+      "httpJson": { "statusCode": 200, "responseStatus": "insufficient_evidence", "sourceId": null, "durationMs": 60.938 },
+      "sseFinal": { "statusCode": 200, "responseStatus": "insufficient_evidence", "sourceId": null, "durationMs": 8.71 }
+    },
+    {
+      "question": "那退货呢",
+      "presetRule": { "status": "insufficient_evidence", "sourceId": null, "durationMs": 0.092 },
+      "presetBm25": { "status": "insufficient_evidence", "sourceId": null, "durationMs": 0.471 },
+      "candidatesBm25": {
+        "actualRoute": "bm25",
+        "reason": "insufficient_support",
+        "candidates": ["faq-return-shipping", "faq-return-condition", "faq-return-window", "faq-return-refund", "faq-refund-partial", "faq-exchange-multiple"],
+        "modelInputCandidateIds": [],
+        "durationMs": 0.875
+      },
+      "httpJson": { "statusCode": 200, "responseStatus": "insufficient_evidence", "sourceId": null, "durationMs": 1.633 },
+      "sseFinal": { "statusCode": 200, "responseStatus": "insufficient_evidence", "sourceId": null, "durationMs": 1.79 }
+    },
+    {
+      "question": "那退款呢",
+      "presetRule": { "status": "insufficient_evidence", "sourceId": null, "durationMs": 0.076 },
+      "presetBm25": { "status": "insufficient_evidence", "sourceId": null, "durationMs": 0.757 },
+      "candidatesBm25": {
+        "actualRoute": "bm25",
+        "reason": "topic_mismatch",
+        "candidates": ["faq-return-refund", "faq-refund-timeline", "faq-refund-partial", "faq-refund-route", "faq-shipping-delay", "faq-exchange-multiple"],
+        "modelInputCandidateIds": [],
+        "durationMs": 0.809
+      },
+      "httpJson": { "statusCode": 200, "responseStatus": "insufficient_evidence", "sourceId": null, "durationMs": 1.134 },
+      "sseFinal": { "statusCode": 200, "responseStatus": "insufficient_evidence", "sourceId": null, "durationMs": 1.394 }
+    },
+    {
+      "question": "换货期限是多久？",
+      "presetRule": { "status": "answered", "sourceId": "faq-exchange-window", "durationMs": 0.247 },
+      "presetBm25": { "status": "answered", "sourceId": "faq-exchange-window", "durationMs": 1.024 },
+      "candidatesBm25": {
+        "actualRoute": "bm25",
+        "reason": null,
+        "candidates": ["faq-exchange-window", "faq-return-window", "faq-warranty-period", "faq-exchange-process", "faq-exchange-multiple", "faq-exchange-condition"],
+        "modelInputCandidateIds": ["faq-exchange-window"],
+        "durationMs": 1.403
+      },
+      "httpJson": { "statusCode": 200, "responseStatus": "answered", "sourceId": "faq-exchange-window", "durationMs": 1.753 },
+      "sseFinal": { "statusCode": 200, "responseStatus": "answered", "sourceId": "faq-exchange-window", "durationMs": 1.999 }
+    },
+    {
+      "question": "退款金额怎么算？",
+      "presetRule": { "status": "insufficient_evidence", "sourceId": null, "durationMs": 0.172 },
+      "presetBm25": { "status": "answered", "sourceId": "faq-refund-partial", "durationMs": 0.999 },
+      "candidatesBm25": {
+        "actualRoute": "bm25",
+        "reason": null,
+        "candidates": ["faq-refund-partial", "faq-return-refund", "faq-refund-timeline", "faq-refund-route", "faq-shipping-fee", "faq-return-shipping"],
+        "modelInputCandidateIds": ["faq-refund-partial", "faq-refund-timeline", "faq-refund-route"],
+        "durationMs": 0.639
+      },
+      "httpJson": { "statusCode": 200, "responseStatus": "answered", "sourceId": "faq-refund-partial", "durationMs": 2.278 },
+      "sseFinal": { "statusCode": 200, "responseStatus": "answered", "sourceId": "faq-refund-partial", "durationMs": 2.907 }
+    },
+    {
+      "question": "拆封了还能换货吗",
+      "presetRule": { "status": "answered", "sourceId": "faq-exchange-condition", "durationMs": 0.068 },
+      "presetBm25": { "status": "answered", "sourceId": "faq-exchange-condition", "durationMs": 0.514 },
+      "candidatesBm25": {
+        "actualRoute": "bm25",
+        "reason": null,
+        "candidates": ["faq-exchange-condition", "faq-exchange-window", "faq-return-condition", "faq-exchange-multiple", "faq-exchange-process", "faq-exchange-shipping"],
+        "modelInputCandidateIds": ["faq-exchange-condition"],
+        "durationMs": 0.534
+      },
+      "httpJson": { "statusCode": 200, "responseStatus": "answered", "sourceId": "faq-exchange-condition", "durationMs": 1.546 },
+      "sseFinal": { "statusCode": 200, "responseStatus": "answered", "sourceId": "faq-exchange-condition", "durationMs": 1.869 }
+    }
+  ],
+  "reproducibility": {
+    "unregisteredCompleteQuestion": {
+      "question": "退款金额怎么算？",
+      "standalonePublicQuestion": false,
+      "cacheEligible": false,
+      "presetBm25Status": "answered",
+      "presetBm25SourceId": "faq-refund-partial",
+      "note": "未登记为独立公开问法仍可语义完整命中，证明登记失败不能单独触发改写或拒绝证据。"
+    },
+    "sameShortQuestionDifferentPreviousTopics": {
+      "targetQuestion": "那换货呢？",
+      "shipping": {
+        "first": { "question": "退货运费由谁承担？", "status": "answered", "sourceId": "faq-return-shipping" },
+        "target": { "status": "insufficient_evidence", "sourceId": null },
+        "expectedTargetAfterRewrite": "faq-exchange-shipping"
+      },
+      "window": {
+        "first": { "question": "退货期限是多久？", "status": "answered", "sourceId": "faq-return-window" },
+        "target": { "status": "insufficient_evidence", "sourceId": null },
+        "expectedTargetAfterRewrite": "faq-exchange-window"
+      },
+      "note": "两个不同上轮维度下，原问基线对同一短问结果一致且证据不足；改造后应由已核验维度给出不同目标，因此基线可复跑对照。"
+    }
+  }
+}

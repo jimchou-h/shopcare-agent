@@ -15,6 +15,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # 安全基线测试用 git archive 读取冻结提交，浅克隆会缺少该历史对象。
+          fetch-depth: 0
+      - name: Verify frozen security baseline commit
+        run: git cat-file -e '8a7040db5c3c64e68f41e79944c633c7d2525b73^{commit}'
       - uses: actions/setup-node@v7
         with:
           node-version: '24'

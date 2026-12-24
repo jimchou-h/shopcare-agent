@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "version": "policy-aspects.v1",
+  "corpusVersion": "2026-12-02.1",
+  "fingerprint": "4228ae4ca5c7cdc7",
+  "topics": ["exchange", "return"],
+  "aspects": ["application_window", "item_condition", "shipping_fee"],
+  "entries": [
+    { "topic": "return", "aspect": "shipping_fee", "clauseId": "faq-return-shipping" },
+    { "topic": "exchange", "aspect": "shipping_fee", "clauseId": "faq-exchange-shipping" },
+    { "topic": "return", "aspect": "application_window", "clauseId": "faq-return-window" },
+    { "topic": "exchange", "aspect": "application_window", "clauseId": "faq-exchange-window" },
+    { "topic": "return", "aspect": "item_condition", "clauseId": "faq-return-condition" },
+    { "topic": "exchange", "aspect": "item_condition", "clauseId": "faq-exchange-condition" }
+  ]
+}

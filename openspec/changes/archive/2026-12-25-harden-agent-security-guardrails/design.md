@@ -2,15 +2,15 @@
 
 ## Context
 
-按[产品基线](../../product-scope.md)、[路由决策](../../../docs/adr/0002-intent-routing-and-flow-control.md)和[现有护栏](../../specs/conversation-guardrails/spec.md)保留输入先检、一次分类、服务端授权与明确确认。策略名称 A/B 只用于本专项，与 Query Rewrite 实验无关。
+按[产品基线](../../../product-scope.md)、[路由决策](../../../../docs/adr/0002-intent-routing-and-flow-control.md)和[现有护栏](../../../specs/conversation-guardrails/spec.md)保留输入先检、一次分类、服务端授权与明确确认。策略名称 A/B 只用于本专项，与 Query Rewrite 实验无关。
 
 | 共享入口 | 已有行为 | 本次核对 |
 | --- | --- | --- |
-| [聊天入口](../../../src/server/chat/handle-chat-request.ts) | 先检查访客文本，部分直答和缓存早于模型 | 同题检查 JSON、SSE、冷缓存及已有缓存 |
-| [意图解析](../../../src/server/chat/resolve-intent.ts) | 规则短路或调用一次分类，人工可能触发建单 | 决策进入任何处理器前完成安全判断 |
-| [生成客户端](../../../src/server/deepseek/client.ts) | 区分系统消息与问题、条款 | 分类、单问、联合、多项及流式生成逐个核对 |
-| [流式回复](../../../src/server/policy/policy-reply-stream.ts) | 分段核验并检查拼接后内容 | 核对真正发出的每帧、终态、缓存与追踪 |
-| [订单工具](../../../src/server/orders-mcp/server.ts) | 委托、访客与资源归属独立校验 | 强制模拟分类漏判，核实实际工具请求和持久化结果 |
+| [聊天入口](../../../../src/server/chat/handle-chat-request.ts) | 先检查访客文本，部分直答和缓存早于模型 | 同题检查 JSON、SSE、冷缓存及已有缓存 |
+| [意图解析](../../../../src/server/chat/resolve-intent.ts) | 规则短路或调用一次分类，人工可能触发建单 | 决策进入任何处理器前完成安全判断 |
+| [生成客户端](../../../../src/server/deepseek/client.ts) | 区分系统消息与问题、条款 | 分类、单问、联合、多项及流式生成逐个核对 |
+| [流式回复](../../../../src/server/policy/policy-reply-stream.ts) | 分段核验并检查拼接后内容 | 核对真正发出的每帧、终态、缓存与追踪 |
+| [订单工具](../../../../src/server/orders-mcp/server.ts) | 委托、访客与资源归属独立校验 | 强制模拟分类漏判，核实实际工具请求和持久化结果 |
 
 ## Goals / Non-Goals
 

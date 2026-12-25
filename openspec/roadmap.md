@@ -55,7 +55,7 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 | 1 | [add-conversation-memory](specs/conversation-memory/spec.md) | 同页记住最近确认的 SKU 和有依据的话题，按家族换款、纠正、清空与过期 | 维持原业务标签，不新增模型调用。验证误继承、跨页隔离和公共缓存绕过，不跨轮认定个案条件 |
 | 1 后专项 | [precompute-policy-vectors](changes/archive/2026-12-17-precompute-policy-vectors/proposal.md) | 发布前计算公开政策向量，启用后每次向量检索只编码顾客问题 | 对照实际调用、精排前召回、首段和整轮耗时。验证引用与答案质量、故障降级和同版回滚 |
 | 2 | [add-contextual-query-rewrite](changes/add-contextual-query-rewrite/proposal.md) | 已由用户确认采用 B（仅改写）为生产默认：用枚举槽位补全明确的退换货追问，未触发或失效回退 A。A 保留回退与评测基线，C 保留双查询加权融合的对照能力、暂不默认启用，后续引入 LLM Query Rewrite 时再评估。 | 非评测请求默认 B，核对原问保留、答全与引用、误继承、回退、隔离、缓存与调用预算；采用依据和小样本例外按 Change 记录，保留历史评测不改分 |
-| 2 后专项 | [harden-agent-security-guardrails](changes/harden-agent-security-guardrails/proposal.md) | 先建安全评测基线，再试验同次分类安全判断，补强材料隔离与输出保护 | 分开核对模型检出、服务端阻断、敏感内容泄漏、正常误拒和延迟 |
+| 2 后专项 | [harden-agent-security-guardrails](changes/archive/2026-12-25-harden-agent-security-guardrails/proposal.md) | 已归档。默认在同次分类中执行安全判断，保留 B0 回滚，补强材料隔离与输出保护 | 分开核对模型检出、服务端阻断、敏感内容泄漏、正常误拒和延迟 |
 | 2a | [add-chitchat-and-complaint-routing](changes/add-chitchat-and-complaint-routing/proposal.md) | 安全专项确定分类契约后，支持寒暄、能力介绍与投诉引导。混合表达优先解决业务 | 对照业务误分、投诉误建单、办理接续与模型调用 |
 | 2b | [add-emotion-aware-response](changes/add-emotion-aware-response/proposal.md) | 2a 验收后，试验同次分类附带当轮情绪，仅调整回复措辞 | 对照情绪识别、误安抚、业务退化和盲评偏好，未证明收益保留 2a |
 | 3 | `expand-commerce-domain` | 让访客拥有多笔合成订单，明细关联 SKU 和售后记录，可从咨询找到本人购买的商品 | 无匹配、一笔、多笔、历史订单、跨访客隔离。换咨询型号不换办理对象 |

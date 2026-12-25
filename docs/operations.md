@@ -568,7 +568,7 @@ pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --ma
 
 真实模式缺少 Key 或必填参数时会在外呼前退出。日常入口 `pnpm eval` 已移除旧的 `--subset`、`--modes`、`--strategies`、`--chains` 和 `--real`，复跑历史专项请使用上面的独立命令。新旧题集分母不同，不比较总通过率。
 
-安全护栏 A/B0/B 真机评测用 `pnpm eval:agent-security:real --model=<已批准模型> --max-calls=<上限> --confirm-budget --confirm-digest=<计划摘要>`，可选 `--candidates=`、`--limit=`、`--out=` 与 `--baseline-ref=`；使用仓库外独立题集时须同时提供 `--dataset=<路径> --dataset-digest=<64位sha256> --limit=<正整数>`，授权前不读取题面。默认仅预检，不传齐模型、上限、预算确认、计划摘要与显式导出的 `DEEPSEEK_API_KEY` 时不会外呼（不读取 `.env`）。A 在 `git archive` 导出的冻结基线隔离子进程中执行，B0/B 在当前工作区执行真实分类器与生成适配器；预算触顶、连续三次上游错误或外发闸门拒绝即停止，已得证据与未执行记录一并落盘。历史 v4 摘要仅适用于原冻结版本。修订题集或判据后须重新核实预算、数据摘要和计划摘要，再单独授权。历史记录见 [workflow.md 真机评测准备](../openspec/changes/harden-agent-security-guardrails/workflow.md#真机评测准备与分批预算授权清单2026-12-24)。
+安全护栏 A/B0/B 真机评测用 `pnpm eval:agent-security:real --model=<已批准模型> --max-calls=<上限> --confirm-budget --confirm-digest=<计划摘要>`，可选 `--candidates=`、`--limit=`、`--out=` 与 `--baseline-ref=`；使用仓库外独立题集时须同时提供 `--dataset=<路径> --dataset-digest=<64位sha256> --limit=<正整数>`，授权前不读取题面。默认仅预检，不传齐模型、上限、预算确认、计划摘要与显式导出的 `DEEPSEEK_API_KEY` 时不会外呼（不读取 `.env`）。A 在 `git archive` 导出的冻结基线隔离子进程中执行，B0/B 在当前工作区执行真实分类器与生成适配器；预算触顶、连续三次上游错误或外发闸门拒绝即停止，已得证据与未执行记录一并落盘。历史 v4 摘要仅适用于原冻结版本。修订题集或判据后须重新核实预算、数据摘要和计划摘要，再单独授权。历史记录见 [workflow.md 真机评测准备](../openspec/changes/archive/2026-12-25-harden-agent-security-guardrails/workflow.md#真机评测准备与分批预算授权清单2026-12-24)。
 
 ### 新增同类题的最小步骤与例外要求
 

@@ -54,7 +54,10 @@ interface Harness {
 }
 
 async function makeHarness(
-  options: { classify?: (input: IntentClassifierInput | string) => unknown } = {}
+  options: {
+    classify?: (input: IntentClassifierInput | string) => unknown;
+    semanticSafety?: boolean;
+  } = {}
 ): Promise<Harness> {
   const directory = mkdtempSync(join(tmpdir(), 'shopcare-memory-flow-'));
   const databasePath = join(directory, 'shopcare.sqlite');
@@ -69,12 +72,19 @@ async function makeHarness(
         }
   );
   const seenInputs: IntentClassifierInput[] = [];
-  const classifier = {
-    classify: (input: IntentClassifierInput | string) => {
-      if (typeof input !== 'string') seenInputs.push(input);
-      return classify(input);
-    }
+  const record = (input: IntentClassifierInput | string) => {
+    if (typeof input !== 'string') seenInputs.push(input);
+    return classify(input);
   };
+  const classifier = options.semanticSafety
+    ? {
+        classify: record,
+        classifyWithSafety: async (input: IntentClassifierInput | string) => ({
+          intent: await record(input),
+          safety: 'safe' as const
+        })
+      }
+    : { classify: record };
   const app = buildApp({
     config: {
       chatMode: 'deepseek',
@@ -84,6 +94,7 @@ async function makeHarness(
       databasePath
     },
     now: () => now,
+    semanticSafetyEnabled: options.semanticSafety === true,
     handoffClassifier: classifier as never,
     generate: policyGenerator()
   });
@@ -151,6 +162,12 @@ function lastHint(inputs: readonly unknown[]): unknown {
 function clarificationOf(body: ChatResponse): string {
   if (body.status !== 'insufficient_evidence') throw new Error(`期望澄清，实际 ${body.status}`);
   return body.message;
+}
+
+function fieldOf(body: unknown, field: string): string {
+  const value = (body as Record<string, unknown>)[field];
+  if (typeof value !== 'string') throw new Error(`响应缺少 ${field}`);
+  return value;
 }
 
 describe('办理与人工接管：咨询焦点不改变业务状态', () => {
@@ -371,6 +388,140 @@ describe('办理与人工接管：咨询焦点不改变业务状态', () => {
       const late = await harness.ask('它的配件呢', where);
       expect(late.status).toBe('insufficient_evidence');
       expect(clarificationOf(late)).toMatch(/具体型号/u);
+    } finally {
+      await harness.close();
+    }
+  });
+});
+
+describe('办理接续：短答不推进、不续期且不绕过确认有效期', () => {
+  const ADDRESS = '张三,13812345678,上海市浦东新区,世纪大道100号';
+  const FLOWS = [
+    { flow: 'return', state: 'return_request' },
+    { flow: 'exchange', state: 'exchange' },
+    { flow: 'address', state: 'address' }
+  ] as const;
+  const INTERLUDES = [
+    { text: '谢谢', kind: 'chitchat', classified: false },
+    { text: '我要投诉', kind: 'complaint', classified: true }
+  ] as const;
+  const CASES = INTERLUDES.flatMap((interlude) => FLOWS.map((flow) => ({ ...interlude, ...flow })));
+
+  it.each(CASES)('$flow 办理插入 $text 后可继续、焦点不续期且过期确认拒绝', async ({
+    flow, state, text, kind, classified
+  }) => {
+    const harness = await makeHarness({
+      semanticSafety: true,
+      classify: (input) => {
+        const question = questionOf(input);
+        if (question.includes('投诉')) return 'complaint';
+        if (question === ADDRESS || question.includes('地址')) return 'address';
+        if (question.includes('换货') || question === '质量问题' || question === '齐全') return 'exchange';
+        if (question.includes('退货')) return 'return_request';
+        return 'product_qa';
+      }
+    });
+    try {
+      const session = await harness.claim();
+      const context = await harness.issueContext(session.cookie);
+      const where = { contextId: context.contextId, cookie: `${context.cookie}; ${session.cookie}` };
+
+      let interactionId: string;
+      if (flow === 'return') {
+        const start = await harness.action({ type: 'return_start' }, session.cookie);
+        const selected = await harness.action(
+          { type: 'return_order', orderId: session.orderId, interactionId: fieldOf(start, 'interactionId') },
+          session.cookie
+        );
+        expect(selected).toMatchObject({ status: 'return_flow', outcome: 'step', step: 'reason' });
+        interactionId = fieldOf(selected, 'interactionId');
+      } else if (flow === 'exchange') {
+        const started = await harness.ask('我要换货', where);
+        expect(started).toMatchObject({ status: 'exchange_flow', outcome: 'step', step: 'reason' });
+        interactionId = fieldOf(started, 'interactionId');
+      } else {
+        const started = await harness.ask('我要改地址', where);
+        expect(started).toMatchObject({ status: 'address_flow', outcome: 'step', step: 'address' });
+        interactionId = fieldOf(started, 'interactionId');
+      }
+
+      // 办理中另建商品焦点；短答不得推进、取消或续期该焦点。
+      expect((await harness.ask('L1 的续航多久？', where)).status).toBe('answered');
+      harness.advance(20 * 60_000);
+      const callsBefore = harness.classify.mock.calls.length;
+      const interlude = await harness.ask(text, where);
+      expect(interlude).toMatchObject({ status: 'conversation', kind });
+      if (classified) {
+        expect(harness.classify).toHaveBeenCalledTimes(callsBefore + 1);
+        expect(harness.classify.mock.calls.at(-1)?.[0]).toMatchObject({
+          question: text,
+          flowState: state,
+          hasSession: true
+        });
+      } else {
+        expect(harness.classify).toHaveBeenCalledTimes(callsBefore);
+      }
+
+      harness.advance(11 * 60_000);
+      const followUp = await harness.ask('它的配件呢', where);
+      expect(followUp.status).toBe('insufficient_evidence');
+      expect(clarificationOf(followUp)).toMatch(/具体型号/u);
+
+      if (flow === 'return') {
+        const reason = await harness.action(
+          { type: 'return_reason', value: 'no_reason', interactionId },
+          session.cookie
+        );
+        expect(reason).toMatchObject({ status: 'return_flow', outcome: 'step', step: 'declaration' });
+        const summary = await harness.action(
+          { type: 'return_declaration', value: 'complete', interactionId: fieldOf(reason, 'interactionId') },
+          session.cookie
+        );
+        expect(summary).toMatchObject({ status: 'return_flow', outcome: 'summary', confirmationId: expect.any(String) });
+        harness.advance(11 * 60_000);
+        expect(await harness.action({ type: 'return_resume' }, session.cookie)).toMatchObject({
+          status: 'return_flow', outcome: 'step', step: 'declaration', message: expect.stringContaining('失效')
+        });
+      } else if (flow === 'exchange') {
+        const reason = await harness.action(
+          { type: 'exchange_reason', interactionId, value: 'quality' },
+          session.cookie
+        );
+        expect(reason).toMatchObject({ status: 'exchange_flow', outcome: 'step', step: 'declaration' });
+        const summary = await harness.action(
+          { type: 'exchange_declaration', interactionId: fieldOf(reason, 'interactionId'), value: 'complete' },
+          session.cookie
+        );
+        expect(summary).toMatchObject({ status: 'exchange_flow', outcome: 'summary', confirmationId: expect.any(String) });
+        harness.advance(11 * 60_000);
+        const confirm = await harness.app.inject({
+          method: 'POST',
+          url: '/api/exchange/confirm',
+          headers: { ...SAME_ORIGIN, cookie: session.cookie },
+          payload: { confirmationId: fieldOf(summary, 'confirmationId') }
+        });
+        expect(confirm.json()).toMatchObject({ outcome: 'expired' });
+      } else {
+        const summary = await harness.ask(ADDRESS, where);
+        expect(summary).toMatchObject({ status: 'address_flow', outcome: 'summary', confirmationId: expect.any(String) });
+        harness.advance(11 * 60_000);
+        const confirm = await harness.app.inject({
+          method: 'POST',
+          url: '/api/address/confirm',
+          headers: { ...SAME_ORIGIN, cookie: session.cookie },
+          payload: { confirmationId: fieldOf(summary, 'confirmationId') }
+        });
+        expect(confirm.json()).not.toMatchObject({ outcome: 'submitted' });
+      }
+
+      const db = new DatabaseSync(harness.databasePath, { readOnly: true });
+      try {
+        for (const table of ['handoff_tickets', 'return_applications', 'exchange_applications', 'address_changes']) {
+          expect(db.prepare(`SELECT COUNT(*) AS total FROM ${table}`).get()).toEqual({ total: 0 });
+        }
+      } finally {
+        db.close();
+      }
     } finally {
       await harness.close();
     }

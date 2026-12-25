@@ -3,6 +3,7 @@ import { detectIntent as detectAddressIntent } from '../address/flow.js';
 import { isExplicitOrderRequest } from '../orders/query.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../faq/corpus.js';
 import { DIRECT_ANSWER_SET, matchDirectAnswer } from '../faq/direct-answers.js';
+import type { ConversationResponse } from '../../shared/chat.js';
 
 /**
  * 自由文本的意图识别默认走模型分类。
@@ -35,7 +36,47 @@ export type IntentName =
   | 'order_query'
   | 'product_qa'
   | 'product_policy_qa'
-  | 'clarify';
+  | 'clarify'
+  | 'chitchat'
+  | 'complaint';
+
+export type ConversationKind = ConversationResponse['kind'];
+
+export const CHITCHAT_FALLBACK_MESSAGE =
+  '我可以帮你查订单、看商品资料，或咨询退换货。';
+
+export const COMPLAINT_GUIDE_MESSAGE =
+  '抱歉让你有不好的体验。可以说说具体问题，或回复“转人工”联系模拟坐席。';
+
+/** 仅审核通过的五个精确整句走短答查表；问号、标点串联、否定或额外文字不命中。 */
+const EXACT_CHITCHAT_REPLIES: ReadonlyMap<string, string> = new Map([
+  ['你好', '你好，我可以帮你查订单、看商品资料，或咨询退换货。'],
+  ['您好', '您好，我可以帮你查订单、看商品资料，或咨询退换货。'],
+  ['谢谢', '不客气，我可以帮你查订单、看商品资料，或咨询退换货。'],
+  ['再见', '再见，需要售后帮助时随时回来找我。'],
+  ['你能做什么', CHITCHAT_FALLBACK_MESSAGE]
+]);
+
+export function exactChitchatResponse(question: string): ConversationResponse | undefined {
+  const message = EXACT_CHITCHAT_REPLIES.get(question.trim());
+  return message === undefined
+    ? undefined
+    : { status: 'conversation', kind: 'chitchat', message };
+}
+
+export function isConversationIntent(
+  intent: IntentName | 'continue'
+): intent is ConversationKind {
+  return intent === 'chitchat' || intent === 'complaint';
+}
+
+export function conversationResponseForIntent(
+  intent: ConversationKind
+): ConversationResponse {
+  return intent === 'complaint'
+    ? { status: 'conversation', kind: 'complaint', message: COMPLAINT_GUIDE_MESSAGE }
+    : { status: 'conversation', kind: 'chitchat', message: CHITCHAT_FALLBACK_MESSAGE };
+}
 
 /** 当前办理状态枚举，不含订单号、姓名或地址原文。 */
 export type FlowState = 'none' | 'exchange' | 'address' | 'return_request';

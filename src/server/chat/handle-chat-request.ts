@@ -4,7 +4,8 @@ import {
   GUARDRAIL_BLOCKED_MESSAGE,
   type ChatBlockedResponse,
   type ChatResponse,
-  type ChatErrorResponse
+  type ChatErrorResponse,
+  type ConversationResponse
 } from '../../shared/chat.js';
 import { isReturnFlowAction, type ReturnFlowResponse } from '../../shared/returns.js';
 import {
@@ -47,9 +48,12 @@ import {
   CLASSIFY_RETRY_MESSAGE,
   classifyHandoffByRule,
   clarifyMessageFor,
+  conversationResponseForIntent,
+  exactChitchatResponse,
   hasExplicitStart,
   hasSelectedAddressInstruction,
   isAuditedExchangeInstruction,
+  isConversationIntent,
   type FlowState,
   type HandoffClassifier,
   type IntentName
@@ -287,6 +291,18 @@ async function runChatRequest(
       performance.now() - startedAt
     );
   };
+  /** 闲聊与投诉短答：统一 JSON/SSE 终态，不触发检索、生成、办理或焦点写入。 */
+  const respondConversation = (
+    response: ConversationResponse,
+    routeSource: 'rule' | 'model'
+  ): ConversationResponse => {
+    trace.setAttribute('intent', response.kind);
+    trace.setAttribute('routeSource', routeSource);
+    startRoute('conversation', { intent: response.kind });
+    routed('conversation', { intent: response.kind });
+    onResult?.(reply.statusCode, response);
+    return response;
+  };
 
   // 限流：consume 按来源 IP 扣减本轮额度，超限直接拒绝，不再进入任何业务用例。
   // 换货、查单、问答三条线各有独立窗口，互不挤占。
@@ -431,6 +447,28 @@ async function runChatRequest(
     return 'none';
   }
 
+  // 精确五句查表：在原护栏、跑题与人工暂停之后、安全分类与业务快路径之前零分类返回。
+  // 仅无结构化动作的整句命中；问号、标点串联、否定或额外文字都留给后续一次分类。
+  const exactChitchat =
+    parsed.data.question && parsed.data.action === undefined
+      ? exactChitchatResponse(parsed.data.question)
+      : undefined;
+  if (exactChitchat) {
+    const routeStarted = performance.now();
+    trace.startSpan('chat.intent_route', {});
+    trace.addSpan(
+      'chat.intent_route',
+      {
+        decision: 'chitchat',
+        intent: 'chitchat',
+        routeSource: 'rule',
+        reason: 'chitchat_rule'
+      },
+      performance.now() - routeStarted
+    );
+    return respondConversation(exactChitchat, 'rule');
+  }
+
   // 语义安全门：规则护栏与人工暂停之后、任何办理/检索/生成之前完成一次独立安全判断。
   // 仅服务端装配开启时生效；已审核整句与登记公开问法零分类，自由文本不能借快路径免检。
   let preclassified: { safety: 'safe'; intent: IntentName; reason: string } | undefined;
@@ -514,9 +552,27 @@ async function runChatRequest(
     };
     return undefined;
   };
+  /** 复用同次安全预分类的对话意图；安全异常已先由门控返回，不再二次分类。 */
+  const handlePreclassifiedConversation = (): ConversationResponse | undefined => {
+    const classified = preclassified;
+    if (!classified || !isConversationIntent(classified.intent)) return undefined;
+    trace.addSpan(
+      'chat.intent_route',
+      {
+        decision: classified.intent,
+        intent: classified.intent,
+        routeSource: 'model',
+        reason: classified.reason
+      },
+      preclassifiedDurationMs ?? 0
+    );
+    return respondConversation(conversationResponseForIntent(classified.intent), 'model');
+  };
   if (deps.semanticSafetyEnabled && parsed.data.question && parsed.data.action === undefined) {
     const gated = await runSemanticSafetyGate(parsed.data.question);
     if (gated) return reply.code(gated.statusCode).send(gated.body);
+    const conversation = handlePreclassifiedConversation();
+    if (conversation) return conversation;
   }
 
   let flowState = readActiveFlow();
@@ -805,6 +861,12 @@ now: currentTime
       };
       onResult?.(502, body);
       return reply.code(502).send(body);
+    }
+    if (isConversationIntent(decision.intent)) {
+      return respondConversation(
+        conversationResponseForIntent(decision.intent),
+        decision.source === 'model' ? 'model' : 'rule'
+      );
     }
     if (decision.intent === 'handoff') {
       trace.setAttribute('intent', 'handoff');
@@ -1167,6 +1229,8 @@ outcome: 'notice' as const,
     const gated = await runSemanticSafetyGate(parsed.data.question);
     if (gated) return reply.code(gated.statusCode).send(gated.body);
   }
+  const lateConversation = handlePreclassifiedConversation();
+  if (lateConversation) return lateConversation;
 
   // 审核查单指令与补单号共用本地提取和只读工具，不请求模型。
   const orderResult = await runOrder(parsed.data.question);

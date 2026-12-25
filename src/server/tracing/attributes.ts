@@ -191,6 +191,7 @@ const STABLE_REASONS: ReadonlySet<string> = new Set([
   'dimension_mismatch',
   'upstream_error',
   'handoff_rule',
+  'chitchat_rule',
   'handoff_model',
   'handoff_unavailable',
   'rule_continue',

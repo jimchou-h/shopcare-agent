@@ -22,4 +22,4 @@
 
 ## Impact
 
-涉及聊天分流、分类提示与解析、共享响应和网页展示、公开分类集及端到端验证。无数据库迁移。等待 [Query Rewrite](../add-contextual-query-rewrite/design.md) 的入口与焦点契约稳定后实施。
+涉及聊天分流、分类提示与解析、共享响应和网页展示、公开分类集及端到端验证。无数据库迁移。沿用已归档的 [Query Rewrite](../archive/2026-12-24-add-contextual-query-rewrite/design.md) 入口与焦点契约。

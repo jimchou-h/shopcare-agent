@@ -98,6 +98,11 @@ export function AssistantMessage({
     );
   }
 
+  // 闲聊与投诉引导：固定短答一次展示，拉底与草稿清理由页面统一处理。
+  if (response.status === 'conversation') {
+    return <p className="policy-reply__text">{response.message}</p>;
+  }
+
   // 护栏拦截：展示固定拦截提示，不展示任何业务结论或出处。
   if (response.status === 'blocked') {
     return (

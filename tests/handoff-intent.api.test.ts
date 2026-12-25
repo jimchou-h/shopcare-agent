@@ -531,6 +531,69 @@ payload: { action: 'withdraw' }
       expect(current.json()).toMatchObject({ ticket: { ticketId: ticket.ticketId } });
     });
   });
+  it('独立投诉不建单，明确转人工按原前提建单后问候保持人工暂停', async () => {
+    const classify = vi.fn(async (input: Parameters<HandoffClassifier['classify']>[0]) => {
+      const question = typeof input === 'string' ? input : input.question;
+      return question.includes('投诉') ? ('complaint' as const) : ('policy' as const);
+    });
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-complaint-handoff-'));
+    const databasePath = join(directory, 'demo.sqlite');
+    const ticketCount = () => {
+      const db = new DatabaseSync(databasePath);
+      try {
+        const row = db.prepare('SELECT COUNT(*) AS total FROM handoff_tickets').get() as
+          | { total?: number }
+          | undefined;
+        return Number(row?.total ?? 0);
+      } finally {
+        db.close();
+      }
+    };
+    try {
+      await withHarness(
+        {
+          config: { chatMode: 'deepseek', deepseekApiKey: 'sk-test' },
+          databasePath,
+          classifier: { classify },
+          generate: generatorReturning()
+        },
+        async (harness) => {
+          const anonymous = json(await harness.ask('我要投诉'));
+          expect(anonymous).toMatchObject({ status: 'conversation', kind: 'complaint' });
+          expect(Object.keys(anonymous).sort()).toEqual(['kind', 'message', 'status']);
+          expect(json(await harness.ask('转人工'))).toMatchObject({
+            status: 'handoff',
+            outcome: 'session_required'
+          });
+          expect(ticketCount()).toBe(0);
+
+          const { cookie } = await harness.claim();
+          const complaint = json(await harness.ask('我要投诉', { cookie }));
+          expect(complaint).toMatchObject({ status: 'conversation', kind: 'complaint' });
+          expect(Object.keys(complaint).sort()).toEqual(['kind', 'message', 'status']);
+          expect(ticketCount()).toBe(0);
+
+          const handoff = json(await harness.ask('转人工', { cookie }));
+          expect(handoff).toMatchObject({ status: 'handoff', outcome: 'ticket', ticket: { state: 'waiting' } });
+          const ticket = handoff.ticket as { ticketId: string };
+          expect(ticketCount()).toBe(1);
+
+          const callsBeforeGreeting = classify.mock.calls.length;
+          const greeting = json(await harness.ask('你好', { cookie }));
+          expect(greeting).toMatchObject({
+            status: 'handoff',
+            outcome: 'ticket',
+            ticket: { ticketId: ticket.ticketId, state: 'waiting' }
+          });
+          expect(greeting).not.toMatchObject({ status: 'conversation' });
+          expect(classify).toHaveBeenCalledTimes(callsBeforeGreeting);
+          expect(ticketCount()).toBe(1);
+        }
+      );
+    } finally {
+      removeTempDir(directory);
+    }
+  });
   it('HTTP 与 SSE 并发复用工单，并隔离其他会话与无效会话', async () => {
     await withHarness({ config: { chatMode: 'preset' } }, async (harness) => {
       const { cookie } = await harness.claim();

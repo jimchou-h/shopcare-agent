@@ -130,6 +130,18 @@ export const chatBlockedResponseSchema = z.object({
 export type ChatBlockedResponse = z.infer<typeof chatBlockedResponseSchema>;
 
 /**
+ * 闲聊与投诉引导：服务端固定短答，一次展示。
+ * 严格限定三个字段，不携带政策出处、反馈凭据、订单详情或办理动作。
+ */
+export const conversationResponseSchema = z.strictObject({
+  status: z.literal('conversation'),
+  kind: z.enum(['chitchat', 'complaint']),
+  message: z.string().trim().min(1)
+});
+
+export type ConversationResponse = z.infer<typeof conversationResponseSchema>;
+
+/**
  * 明确要求转人工但当前部署未提供交接能力：只给固定提示，不带政策出处或订单详情。
  */
 export const handoffResponseSchema = z.object({
@@ -401,6 +413,7 @@ export const chatResponseSchema = z.union([
   addressFlowResponseSchema,
   returnFlowResponseSchema,
   chatBlockedResponseSchema,
+  conversationResponseSchema,
   handoffResponseSchema,
   multiPolicyResponseSchema
 ]);

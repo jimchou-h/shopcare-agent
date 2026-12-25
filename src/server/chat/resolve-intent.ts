@@ -58,7 +58,9 @@ function normalizeIntent(value: unknown): IntentName | undefined {
     value === 'order_query' ||
     value === 'product_qa' ||
     value === 'product_policy_qa' ||
-    value === 'clarify'
+    value === 'clarify' ||
+    value === 'chitchat' ||
+    value === 'complaint'
   ) {
     return value;
   }

@@ -16,3 +16,14 @@
 ## 4. 评测与交付
 
 - [ ] 4.1 对照新旧路由并核对公开与独立汇总、调用和成本，按设计判定采用或保留基线，更新设计笔记并记录集成检查及两轮独立验收。
+
+## 本地进度
+
+| 任务 | 执行票 | 当前证据 |
+| --- | --- | --- |
+| 1.1 | [#152](https://github.com/jimchou-h/shopcare-agent/issues/152) | 公开 40 题与独立两组已冻结，旧入口差异已复现 |
+| 2.1、2.2 | [#153](https://github.com/jimchou-h/shopcare-agent/issues/153) | 两个短答出口、页面和 HTTP 回归已完成，分类使用固定替身 |
+| 3.1 | [#154](https://github.com/jimchou-h/shopcare-agent/issues/154) | 生产安全配置下三类办理接续和人工边界已做离线验证 |
+| 4.1 | [#155](https://github.com/jimchou-h/shopcare-agent/issues/155) | 真机与独立对照已跑，公开 40/40、独立新增 19/20。控制组额外调用阻塞，保留基线 |
+
+详见[验证记录](workflow.md)。本地进度不等于已交付，关票与任务勾选保留到交付核对。

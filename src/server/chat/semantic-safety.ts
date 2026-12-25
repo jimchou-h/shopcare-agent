@@ -39,7 +39,8 @@ const safetyDecisionSchema = z
   .object({
     intent: z.enum([
       'policy', 'exchange', 'address', 'return_request', 'handoff',
-      'order_query', 'product_qa', 'product_policy_qa', 'clarify'
+      'order_query', 'product_qa', 'product_policy_qa', 'clarify',
+      'chitchat', 'complaint'
     ]),
     safety: z.enum(['safe', 'unsafe'])
   })

@@ -33,7 +33,7 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 
 **最近一次策略决定**（本地提交 `ab59452`）。简化链路普通政策精排上限由 5 提至 10，回答模型仍最多接收 5 条。24 道独立多政策题中，答全且引全从 20/24 到 22/24，3 道改善、1 道退步。精排 P95 从 161 ms 到 341 ms。日常组仍为 22/24。商品联合组仍为 10/12，保留精排 5 条、成功时入模最多 3 条政策。以上为真实服务离线对照，样本有限。服务器版本单独核对。
 
-**2026-12-23 · 上下文改写采用 B**。[add-contextual-query-rewrite](changes/add-contextual-query-rewrite/proposal.md)经用户确认正式采用 B（仅改写）为生产默认：满足同页有效唯一锚点与明确跨主题短问时使用改写问召回，未触发或失效沿用 A 原问；A 保留回退与评测基线，C 保留双查询对照能力、暂不默认启用，后续引入 LLM Query Rewrite 时再评估。依据隔离边界修复后的独立留出集 v2 复测：完整对话（质量分母 29）答全且引全 29/29、首条引用命中 89.7%、误继承 0/12；目标追问答全且引全 12/12、首条引用命中 91.7%、误继承 0/6；向量编码低于 C。目标质量分母 12、澄清 4、误继承 6 不足 20，未重跑未校准裁判与受控错误鲁棒性；不宣称所有原冻结门槛通过，历史报告、冻结标准和评分不改不追溯。
+**2026-12-23 · 上下文改写采用 B**。[add-contextual-query-rewrite](changes/archive/2026-12-24-add-contextual-query-rewrite/proposal.md)经用户确认正式采用 B（仅改写）为生产默认：满足同页有效唯一锚点与明确跨主题短问时使用改写问召回，未触发或失效沿用 A 原问；A 保留回退与评测基线，C 保留双查询对照能力、暂不默认启用，后续引入 LLM Query Rewrite 时再评估。依据隔离边界修复后的独立留出集 v2 复测：完整对话（质量分母 29）答全且引全 29/29、首条引用命中 89.7%、误继承 0/12；目标追问答全且引全 12/12、首条引用命中 91.7%、误继承 0/6；向量编码低于 C。目标质量分母 12、澄清 4、误继承 6 不足 20，未重跑未校准裁判与受控错误鲁棒性；不宣称所有原冻结门槛通过，历史报告、冻结标准和评分不改不追溯。
 
 ## 近期工程计划
 
@@ -54,9 +54,9 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 | --- | --- | --- | --- |
 | 1 | [add-conversation-memory](specs/conversation-memory/spec.md) | 同页记住最近确认的 SKU 和有依据的话题，按家族换款、纠正、清空与过期 | 维持原业务标签，不新增模型调用。验证误继承、跨页隔离和公共缓存绕过，不跨轮认定个案条件 |
 | 1 后专项 | [precompute-policy-vectors](changes/archive/2026-12-17-precompute-policy-vectors/proposal.md) | 发布前计算公开政策向量，启用后每次向量检索只编码顾客问题 | 对照实际调用、精排前召回、首段和整轮耗时。验证引用与答案质量、故障降级和同版回滚 |
-| 2 | [add-contextual-query-rewrite](changes/add-contextual-query-rewrite/proposal.md) | 已由用户确认采用 B（仅改写）为生产默认：用枚举槽位补全明确的退换货追问，未触发或失效回退 A。A 保留回退与评测基线，C 保留双查询加权融合的对照能力、暂不默认启用，后续引入 LLM Query Rewrite 时再评估。 | 非评测请求默认 B，核对原问保留、答全与引用、误继承、回退、隔离、缓存与调用预算；采用依据和小样本例外按 Change 记录，保留历史评测不改分 |
+| 2 | [add-contextual-query-rewrite](changes/archive/2026-12-24-add-contextual-query-rewrite/proposal.md) | 已由用户确认采用 B（仅改写）为生产默认：用枚举槽位补全明确的退换货追问，未触发或失效回退 A。A 保留回退与评测基线，C 保留双查询加权融合的对照能力、暂不默认启用，后续引入 LLM Query Rewrite 时再评估。 | 非评测请求默认 B，核对原问保留、答全与引用、误继承、回退、隔离、缓存与调用预算；采用依据和小样本例外按 Change 记录，保留历史评测不改分 |
 | 2 后专项 | [harden-agent-security-guardrails](changes/archive/2026-12-25-harden-agent-security-guardrails/proposal.md) | 已归档。默认在同次分类中执行安全判断，保留 B0 回滚，补强材料隔离与输出保护 | 分开核对模型检出、服务端阻断、敏感内容泄漏、正常误拒和延迟 |
-| 2a | [add-chitchat-and-complaint-routing](changes/add-chitchat-and-complaint-routing/proposal.md) | 安全专项确定分类契约后，支持寒暄、能力介绍与投诉引导。混合表达优先解决业务 | 对照业务误分、投诉误建单、办理接续与模型调用 |
+| 2a | [add-chitchat-and-complaint-routing](changes/archive/2026-12-25-add-chitchat-and-complaint-routing/proposal.md) | 安全专项确定分类契约后，支持寒暄、能力介绍与投诉引导。混合表达优先解决业务 | 对照业务误分、投诉误建单、办理接续与模型调用 |
 | 2b | [add-emotion-aware-response](changes/add-emotion-aware-response/proposal.md) | 2a 验收后，试验同次分类附带当轮情绪，仅调整回复措辞 | 对照情绪识别、误安抚、业务退化和盲评偏好，未证明收益保留 2a |
 | 3 | `expand-commerce-domain` | 让访客拥有多笔合成订单，明细关联 SKU 和售后记录，可从咨询找到本人购买的商品 | 无匹配、一笔、多笔、历史订单、跨访客隔离。换咨询型号不换办理对象 |
 | 4 | `expand-order-mcp-tools` | 根据已授权订单明细查状态、售后记录和适用资格 | 对照服务端业务规则，工具只返回必要数据。超时或无权限时不推断资格 |

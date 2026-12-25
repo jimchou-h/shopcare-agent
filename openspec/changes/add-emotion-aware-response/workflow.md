@@ -1,6 +1,6 @@
 # 规划与验收记录
 
-2026-12-22，仅规划。依赖[前置分流](../add-chitchat-and-complaint-routing/workflow.md)验收后的实际版本，届时重核[产品边界](../../product-scope.md)与[任务](tasks.md)。不与前置变更并行改分类器。
+2026-12-22，仅规划。依赖[前置分流](../archive/2026-12-25-add-chitchat-and-complaint-routing/workflow.md)验收后的实际版本，届时重核[产品边界](../../product-scope.md)与[任务](tasks.md)。不与前置变更并行改分类器。
 
 暂定 L2，无票。输入与外呼对象不变，信号仅在当前请求内影响措辞，不扩展授权或共享状态。若需持久化、对外传递情绪标签或以其决定工具和写入，停止扩展并按 L3 重审。
 

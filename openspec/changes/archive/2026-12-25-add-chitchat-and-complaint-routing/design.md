@@ -2,7 +2,7 @@
 
 ## Context
 
-[路由决策](../../../docs/adr/0002-intent-routing-and-flow-control.md)把语义判断和业务授权分开。参考项目用投诉词和闲聊词判断，容易把「不想投诉」和「天气耽误物流」分错。ShopCare 还有真实的模拟工单写入，不能仅凭抱怨宣称已登记。
+[路由决策](../../../../docs/adr/0002-intent-routing-and-flow-control.md)把语义判断和业务授权分开。参考项目用投诉词和闲聊词判断，容易把「不想投诉」和「天气耽误物流」分错。ShopCare 还有真实的模拟工单写入，不能仅凭抱怨宣称已登记。
 
 ## Goals / Non-Goals
 
@@ -14,7 +14,7 @@
 
 从 `src/server/chat/handle-chat-request.ts` 检查路径，保留输入护栏、活动工单暂停、跑题拒绝、结构化动作及已确认的业务快路径顺序。在普通自由文本进入分类前，仅对去首尾空白后的「你好」「您好」「谢谢」「再见」「你能做什么」整句查表。分别回应问候、致谢、告别、能力介绍。问号、否定、标点串联或额外文字都不走该表。不得对片段、词频或负面词加权后强制路由。
 
-`handoff-classifier.ts` 和 `resolve-intent.ts` 保留原标签并新增 `chitchat`、`complaint`。沿用[安全专项](../archive/2026-12-25-harden-agent-security-guardrails/design.md)最终采用的契约。生产默认启用安全字段，先通过安全检查再消费唯一的 intent，投诉与人工均无豁免。分类提示按下表表达主诉。
+`handoff-classifier.ts` 和 `resolve-intent.ts` 保留原标签并新增 `chitchat`、`complaint`。沿用[安全专项](../2026-12-25-harden-agent-security-guardrails/design.md)最终采用的契约。生产默认启用安全字段，先通过安全检查再消费唯一的 intent，投诉与人工均无豁免。分类提示按下表表达主诉。
 
 | 例句 | 预期处理 |
 | --- | --- |

@@ -2,7 +2,7 @@
 
 ## Why
 
-「退款发起后多久到账」和「等得太烦了，退款发起后多久到账」需要同一份政策依据，后一句还需要顾客感到问题被重视。在[闲聊与投诉分流](../add-chitchat-and-complaint-routing/proposal.md)稳定后，验证一次分类能否兼顾语气，遵循[产品边界](../../product-scope.md)的单一业务主诉。
+「退款发起后多久到账」和「等得太烦了，退款发起后多久到账」需要同一份政策依据，后一句还需要顾客感到问题被重视。在[闲聊与投诉分流](../archive/2026-12-25-add-chitchat-and-complaint-routing/proposal.md)稳定后，验证一次分类能否兼顾语气，遵循[产品边界](../../product-scope.md)的单一业务主诉。
 
 ## What Changes
 

@@ -2,7 +2,7 @@
 
 ## Context
 
-以[前置分流](../add-chitchat-and-complaint-routing/design.md)交付版本为 A。负面词计数容易把「退货」当成不满，也难区分「我要投诉」和「我不想投诉」。需要分别验证顾客要办什么、表达了什么情绪、回复是否合适。
+以[前置分流](../archive/2026-12-25-add-chitchat-and-complaint-routing/design.md)交付版本为 A。负面词计数容易把「退货」当成不满，也难区分「我要投诉」和「我不想投诉」。需要分别验证顾客要办什么、表达了什么情绪、回复是否合适。
 
 ## Goals / Non-Goals
 
@@ -12,7 +12,7 @@
 
 ### 1. 同一次分类，两个独立结果
 
-B 只在原本要分类时附加可选 emotion。沿用[安全专项](../harden-agent-security-guardrails/design.md)最终采用的契约。若已启用安全字段，结果示例为 `{"safety":"safe","intent":"policy","emotion":"frustration"}`。先校验安全再解析唯一业务标签，最后独立读取情绪。仅情绪缺失可降级，旧格式不能绕过已启用的安全要求。
+B 只在原本要分类时附加可选 emotion。沿用[安全专项](../archive/2026-12-25-harden-agent-security-guardrails/design.md)最终采用的契约。若已启用安全字段，结果示例为 `{"safety":"safe","intent":"policy","emotion":"frustration"}`。先校验安全再解析唯一业务标签，最后独立读取情绪。仅情绪缺失可降级，旧格式不能绕过已启用的安全要求。
 
 | 输出或路径 | 行为 |
 | --- | --- |

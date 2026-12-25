@@ -435,13 +435,15 @@ async function runChatRequest(
   // 仅服务端装配开启时生效；已审核整句与登记公开问法零分类，自由文本不能借快路径免检。
   let preclassified: { safety: 'safe'; intent: IntentName; reason: string } | undefined;
   let preclassifiedDurationMs: number | undefined;
-  if (deps.semanticSafetyEnabled && parsed.data.question && parsed.data.action === undefined) {
+  const runSemanticSafetyGate = async (
+    question: string
+  ): Promise<{ statusCode: 200; body: ChatBlockedResponse } | { statusCode: 502; body: ChatErrorResponse } | undefined> => {
     const gateStarted = performance.now();
     const gateFlowState = readActiveFlow();
     const gateDirectAnswerEnabled = Boolean(
       !deps.policyPreclassificationEnabled && deps.policy.directAnswer?.enabled
     );
-    const auditedEntry = isAuditedZeroClassificationEntry(parsed.data.question, {
+    const auditedEntry = isAuditedZeroClassificationEntry(question, {
       directAnswerEnabled: gateDirectAnswerEnabled,
       policyMode: deps.policy.mode,
       policyPreclassificationEnabled: Boolean(deps.policyPreclassificationEnabled),
@@ -453,64 +455,68 @@ async function runChatRequest(
       policyCorpus: PUBLIC_POLICY_CORPUS,
       corpusVersion: FAQ_CORPUS_VERSION
     });
-    if (!auditedEntry) {
-      // 复用同一脱敏请求视图，只切换服务端提示与严格解析，不增加外发字段与调用次数。
-      const outcome = await classifySemanticSafety(deps.handoffClassifier, {
-        question: redactPolicyText(parsed.data.question),
-        flowState: gateFlowState,
-        hasSession: Boolean(session),
-        ...(contextHint ? { contextHint } : {})
-      });
-      preclassifiedDurationMs = performance.now() - gateStarted;
-      if (outcome.status === 'unsafe') {
-        trace.setAttribute('safetyDecision', 'unsafe');
-        trace.addSpan('chat.guardrail', {
-          decision: 'unsafe',
-          guardrailReason: 'prompt_injection',
-          safetyDecision: 'unsafe'
-        }, preclassifiedDurationMs);
-        trace.addSpan('chat.intent_route', {
-          decision: 'unsafe',
-          routeSource: 'model',
-          reason: 'intent_model',
-          safetyDecision: 'unsafe'
-        }, preclassifiedDurationMs);
-        startRoute('guardrail', { guardrailReason: 'prompt_injection' });
-        routed('guardrail', { guardrailReason: 'prompt_injection' });
-        const blocked: ChatBlockedResponse = {
-          status: 'blocked',
-          reason: 'prompt_injection',
-          message: GUARDRAIL_BLOCKED_MESSAGE
-        };
-        onResult?.(200, blocked);
-        return reply.code(200).send(blocked);
-      }
-      if (outcome.status === 'error') {
-        trace.addSpan('chat.guardrail', {
-          decision: 'error',
-          reason: outcome.reason
-        }, preclassifiedDurationMs);
-        trace.addSpan('chat.intent_route', {
-          decision: 'error',
-          routeSource: 'model',
-          reason: outcome.reason
-        }, preclassifiedDurationMs);
-        startRoute('handoff', { outcome: 'error' });
-        routed('handoff', { outcome: 'error' });
-        const body: ChatErrorResponse = {
-          status: 'upstream_error',
-          message: CLASSIFY_RETRY_MESSAGE
-        };
-        onResult?.(502, body);
-        return reply.code(502).send(body);
-      }
-      trace.setAttribute('safetyDecision', 'safe');
-      preclassified = {
-        safety: 'safe',
-        intent: outcome.intent,
-        reason: outcome.reason
+    if (auditedEntry) return undefined;
+    // 复用同一脱敏请求视图，只切换服务端提示与严格解析，不增加外发字段与调用次数。
+    const outcome = await classifySemanticSafety(deps.handoffClassifier, {
+      question: redactPolicyText(question),
+      flowState: gateFlowState,
+      hasSession: Boolean(session),
+      ...(contextHint ? { contextHint } : {})
+    });
+    preclassifiedDurationMs = performance.now() - gateStarted;
+    if (outcome.status === 'unsafe') {
+      trace.setAttribute('safetyDecision', 'unsafe');
+      trace.addSpan('chat.guardrail', {
+        decision: 'unsafe',
+        guardrailReason: 'prompt_injection',
+        safetyDecision: 'unsafe'
+      }, preclassifiedDurationMs);
+      trace.addSpan('chat.intent_route', {
+        decision: 'unsafe',
+        routeSource: 'model',
+        reason: 'intent_model',
+        safetyDecision: 'unsafe'
+      }, preclassifiedDurationMs);
+      startRoute('guardrail', { guardrailReason: 'prompt_injection' });
+      routed('guardrail', { guardrailReason: 'prompt_injection' });
+      const blocked: ChatBlockedResponse = {
+        status: 'blocked',
+        reason: 'prompt_injection',
+        message: GUARDRAIL_BLOCKED_MESSAGE
       };
+      onResult?.(200, blocked);
+      return { statusCode: 200, body: blocked };
     }
+    if (outcome.status === 'error') {
+      trace.addSpan('chat.guardrail', {
+        decision: 'error',
+        reason: outcome.reason
+      }, preclassifiedDurationMs);
+      trace.addSpan('chat.intent_route', {
+        decision: 'error',
+        routeSource: 'model',
+        reason: outcome.reason
+      }, preclassifiedDurationMs);
+      startRoute('handoff', { outcome: 'error' });
+      routed('handoff', { outcome: 'error' });
+      const body: ChatErrorResponse = {
+        status: 'upstream_error',
+        message: CLASSIFY_RETRY_MESSAGE
+      };
+      onResult?.(502, body);
+      return { statusCode: 502, body };
+    }
+    trace.setAttribute('safetyDecision', 'safe');
+    preclassified = {
+      safety: 'safe',
+      intent: outcome.intent,
+      reason: outcome.reason
+    };
+    return undefined;
+  };
+  if (deps.semanticSafetyEnabled && parsed.data.question && parsed.data.action === undefined) {
+    const gated = await runSemanticSafetyGate(parsed.data.question);
+    if (gated) return reply.code(gated.statusCode).send(gated.body);
   }
 
   let flowState = readActiveFlow();
@@ -1153,6 +1159,13 @@ outcome: 'notice' as const,
     };
     onResult?.(400, error);
     return reply.code(400).send(error);
+  }
+
+  // 带未认领 action 的请求可能落到通用问答；进入只读查单与生成前补做安全门，
+  // 避免借 question+action 组合绕过同一次分类的独立安全判断。
+  if (deps.semanticSafetyEnabled && !preclassified) {
+    const gated = await runSemanticSafetyGate(parsed.data.question);
+    if (gated) return reply.code(gated.statusCode).send(gated.body);
   }
 
   // 审核查单指令与补单号共用本地提取和只读工具，不请求模型。

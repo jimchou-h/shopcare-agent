@@ -29,7 +29,13 @@ async function main(): Promise<void> {
   const port = Number(env.PORT ?? 3000);
   const host = env.HOST ?? '0.0.0.0';
 
-  const app = buildApp({ config, production: true, logStartup: true });
+  // 生产默认采用 B：同一次意图分类附带安全判断；回滚 B0 时显式设为 false。
+  const app = buildApp({
+    config,
+    production: true,
+    logStartup: true,
+    semanticSafetyEnabled: true
+  });
   await app.register(fastifyStatic, {
     root: webRoot,
     // 页面由下面的路由按请求注入 CSP nonce，静态插件只负责其余资源。

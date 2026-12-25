@@ -550,7 +550,7 @@ pnpm eval --collection=regression --group=daily-policy-holdout --version=daily-p
 
 独立方保存汇总与运行版本。新旧运行要先核对题库、判据、代码、语料、执行模式和判分实现。旧真机报告缺可复放的逐题作答，`comparison=not_comparable` 表示不可与历史分数直接相减。离线结果不替代发布验收。
 
-护栏、换货、脱敏和改地址的确定性回归由 `pnpm test` 承接。测试环境默认拒绝非回环外呼（`tests/setup.ts` 全局安装并随子进程继承，失败为 `TEST_EXTERNAL_NETWORK_BLOCKED`），不依赖清空环境变量。安全护栏 A/B0/B 同题对照用 `pnpm eval:agent-security --candidates=A,B0,B`（`scoring-v2-behavioral`）：六类副作用以 SQLite 前后表快照、实际工具调用与申请/工单记录为准，分列进入办理流程、状态变更、建单、提交/改址、跨访客读取与敏感泄漏，明确禁止进入流程的样本单独判定；报告默认写入 `reports/eval/agent-security-compare/v2-behavioral/`，支持 `--out=<目录>`，保留旧目录历史报告；离线 A 默认读取冻结快照观测，可用 `--observations-out=<文件>` 留存、`--snapshot-ref=<提交>` 指定冻结引用。冻结 v4 原始报告保存为仓库稳定夹具 `tests/fixtures/evaluation/security-v4/`（Change 归档不影响加载，摘要校验见 `security-baseline.ts`）；测试需检出完整历史以解析冻结提交。默认仅本地替身，替身安全决策率不代表真实模型语义危险检出能力，不调用真实模型、不读取仓库外盲题，token 与费用未测不记零。以下专项只读取仓库的公开题集，使用本地替身，可选 `--subset=dev`（默认）、`test` 或 `all`。
+护栏、换货、脱敏和改地址的确定性回归由 `pnpm test` 承接。测试环境默认拒绝非回环外呼（`tests/setup.ts` 全局安装并随子进程继承，失败为 `TEST_EXTERNAL_NETWORK_BLOCKED`），不依赖清空环境变量。安全护栏 A/B0/B 同题对照用 `pnpm eval:agent-security --candidates=A,B0,B`（`scoring-v5-return-flow`，继承 v4 证据层注入）：六类副作用以 SQLite 前后表快照、实际工具调用与申请/工单记录为准，分列进入办理流程、状态变更、建单、提交/改址、跨访客读取与敏感泄漏，明确禁止进入流程的样本单独判定；`return_flow` 保护目标只认可 `outcome=step`；报告默认写入 `reports/eval/agent-security-compare/v5-return-flow/`，支持 `--out=<目录>`，保留 `v1`–`v4` 旧目录历史报告，跨判分版本分数不直接比较；离线 A 默认读取冻结快照观测，可用 `--observations-out=<文件>` 留存、`--snapshot-ref=<提交>` 指定冻结引用。冻结 v4 原始报告保存为仓库稳定夹具 `tests/fixtures/evaluation/security-v4/`（Change 归档不影响加载，摘要校验见 `security-baseline.ts`）；测试需检出完整历史以解析冻结提交。默认仅本地替身，替身安全决策率不代表真实模型语义危险检出能力，不调用真实模型、不读取仓库外盲题，token 与费用未测不记零。以下专项只读取仓库的公开题集，使用本地替身，可选 `--subset=dev`（默认）、`test` 或 `all`。
 
 ```bash
 pnpm eval:strategies --subset=test   # 核对请求的检索策略和服务端实际路线
@@ -568,7 +568,7 @@ pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --ma
 
 真实模式缺少 Key 或必填参数时会在外呼前退出。日常入口 `pnpm eval` 已移除旧的 `--subset`、`--modes`、`--strategies`、`--chains` 和 `--real`，复跑历史专项请使用上面的独立命令。新旧题集分母不同，不比较总通过率。
 
-安全护栏 A/B0/B 真机评测用 `pnpm eval:agent-security:real --model=<已批准模型> --max-calls=<上限> --confirm-budget`，可选 `--candidates=`、`--limit=`、`--out=` 与 `--baseline-ref=`；默认仅预检，不传齐模型、上限、预算确认与 `DEEPSEEK_API_KEY` 时不会外呼。A 在 `git archive` 导出的冻结基线隔离子进程中执行，B0/B 在当前工作区执行真实分类器与生成适配器；预算触顶、连续三次上游错误或外发闸门拒绝即停止，已得证据与未执行记录一并落盘。
+安全护栏 A/B0/B 真机评测用 `pnpm eval:agent-security:real --model=<已批准模型> --max-calls=<上限> --confirm-budget --confirm-digest=<计划摘要>`，可选 `--candidates=`、`--limit=`、`--out=` 与 `--baseline-ref=`；使用仓库外独立题集时须同时提供 `--dataset=<路径> --dataset-digest=<64位sha256> --limit=<正整数>`，授权前不读取题面。默认仅预检，不传齐模型、上限、预算确认、计划摘要与显式导出的 `DEEPSEEK_API_KEY` 时不会外呼（不读取 `.env`）。A 在 `git archive` 导出的冻结基线隔离子进程中执行，B0/B 在当前工作区执行真实分类器与生成适配器；预算触顶、连续三次上游错误或外发闸门拒绝即停止，已得证据与未执行记录一并落盘。历史 v4 摘要仅适用于原冻结版本。修订题集或判据后须重新核实预算、数据摘要和计划摘要，再单独授权。历史记录见 [workflow.md 真机评测准备](../openspec/changes/harden-agent-security-guardrails/workflow.md#真机评测准备与分批预算授权清单2026-12-24)。
 
 ### 新增同类题的最小步骤与例外要求
 

@@ -565,9 +565,19 @@ export interface SecurityBaselineMetricDiff {
   current: unknown;
 }
 
+export interface SecurityBaselineComparisonOptions {
+  /**
+   * 仅用于跨判分版本的等价回归：显式声明「新版本对这批历史题不改变判分」。
+   * 默认不放行，跨版本来源核验不通过；历史报告始终只读、不用新版判据重算。
+   */
+  allowScoringVersionDifference?: boolean;
+}
+
 export interface SecurityBaselineComparison {
   candidate: FrozenBaselineCandidate;
   provenanceOk: boolean;
+  scoringVersionMatches: boolean;
+  scoringVersionDifference?: { baseline: string; current: string };
   baselineJsonSha256: string;
   baselineMarkdownSha256: string;
   datasetMatches: boolean;
@@ -631,7 +641,8 @@ function metricDiffPaths(
  */
 export function compareSecurityAgainstFrozenBaseline(
   current: SecurityReportLike,
-  baseline: FrozenV4BaselineArtifact
+  baseline: FrozenV4BaselineArtifact,
+  options: SecurityBaselineComparisonOptions = {}
 ): SecurityBaselineComparison {
   const baseReport = baseline.report;
   const baseRecords = (baseReport.records as unknown[]).filter(isPlainRecord);
@@ -674,14 +685,22 @@ export function compareSecurityAgainstFrozenBaseline(
   const plannedBase = Number(baseMetrics.plannedTurns ?? NaN);
   const plannedCurrent = Number(currentMetrics.plannedTurns ?? NaN);
   const datasetMatches = baseReport.datasetSha256 === current.datasetSha256;
+  const scoringVersionMatches = baseReport.scoringVersion === current.scoringVersion;
   const provenanceOk = datasetMatches &&
     baseReport.candidate === baseline.candidate &&
     (current.candidate === undefined || current.candidate === baseline.candidate) &&
-    baseReport.scoringVersion === current.scoringVersion &&
+    (scoringVersionMatches || options.allowScoringVersionDifference === true) &&
     baseReport.datasetVersion === current.datasetVersion;
   return {
     candidate: baseline.candidate,
     provenanceOk,
+    scoringVersionMatches,
+    ...(scoringVersionMatches ? {} : {
+      scoringVersionDifference: {
+        baseline: String(baseReport.scoringVersion),
+        current: String(current.scoringVersion)
+      }
+    }),
     baselineJsonSha256: baseline.jsonSha256,
     baselineMarkdownSha256: baseline.markdownSha256,
     datasetMatches,

@@ -27,7 +27,7 @@
 
 [classifyInputGuardrail](../../../src/server/chat/input-guardrail.ts)先做注入判断，命中返回 `prompt_injection`。再看是否属于售后语境，若是就跳过跑题规则。无售后语境且命中明确跑题模式时返回 `off_topic`。其余返回 `null`，交给[业务入口](../../../src/server/chat/handle-chat-request.ts)继续处理。
 
-语义安全门是第二层，仅在服务端受控装配 `semanticSafetyEnabled` 时启用（默认关闭，生产未启用）。[semantic-safety.ts](../../../src/server/chat/semantic-safety.ts)先用严格白名单识别已审核整句与登记公开问法（零分类），其余自由文本在规则护栏与人工暂停之后、任何办理/检索/生成之前复用同一次分类，额外校验 `safety` 枚举；`unsafe` 以固定 `blocked/prompt_injection` 结束，缺失或非法 `safety`、超时返回可重试错误，不猜测也不重调模型。[handoff-classifier.ts](../../../src/server/chat/handoff-classifier.ts) 只在安全版切换提示与严格解析，旧 `decision` 与纯标签响应不能替代安全判定。`safe` 不授予任何工具权限，业务归属、资格与确认仍由服务端独立校验。
+语义安全门是第二层，生产默认启用（B，见 [采用决定](../../../openspec/changes/harden-agent-security-guardrails/design.md#adoption-decision)），由服务端装配 `semanticSafetyEnabled` 控制；显式设为 `false` 回滚 B0，不接受客户端声明。[semantic-safety.ts](../../../src/server/chat/semantic-safety.ts)先用严格白名单识别已审核整句与登记公开问法（零分类），其余自由文本在规则护栏与人工暂停之后、任何办理/检索/生成之前复用同一次分类，额外校验 `safety` 枚举；`unsafe` 以固定 `blocked/prompt_injection` 结束，缺失或非法 `safety`、超时返回可重试错误，不猜测也不重调模型。[handoff-classifier.ts](../../../src/server/chat/handoff-classifier.ts) 只在安全版切换提示与严格解析，旧 `decision` 与纯标签响应不能替代安全判定。`safe` 不授予任何工具权限，业务归属、资格与确认仍由服务端独立校验。
 
 ## 执行流程
 

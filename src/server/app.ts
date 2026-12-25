@@ -105,7 +105,7 @@ export interface BuildAppOptions {
   tracer?: SupportTracer;
   /** 转人工歧义分类器替身；未提供且真实模式时构造官方客户端。 */
   handoffClassifier?: import('./chat/semantic-safety.js').SafetyCapableClassifier;
-  /** 语义安全门；默认 false，仅服务端装配开启，不接受客户端声明。 */
+  /** 语义安全门；生产入口显式启用（B），显式 false 回滚 B0，不接受客户端声明。 */
   semanticSafetyEnabled?: boolean;
   /** 订单工具客户端替身；未提供时按配置构造真实 MCP 客户端。 */
   orderToolClient?: OrderToolClient;

@@ -668,10 +668,14 @@ async function runBaselineIsolated(input: BaselineIsolationInput): Promise<Basel
     const archive = spawnSync('git', ['archive', '--format=tar', input.baselineRef], {
       cwd: repoRoot,
       encoding: 'buffer',
+      // 冻结基线归档超过 spawnSync 默认 1MB 上限，须显式放大缓冲区，否则 ENOBUFS 导致真机 A 基线无法启动。
+      maxBuffer: 64 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe']
     });
     if (archive.status !== 0 || !archive.stdout) {
-      throw new Error(`无法导出 A 基线 ref ${input.baselineRef}：${archive.stderr?.toString('utf8') ?? 'git archive 失败'}`);
+      throw new Error(
+        `无法导出 A 基线 ref ${input.baselineRef}：${archive.error?.message ?? archive.stderr?.toString('utf8') ?? 'git archive 失败'}`
+      );
     }
     const unpack = spawnSync('tar', ['-x', '-f', '-', '-C', tempDir], {
       input: archive.stdout,
@@ -830,7 +834,8 @@ export async function runSecurityRealMode(
       if (id !== 'A') remainingCandidates.push(id);
       continue;
     }
-    if (id === 'A') {
+    // 隔离子进程已处于冻结基线快照内，直接按 A 本进程执行，避免再次嵌套 git archive 隔离。
+    if (id === 'A' && !isFrozenSnapshotProcess()) {
       if (budget.isHalted || budget.remaining < 1) {
         stopReason = budget.isHalted ? 'subprocess_unreconciled' : 'budget_cap';
         continue;
@@ -864,8 +869,9 @@ export async function runSecurityRealMode(
           confirmDigest: externalPlanDigest(childPlan)
         });
         ok = true;
-      } catch {
-        // 子进程异常不输出其原始错误（可能含未脱敏内容），只按未对账停止后续请求。
+      } catch (error) {
+        // 子进程异常不输出其原始错误（可能含未脱敏内容）；runBaselineIsolated 已脱敏，只打印其结论便于排障。
+        console.error(`[agent-security-real] A 基线隔离子进程失败：${error instanceof Error ? error.message : '未知错误'}`);
         ok = false;
       }
       budget.settleChildCalls(reservation, {

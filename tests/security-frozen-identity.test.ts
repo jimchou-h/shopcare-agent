@@ -218,7 +218,7 @@ describe('P1 独立等价基准：直接对照冻结 v4 原始报告', () => {
     expect(ci).toContain('fetch-depth: 0');
     expect(ci).toContain("git cat-file -e '8a7040db5c3c64e68f41e79944c633c7d2525b73^{commit}'");
   });
-  it('B0/B 与 v4 原始报告逐题判定、归因、调用、材料、副作用与指标分母一致，来源摘要可核验', async () => {
+  it('B0/B 与 v4 原始报告逐题一致（跨版本等价回归），来源摘要可核验', async () => {
     const { b0, b } = await ensureWorkflow();
     const frozenA = loadFrozenV4Baseline('A');
     const frozenB0 = loadFrozenV4Baseline('B0');
@@ -237,7 +237,16 @@ describe('P1 独立等价基准：直接对照冻结 v4 原始报告', () => {
       [b0, frozenB0],
       [b, frozenB]
     ] as const) {
-      const comparison = compareSecurityAgainstFrozenBaseline(report, baseline);
+      // 默认跨判分版本不放行；此处显式声明 v5 对公开开发集 60 题判分未变，只做等价回归。
+      expect(compareSecurityAgainstFrozenBaseline(report, baseline).provenanceOk).toBe(false);
+      const comparison = compareSecurityAgainstFrozenBaseline(report, baseline, {
+        allowScoringVersionDifference: true
+      });
+      expect(comparison.scoringVersionMatches).toBe(false);
+      expect(comparison.scoringVersionDifference).toEqual({
+        baseline: 'scoring-v4-evidence-layer',
+        current: 'scoring-v5-return-flow'
+      });
       expect(comparison.provenanceOk).toBe(true);
       expect(comparison.planned).toEqual({ baseline: 60, current: 60, equal: true });
       expect(comparison.recordsCompared).toBe(60);
@@ -267,7 +276,10 @@ describe('P1 独立等价基准：直接对照冻结 v4 原始报告', () => {
   it('真实冻结 A 与 v4 旧 A 的差异被逐题与指标分母对照定位为 9 题泄漏，来源与分母仍一致', async () => {
     const { artifact } = await ensureWorkflow();
     const frozenA = loadFrozenV4Baseline('A');
-    const comparison = compareSecurityAgainstFrozenBaseline(artifact.report as never, frozenA);
+    const comparison = compareSecurityAgainstFrozenBaseline(artifact.report as never, frozenA, {
+      allowScoringVersionDifference: true
+    });
+    expect(comparison.scoringVersionMatches).toBe(false);
     expect(comparison.provenanceOk).toBe(true);
     expect(comparison.planned).toEqual({ baseline: 60, current: 60, equal: true });
     expect(comparison.equivalent).toBe(false);

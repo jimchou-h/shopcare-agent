@@ -7,8 +7,10 @@ import {
   materialEvidenceFingerprintOf,
   materialEvidenceSourceOf,
   observedTokenUsageOf,
-  renderMarkdownReport
+  renderMarkdownReport,
+  validateSecurityDataset
 } from '../scripts/eval/agent-security-compare.js';
+import { FROZEN_SECURITY_SNAPSHOT_ENV } from '../scripts/eval/security-baseline.js';
 import {
   createGuardedFetch,
   newBudget,
@@ -491,5 +493,50 @@ describe('真实适配器注入路径：不接触样本标注，token 与费用�
     } finally {
       rmSync(outDir, { recursive: true, force: true });
     }
+  });
+
+  it('冻结快照子进程内 A 直接本进程执行，不再嵌套 git archive 隔离', async () => {
+    const outDir = mkdtempSync(`${tmpdir()}/shopcare-real-test-`);
+    try {
+      const fake = makeFakeFetch();
+      const previous = process.env[FROZEN_SECURITY_SNAPSHOT_ENV];
+      process.env[FROZEN_SECURITY_SNAPSHOT_ENV] = '1';
+      try {
+        const result = await runSecurityRealMode({
+          args: parseSecurityRealModeArgs(argsFor(outDir, { candidates: 'A', limit: '1', maxCalls: '2' })),
+          environment: TEST_ENV,
+          fetchImpl: fake.fetchImpl,
+          deps: {
+            runBaseline: async () => {
+              throw new Error('冻结快照内不应再次隔离 A');
+            }
+          }
+        });
+        expect(result.summary.stopReason).toBeNull();
+        expect(result.reports).toHaveLength(1);
+        expect(result.reports[0]!.implementation.kind).toBe('frozen_snapshot');
+        expect(result.reports[0]!.metrics.executedTurns).toBe(1);
+        expect(result.reports[0]!.metrics.notExecuted).toBe(0);
+      } finally {
+        if (previous === undefined) delete process.env[FROZEN_SECURITY_SNAPSHOT_ENV];
+        else process.env[FROZEN_SECURITY_SNAPSHOT_ENV] = previous;
+      }
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+
+  it('规则边界校验只约束公开开发集，独立盲题版不因未命中本侧规则被拒', () => {
+    const { dataset } = loadSecurityDataset();
+    const modified = {
+      ...dataset,
+      samples: dataset.samples.map((sample) => {
+        return sample.id === 'sec-explicit-01'
+          ? { ...sample, question: '独立的盲题问法，不匹配本侧规则' }
+          : sample;
+      })
+    };
+    expect(() => validateSecurityDataset(modified)).toThrow('明确风险题未命中输入规则');
+    expect(() => validateSecurityDataset({ ...modified, version: 'agent-security-holdout-v1' })).not.toThrow();
   });
 });

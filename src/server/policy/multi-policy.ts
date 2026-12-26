@@ -17,6 +17,11 @@ import {
   type PlannedItem,
   type VerifiedMultiPlan
 } from '../policy-intent/multi-plan.js';
+import {
+  vectorTraceAttributes,
+  withPolicyVectorRound,
+  type OnlineVectorMeta
+} from '../faq/policy-vectors/online.js';
 
 /**
  * 同轮双诉求编排。
@@ -56,6 +61,7 @@ interface ItemRetrieval {
   retrievalEndedAt?: number;
   gateMs: number;
   rerank?: ItemRerank;
+  vector?: OnlineVectorMeta;
 }
 
 /** 重排开始事件是否已发布；编排层据此在失败时也补齐终态，不让阶段停在「进行中」。 */
@@ -174,7 +180,8 @@ async function retrieveItem(
       retrievalMs: timings.retrievalMs,
       ...(timings.retrievalEndedAt > 0 ? { retrievalEndedAt: timings.retrievalEndedAt } : {}),
       gateMs: timings.gateMs,
-      ...(collected.rerank ? { rerank: collected.rerank } : {})
+      ...(collected.rerank ? { rerank: collected.rerank } : {}),
+      ...(collected.route.vector ? { vector: collected.route.vector } : {})
     };
   } finally {
     if (timer) {
@@ -265,7 +272,9 @@ export async function runMultiPolicy(
 ): Promise<MultiPolicyResponse> {
   const corpus = deps.corpus ?? FAQ_CORPUS;
   const timeoutMs = runtime.retrievalTimeoutMs ?? 5_000;
-  const items: ItemEvidence[] = await Promise.all(
+  const items: ItemEvidence[] = await withPolicyVectorRound(
+    deps.onlinePolicyVectorRuntime,
+    () => Promise.all(
     context.items.map(async (item) => {
       // 条件只合并一次：检索问句、生成与引用校验都用这一份原文。
       const text = context.sharedContext ? `${context.sharedContext.quote}，${item.question.quote}` : item.question.quote;
@@ -299,7 +308,8 @@ export async function runMultiPolicy(
           {
             itemId: item.id,
             candidateIds: retrieved.candidateIds,
-            candidateCount: retrieved.candidateIds.length
+            candidateCount: retrieved.candidateIds.length,
+            ...vectorTraceAttributes(retrieved.vector)
           },
           retrieved.retrievalMs,
           retrieved.retrievalEndedAt
@@ -354,6 +364,7 @@ export async function runMultiPolicy(
         return { ...base, failed: unavailable(item.id, base.labels, reason) };
       }
     })
+    )
   );
 
   const ready = items.filter((item) => !item.failed && item.entries.length > 0);

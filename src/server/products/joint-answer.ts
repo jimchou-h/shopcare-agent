@@ -23,6 +23,7 @@ import {
   type ProductFocus,
   type ProductMemoryDecision
 } from './target.js';
+import { vectorTraceAttributes } from '../faq/policy-vectors/online.js';
 
 /** 规格和配件单独占两片。政策精排成功后取前三条。 */
 const PRODUCT_UNIT_LIMIT = 2;
@@ -336,6 +337,7 @@ export async function answerProductPolicyQuestion(
       degraded: collected.route.degraded,
       // 降级原因由路由判定给出，和普通问答一样在检索段如实导出。
       ...(collected.route.reason ? { reason: collected.route.reason } : {}),
+      ...vectorTraceAttributes(collected.route.vector),
       candidateIds: [...collected.route.candidates],
       candidateCount: collected.route.candidates.length
     },

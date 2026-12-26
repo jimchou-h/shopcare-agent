@@ -117,7 +117,22 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'contextualTargetClauseId',
   'contextualListCount',
   'contextualQueryEncodeCount',
-  'contextualRewriteMs'
+  'contextualRewriteMs',
+  // 显式向量后端只记录安全后端名、发布标识、索引类型、计数、耗时与稳定原因。
+  // 选定后端与实际执行后端分开，缓存、直答和规则路径按 skipped 记录而不冒充执行。
+  'vectorBackend',
+  'vectorActualBackend',
+  'vectorBinding',
+  'vectorIndexType',
+  'vectorResult',
+  'vectorEncodeCalls',
+  'vectorEncodedQueries',
+  'vectorSearchCalls',
+  'vectorRecheckMs',
+  'vectorSearchMs',
+  'vectorRawHits',
+  'vectorCandidateCount',
+  'vectorFailure'
 ]);
 
 export type EvidenceReasonCode =
@@ -337,6 +352,7 @@ const VALIDATION_PROBLEM_SET: ReadonlySet<string> = new Set(VALIDATION_PROBLEMS)
 const INDEX_SOURCES: ReadonlySet<string> = new Set([
   'online',
   'snapshot',
+  'remote',
   'unavailable',
   'unused'
 ]);
@@ -372,6 +388,8 @@ const RESULT_KEYS: ReadonlySet<string> = new Set([
 /** 分段耗时只接受有限非负数；问句、正文与向量都不可能伪装成这些键。 */
 const NONNEGATIVE_MS_KEYS: ReadonlySet<string> = new Set([
   'contextualRewriteMs',
+  'vectorRecheckMs',
+  'vectorSearchMs',
   'documentEncodeHeadersMs',
   'documentEncodeCompleteMs',
   'queryEncodeHeadersMs',
@@ -389,9 +407,45 @@ const NONNEGATIVE_MS_KEYS: ReadonlySet<string> = new Set([
 const CALL_COUNT_KEYS: ReadonlySet<string> = new Set([
   'contextualListCount',
   'contextualQueryEncodeCount',
+  'vectorEncodeCalls',
+  'vectorEncodedQueries',
+  'vectorSearchCalls',
+  'vectorRawHits',
+  'vectorCandidateCount',
   'documentEncodeCalls',
   'queryEncodeCalls',
   'budgetRejectedCalls'
+]);
+
+const VECTOR_FAILURES: ReadonlySet<string> = new Set([
+  'timeout',
+  'auth',
+  'quota',
+  'unavailable',
+  'invalid_response',
+  'dimension_mismatch',
+  'milvus_binding_unverified',
+  'binding_expired',
+  'probe_timeout',
+  'inspection_unavailable',
+  'schema_mismatch',
+  'index_mismatch',
+  'not_loaded',
+  'invalid_row',
+  'rows_mismatch',
+  'fingerprint_mismatch',
+  'corpus_mismatch',
+  'vector_store_invalid_request',
+  'vector_store_invalid_response',
+  'vector_store_invalid_result',
+  'vector_store_unavailable',
+  'vector_store_timeout',
+  'vector_store_permission_denied',
+  'vector_store_alias_missing',
+  'vector_store_binding_mismatch',
+  'vector_store_closed',
+  '向量适配器未配置',
+  '向量适配器异常'
 ]);
 
 /** 形如 `flow_xxx` 的办理标识；由服务端生成，格式固定。 */
@@ -442,6 +496,26 @@ function restrictedString(key: string, value: string): string | undefined | null
   }
   if (key === 'contextualTargetClauseId') {
     return FAQ_ID.test(value) ? value : undefined;
+  }
+  if (key === 'vectorBackend') {
+    return value === 'milvus' || value === 'memory' ? value : undefined;
+  }
+  if (key === 'vectorActualBackend') {
+    return value === 'milvus' || value === 'memory' || value === 'bm25' || value === 'none'
+      ? value
+      : undefined;
+  }
+  if (key === 'vectorIndexType') {
+    return value === 'FLAT' || value === 'HNSW' ? value : undefined;
+  }
+  if (key === 'vectorResult') {
+    return value === 'ok' || value === 'degraded' || value === 'skipped' ? value : undefined;
+  }
+  if (key === 'vectorBinding') {
+    return /^pub_[a-f0-9]{16}$/u.test(value) ? value : undefined;
+  }
+  if (key === 'vectorFailure') {
+    return VECTOR_FAILURES.has(value) ? value : undefined;
   }
   if (key === 'handoffAction') return ['create', 'claim', 'close', 'withdraw', 'resume'].includes(value) ? value : undefined;
   if (key === 'handoffState') return ['waiting', 'in_progress', 'closed'].includes(value) ? value : undefined;

@@ -97,6 +97,7 @@ import {
   EXCHANGE_REASON_NOTE_WRONG_ACTION_MESSAGE
 } from '../../shared/exchange.js';
 import type { RequestTrace, SupportTracer } from '../tracing/index.js';
+import { skippedVectorMeta, vectorTraceAttributes } from '../faq/policy-vectors/online.js';
 
 /** 缓存运行时配置：由装配层按服务端配置构造，HTTP 与 SSE 共用同一份。 */
 export interface AnswerCacheRuntime {
@@ -278,6 +279,13 @@ async function runChatRequest(
     if (clientGone()) return;
     if (decision.commit) commitChatFocus(deps, chatContext, decision.focus, now());
     else if (decision.invalidateAspect) invalidateAspectChatFocus(deps, chatContext, now());
+  };
+  /** 直答与暖缓存不进入向量阶段：只记选定后端与 skipped，不冒充已搜索。 */
+  const markVectorSkipped = (): void => {
+    const backend = deps.policy.onlinePolicyVectorRuntime ? 'milvus' : 'memory';
+    for (const [key, value] of Object.entries(vectorTraceAttributes(skippedVectorMeta(backend)))) {
+      trace.setAttribute(key, value);
+    }
   };
   const startedAt = performance.now();
   // 能力分支：先记下本轮最终由谁处理，trace 结束时随请求属性导出。
@@ -682,6 +690,7 @@ now: currentTime
       trace.addSpan('evidence.decision', { decision: 'accepted', evidenceId: direct.response.source.id }, 0);
       // 独立政策直答成功同样切换焦点：清除可沿用的商品，避免下一轮跳回旧款。
       applyPolicyFocusDecision(policyFocusOf(direct.response, PUBLIC_POLICY_CORPUS));
+      markVectorSkipped();
       startRoute('policy');
       routed('policy');
       onResult?.(reply.statusCode, direct.response);
@@ -721,6 +730,7 @@ now: currentTime
           performance.now() - lookupStarted
         );
         trace.setAttribute('mode', 'generated');
+        markVectorSkipped();
         startRoute('policy');
         routed('policy');
         const response = cachedResponse(looked.payload);

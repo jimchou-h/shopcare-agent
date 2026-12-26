@@ -96,7 +96,17 @@ describe('追踪模式配置与导出边界', () => {
     child.addSpan(
       'retrieval.candidates',
       {
-        indexSource: 'snapshot',
+        indexSource: 'remote',
+        vectorBackend: 'milvus',
+        vectorActualBackend: 'milvus',
+        vectorBinding: 'pub_0123456789abcdef',
+        vectorIndexType: 'FLAT',
+        vectorResult: 'ok',
+        vectorFailure: 'fingerprint_mismatch',
+        vectorRecheckMs: 12.5,
+        vectorSearchMs: 3.25,
+        vectorEncodeCalls: 1,
+        vectorSearchCalls: 1,
         documentEncodeCalls: 0,
         queryEncodeCalls: 1,
         queryEncodeHeadersMs: 12.5,
@@ -106,7 +116,9 @@ describe('追踪模式配置与导出边界', () => {
         question: '换货期限是多久',
         vector: '[0.1,0.2]',
         filePath: '/mnt/vectors/index.json',
-        apiKey: 'sk-live-secret'
+        apiKey: 'sk-live-secret',
+        address: 'http://10.20.30.40:19530',
+        sdkError: 'raw sdk failure reader-secret-123456'
       },
       40.25
     );
@@ -115,14 +127,30 @@ describe('追踪模式配置与导出边界', () => {
 
     const flat = JSON.stringify(attributes);
     expect(flat).toContain('indexSource');
-    expect(flat).toContain('snapshot');
-    for (const key of ['queryEncodeHeadersMs', 'queryEncodeCompleteMs']) {
+    expect(flat).toContain('remote');
+    for (const key of [
+      'queryEncodeHeadersMs',
+      'queryEncodeCompleteMs',
+      'vectorBackend',
+      'vectorActualBackend',
+      'vectorBinding',
+      'vectorIndexType',
+      'vectorResult',
+      'vectorFailure',
+      'vectorRecheckMs',
+      'vectorSearchMs',
+      'vectorEncodeCalls',
+      'vectorSearchCalls'
+    ]) {
       expect(flat).toContain(key);
     }
     expect(flat).not.toContain('换货期限是多久');
     expect(flat).not.toContain('0.1,0.2');
     expect(flat).not.toContain('/mnt/vectors');
     expect(flat).not.toContain('sk-live-secret');
+    expect(flat).not.toContain('10.20.30.40');
+    expect(flat).not.toContain('reader-secret-123456');
+    expect(flat).not.toContain('raw sdk failure');
   });
 
   it('导出端报错时业务仍按原契约完成', async () => {

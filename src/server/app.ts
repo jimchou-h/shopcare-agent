@@ -44,12 +44,21 @@ import {
 } from './faq/corpus.js';
 import {
   createSiliconFlowEmbeddings,
+  DEFAULT_EMBEDDING_DIMENSIONS,
+  DEFAULT_EMBEDDING_MODEL,
   type EmbeddingClient
 } from './faq/vector.js';
 import {
   loadRuntimePolicyVectorIndex,
+  milvusUnverifiedPolicyVectorIndex,
   type PolicyVectorIndexLoad
 } from './faq/policy-vectors/runtime.js';
+import {
+  createMilvusVectorStore,
+  createOnlinePolicyVectorRuntime,
+  type OnlinePolicyVectorRuntime,
+  type VectorStore
+} from './faq/policy-vectors/index.js';
 import {
   createSiliconFlowRerank,
   type RerankClient
@@ -75,6 +84,13 @@ export interface BuildAppOptions {
   embeddingClient?: EmbeddingClient;
   /** 实例级预计算索引加载结果替身；未提供时按配置路径在启动时只读加载一次。 */
   policyVectorIndex?: PolicyVectorIndexLoad;
+  /** 显式向量后端实例替身；未提供且选择 Milvus 时构造只读查询适配器。 */
+  vectorStore?: VectorStore;
+  /** 在线绑定运行时替身；未提供且显式选择 Milvus 时构造周期复核运行时。 */
+  onlinePolicyVectorRuntime?: OnlinePolicyVectorRuntime;
+  /** 测试可缩短 Milvus 复核间隔与绑定寿命；生产使用默认 30 秒/90 秒。 */
+  policyVectorRecheckIntervalMs?: number;
+  policyVectorBindingTtlMs?: number;
   /** 重排适配器替身；未提供且显式启用重排并有 Key 时构造官方适配器。 */
   rerankClient?: RerankClient;
   /** 仅用于同题评测。只变更交给精排器的候选数，生成预算不变。 */
@@ -268,13 +284,47 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   // 绝不在访客请求内重建或外呼。模型与维度按实际查询适配器核对，禁止混用向量空间。
   const policyVectorIndex =
     options.policyVectorIndex ??
-    loadRuntimePolicyVectorIndex({
-      path: config.policyVectorIndexPath,
-      index: POLICY_INDEX,
-      ...(embeddingClient
-        ? { expected: { model: embeddingClient.model, dimensions: embeddingClient.dimensions } }
-        : {})
+    (config.milvusVector
+      ? milvusUnverifiedPolicyVectorIndex()
+      : loadRuntimePolicyVectorIndex({
+          path: config.policyVectorIndexPath,
+          index: POLICY_INDEX,
+          ...(embeddingClient
+            ? { expected: { model: embeddingClient.model, dimensions: embeddingClient.dimensions } }
+            : {})
+        }));
+  // 显式 Milvus 只构造只读适配器；工厂不导入 SDK，首次读写绑定或搜索时才连接。
+  const vectorStore =
+    options.vectorStore ??
+    (config.milvusVector ? createMilvusVectorStore({ config: config.milvusVector }) : undefined);
+  const onlinePolicyVectorRuntime =
+    options.onlinePolicyVectorRuntime ??
+    (config.milvusVector && vectorStore
+      ? createOnlinePolicyVectorRuntime({
+          store: vectorStore,
+          target: config.milvusVector,
+          index: POLICY_INDEX,
+          model: embeddingClient?.model ?? config.embeddingModel ?? DEFAULT_EMBEDDING_MODEL,
+          dimensions: embeddingClient?.dimensions ?? DEFAULT_EMBEDDING_DIMENSIONS,
+          ...(options.policyVectorRecheckIntervalMs !== undefined
+            ? { recheckIntervalMs: options.policyVectorRecheckIntervalMs }
+            : {}),
+          ...(options.policyVectorBindingTtlMs !== undefined
+            ? { bindingTtlMs: options.policyVectorBindingTtlMs }
+            : {})
+        })
+      : undefined);
+  onlinePolicyVectorRuntime?.start();
+  if (onlinePolicyVectorRuntime) {
+    app.addHook('onClose', async () => {
+      onlinePolicyVectorRuntime.stop();
     });
+  }
+  if (vectorStore && !options.vectorStore) {
+    app.addHook('onClose', async () => {
+      await vectorStore.close();
+    });
+  }
 
   // 重排默认关闭；只有显式开启且有凭证时才构造官方适配器。
   const rerankClient =
@@ -291,7 +341,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     const strategy = config.retrievalStrategy ?? 'rule';
     let retrievalNote = '';
     if (strategy !== 'rule' && strategy !== 'bm25') {
-      if (policyVectorIndex.status === 'unavailable') {
+      if (config.milvusVector) {
+        const milvusState = onlinePolicyVectorRuntime?.status().state;
+        if (milvusState === 'verified') {
+          retrievalNote = '（Milvus 已核验）';
+        } else if (milvusState === 'unavailable') {
+          retrievalNote = '（Milvus 不可用，回退 BM25）';
+        } else {
+          retrievalNote = '（Milvus 已配置，核验中）';
+        }
+      } else if (policyVectorIndex.status === 'unavailable') {
         retrievalNote = '（预计算索引不可用，回退 BM25）';
       } else if (!embeddingClient) {
         retrievalNote = '（缺少 SiliconFlow 凭证，回退 BM25）';
@@ -498,7 +557,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       observePolicyCandidates: options.production ? undefined : options.observePolicyCandidates,
       candidateSelection: options.production ? undefined : options.candidateSelection,
       generate,
-      policyVectorIndex
+      policyVectorIndex,
+      vectorStore,
+      onlinePolicyVectorRuntime
     },
     policyPreclassificationEnabled: config.policyPreclassificationEnabled,
     answerCache: answerCacheRuntime,

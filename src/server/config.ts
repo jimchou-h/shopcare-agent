@@ -93,6 +93,45 @@ export type RetrievalStrategy = 'rule' | 'bm25' | 'vector' | 'rrf' | 'rrf-rerank
  */
 export type PolicyAnswerChain = 'legacy' | 'rewrite' | 'candidate' | 'simplified';
 
+/** 政策向量后端：Memory 为默认，只有显式选择 Milvus 才加载 SDK 或连接远端。 */
+export type PolicyVectorBackend = 'memory' | 'milvus';
+
+/** Milvus 索引参数；默认 COSINE + FLAT，HNSW 必须显式选择并校验全部参数。 */
+export interface MilvusIndexConfig {
+  type: 'FLAT' | 'HNSW';
+  metricType: 'COSINE';
+  m?: number;
+  efConstruction?: number;
+  ef?: number;
+}
+
+/**
+ * 服务端 Milvus 只读配置。凭证只进入 SDK 鉴权头，不进入响应、日志或追踪；
+ * 管理/引导身份仅由离线命令读取，不在应用进程解析。
+ */
+export interface MilvusVectorConfig extends MilvusVectorTarget {
+  username: string;
+  password: string;
+}
+
+export interface MilvusVectorTarget {
+  address: string;
+  database: string;
+  alias: string;
+  collectionPrefix: string;
+  timeoutMs: number;
+  index: MilvusIndexConfig;
+}
+
+/** 本地隔离向量的默认目标；应用显式选择 Milvus 时仍要求写出地址、库与 Alias。 */
+export const DEFAULT_MILVUS_VECTOR_TARGET = {
+  address: 'http://127.0.0.1:19530',
+  database: 'shopcare_policy',
+  alias: 'shopcare_policy_vectors',
+  collectionPrefix: 'shopcare_policy_',
+  timeoutMs: 3000
+} as const;
+
 /** 已审核问法直答开关；问法与文案在冻结文件里维护，浏览器不能覆盖。 */
 export interface DirectAnswerConfig {
   enabled: boolean;
@@ -136,6 +175,10 @@ export interface ServerConfig {
   embeddingModel?: string;
   /** 预计算政策向量文件路径；未设置或空串时沿用逐次在线编码，作为回滚路径。 */
   policyVectorIndexPath?: string;
+  /** 政策向量后端；缺省沿用 Memory，显式 milvus 需要完整连接与只读身份配置。 */
+  policyVectorBackend?: PolicyVectorBackend;
+  /** Milvus 只读连接与索引设置；只在显式选择 Milvus 时存在。 */
+  milvusVector?: MilvusVectorConfig;
   /** RRF 之后是否启用重排；缺省关闭，收益不足不改变默认。 */
   rerankEnabled?: boolean;
   /** 重排模型名；缺省使用 BAAI/bge-reranker-v2-m3。 */
@@ -286,6 +329,160 @@ export function parseRetrievalStrategy(
     throw new ConfigError('retrievalStrategy 只支持 rule、bm25、vector、rrf 或 rrf-rerank。');
   }
   return normalized as RetrievalStrategy;
+}
+
+/** 解析政策向量后端；未设置回到 Memory，未知取值在启动前失败。 */
+export function parsePolicyVectorBackend(value: string | undefined): PolicyVectorBackend | undefined {
+  const normalized = value?.trim().toLowerCase();
+  if (!normalized) {
+    return undefined;
+  }
+  if (normalized !== 'memory' && normalized !== 'milvus') {
+    throw new ConfigError('POLICY_VECTOR_BACKEND 只支持 memory 或 milvus。');
+  }
+  return normalized;
+}
+
+const MILVUS_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const MILVUS_PREFIX = /^[a-z][a-z0-9_]{0,47}$/;
+const MILVUS_USERNAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+function parseMilvusNumber(
+  value: string | undefined,
+  name: string,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  const parsed = value?.trim() ? Number(value.trim()) : fallback;
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    throw new ConfigError(`${name} 只接受 ${min} 到 ${max} 之间的整数。`);
+  }
+  return parsed;
+}
+
+function parseMilvusAddress(value: string | undefined): string {
+  const raw = value?.trim();
+  if (!raw) {
+    throw new ConfigError('POLICY_VECTOR_BACKEND=milvus 需要配置 MILVUS_ADDRESS。');
+  }
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new ConfigError('MILVUS_ADDRESS 必须是合法的 http:// 或 https:// 地址。');
+  }
+  if (
+    (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+    !url.hostname ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    (url.pathname !== '/' && url.pathname !== '')
+  ) {
+    throw new ConfigError('MILVUS_ADDRESS 必须是合法的 http:// 或 https:// 地址。');
+  }
+  return url.origin;
+}
+
+function parseMilvusIdentifier(value: string | undefined, name: string, fallback?: string): string {
+  const candidate = value?.trim() || fallback;
+  if (!candidate) {
+    throw new ConfigError(`POLICY_VECTOR_BACKEND=milvus 需要配置 ${name}。`);
+  }
+  if (!MILVUS_IDENTIFIER.test(candidate)) {
+    throw new ConfigError(`${name} 只支持字母、数字和下划线，以字母或下划线开头，最多 64 字符。`);
+  }
+  return candidate;
+}
+
+/** 解析共享的 Milvus 目标与索引参数；管理命令可用本地默认目标补齐未设置的连接名。 */
+export function parseMilvusVectorTarget(
+  env: NodeJS.ProcessEnv,
+  options: { allowDefaults: boolean }
+): MilvusVectorTarget {
+  const fallback = options.allowDefaults ? DEFAULT_MILVUS_VECTOR_TARGET : undefined;
+  const address = parseMilvusAddress(env.MILVUS_ADDRESS ?? fallback?.address);
+  const database = parseMilvusIdentifier(env.MILVUS_DATABASE, 'MILVUS_DATABASE', fallback?.database);
+  const alias = parseMilvusIdentifier(env.MILVUS_ALIAS, 'MILVUS_ALIAS', fallback?.alias);
+  const prefixInput = env.MILVUS_COLLECTION_PREFIX?.trim() || fallback?.collectionPrefix || 'shopcare_policy_';
+  if (!MILVUS_PREFIX.test(prefixInput)) {
+    throw new ConfigError('MILVUS_COLLECTION_PREFIX 只支持小写字母、数字和下划线，以小写字母开头，最多 48 字符。');
+  }
+  const timeoutMs = parseMilvusNumber(
+    env.MILVUS_TIMEOUT_MS,
+    'MILVUS_TIMEOUT_MS',
+    fallback?.timeoutMs ?? DEFAULT_MILVUS_VECTOR_TARGET.timeoutMs,
+    100,
+    60_000
+  );
+  const indexType = (env.MILVUS_INDEX_TYPE?.trim() || 'FLAT').toUpperCase();
+  if (indexType !== 'FLAT' && indexType !== 'HNSW') {
+    throw new ConfigError('MILVUS_INDEX_TYPE 只支持 FLAT 或 HNSW。');
+  }
+  const index: MilvusIndexConfig = { type: indexType, metricType: 'COSINE' };
+  const hnswKeys = ['MILVUS_HNSW_M', 'MILVUS_HNSW_EF_CONSTRUCTION', 'MILVUS_HNSW_EF'] as const;
+  if (indexType === 'FLAT') {
+    if (hnswKeys.some((key) => env[key]?.trim())) {
+      throw new ConfigError(
+        'MILVUS_INDEX_TYPE=FLAT 时不能设置 MILVUS_HNSW_M、MILVUS_HNSW_EF_CONSTRUCTION 或 MILVUS_HNSW_EF。'
+      );
+    }
+  } else {
+    index.m = parseMilvusNumber(env.MILVUS_HNSW_M, 'MILVUS_HNSW_M', 16, 2, 64);
+    index.efConstruction = parseMilvusNumber(
+      env.MILVUS_HNSW_EF_CONSTRUCTION,
+      'MILVUS_HNSW_EF_CONSTRUCTION',
+      200,
+      1,
+      4096
+    );
+    index.ef = parseMilvusNumber(env.MILVUS_HNSW_EF, 'MILVUS_HNSW_EF', 64, 10, 4096);
+  }
+  return {
+    address,
+    database,
+    alias,
+    collectionPrefix: prefixInput,
+    timeoutMs,
+    index
+  };
+}
+
+/**
+ * 解析应用只读 Milvus 配置。
+ *
+ * 应用不能复用管理或默认 root 身份，也不能同时指向 Memory 制品文件；
+ * 错误只报告变量名与允许形式，不回显地址、用户名或口令。
+ */
+export function parseMilvusVectorConfig(
+  env: NodeJS.ProcessEnv,
+  policyVectorIndexPath?: string
+): MilvusVectorConfig {
+  if (policyVectorIndexPath) {
+    throw new ConfigError('POLICY_VECTOR_BACKEND=milvus 不能与 POLICY_VECTOR_INDEX_PATH 同时使用。');
+  }
+  const target = parseMilvusVectorTarget(env, { allowDefaults: false });
+  const username = env.MILVUS_USERNAME?.trim();
+  if (!username) {
+    throw new ConfigError('POLICY_VECTOR_BACKEND=milvus 需要配置 MILVUS_USERNAME。');
+  }
+  if (username.toLowerCase() === 'root') {
+    throw new ConfigError('MILVUS_USERNAME 不能使用 Milvus 默认管理身份 root。');
+  }
+  if (!MILVUS_USERNAME.test(username)) {
+    throw new ConfigError('MILVUS_USERNAME 只支持字母、数字和下划线，以字母开头，最多 64 字符。');
+  }
+  const rawPassword = env.MILVUS_PASSWORD;
+  if (!rawPassword || !rawPassword.trim()) {
+    throw new ConfigError('POLICY_VECTOR_BACKEND=milvus 需要配置 MILVUS_PASSWORD。');
+  }
+  const password = rawPassword.trim();
+  if (password.length < 12 || password === 'Milvus' || password === username) {
+    throw new ConfigError('MILVUS_PASSWORD 至少 12 字符，且不能使用默认口令或与用户名相同。');
+  }
+  return { ...target, username, password };
 }
 
 /** 直答缺省关闭；只接受服务端显式开关，浏览器与其它来源不能覆盖。 */
@@ -485,6 +682,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const embeddingModel = env.EMBEDDING_MODEL?.trim() || undefined;
   // 空串按未设置处理：显式撤销路径并重启即可回到逐次在线编码的原路线。
   const policyVectorIndexPath = env.POLICY_VECTOR_INDEX_PATH?.trim() || undefined;
+  const policyVectorBackend = parsePolicyVectorBackend(env.POLICY_VECTOR_BACKEND);
+  const milvusVector = policyVectorBackend === 'milvus'
+    ? parseMilvusVectorConfig(env, policyVectorIndexPath)
+    : undefined;
   const rerankEnabled = env.RERANK_ENABLED?.trim().toLowerCase() === 'true';
   const rerankModel = env.RERANK_MODEL?.trim() || undefined;
   const directAnswer = rawMode === 'deepseek' ? parseDirectAnswerConfig(env) : undefined;
@@ -505,6 +706,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
       ...(embeddingModel ? { embeddingModel } : {}),
       ...(policyVectorIndexPath ? { policyVectorIndexPath } : {}),
+      ...(policyVectorBackend ? { policyVectorBackend } : {}),
+      ...(milvusVector ? { milvusVector } : {}),
       ...(rerankEnabled ? { rerankEnabled } : {}),
       ...(rerankModel ? { rerankModel } : {}),
       ...traceConfig,
@@ -533,6 +736,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
     ...(embeddingModel ? { embeddingModel } : {}),
     ...(policyVectorIndexPath ? { policyVectorIndexPath } : {}),
+    ...(policyVectorBackend ? { policyVectorBackend } : {}),
+    ...(milvusVector ? { milvusVector } : {}),
     ...(rerankEnabled ? { rerankEnabled } : {}),
     ...(rerankModel ? { rerankModel } : {}),
     ...(directAnswer ? { directAnswer } : {}),

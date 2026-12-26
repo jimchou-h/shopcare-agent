@@ -32,6 +32,7 @@ export const POLICY_VECTOR_ERROR_CODES = {
   artifactTooLarge: 'policy_vector_artifact_too_large',
   outputConflict: 'policy_vector_output_conflict',
   verificationFailed: 'policy_vector_verification_failed',
+  backendUnavailable: 'policy_vector_backend_unavailable',
   ioFailed: 'policy_vector_io_failed'
 } as const;
 

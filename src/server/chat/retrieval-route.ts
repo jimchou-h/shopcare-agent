@@ -1,5 +1,6 @@
 import type { PolicyAnswerChain, RetrievalStrategy } from '../config.js';
 import type { ContextualTraceSummary } from '../policy/contextual-query-rewrite.js';
+import type { OnlineVectorMeta } from '../faq/policy-vectors/online.js';
 
 /**
  * 实际执行的检索路线。与"配置的策略"分离：
@@ -50,6 +51,8 @@ export interface RetrievalObservation {
   rerankMs?: number;
   /** 上下文改写摘要；只含固定组别、实际路径、降级原因、条款 ID、计数与耗时。 */
   contextual?: ContextualTraceSummary;
+  /** 显式向量后端的绑定、计数与耗时事实；Memory 路径不填。 */
+  vector?: OnlineVectorMeta;
 }
 
 /** 路线观测器由服务端调用方注入，不进入 HTTP 响应，避免暴露内部实现。 */

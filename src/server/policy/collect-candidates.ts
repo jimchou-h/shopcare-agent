@@ -16,7 +16,17 @@ import {
   type EmbeddingClient,
   type VectorIndex
 } from '../faq/vector.js';
+import type { RankedCandidate } from '../faq/bm25.js';
 import { corpusSignatureOf, type PolicyVectorIndexLoad } from '../faq/policy-vectors/runtime.js';
+import {
+  searchOnlinePolicyVectors,
+  skippedVectorMeta,
+  stableVectorFailure,
+  vectorTraceAttributes,
+  type OnlinePolicyVectorRuntime,
+  type OnlineVectorMeta
+} from '../faq/policy-vectors/online.js';
+import type { VectorStore } from '../faq/policy-vectors/store.js';
 import { POLICY_RERANK_POOL, reciprocalRankFusion, rerankCandidates, type RerankClient } from '../faq/hybrid.js';
 import {
   contextualRerankQuery,
@@ -77,6 +87,10 @@ export interface AnswerChatDeps {
    * 只提供文档向量，不授予访问权；注入语料与索引语料不一致时禁止复用。
    */
   policyVectorIndex?: PolicyVectorIndexLoad;
+  /** 可选向量后端查询适配器；当前 Memory 路径不消费它，供共享召回显式接入。 */
+  vectorStore?: VectorStore;
+  /** 显式 Milvus 后端的只读在线绑定运行时；缺省沿用 Memory 路径。 */
+  onlinePolicyVectorRuntime?: OnlinePolicyVectorRuntime;
   rerankEnabled?: boolean;
   rerankClient?: RerankClient;
   /** 简化链路的精排输入对照。普通政策和联合问答的入模预算各自独立。 */
@@ -113,6 +127,7 @@ export interface AnswerChatDeps {
 export type DocumentIndexSource =
   | { readonly kind: 'online' }
   | { readonly kind: 'reuse'; readonly index: VectorIndex }
+  | { readonly kind: 'remote'; readonly runtime: OnlinePolicyVectorRuntime }
   | { readonly kind: 'unavailable'; readonly reason: string };
 
 /** 注入语料、不同权限集合或不匹配子集不得借用全库向量，一律按不可用处理。 */
@@ -121,6 +136,9 @@ export function resolveDocumentIndexSource(
   corpus: readonly FaqEntry[],
   corpusVersion: string
 ): DocumentIndexSource {
+  if (deps.onlinePolicyVectorRuntime) {
+    return { kind: 'remote', runtime: deps.onlinePolicyVectorRuntime };
+  }
   const load = deps.policyVectorIndex;
   if (!load || load.status === 'unset') {
     return { kind: 'online' };
@@ -152,6 +170,159 @@ export async function documentIndexFor(
     : vectorIndex(corpus, corpusVersion, client);
 }
 
+interface VectorCandidateRetrieval {
+  lists: RankedCandidate[][];
+  used: boolean;
+  reason?: string;
+  meta?: OnlineVectorMeta;
+}
+
+/** 只用于脱敏观测：优先看显式 Milvus 运行时，否则沿用 Memory。 */
+function selectedVectorBackend(deps: AnswerChatDeps): 'memory' | 'milvus' {
+  return deps.onlinePolicyVectorRuntime ? 'milvus' : 'memory';
+}
+
+/** 非向量策略或未进入向量阶段时仍记录选定与跳过事实。 */
+export function vectorSkipMeta(deps: AnswerChatDeps): OnlineVectorMeta {
+  return skippedVectorMeta(selectedVectorBackend(deps));
+}
+
+/**
+ * 共享政策召回的向量分支。
+ *
+ * Memory 路径沿用预计算文件或在线构建；显式 Milvus 路径复用一轮只读绑定并严格映射
+ * 本地公开条款。任一失败只返回整批空结果与稳定原因，由既有 BM25 证据链接管。
+ * 两条路径都记录选定/实际后端、查询编码与搜索次数、耗时与稳定降级原因。
+ */
+async function retrieveVectorCandidates(
+  queries: readonly string[],
+  deps: AnswerChatDeps,
+  corpus: readonly FaqEntry[],
+  source: DocumentIndexSource
+): Promise<VectorCandidateRetrieval> {
+  const empty = () => queries.map(() => [] as RankedCandidate[]);
+  if (source.kind === 'remote') {
+    if (!deps.embeddingClient) {
+      return {
+        lists: empty(),
+        used: false,
+        reason: '向量适配器未配置',
+        meta: {
+          backend: 'milvus',
+          actualBackend: 'bm25',
+          encodeCalls: 0,
+          searchCalls: 0,
+          result: 'degraded',
+          failure: '向量适配器未配置'
+        }
+      };
+    }
+    const outcome = await searchOnlinePolicyVectors({
+      runtime: source.runtime,
+      embeddingClient: deps.embeddingClient,
+      corpus,
+      corpusVersion: FAQ_CORPUS_VERSION,
+      queries
+    });
+    return {
+      lists: outcome.used ? outcome.candidates : empty(),
+      used: outcome.used,
+      ...(outcome.reason ? { reason: outcome.reason } : {}),
+      meta: outcome.meta
+    };
+  }
+  if (source.kind === 'unavailable') {
+    return {
+      lists: empty(),
+      used: false,
+      reason: source.reason,
+      meta: {
+        backend: 'memory',
+        actualBackend: 'bm25',
+        encodeCalls: 0,
+        searchCalls: 0,
+        result: 'degraded',
+        failure: stableVectorFailure(source.reason)
+      }
+    };
+  }
+  if (!deps.embeddingClient) {
+    return {
+      lists: empty(),
+      used: false,
+      reason: '向量适配器未配置',
+      meta: {
+        backend: 'memory',
+        actualBackend: 'bm25',
+        encodeCalls: 0,
+        searchCalls: 0,
+        result: 'degraded',
+        failure: '向量适配器未配置'
+      }
+    };
+  }
+  let queryEncodeCalls = 0;
+  let searchCalls = 0;
+  const searchStarted = performance.now();
+  try {
+    const client = deps.embeddingClient;
+    const index = source.kind === 'reuse'
+      ? source.index
+      : await documentIndexFor(source, corpus, FAQ_CORPUS_VERSION, client);
+    // 只统计查询编码调用；在线构建文档索引的外呼由既有 timing 字段单列。
+    const countingClient: EmbeddingClient = {
+      ...client,
+      embed: async (inputs) => {
+        queryEncodeCalls += 1;
+        return client.embed(inputs);
+      }
+    };
+    const lists = queries.length === 1
+      ? [await vectorRetrieve(queries[0]!, index, countingClient)]
+      : await vectorRetrieveBatch(queries, index, countingClient);
+    searchCalls = lists.length;
+    const searchMs = Number((performance.now() - searchStarted).toFixed(3));
+    return {
+      lists,
+      used: true,
+      meta: {
+        backend: 'memory',
+        actualBackend: 'memory',
+        encodeCalls: queryEncodeCalls,
+        encodedQueries: queries.length,
+        searchCalls,
+        searchMs,
+        result: 'ok'
+      }
+    };
+  } catch (error) {
+    const failure = stableVectorFailure(
+      error instanceof EmbeddingError ? error.reason : '向量适配器异常'
+    );
+    return {
+      lists: empty(),
+      used: false,
+      reason: error instanceof EmbeddingError ? error.reason : '向量适配器异常',
+      meta: {
+        backend: 'memory',
+        actualBackend: 'bm25',
+        encodeCalls: queryEncodeCalls,
+        searchCalls,
+        searchMs: Number((performance.now() - searchStarted).toFixed(3)),
+        result: 'degraded',
+        failure
+      }
+    };
+  }
+}
+
+function indexSourceLabel(source: DocumentIndexSource, remoteUsed?: boolean): 'online' | 'snapshot' | 'unavailable' | 'remote' {
+  if (source.kind === 'remote') return remoteUsed ? 'remote' : 'unavailable';
+  if (source.kind === 'reuse') return 'snapshot';
+  if (source.kind === 'unavailable') return 'unavailable';
+  return 'online';
+}
+
 /** 把检索分支里发生的降级累积下来，最后统一上报一条可核对的路线。 */
 export interface RouteState {
   vectorUsed: boolean;
@@ -170,6 +341,8 @@ export interface RouteState {
   evidenceReason?: EvidenceReasonCode;
   /** 证据判定耗时；与召回耗时分列，便于区分慢在哪一段。 */
   evidenceMs: number;
+  /** 显式 Milvus 后端的脱敏绑定、计数与耗时事实；Memory 路径不填。 */
+  vector?: OnlineVectorMeta;
 }
 
 export interface RouteResolution {
@@ -272,7 +445,8 @@ export function reportRoute(
       ...(deps.answerChain ? { answerChain: deps.answerChain } : {}),
       candidates: state.candidates,
       retrievalMs,
-      ...(reason ? { reason } : {})
+      ...(reason ? { reason } : {}),
+      ...(state.vector ? { vector: state.vector } : {})
     });
   }
 
@@ -284,6 +458,7 @@ export function reportRoute(
       degraded,
       ...(deps.answerChain ? { answerChain: deps.answerChain } : {}),
       ...(reason ? { reason } : {}),
+      ...vectorTraceAttributes(state.vector ?? vectorSkipMeta(deps)),
       ...(state.candidates.length > 0 ? { candidateIds: state.candidates } : {}),
       candidateCount: state.candidates.length
     },
@@ -422,35 +597,19 @@ export async function answerFromHybrid(
   const bm25 = bm25Retrieve(question, corpus, FAQ_CORPUS_VERSION);
   let vectorCandidates: ReturnType<typeof bm25Retrieve> = [];
   const documentSource = resolveDocumentIndexSource(deps, corpus, FAQ_CORPUS_VERSION);
-  // 索引来源只记枚举：snapshot 命中预计算、online 逐次编码、unavailable 降级。
-  recordIndexSource(
-    documentSource.kind === 'reuse'
-      ? 'snapshot'
-      : documentSource.kind === 'unavailable'
-        ? 'unavailable'
-        : 'online'
-  );
-  if (documentSource.kind === 'unavailable') {
-    // 已启用预计算但索引不可用：不编码问题、不重建，避免用查询去匹配无效索引。
-    routeState.vectorReason = documentSource.reason;
-  } else if (!deps.embeddingClient) {
-    routeState.vectorReason = '向量适配器未配置';
+  // 索引来源只记枚举：snapshot 命中预计算、remote 已验物理集、unavailable 降级。
+  recordIndexSource(indexSourceLabel(documentSource));
+  const retrieved = await retrieveVectorCandidates([question], deps, corpus, documentSource);
+  routeState.vector = retrieved.meta;
+  if (documentSource.kind === 'remote') {
+    recordIndexSource(indexSourceLabel(documentSource, retrieved.used));
+  }
+  if (retrieved.used) {
+    vectorCandidates = retrieved.lists[0] ?? [];
+    routeState.vectorUsed = true;
   } else {
-    try {
-      const index = await documentIndexFor(
-        documentSource,
-        corpus,
-        FAQ_CORPUS_VERSION,
-        deps.embeddingClient
-      );
-      vectorCandidates = await vectorRetrieve(question, index, deps.embeddingClient);
-      routeState.vectorUsed = true;
-    } catch (error) {
-      // 向量是增强路线：失败时只用 BM25 一路继续融合，并记录原因供评测区分。
-      vectorCandidates = [];
-      routeState.vectorReason =
-        error instanceof EmbeddingError ? error.reason : '向量适配器异常';
-    }
+    // 向量是增强路线：失败时只用 BM25 一路继续融合，并记录原因供评测区分。
+    routeState.vectorReason = retrieved.reason ?? '向量适配器异常';
   }
 
   let fused = reciprocalRankFusion([bm25, vectorCandidates], FAQ_CORPUS_VERSION);
@@ -539,25 +698,19 @@ export async function answerFromVector(
   deps: AnswerChatDeps
 ): Promise<FaqAnswer> {
   const documentSource = resolveDocumentIndexSource(deps, corpus, FAQ_CORPUS_VERSION);
-  recordIndexSource(
-    documentSource.kind === 'reuse'
-      ? 'snapshot'
-      : documentSource.kind === 'unavailable'
-        ? 'unavailable'
-        : 'online'
-  );
-  if (documentSource.kind === 'unavailable') {
-    routeState.vectorReason = documentSource.reason;
+  recordIndexSource(indexSourceLabel(documentSource));
+  const effectiveDeps = deps.embeddingClient === client ? deps : { ...deps, embeddingClient: client };
+  const retrieved = await retrieveVectorCandidates([question], effectiveDeps, corpus, documentSource);
+  routeState.vector = retrieved.meta;
+  if (documentSource.kind === 'remote') {
+    recordIndexSource(indexSourceLabel(documentSource, retrieved.used));
+  }
+  if (!retrieved.used || !client) {
+    routeState.vectorReason = retrieved.reason ?? '向量适配器未配置';
     return answerFromBm25(question, corpus, routeState);
   }
-  if (!client) {
-    routeState.vectorReason = '向量适配器未配置';
-    return answerFromBm25(question, corpus, routeState);
-  }
-  try {
-    // 有效预计算索引只读复用；未启用时才逐次构建精确索引。
-    const index = await documentIndexFor(documentSource, corpus, FAQ_CORPUS_VERSION, client);
-    const candidates = await vectorRetrieve(question, index, client);
+  {
+    const candidates = retrieved.lists[0] ?? [];
     routeState.vectorUsed = true;
     routeState.candidates = candidates.map((candidate) => candidate.id);
     routeState.retrievalMs = Number((performance.now() - routeState.retrievalStart).toFixed(3));
@@ -599,12 +752,6 @@ export async function answerFromVector(
         version: FAQ_CORPUS_VERSION
       }
     };
-  } catch (error) {
-    // 向量是增强路线：任何适配器故障（含替身抛出的普通错误）都降级到 BM25，
-    // 不让第三方依赖影响问答可用性；降级结果仍走同一出处与证据校验。
-    routeState.vectorReason =
-      error instanceof EmbeddingError ? error.reason : '向量适配器异常';
-    return answerFromBm25(question, corpus, routeState);
   }
 }
 
@@ -706,6 +853,7 @@ export async function collectGenerationCandidates(
     reason?: string;
     candidates: string[];
     contextual?: ContextualTraceSummary;
+    vector?: OnlineVectorMeta;
   };
   /** 本轮上下文改写计划（含枚举槽位与改写问）；仅服务端内部传递，不进入公开响应或轨迹原文。 */
   contextualPlan?: ContextualQueryPlan;
@@ -728,15 +876,11 @@ export async function collectGenerationCandidates(
   const chain = deps.answerChain ?? 'legacy';
   // 一次判定本轮文档索引来源；同轮多问段共用同一份只读向量，各自独立编码问题。
   const documentSource = resolveDocumentIndexSource(deps, corpus, FAQ_CORPUS_VERSION);
-  // 规则与 BM25 没有向量外呼，记 unused；其余按解析结果记在线、快照或不可用。
+  // 规则与 BM25 没有向量外呼，记 unused；其余按解析结果记在线、快照、远端或不可用。
   recordIndexSource(
     strategy === 'rule' || strategy === 'bm25'
       ? 'unused'
-      : documentSource.kind === 'reuse'
-        ? 'snapshot'
-        : documentSource.kind === 'unavailable'
-          ? 'unavailable'
-          : 'online'
+      : indexSourceLabel(documentSource)
   );
   // 仅正式简化链 + 混合精排策略具备上下文改写资格；预置、旧链、规则/BM25 保持原行为。
   const eligible =
@@ -818,6 +962,7 @@ export async function collectGenerationCandidates(
   // 与预置模式共用同一套降级判定：生成模式也必须如实记录向量/重排是否失败。
   let vectorUsed = false;
   let vectorReason: string | undefined;
+  let vectorMeta: OnlineVectorMeta | undefined;
   let rerankRequested = false;
   let rerankUsed = false;
   let rerankReason: string | undefined;
@@ -834,32 +979,25 @@ export async function collectGenerationCandidates(
     ranked = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
     settleRetrieval();
   } else if (strategy === 'vector') {
-    if (documentSource.kind === 'unavailable') {
-      // 索引失配时禁止用查询编码去匹配无效索引，也不在线重建。
-      vectorReason = documentSource.reason;
-      ranked = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
-      settleRetrieval();
-    } else if (!deps.embeddingClient) {
-      vectorReason = '向量适配器未配置';
-      ranked = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
-      // 没有适配器也实际跑了 BM25，召回耗时要如实结算，不能记成 0ms。
+    const retrieved = await retrieveVectorCandidates(
+      [retrievalQuestion],
+      deps,
+      corpus,
+      documentSource
+    );
+    vectorMeta = retrieved.meta;
+    if (documentSource.kind === 'remote') {
+      recordIndexSource(indexSourceLabel(documentSource, retrieved.used));
+    }
+    if (retrieved.used) {
+      ranked = retrieved.lists[0] ?? [];
+      vectorUsed = true;
       settleRetrieval();
     } else {
-      try {
-        const index = await documentIndexFor(
-          documentSource,
-          corpus,
-          FAQ_CORPUS_VERSION,
-          deps.embeddingClient
-        );
-        ranked = await vectorRetrieve(retrievalQuestion, index, deps.embeddingClient);
-        vectorUsed = true;
-        settleRetrieval();
-      } catch (error) {
-        vectorReason = error instanceof EmbeddingError ? error.reason : '向量适配器异常';
-        ranked = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
-        settleRetrieval();
-      }
+      // 索引失配或失败时禁止用查询编码去匹配无效索引，也不在线重建。
+      vectorReason = retrieved.reason ?? '向量适配器异常';
+      ranked = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
+      settleRetrieval();
     }
   } else {
     // rrf / rrf-rerank：双路召回后融合，重排失败保留融合排序。
@@ -880,35 +1018,26 @@ export async function collectGenerationCandidates(
       }
       let oVector: ReturnType<typeof bm25Retrieve> = [];
       let rVector: ReturnType<typeof bm25Retrieve> = [];
-      if (documentSource.kind === 'unavailable') {
-        vectorReason = documentSource.reason;
-        effectivePlan = { ...effectivePlan, degradationReason: 'vector_unavailable' };
-      } else if (!deps.embeddingClient) {
-        vectorReason = '向量适配器未配置';
+      const retrieved = await retrieveVectorCandidates(
+        [oQuery, rQuery],
+        deps,
+        corpus,
+        documentSource
+      );
+      vectorMeta = retrieved.meta;
+      if (documentSource.kind === 'remote') {
+        recordIndexSource(indexSourceLabel(documentSource, retrieved.used));
+      }
+      if (!retrieved.used) {
+        // 批量不可用、条数/维度/顺序异常或超时：整批弃用并按 BM25 降级，不拆两次请求。
+        vectorReason = retrieved.reason ?? '向量适配器异常';
         effectivePlan = { ...effectivePlan, degradationReason: 'vector_unavailable' };
       } else {
-        try {
-          const index = await documentIndexFor(
-            documentSource,
-            corpus,
-            FAQ_CORPUS_VERSION,
-            deps.embeddingClient
-          );
-          // 一次 embed([O, R]) 提交两条不同实际查询，按返回位置稳定绑定。
-          const batch = await vectorRetrieveBatch(
-            [oQuery, rQuery], index, deps.embeddingClient
-          );
-          oVector = batch[0] ?? [];
-          rVector = batch[1] ?? [];
-          vectorUsed = true;
-          contextualQueryEncodeCount = 2;
-        } catch (error) {
-          // 批量不可用、条数/维度/顺序异常或超时：整批弃用并按 BM25 降级，不拆两次请求。
-          vectorReason = error instanceof EmbeddingError ? error.reason : '向量适配器异常';
-          oVector = [];
-          rVector = [];
-          effectivePlan = { ...effectivePlan, degradationReason: 'vector_unavailable' };
-        }
+        // 一次 embed([O, R]) 提交两条不同实际查询，按返回位置稳定绑定。
+        oVector = retrieved.lists[0] ?? [];
+        rVector = retrieved.lists[1] ?? [];
+        vectorUsed = true;
+        contextualQueryEncodeCount = 2;
       }
       if (rewriteFailed) {
         ranked = reciprocalRankFusion([oBm25, oVector], FAQ_CORPUS_VERSION, POLICY_RERANK_POOL, [1, 1]);
@@ -928,27 +1057,23 @@ export async function collectGenerationCandidates(
     } else {
       const bm25 = bm25Retrieve(retrievalQuestion, corpus, FAQ_CORPUS_VERSION);
       let vector: ReturnType<typeof bm25Retrieve> = [];
-      if (documentSource.kind === 'unavailable') {
-        vectorReason = documentSource.reason;
-        effectivePlan = { ...effectivePlan, degradationReason: 'vector_unavailable' };
-      } else if (deps.embeddingClient) {
-        try {
-          const index = await documentIndexFor(
-            documentSource,
-            corpus,
-            FAQ_CORPUS_VERSION,
-            deps.embeddingClient
-          );
-          vector = await vectorRetrieve(retrievalQuestion, index, deps.embeddingClient);
-          vectorUsed = true;
-          contextualQueryEncodeCount = 1;
-        } catch (error) {
-          vectorReason = error instanceof EmbeddingError ? error.reason : '向量适配器异常';
-          vector = [];
-          effectivePlan = { ...effectivePlan, degradationReason: 'vector_unavailable' };
-        }
+      const retrieved = await retrieveVectorCandidates(
+        [retrievalQuestion],
+        deps,
+        corpus,
+        documentSource
+      );
+      vectorMeta = retrieved.meta;
+      if (documentSource.kind === 'remote') {
+        recordIndexSource(indexSourceLabel(documentSource, retrieved.used));
+      }
+      if (retrieved.used) {
+        vector = retrieved.lists[0] ?? [];
+        vectorUsed = true;
+        contextualQueryEncodeCount = 1;
       } else {
-        vectorReason = '向量适配器未配置';
+        vectorReason = retrieved.reason ?? '向量适配器异常';
+        vector = [];
         effectivePlan = { ...effectivePlan, degradationReason: 'vector_unavailable' };
       }
       ranked = reciprocalRankFusion([bm25, vector], FAQ_CORPUS_VERSION);
@@ -1027,7 +1152,8 @@ export async function collectGenerationCandidates(
     degraded: resolvedRoute.degraded,
     ...(resolvedRoute.reason ? { reason: resolvedRoute.reason } : {}),
     candidates: ranked.map((candidate) => candidate.id),
-    ...(recordContextual ? { contextual: contextualSummary } : {})
+    ...(recordContextual ? { contextual: contextualSummary } : {}),
+    ...(vectorMeta ? { vector: vectorMeta } : { vector: vectorSkipMeta(deps) })
   };
   const rerankMeta =
     beforeRerank !== undefined

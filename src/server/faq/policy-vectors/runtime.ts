@@ -4,7 +4,11 @@ import { redactPolicyText } from '../../guardrails/redact.js';
 import { entryText, type VectorIndex } from '../vector.js';
 import { publicEntries } from './artifact.js';
 import { verifyPolicyVectorFile } from './verify.js';
-import type { PolicyVectorArtifact, PolicyVectorErrorCode } from './types.js';
+import {
+  POLICY_VECTOR_ERROR_CODES,
+  type PolicyVectorArtifact,
+  type PolicyVectorErrorCode
+} from './types.js';
 
 /**
  * 实例级只读文档向量索引及其语料身份。
@@ -113,4 +117,18 @@ export function loadRuntimePolicyVectorIndex(
     return unavailable(result.code);
   }
   return { status: 'ready', value: readyPolicyVectorIndex(result.artifact, options.index) };
+}
+
+/**
+ * 显式选择 Milvus 但尚无已核验物理绑定时使用的结果。
+ *
+ * 请求按既有规则整批走 BM25，不编码查询、不加载 SDK、不误报远端就绪；
+ * 实际只读绑定、周期复核、降级与恢复由 `online.ts` 的在线运行时接管。
+ */
+export function milvusUnverifiedPolicyVectorIndex(): PolicyVectorIndexLoad {
+  return {
+    status: 'unavailable',
+    code: POLICY_VECTOR_ERROR_CODES.backendUnavailable,
+    reason: 'policy_vector_backend_unavailable:milvus_binding_unverified'
+  };
 }

@@ -45,7 +45,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | --- | --- |
 | 跟读一次请求 | [从页面到业务处理与回归测试](docs/operations.md#项目结构与导航) · [前后端工程速查](docs/shopcare-knowledge.md) |
 | 理解方案和取舍 | [Agent 设计与流程图](docs/agent-design/README.md) · [实验结果与失败案例](docs/shopcare-tradeoffs-and-evaluation.md) · [架构决策](docs/adr/) |
-| 配置和部署 | [配置参考](docs/runtime-configuration.md) · [开发端口](docs/operations.md#开发模式热更新) · [Docker 部署](docs/operations.md#docker-部署) · [政策向量预计算](docs/deployment-policy-vectors.md) |
+| 配置和部署 | [配置参考](docs/runtime-configuration.md) · [开发端口](docs/operations.md#开发模式热更新) · [Docker 部署](docs/operations.md#docker-部署) · [政策向量预计算](docs/deployment-policy-vectors.md) · [政策向量库](docs/vector-store.md) |
 | 复核未解决的回复 | [查看反馈与登记验证](docs/operations.md#未解决反馈) |
 | 排查回复异常 | [按 Trace ID 定位](docs/tracing.md) · [测试与构建](docs/operations.md#检查) |
 | 验证 AI 和售后流程 | [Promptfoo 快速回归](docs/operations.md#客服评测基线) · [扩展开发集与专项](docs/operations.md#公开扩展开发集) · [新增同类题](docs/operations.md#新增同类题的最小步骤与例外要求) · [语义裁判](docs/operations.md#政策语义复核) · [售后任务](docs/agent-task-baseline.md) |
@@ -66,6 +66,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [CONTEXT.md](CONTEXT.md) | 领域术语表：顾客咨询、咨询焦点与办理对象的口径 |
 | [Dockerfile](Dockerfile) | 应用镜像构建步骤与运行入口 |
 | [docker-compose.yml](docker-compose.yml) | app、orders-mcp 与可选 redis 的服务编排 |
+| [compose.vector.yaml](compose.vector.yaml) | 独立本机 Milvus、etcd、MinIO 与可选 Attu 的隔离编排，固定镜像且不共用业务卷 |
 | [package.json](package.json) | 包命令、依赖与引擎版本清单 |
 | [eslint.config.cjs](eslint.config.cjs) | 按执行环境配置 JS、TS 和 React 检查，见[检查说明](docs/operations.md#检查) |
 | [.stylelintrc.cjs](.stylelintrc.cjs) | 接入共享 CSS 规则并保留非法色值检查 |
@@ -195,8 +196,13 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [build.ts](src/server/faq/policy-vectors/build.ts) | 政策文档向量的离线构建 |
 | [cli.ts](src/server/faq/policy-vectors/cli.ts) | 向量构建命令行入口 |
 | [index.ts](src/server/faq/policy-vectors/index.ts) | 政策向量模块公共导出 |
+| [milvus-store.ts](src/server/faq/policy-vectors/milvus-store.ts) | 显式 Milvus 只读查询与物理集合元数据核验适配器，动态加载官方 SDK |
+| [online.ts](src/server/faq/policy-vectors/online.ts) | 在线物理绑定、指纹核验、周期复核、整批降级与恢复，以及共享召回计数 |
+| [publish.ts](src/server/faq/policy-vectors/publish.ts) | 全量政策向量发布、持久未决 Alias 保护、兼容回滚与受控清理 |
 | [runtime.ts](src/server/faq/policy-vectors/runtime.ts) | 实例级索引加载、签名校验与三态结果 |
+| [store.ts](src/server/faq/policy-vectors/store.ts) | 轻量 VectorStore 查询与只读核验契约、严格结果校验与 Memory 适配器 |
 | [types.ts](src/server/faq/policy-vectors/types.ts) | 向量索引与制品的类型 |
+| [vector-cli.ts](src/server/faq/policy-vectors/vector-cli.ts) | 隔离 Milvus 栈与发布/回滚/清理/状态/恢复命令入口及本地状态 |
 | [verify.ts](src/server/faq/policy-vectors/verify.ts) | 向量制品一致性与版本校验 |
 
 </details>
@@ -499,6 +505,8 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [verify-local.mjs](scripts/verify-local.mjs) | 本机 MCP 链路端到端检查 |
 | [check-structure.mjs](scripts/check-structure.mjs) | 只读核对 README 文件索引与工作树是否一致 |
 | [lint.mjs](scripts/lint.mjs) | 按目录选择源码并输出规则检查报告，保留 lib 下的样式文件 |
+| [vector.ts](scripts/vector.ts) | 隔离政策向量栈与发布维护命令行入口：启动、初始化、诊断、发布、回滚、清理、保留数据停止与真实集成入口 |
+| [vector-integration.ts](scripts/vector-integration.ts) | 真实本机 Milvus 集成：V1–V3 全量发布、索引兼容回滚与受保护清理、错行/半写/受限/权限撤销、PID 证明恢复、重启回读、在线绑定与严格评测，仅操作专用集成命名空间并自动清理 |
 
 </details>
 
@@ -516,6 +524,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [parity.ts](scripts/eval/parity.ts) | 评测迁移的逐计划键等价核对：五类判定守恒与换题、缺题、重复、错组、归因差异检出 |
 | [generation-replay.ts](scripts/eval/generation-replay.ts) | 旧生成样本按 ID 经真实业务链路回放，逐项核对状态、引用与脱敏 |
 | [specialized.ts](scripts/eval/specialized.ts) | 按公开子集对照检索策略、回答链路，回放生成故障并核对漏测 |
+| [vector-strict.ts](scripts/eval/vector-strict.ts) | 政策向量后端严格评测：固定样例分组报告 Milvus 成功、远端不可用、绑定失配、BM25、合法空候选、直答与暖缓存的分母与退出码；默认离线替身，显式 service 在真实服务逐组注入故障且意外成功不得记 passed |
 | [report.ts](scripts/eval/report.ts) | 策略与回答链路专项对照的 Markdown 格式器 |
 | [release.ts](scripts/eval/release.ts) | 发布评测入口 |
 | [release-decision.ts](scripts/eval/release-decision.ts) | 发布决策判定 |

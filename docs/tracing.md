@@ -69,6 +69,7 @@ grep '<trace-id>' trace.log | jq .
 | `chat.policy_plan` | `modelPlanKind`、`planKind`、`itemCount`、`splitConfidence`、`planReason`、`planDetail` | 仅历史离线回放记录分类器给出的数量判断和计划，正式请求记录 `chat.intent_route` |
 | `chat.route` | `capability`、`outcome`、`step`、`flowId`、`memoryDecision` | 本轮由查单、换货、改地址还是政策问答处理；商品单问与商品政策联合问答另记本次咨询记忆决策 |
 | `retrieval.candidates` | `requested`、`actualRoute`、`degraded`、`reason`、`candidateIds`、`candidateCount`、`itemId` | 实际走完的检索路线与候选名次；双诉求每项独立记录且带服务端分配的子项 ID |
+| `retrieval.candidates`（向量后端） | `indexSource`、`vectorBackend`、`vectorActualBackend`、`vectorBinding`、`vectorIndexType`、`vectorResult`、`vectorEncodeCalls`、`vectorEncodedQueries`、`vectorSearchCalls`、`vectorRecheckMs`、`vectorSearchMs`、`vectorRawHits`、`vectorCandidateCount`、`vectorFailure` | 选定后端与实际执行后端分开记录；`vectorBinding` 只放安全发布标识（`pub_*`），降级原因用稳定码；直答、暖缓存、规则与仅 BM25 记 `vectorResult=skipped`、`vectorActualBackend=none` 与零编码零搜索，不冒充已执行 |
 | `retrieval.rerank` | `applied`、`reason`、`beforeIds`、`afterIds` | 重排是否生效，以及前后的名次变化 |
 | `evidence.decision` | `decision`、`evidenceId`、`evidenceIds`、`reasonCode`、`itemId`、`itemReason` | 实际采用的依据或澄清原因；多来源记录所有已核验的条款 ID |
 | `direct.answer` | `decision`、`reason` | 已审核问法是否直答，以及未命中时的具体原因 |
@@ -90,6 +91,19 @@ grep '<trace-id>' trace.log | jq .
 开启直答时，`direct.answer.reason` 使用固定枚举：`direct_selected`、`direct_disabled`、`direct_not_matched`、`direct_clause_unavailable`、`direct_not_covered`；`decision=direct` 表示该轮在检索前命中冻结问法，没有调用检索、精排和模型。
 
 开启答案缓存时，`cache.lookup` 的 `decision` 为 `hit`（命中）、`miss`（未命中）、`skip`（资格不足或未生成）、`write`（已写入）或 `error`（读取故障）；`reason` 只使用固定枚举：`cache_hit`、`cache_miss`、`cache_ineligible`、`cache_unavailable`、`cache_read_failed`、`cache_read_timeout`、`cache_invalid_payload`、`cache_stale`、`cache_expired`、`cache_clause_unavailable`、`cache_clause_inapplicable`、`cache_clause_expired`、`cache_content_changed`、`cache_stored`、`cache_not_generated`、`cache_write_failed`、`cache_write_timeout`。其中 `cache_read_timeout` / `cache_write_timeout` 表示等待预算耗尽（底层写入可能最终生效），`cache_unavailable` 表示缓存未连接或已断开，不按普通未命中统计；`cache_read_failed` 表示存储异常。命中轮在分类之前短路，因此没有检索、分类与生成阶段；该阶段不记录问句、完整键、缓存值或 Redis 地址。
+
+## 向量后端排障路径
+
+同一公开问句（如「换货期限是多久？」）可按 `indexSource` 与向量字段区分四类结果：
+
+| 路径 | 关键观察 |
+| --- | --- |
+| Memory 有效制品 | `indexSource=snapshot`（逐次构建为 `online`）、`vectorBackend=memory`、`vectorActualBackend=memory`、`vectorResult=ok`；只记录问题编码与进程内搜索次数 |
+| 已核验 Milvus | `indexSource=remote`、`vectorBackend=milvus`、`vectorActualBackend=milvus`、`vectorBinding=pub_*`、`vectorIndexType`、`vectorResult=ok`，`vectorRecheckMs` 是绑定复核耗时，`vectorSearchMs` 是实际搜索耗时 |
+| Milvus 故障后在线 BM25 | `actualRoute=*-fallback-bm25`、`degraded=true`、`indexSource=unavailable`、`vectorActualBackend=bm25`、`vectorResult=degraded` 与稳定 `vectorFailure`；未取得绑定时 `vectorEncodeCalls`、`vectorSearchCalls` 为零 |
+| 暖缓存 / 直答 / 仅规则或 BM25 | 不出现 `retrieval.candidates` 或 `indexSource=unused`、`vectorResult=skipped`、`vectorActualBackend=none`，编码与搜索次数均为零 |
+
+`vectorActualBackend` 只取 `memory`、`milvus`、`bm25` 或 `none`，`vectorFailure` 与 `vectorResult` 只接受 `src/server/tracing/attributes.ts` 登记的安全枚举。合法空候选记 `vectorResult=ok` 且 `vectorCandidateCount=0`，与搜索失败和精排降级分开；地址、凭证、向量、问句、正文与 SDK 原始异常都不进入轨迹或导出。真实 Milvus 四路径（Memory、有效 Milvus、停 Alias 降级、暖缓存）已用固定向量与生成替身实测，脱敏原始 Trace 与敏感值缺席证据保存在 `node_modules/.cache/uw-vector-evidence/d-review.json` 的 `d1Trace` 字段；严格评测入口与分组口径见[政策向量库](vector-store.md#严格评测)和[操作指南](operations.md#客服评测基线)。
 
 ## 案例一：重排把期限条款挤下去
 

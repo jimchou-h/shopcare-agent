@@ -1,0 +1,94 @@
+# 独立本机政策向量栈：固定组件版本、独立项目名与命名卷、私有网络与最小环回端口。
+# 凭证由 scripts/vector.ts 随机生成并通过进程环境注入，模板不保存任何默认口令。
+# Milvus 仅绑定宿主机回环；etcd/MinIO 不映射宿主端口；Attu 只在 attu profile 下启动。
+name: shopcare-vector
+
+services:
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.25
+    restart: unless-stopped
+    command: etcd -advertise-client-urls=http://etcd:2379 -listen-client-urls http://0.0.0.0:2379 --data-dir /etcd
+    environment:
+      ETCD_AUTO_COMPACTION_MODE: revision
+      ETCD_AUTO_COMPACTION_RETENTION: "1000"
+      ETCD_QUOTA_BACKEND_BYTES: "4294967296"
+      ETCD_SNAPSHOT_COUNT: "50000"
+    volumes:
+      - vector-etcd:/etcd
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  minio:
+    image: milvusdb/minio:RELEASE.2024-12-18T13-15-44Z
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        test -n "$$MINIO_ROOT_USER" && test -n "$$MINIO_ROOT_PASSWORD" &&
+        exec minio server /minio_data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: "${MILVUS_MINIO_ACCESS_KEY:-}"
+      MINIO_ROOT_PASSWORD: "${MILVUS_MINIO_SECRET_KEY:-}"
+    volumes:
+      - vector-minio:/minio_data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  milvus:
+    image: milvusdb/milvus:v2.6.28
+    restart: unless-stopped
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        test -n "$$MINIO_ACCESS_KEY_ID" && test -n "$$MINIO_SECRET_ACCESS_KEY" &&
+        exec milvus run standalone
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+      MINIO_ACCESS_KEY_ID: "${MILVUS_MINIO_ACCESS_KEY:-}"
+      MINIO_SECRET_ACCESS_KEY: "${MILVUS_MINIO_SECRET_KEY:-}"
+      COMMON_SECURITY_AUTHORIZATIONENABLED: "true"
+    ports:
+      - "127.0.0.1:${MILVUS_PORT:-19530}:19530"
+    volumes:
+      - vector-milvus:/var/lib/milvus
+    depends_on:
+      etcd:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9091/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  attu:
+    image: zilliz/attu:v3.0.0
+    restart: unless-stopped
+    # 可选本机查看：默认不启动；只连本隔离栈，不注入管理身份。
+    profiles: ["attu"]
+    environment:
+      MILVUS_URL: "milvus:19530"
+    ports:
+      - "127.0.0.1:${MILVUS_ATTU_PORT:-18000}:3000"
+    depends_on:
+      milvus:
+        condition: service_healthy
+
+volumes:
+  vector-etcd:
+  vector-minio:
+  vector-milvus:

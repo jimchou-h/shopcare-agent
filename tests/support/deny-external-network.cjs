@@ -5,11 +5,16 @@
  *
  * 通过 vitest setup 在主进程安装，并通过 NODE_OPTIONS=--require 继承到测试派生的 Node 子进程。
  * 目标：测试不依赖清空环境变量或读取 `.env` 来避免真实外呼；即使旧脚本重新加载了凭证，
- * 任何指向非回环主机的 fetch/http/https/net 出口也会在发出前被拒绝并留下脱敏记录。
+ * 任何指向非回环主机的 fetch/http/https/http2/tls/net 出口也会在发出前被拒绝并留下脱敏记录。
+ * 守卫只接受回环 TCP 地址，拒绝本机 Unix socket 代理路径与环境变量开关，不能因默认测试外的
+ * 隐式设置而放宽；真实 Milvus 入口只通过显式初始化状态连接本机回环隔离栈。
  */
+const dgram = require('node:dgram');
 const http = require('node:http');
+const http2 = require('node:http2');
 const https = require('node:https');
 const net = require('node:net');
+const tls = require('node:tls');
 const { appendFileSync } = require('node:fs');
 const { syncBuiltinESMExports } = require('node:module');
 
@@ -77,6 +82,34 @@ function urlTargetOf(input) {
   }
 }
 
+/**
+ * 解析 net/tls/dgram 连接参数中的目标主机；Unix socket/Named pipe 属于本机 IPC，
+ * 不解析为回环 TCP 主机，由调用方直接放行（tsx IPC 等本机工具依赖此通道）。
+ */
+function connectTargetOf(first, second) {
+  if (Array.isArray(first)) return connectTargetOf(first[0], first[1]);
+  if (typeof first === 'object' && first !== null) {
+    if (first.path || first.socketPath) return { socketPath: true, host: '' };
+    return { socketPath: false, host: first.host ?? first.hostname ?? first.address ?? '' };
+  }
+  if (typeof first === 'number') {
+    return { socketPath: false, host: typeof second === 'string' ? second : 'localhost' };
+  }
+  if (typeof first === 'string') {
+    if (/^\d+$/.test(first)) {
+      return { socketPath: false, host: typeof second === 'string' ? second : 'localhost' };
+    }
+    if (typeof second === 'string') return { socketPath: false, host: second };
+    return { socketPath: true, host: '' };
+  }
+  return { socketPath: false, host: '' };
+}
+
+function blockConnectTarget(kind, target) {
+  if (target.socketPath) return;
+  blockOrAllow(kind, target.host || 'localhost');
+}
+
 function install() {
   const current = state();
   if (current.installed) return;
@@ -95,45 +128,106 @@ function install() {
     };
   }
 
-  const wrapRequest = (kind, original) => function guardedRequest(first, second, third) {
+  const wrapRequest = (kind, original) => function guardedRequest(...args) {
+    const [first, second] = args;
     let host = '';
     let socketPath = '';
     if (typeof first === 'string' || first instanceof URL) {
       const parsed = new URL(String(first));
       host = parsed.hostname;
-      if (second && typeof second === 'object' && !Array.isArray(second)) socketPath = String(second.socketPath ?? '');
+      if (second && typeof second === 'object' && !Array.isArray(second)) {
+        socketPath = String(second.socketPath ?? '');
+      }
     } else if (first && typeof first === 'object') {
       host = first.hostname ?? (typeof first.host === 'string' ? first.host.split(':')[0] : '');
       socketPath = String(first.socketPath ?? '');
     }
-    if (socketPath) return original.apply(this, [first, second, third]);
+    if (socketPath) return original.apply(this, args);
     blockOrAllow(kind, host || 'localhost');
-    return original.apply(this, [first, second, third]);
+    return original.apply(this, args);
   };
 
   for (const [kind, moduleRef] of [['http', http], ['https', https]]) {
-    const request = wrapRequest(kind, moduleRef.request);
-    const get = wrapRequest(kind, moduleRef.get);
-    moduleRef.request = request;
-    moduleRef.get = get;
+    moduleRef.request = wrapRequest(kind, moduleRef.request);
+    moduleRef.get = wrapRequest(kind, moduleRef.get);
   }
 
-  const wrapConnect = (kind, original) => function guardedConnect(first, second, third) {
-    let host = '';
-    let path = '';
-    if (typeof first === 'object' && first !== null) {
-      host = first.host ?? first.hostname ?? '';
-      path = String(first.path ?? '');
-    } else if (typeof first === 'number' || typeof first === 'string') {
-      host = typeof second === 'string' ? second : 'localhost';
-    }
-    if (path) return original.apply(this, [first, second, third]);
-    blockOrAllow(kind, host || 'localhost');
-    return original.apply(this, [first, second, third]);
+  const wrapConnect = (kind, original) => function guardedConnect(...args) {
+    const [first, second] = args;
+    blockConnectTarget(kind, connectTargetOf(first, second));
+    return original.apply(this, args);
   };
 
   net.connect = wrapConnect('net', net.connect);
   net.createConnection = wrapConnect('net', net.createConnection);
+
+  // 直接构造 net.Socket 并调用 connect 的库不能绕过检查；内部已检查的连接重复放行。
+  const originalSocketConnect = net.Socket.prototype.connect;
+  net.Socket.prototype.connect = function guardedSocketConnect(...args) {
+    const [first, second] = args;
+    blockConnectTarget('net', connectTargetOf(first, second));
+    return originalSocketConnect.apply(this, args);
+  };
+
+  tls.connect = wrapConnect('tls', tls.connect);
+
+  const originalHttp2Connect = http2.connect;
+  http2.connect = function guardedHttp2Connect(...args) {
+    const [authority] = args;
+    let host = '';
+    try {
+      if (authority instanceof URL) {
+        host = authority.hostname;
+      } else if (typeof authority === 'string') {
+        if (authority.startsWith('/') || authority.startsWith('\\')) {
+          return originalHttp2Connect.apply(this, args);
+        }
+        host = new URL(authority).hostname;
+      } else if (authority && typeof authority === 'object' && typeof authority.href === 'string') {
+        host = new URL(authority.href).hostname;
+      } else {
+        record('http2', 'unparsable');
+      }
+    } catch {
+      record('http2', 'unparsable');
+    }
+    blockOrAllow('http2', host);
+    return originalHttp2Connect.apply(this, args);
+  };
+
+  const originalDgramConnect = dgram.Socket.prototype.connect;
+  dgram.Socket.prototype.connect = function guardedDgramConnect(...args) {
+    const [first, second] = args;
+    blockConnectTarget('dgram', connectTargetOf(first, second));
+    return originalDgramConnect.apply(this, args);
+  };
+  const originalDgramSend = dgram.Socket.prototype.send;
+  dgram.Socket.prototype.send = function guardedDgramSend(...args) {
+    const [, second, third, fourth, fifth] = args;
+    // send(msg, cb) 与 send(msg, offset, length, cb) 属于已 connect 的 socket，connect 已校验地址。
+    if (typeof second === 'function' || second === undefined) {
+      return originalDgramSend.apply(this, args);
+    }
+    let target;
+    if (second && typeof second === 'object' && !Array.isArray(second)) {
+      target = connectTargetOf(second);
+    } else if (typeof second === 'number' && typeof third === 'number' && typeof fourth === 'number') {
+      target = connectTargetOf(fourth, fifth);
+    } else if (typeof second === 'number' && typeof third === 'string') {
+      target = connectTargetOf(second, third);
+    } else if (typeof second === 'number') {
+      if (typeof third === 'function' || third === undefined) {
+        return originalDgramSend.apply(this, args);
+      }
+      target = connectTargetOf(second, third);
+    } else {
+      return originalDgramSend.apply(this, args);
+    }
+    if (target.socketPath) return originalDgramSend.apply(this, args);
+    blockOrAllow('dgram', target.host || 'local');
+    return originalDgramSend.apply(this, args);
+  };
+
   syncBuiltinESMExports();
 }
 

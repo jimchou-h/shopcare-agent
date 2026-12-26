@@ -16,6 +16,7 @@
 | 未解决反馈如何复核 | [选择原因](../src/web/chat/feedback-control.tsx) → [核对归属](../src/server/feedback/bindings.ts) → [保存](../src/server/feedback/store.ts) → [本地操作](#未解决反馈) | [接口和清理](../tests/production-feedback.api.test.ts)、[复核竞争](../tests/feedback-review.test.ts)、[合成回归](../tests/feedback-regression.test.ts) |
 | 为什么追问换了商品 | [句柄与代次](../src/server/chat/request-context.ts) → [意图判断](../src/server/chat/resolve-intent.ts) → [商品与联合问答焦点](../src/server/chat/conversation-focus.ts) | [并发基线](../tests/concurrency-baseline.test.ts) |
 | 政策回答引用了哪条依据 | [问答编排](../src/server/policy/answer-question.ts) → [召回与精排](../src/server/policy/collect-candidates.ts) → [生成核验](../src/server/policy/validate-generation.ts)。数据来自 [语料](../src/server/faq/corpus.ts) 和 [向量索引](../src/server/faq/policy-vectors/) | [候选保护](../tests/candidate-protection.test.ts)、[索引加载](../tests/policy-vector-runtime.test.ts) |
+| 可选 Milvus 后端、只读权限、在线绑定、发布与清理 | [向量配置](../src/server/config.ts) → [轻量查询适配器](../src/server/faq/policy-vectors/store.ts#L1) → [在线绑定与降级](../src/server/faq/policy-vectors/online.ts) → [离线发布与未决保护](../src/server/faq/policy-vectors/publish.ts) → [本机隔离栈与命令](vector-store.md) | [配置与回退](../tests/vector-store.test.ts)、[在线共享召回与恢复](../tests/vector-online.test.ts)、[发布/回滚/清理](../tests/vector-publish.test.ts)、[真实固定向量](../tests/vector-store-milvus.test.ts)、[真实在线绑定](../tests/vector-online-milvus.test.ts) |
 | 商品参数与政策一起问 | [商品定位](../src/server/products/target.ts) → [模板答复](../src/server/products/answer.ts) → [联合问答](../src/server/products/joint-answer.ts) | [联合回归](../tests/product-policy-joint.api.test.ts) |
 | 查单和办理 | [订单归属核验](../src/server/orders/query.ts) → [订单工具客户端](../src/server/orders-mcp/client.ts)。办理入口按目录分为 [换货](../src/server/exchange/flow.ts)、[退货](../src/server/returns/flow.ts) 和 [改地址](../src/server/address/flow.ts) | [查单](../tests/orders.api.test.ts)、[换货](../tests/exchange-flow.api.test.ts)、[退货](../tests/return-flow.api.test.ts)、[改地址](../tests/address-chat.api.test.ts) |
 | 重复确认换货 | [流程运行器](../src/server/flows/runner.ts) → [换货仓储](../src/server/exchange/store.ts)。确认标识与申请同事务写入，重试返回原结果 | [换货回归](../tests/exchange-flow.api.test.ts) |
@@ -244,7 +245,7 @@ DEEPSEEK_API_KEY=sk-... docker compose up --build -d
 
 部署缺少 Key 时启动报错，错误只报告变量名，不会退回预置答复。
 
-配置含义和默认值以[运行配置对照](runtime-configuration.md)为准；向量构建、不可用时降级与回滚见[向量发布演练](deployment-policy-vectors.md)。
+配置含义和默认值以[运行配置对照](runtime-configuration.md)为准；向量构建、不可用时降级与回滚见[向量发布演练](deployment-policy-vectors.md)。可选的本机 Milvus 隔离栈、只读身份、全量发布/回滚/清理命令、未决保护与固定向量验证见[政策向量库](vector-store.md)。
 
 Windows PowerShell：
 
@@ -589,6 +590,10 @@ pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --ma
 - 需要改变默认快速集、CI 范围或冻结历史报告。冻结报告只读，新口径另起版本并保留对照；跨版本不直接比较总分。
 - 独立留出集原题与盲测总分。由独立方另行保管和授权，开发侧只接收版本、聚合结果与失败类别；真实外呼或留出集运行须单独确认预算与摘要（如 `--max-calls`、`--confirm-budget`、`--confirm-digest`）。
 - `--profile` 仅用于默认 intent/policy 套件，专项不支持；专项暂不承接 `--mode=real`，真机任务仍用保留的 `pnpm eval:tasks --real` 并遵守统一外呼授权。
+
+### 政策向量后端严格评测
+
+`pnpm eval:vector-strict` 用同一固定公开问句对成功 Milvus、远端不可用、绑定失配、仅 BM25、合法空候选、直答与暖缓存七组逐组报告 `planned/passed/failed/notExecuted` 分母与稳定原因；任一组与预期不符或显式 `--mode=service` 缺少真实服务时 `exitCode=1`。默认 `--mode=fixture` 只使用进程内替身、不加载 SDK 或连接真实库，报告标注 `backendEvidence=stub`；`--mode=service` 才读取显式 Milvus 配置，在真实服务上逐组独立注入不可用、绑定失配与合法空，成功组只接受实际执行该后端的结果，故障组意外成功不得记 `passed`，暖缓存与直答记为未执行，不能冒充成功。默认 `pnpm eval` 范围与冻结数据不变。隔离栈就绪时 `pnpm exec vitest run vector-real` 覆盖真实固定向量 JSON/SSE 与 Memory 对照、停 Alias 零编码搜索、双问、旧链、零负分并列、纯商品支路与四路径脱敏 Trace，红绿证据写入 `node_modules/.cache/uw-vector-evidence/d-review.json`；本机真实栈的完整发布/回滚/清理、重启回读、在线绑定恢复和严格 service 证据由 `node --import tsx scripts/vector.ts integration` 复跑，字段与四类路径的排障阅读路径见 [docs/tracing.md](../docs/tracing.md#向量后端排障路径)，命令契约见[政策向量库](vector-store.md#真实集成验证入口)。
 
 ### 新增评测套件的扩展原则
 

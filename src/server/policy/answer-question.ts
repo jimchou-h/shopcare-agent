@@ -7,6 +7,7 @@ import { DIRECT_ANSWER_SET, matchDirectAnswer, type DirectAnswerSet } from '../f
 import type { CandidateEvidenceContext } from '../chat/candidate-evidence.js';
 import { redactPolicyText } from '../guardrails/redact.js';
 import { recordIndexSource } from '../tracing/timing.js';
+import { skippedVectorMeta, vectorTraceAttributes } from '../faq/policy-vectors/online.js';
 import { checkPolicyConditions } from '../policy-intent/rule-intent.js';
 import { answerCompatibilityQuestion } from './compatibility-answer.js';
 import { conclude, generateSimplified } from './generation-result.js';
@@ -188,6 +189,11 @@ export async function answerChatQuestion(
         performance.now() - directStarted
       );
       deps.trace?.setAttribute('mode', 'direct');
+      // 直答不进入向量阶段：只记录选定后端和跳过结果，不冒充已搜索或已编码。
+      const backend = deps.onlinePolicyVectorRuntime ? 'milvus' : 'memory';
+      for (const [key, value] of Object.entries(vectorTraceAttributes(skippedVectorMeta(backend)))) {
+        deps.trace?.setAttribute(key, value);
+      }
       return direct;
     }
   }
@@ -222,14 +228,20 @@ export async function answerChatQuestion(
       : {}),
     ...(collected.hardFilterReasons ? { hardFilterReasons: collected.hardFilterReasons } : {}),
     ...(collected.route.contextual ? { contextual: collected.route.contextual } : {}),
+    ...(collected.route.vector ? { vector: collected.route.vector } : {}),
     retrievalMs: timings.retrievalMs,
     rerankMs: collected.rerank?.durationMs ?? 0
   });
 
-  const { candidates, contextual: _contextual, ...routeAttributes } = collected.route;
+  const { candidates, contextual: _contextual, vector, ...routeAttributes } = collected.route;
   deps.trace?.addSpan(
     'retrieval.candidates',
-    { ...routeAttributes, candidateIds: candidates, candidateCount: candidates.length },
+    {
+      ...routeAttributes,
+      ...vectorTraceAttributes(vector),
+      candidateIds: candidates,
+      candidateCount: candidates.length
+    },
     timings.retrievalMs,
     timings.retrievalEndedAt || undefined
   );

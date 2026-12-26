@@ -22,6 +22,14 @@
 | EMBEDDING_MODEL | BAAI/bge-large-zh-v1.5；向量服务，Compose 可覆盖 |
 | RERANK_MODEL | BAAI/bge-reranker-v2-m3；重排服务，Compose 可覆盖 |
 | POLICY_VECTOR_INDEX_PATH | 空，在线编码；检索服务，Compose 可覆盖 |
+| POLICY_VECTOR_BACKEND | 空等同 memory；政策向量后端，显式 milvus 才加载 SDK，见[政策向量库](vector-store.md) |
+| MILVUS_ADDRESS | 空；显式 milvus 必填，仅接受 http(s) 地址，不回显取值 |
+| MILVUS_DATABASE / MILVUS_ALIAS | 空；显式 milvus 必填的隔离库与 Alias 标识，应用只读配置与离线命令一致 |
+| MILVUS_USERNAME / MILVUS_PASSWORD | 空；显式 milvus 必填的最小只读身份，拒绝 root 与默认/过短口令；管理凭证仅离线命令使用 |
+| MILVUS_TIMEOUT_MS | 3000；单次查询/校验预算，接受 100–60000 整数毫秒 |
+| MILVUS_INDEX_TYPE | FLAT；支持 FLAT 或 HNSW，COSINE 固定；显式 HNSW 可配 `MILVUS_HNSW_M`、`MILVUS_HNSW_EF_CONSTRUCTION`、`MILVUS_HNSW_EF`，与 FLAT 同时设置会拒绝启动 |
+| MILVUS_COLLECTION_PREFIX | shopcare_policy_；离线命令与发布命名空间的固定前缀，小写字母开头 |
+| VECTOR_PROTECTION_WINDOW_MS | 180000；仅离线 `vector:prune` 读取的清理保护窗口，不可低于 180000（绑定寿命 + 在途检索 + 复核偏差）安全下限，接受 180000–86400000 整数毫秒 |
 | PORT | 3000；应用监听，Compose 固定 3000 |
 | HOST | 开发固定 127.0.0.1，部署服务默认 0.0.0.0 |
 | DATABASE_PATH | data/shopcare.sqlite；应用与工具持久化，Compose 固定共享卷路径 |
@@ -46,6 +54,8 @@
 | MCP_PORT | 3100；工具监听，Compose 固定 3100 |
 | ORDER_TOOL_TIMEOUT_MS | 5000；应用工具客户端，直接注入 |
 | APP_PORT | 3000；Compose 宿主机回环映射，部署模板 |
+
+显式选择 Milvus 时，应用启动后独立只读复核并在默认 30 秒周期内刷新绑定，单份绑定默认有效期 90 秒；失效、失配或故障期间只按既有 BM25 继续服务且不编码、不搜索、不写库，复核成功后自动恢复。该周期与寿命不新增环境变量；测试装配可注入更短值。
 
 同层 `CHAT_MODE=preset` 与 `POLICY_ANSWER_CHAIN=simplified` 冲突并拒绝启动；显式 deepseek 缺 Key 也拒绝。切换到 preset 时较低优先级的真实模式从属默认项不继承。历史 rewrite、candidate 和策略对照仍由评测入口支持。预计算路径留空表示在线编码，显式失效路径的处理见向量部署说明。
 

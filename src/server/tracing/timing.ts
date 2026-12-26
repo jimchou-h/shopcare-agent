@@ -45,8 +45,8 @@ export type StreamStatus =
   | 'cancelled'
   | 'timeout';
 
-/** 索引来源；snapshot 指命中预计算文件，unused 指本轮未进入向量检索。 */
-export type IndexSource = 'online' | 'snapshot' | 'unavailable' | 'unused';
+/** 索引来源；snapshot 指命中预计算文件，remote 指已验 Milvus 物理集合，unused 指本轮未进入向量检索。 */
+export type IndexSource = 'online' | 'snapshot' | 'remote' | 'unavailable' | 'unused';
 
 export interface UpstreamTimingEvent {
   operation: UpstreamOperation;

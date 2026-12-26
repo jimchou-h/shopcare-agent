@@ -138,6 +138,49 @@ console.log(JSON.stringify(outcomes));
     }
   });
 
+  it('环境变量不能放宽默认测试，非回环 socket/tls/http2 也在出口拒绝', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'shopcare-network-guard-strict-'));
+    try {
+      writeFileSync(join(dir, 'probe.mjs'), `
+import http2 from 'node:http2';
+import net from 'node:net';
+import tls from 'node:tls';
+const outcomes = [];
+const attempt = async (name, run) => {
+  try { await run(); }
+  catch (error) { outcomes.push(name + ':' + error.code); }
+};
+await attempt('fetch', () => fetch('https://api.deepseek.com/chat/completions', { method: 'POST', body: '{}' }));
+await attempt('net', () => net.connect(443, 'api.deepseek.com'));
+await attempt('socket', () => new net.Socket().connect({ host: 'api.deepseek.com', port: 443 }));
+await attempt('tls', () => tls.connect({ host: 'api.deepseek.com', port: 443 }));
+await attempt('http2', () => http2.connect('https://api.deepseek.com'));
+console.log(JSON.stringify(outcomes));
+`, 'utf8');
+      const child = await runProcess(process.execPath, ['probe.mjs'], {
+        cwd: dir,
+        env: {
+          ...process.env,
+          SHOPCARE_TEST_ALLOW_EXTERNAL_NETWORK: '1',
+          SHOPCARE_DISABLE_NETWORK_GUARD: '1',
+          ALLOW_EXTERNAL_NETWORK: '1',
+          SKIP_NETWORK_GUARD: '1',
+          NODE_ENV: 'production'
+        }
+      });
+      expect(child.status).toBe(0);
+      expect(JSON.parse(child.stdout.trim())).toEqual([
+        'fetch:TEST_EXTERNAL_NETWORK_BLOCKED',
+        'net:TEST_EXTERNAL_NETWORK_BLOCKED',
+        'socket:TEST_EXTERNAL_NETWORK_BLOCKED',
+        'tls:TEST_EXTERNAL_NETWORK_BLOCKED',
+        'http2:TEST_EXTERNAL_NETWORK_BLOCKED'
+      ]);
+    } finally {
+      removeTempDir(dir);
+    }
+  });
+
   it('索引构建与向量编码经真实适配器路径调用时被出口守卫拦截', async () => {
     const key = `${SYNTHETIC_KEY}-embed`;
     clearTestNetworkAttempts();

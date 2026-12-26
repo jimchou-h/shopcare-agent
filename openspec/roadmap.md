@@ -26,7 +26,7 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 
 | 能力 | 现有实现与证据 | 仍需区分的边界 |
 | --- | --- | --- |
-| 问答与知识 | [政策混合检索](specs/hybrid-policy-retrieval/spec.md)、[多诉求问答](specs/multi-intent-policy-qa/spec.md)、[商品资料与联合问答](specs/product-knowledge-qa/spec.md) | 整句问答为主。商品走 CSV 导入与 SQLite 查询，政策向量在进程内计算相似度 |
+| 问答与知识 | [政策混合检索](specs/hybrid-policy-retrieval/spec.md)、[多诉求问答](specs/multi-intent-policy-qa/spec.md)、[商品资料与联合问答](specs/product-knowledge-qa/spec.md) | 整句问答为主。商品走 CSV 导入与 SQLite 查询，政策向量默认在进程内检索，本机可选 [Milvus](specs/policy-vector-store/spec.md) |
 | 对话与人工 | [意图路由](specs/support-intent-routing/spec.md)、[多轮流程](specs/reusable-support-flows/spec.md)、[人工接待](specs/support-handoff/spec.md)、[SSE](specs/support-chat-streaming/spec.md) | 已支持办理进度和人工交接。[会话记忆](changes/archive/2026-12-17-add-conversation-memory/verification.md)已验收归档，单问 P95 超预算按本次例外记录。复杂政策条件继承另行验证 |
 | 订单与写入 | [查单](specs/visitor-order-query/spec.md)、[换货](specs/visitor-exchange-request/spec.md)、[退货](specs/visitor-return-request/spec.md) | MCP 支持订单查询和已确认的退货提交。[示例订单](../src/server/demo-session/repository.ts)的商品固定为双肩包，目前不能完整演示从耳机咨询到对应订单退货 |
 | 工程保障 | [护栏](specs/conversation-guardrails/spec.md)、[评测](specs/support-evaluation-baseline/spec.md)、[追踪](specs/support-tracing/spec.md)、[缓存](changes/archive/2026-12-08-add-policy-answer-cache/proposal.md) | 固定样例、真实服务评测和线上表现分别记录。部署验收按实际镜像与环境核对 |
@@ -58,6 +58,7 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 | 2 后专项 | [harden-agent-security-guardrails](changes/archive/2026-12-25-harden-agent-security-guardrails/proposal.md) | 已归档。默认在同次分类中执行安全判断，保留 B0 回滚，补强材料隔离与输出保护 | 分开核对模型检出、服务端阻断、敏感内容泄漏、正常误拒和延迟 |
 | 2a | [add-chitchat-and-complaint-routing](changes/archive/2026-12-25-add-chitchat-and-complaint-routing/proposal.md) | 安全专项确定分类契约后，支持寒暄、能力介绍与投诉引导。混合表达优先解决业务 | 对照业务误分、投诉误建单、办理接续与模型调用 |
 | 2b | [add-emotion-aware-response](changes/archive/2026-12-26-add-emotion-aware-response/proposal.md) | 已归档。同次分类的当轮情绪 B 为生产默认，仅调整回复措辞，情绪 A 可独立回退 | 复用真机 A/B 与盲评，验收生产装配、回退、业务等价与当轮隔离 |
+| 2c | [add-vector-store](changes/archive/2026-12-26-add-vector-store/proposal.md) | 已归档。政策向量默认 Memory，本机可选 Milvus，支持 FLAT 与 HNSW | 已验证只读权限、版本发布、回滚、在途保护、故障降级与严格评测。规模收益另行评估 |
 | 3 | `expand-commerce-domain` | 让访客拥有多笔合成订单，明细关联 SKU 和售后记录，可从咨询找到本人购买的商品 | 无匹配、一笔、多笔、历史订单、跨访客隔离。换咨询型号不换办理对象 |
 | 4 | `expand-order-mcp-tools` | 根据已授权订单明细查状态、售后记录和适用资格 | 对照服务端业务规则，工具只返回必要数据。超时或无权限时不推断资格 |
 | 5 | `add-agent-tool-planning` | 为「看一下上周买的耳机还能不能退」组合只读查询 | 先有可复现的固定步骤基线，再比较工具选择、参数、调用数和任务完成率。限制步数与耗时，写操作保留明确确认 |
@@ -73,7 +74,6 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 | 运营需要频繁更新政策或说明书 | `add-knowledge-ingestion-pipeline` 与知识管理页面 | 结构切分、增删改、重复导入、索引一致性、失败回滚和原文定位。商品主数据保留 CSV |
 | 复杂问题反复漏掉同类条款 | `add-adaptive-policy-retrieval` | 最多补检一次，对照答全率、无依据误答、触发比例、P95 和成本 |
 | 现有流程难以处理多步分支与中断 | 在工具编排试验中对照 LangGraph | 比较恢复正确性、额外调用、维护成本与现有 Flow 兼容性 |
-| 语料增长使进程内检索的内存或延迟超过预算 | `add-vector-store`，对照 Milvus | 同语料、同向量比较 Recall@5、P95、内存、运维成本与切回路径 |
 | 配件兼容性或保修关系需要多跳查询 | `add-knowledge-graph-retrieval`，对照 Neo4j | 先验证关联数据和 SQL 基线，再比较关系覆盖、出处和维护成本 |
 | 真实调用显示延迟、成本或可用性问题 | `optimize-model-serving` | 每次只改变一个变量，分组对照质量、首段正文与整轮 P95、每次成功任务成本和故障恢复 |
 | 多政策引用的高召回回答使下一轮追问缺少唯一锚点（真机 2/8 目标轮 `invalid_anchor` 回退原问） | `add-primary-aspect-anchor`（从多政策引用中提取主咨询维度作为页级锚点） | 对照追问继承率、误继承与生成提示差异；保持单锚点保守降级作为基线。单独立项与独立留出验证，不在 `add-contextual-query-rewrite` 实现 |

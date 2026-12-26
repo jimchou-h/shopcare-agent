@@ -19,7 +19,7 @@
 
 ## 映射
 
-- Change：`openspec/changes/add-vector-store`；`tasks.md` §1（1.1、1.2）；`workflow.md` 拟票 A。
+- Change：`openspec/changes/archive/2026-12-26-add-vector-store`；`tasks.md` §1（1.1、1.2）；`workflow.md` 拟票 A。
 - Spec：`specs/runtime-configuration/spec.md`（默认无外部依赖、显式配置先校验）、`specs/policy-vector-store/spec.md`（只读与管理分离、本机服务可查并保留数据、在线身份不能改变 Milvus 状态）。
 - 设计：`design.md#3-有期限的只读绑定`、`design.md#4-本机构件与运行配置`、`design.md#5-官方版本证据与规划候选`。
 - 产品边界：`openspec/product-scope.md#按影响选择验证范围`；ADR 0001、0002；`docs/agents/issue-tracker.md`、`docs/agents/triage-labels.md`。

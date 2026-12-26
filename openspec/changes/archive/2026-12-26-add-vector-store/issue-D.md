@@ -19,6 +19,6 @@
 
 ## 映射
 
-- Change：`openspec/changes/add-vector-store`；`tasks.md` §4（4.1、4.2）；`workflow.md` 拟票 D。
+- Change：`openspec/changes/archive/2026-12-26-add-vector-store`；`tasks.md` §4（4.1、4.2）；`workflow.md` 拟票 D。
 - Spec：`specs/support-tracing/spec.md`（观测区分所选后端、实际来源和发布状态；白名单输出）、`specs/hybrid-policy-retrieval/spec.md`（向量后端严格评测可区分失败和未执行）。
 - 设计：`design.md#3-有期限的只读绑定`、`design.md#4-本机构件与运行配置`；`openspec/product-scope.md#安全、工具与可观测性`、`#按影响选择验证范围`；`docs/operations.md`、`docs/tracing.md`。

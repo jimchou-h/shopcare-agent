@@ -2,7 +2,7 @@
 
 ## Context
 
-[应用装配](../../../src/server/app.ts)启动时可加载[本地政策向量制品](../../../src/server/faq/policy-vectors/runtime.ts)；[检索编排](../../../src/server/policy/collect-candidates.ts)识别在线编码、复用文件或不可用三类文档来源。[预计算](../../../src/server/faq/policy-vectors/artifact.ts)向量及编码输入摘要只覆盖公开条款，运行时还核对含受限条款的语料签名。新增后端沿用此边界，以及 [ADR 0001 的页级记忆隔离](../../../docs/adr/0001-page-scoped-conversation-memory.md)和 [ADR 0002 的分流与办理职责](../../../docs/adr/0002-intent-routing-and-flow-control.md)。
+[应用装配](../../../../src/server/app.ts)启动时可加载[本地政策向量制品](../../../../src/server/faq/policy-vectors/runtime.ts)；[检索编排](../../../../src/server/policy/collect-candidates.ts)识别在线编码、复用文件或不可用三类文档来源。[预计算](../../../../src/server/faq/policy-vectors/artifact.ts)向量及编码输入摘要只覆盖公开条款，运行时还核对含受限条款的语料签名。新增后端沿用此边界，以及 [ADR 0001 的页级记忆隔离](../../../../docs/adr/0001-page-scoped-conversation-memory.md)和 [ADR 0002 的分流与办理职责](../../../../docs/adr/0002-intent-routing-and-flow-control.md)。
 
 ## Goals / Non-Goals
 
@@ -15,7 +15,7 @@
 
 - 轻量查询 `VectorStore` 用已验证的查询向量和 Top-K 预算返回有序的不透明 ID 与有限分数，接受原始零分和负分。正式应用把 ID 映射到本地公开条款，后续性能夹具可使用自身合成 ID。接口提供请求期绑定及关闭生命周期。离线 CLI 独立持有建表、插入、索引、加载、授权和 Alias 操作，查询接口没有写能力。请求热路径不编译记录、修改 Alias、自动建库或使用管理凭证。
 - Memory 转接现有余弦排序与当前内存来源解析；`POLICY_VECTOR_INDEX_PATH` 未配置时仍按旧策略编码文档，合法文件继续跨请求复用，显式文件不可用继续 BM25。只在明确选中 Milvus 或执行相应离线命令时动态导入官方 TypeScript SDK，依赖与锁文件固定；使用 Memory 连 SDK 模块也无需加载。Memory 缓存、旧离线入口和默认受限容器均继续运行。
-- [共同检索入口](../../../src/server/policy/collect-candidates.ts)接到策略明确需要向量时才选后端。正式 C、旧政策链、双问及[商品联合问答](../../../src/server/products/joint-answer.ts)内的政策支路使用同一后端入口；各自原有规则、仅 BM25、已审核直答和暖缓存继续各自执行。共同检索边界不接收顾客身份、会话、咨询记忆或订单数据。保持原策略的 Embedding 次数、查询输入、预算、RRF 权重、精排和引用校验。C 的双查询只编码现有批次，整批绑定同一物理版本；任一向量侧故障时舍弃本轮向量结果，沿已约定的 BM25 分支执行，精排自身失败继续使用融合结果。
+- [共同检索入口](../../../../src/server/policy/collect-candidates.ts)接到策略明确需要向量时才选后端。正式 C、旧政策链、双问及[商品联合问答](../../../../src/server/products/joint-answer.ts)内的政策支路使用同一后端入口；各自原有规则、仅 BM25、已审核直答和暖缓存继续各自执行。共同检索边界不接收顾客身份、会话、咨询记忆或订单数据。保持原策略的 Embedding 次数、查询输入、预算、RRF 权重、精排和引用校验。C 的双查询只编码现有批次，整批绑定同一物理版本；任一向量侧故障时舍弃本轮向量结果，沿已约定的 BM25 分支执行，精排自身失败继续使用融合结果。
 - 返回候选以服务端当前语料映射核验 ID 后进入原链路。结果结构严格解析，遇未知、受限、错版本、非有限分数、超出预算或非法重复结果时丢弃当前向量结果，稳定报错降级；零分和负分依现有业务阈值处理，合法空列表仍是成功完成向量搜索。服务端使用原过滤权限与条款有效期，远端排序和元数据只能辅助定位，禁止据此扩大访问权或重新生成条款正文。明确分差的夹具核对准确排序；Top-K 截断边界并列 ID 可不同，按并列等价判定并报告对业务候选和引用的影响。只重排已返回候选队列不能证明不同后端全局一致。
 
 ### 2. 严格版本身份与全量离线发布

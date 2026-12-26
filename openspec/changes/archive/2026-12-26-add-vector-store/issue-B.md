@@ -20,7 +20,7 @@
 
 ## 映射
 
-- Change：`openspec/changes/add-vector-store`；`tasks.md` §2（2.1、2.2、2.3）；`workflow.md` 拟票 B。
+- Change：`openspec/changes/archive/2026-12-26-add-vector-store`；`tasks.md` §2（2.1、2.2、2.3）；`workflow.md` 拟票 B。
 - Spec：`specs/policy-vector-store/spec.md`（全量校验通过后发布独立政策向量版本；维护操作可安全重试回滚并明确批准清理）。
 - 设计：`design.md#2-严格版本身份与全量离线发布`、`design.md#3-有期限的只读绑定`。
 - 产品边界：`openspec/product-scope.md#按影响选择验证范围`；`docs/operations.md`；`docs/agents/issue-tracker.md`。

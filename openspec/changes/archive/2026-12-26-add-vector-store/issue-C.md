@@ -19,6 +19,6 @@
 
 ## 映射
 
-- Change：`openspec/changes/add-vector-store`；`tasks.md` §3（3.1、3.2）；`workflow.md` 拟票 C。
+- Change：`openspec/changes/archive/2026-12-26-add-vector-store`；`tasks.md` §3（3.1、3.2）；`workflow.md` 拟票 C。
 - Spec：`specs/hybrid-policy-retrieval/spec.md`（预计算后只在线编码实际检索问题；指定向量后端只参与现有政策向量召回；严格评测可区分失败和未执行）、`specs/policy-vector-store/spec.md`（请求绑定到已验证物理版本并安全降级恢复）。
 - 设计：`design.md#1-一条查询适配接口，发布管理留在离线`、`design.md#3-有期限的只读绑定`；ADR 0001、0002；产品边界见 `openspec/product-scope.md#意图、检索和证据的职责`。

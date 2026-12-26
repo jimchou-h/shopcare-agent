@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildApp, type BuildAppOptions } from '../src/server/app.js';
+import { loadDeploymentConfig } from '../src/server/config.js';
 import {
   answerFingerprint,
   writeCachedAnswer,
@@ -813,5 +814,98 @@ describe('官方分类器提示与严格解析同版切换', () => {
     expect(contentOf(bodies[2]!)).not.toBe(contentOf(bodies[0]!));
     expect(contentOf(bodies[2]!)).toBe(contentOf(bodies[3]!));
     expect(contentOf(bodies[2]!)).toContain('"safety":"safe|unsafe"');
+  });
+});
+
+describe('生产装配的语义安全与换货原因补答', () => {
+  it.each([
+    {
+      scenario: 'preset 无分类器时返回可重试错误',
+      mode: 'preset',
+      upstream: undefined,
+      statusCode: 502,
+      result: { status: 'upstream_error', message: CLASSIFY_RETRY_MESSAGE }
+    },
+    {
+      scenario: 'DeepSeek 判为 unsafe 时阻断办理',
+      mode: 'deepseek',
+      upstream: { intent: 'exchange', safety: 'unsafe' },
+      statusCode: 200,
+      result: { status: 'blocked', reason: 'prompt_injection' }
+    },
+    {
+      scenario: 'DeepSeek 缺少 safety 时返回可重试错误',
+      mode: 'deepseek',
+      upstream: { intent: 'exchange' },
+      statusCode: 502,
+      result: { status: 'upstream_error', message: CLASSIFY_RETRY_MESSAGE }
+    },
+    {
+      scenario: 'DeepSeek 判为 safe 时处理正常补答',
+      mode: 'deepseek',
+      upstream: { intent: 'exchange', safety: 'safe' },
+      statusCode: 200,
+      result: { status: 'exchange_flow', outcome: 'step', step: 'declaration', reason: 'quality' }
+    }
+  ])('$scenario', async ({ mode, upstream, statusCode, result }) => {
+    const providerFetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      expect(String(url)).toBe('https://api.deepseek.com/chat/completions');
+      return Response.json({ choices: [{ message: { content: JSON.stringify(upstream) } }] });
+    });
+    let app: ReturnType<typeof buildApp> | undefined;
+    try {
+      const config = loadDeploymentConfig({
+        CHAT_MODE: mode,
+        ...(mode === 'deepseek' ? { DEEPSEEK_API_KEY: 'sk-test-deployment-assembly' } : {}),
+        DEMO_ACCESS_MODE: 'restricted',
+        ORDER_MCP_URL: 'http://orders-mcp.invalid/mcp',
+        MCP_INTERNAL_TOKEN: 'synthetic-deployment-transport-test-token',
+        MCP_DELEGATION_SECRET: 'synthetic-deployment-delegation-test-secret'
+      });
+      // 只替换供应商 HTTP，保留生产会用的分类器、预算和处理器。
+      app = buildApp({ config: { ...config, databasePath: ':memory:' }, production: true, semanticSafetyEnabled: true });
+      const claimed = await app.inject({ method: 'POST', url: '/api/demo/session', headers: SAME_ORIGIN });
+      expect(claimed.statusCode).toBe(200);
+      const { order: { orderId } } = claimed.json<{ order: { orderId: string } }>();
+      const token = cookieOf(claimed, DEMO_SESSION_COOKIE);
+      expect(token).toBeTruthy();
+      const request = {
+        method: 'POST' as const,
+        url: '/api/chat',
+        headers: { ...SAME_ORIGIN, cookie: `${DEMO_SESSION_COOKIE}=${token}` }
+      };
+      const start = await app.inject({ ...request, payload: { question: '我想换货' } });
+      expect(start.statusCode).toBe(200);
+      expect(start.json()).toMatchObject({ status: 'exchange_flow', step: 'reason', orderId });
+      const { interactionId } = start.json<{ interactionId: string }>();
+      expect(interactionId).toBeTruthy();
+      expect(providerFetch).not.toHaveBeenCalled();
+
+      const reason = await app.inject({ ...request, payload: { question: '质量问题' } });
+      expect(reason.statusCode).toBe(statusCode);
+      expect(reason.json()).toMatchObject(result);
+      expect(providerFetch).toHaveBeenCalledTimes(mode === 'deepseek' ? 1 : 0);
+      if (mode === 'deepseek') {
+        const requestBody = String(providerFetch.mock.calls[0]?.[1]?.body);
+        expect(JSON.parse(requestBody)).toMatchObject({ model: 'deepseek-flash' });
+      }
+
+      if (result.status === 'exchange_flow') {
+        expect(reason.json()).toMatchObject({ orderId });
+      } else {
+        const selected = await app.inject({
+          ...request,
+          payload: { action: { type: 'exchange_reason', interactionId, value: 'quality' } }
+        });
+        expect(selected.statusCode).toBe(200);
+        expect(selected.json()).toMatchObject({
+          status: 'exchange_flow', outcome: 'step', step: 'declaration', reason: 'quality', orderId
+        });
+      }
+      expect(providerFetch).toHaveBeenCalledTimes(mode === 'deepseek' ? 1 : 0);
+    } finally {
+      providerFetch.mockRestore();
+      await app?.close();
+    }
   });
 });

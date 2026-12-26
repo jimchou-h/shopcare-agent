@@ -18,8 +18,8 @@
 
 ### Modified Capabilities
 
-无。运行时行为已由[意图路由规格](../../specs/support-intent-routing/spec.md)和[输入分流与办理决策](../../../docs/adr/0002-intent-routing-and-flow-control.md)定义。本次修复 CI 对这些契约的验证方式。
+无。运行时行为已由[意图路由规格](../../../specs/support-intent-routing/spec.md)和[输入分流与办理决策](../../../../docs/adr/0002-intent-routing-and-flow-control.md)定义。本次修复 CI 对这些契约的验证方式。
 
 ## Impact
 
-影响 `scripts/smoke.mjs`、生产装配回归测试和运行配置文档。按[产品验收基线](../../product-scope.md#按影响选择验证范围)核验确定性配置与业务结果。公开部署保留 DeepSeek 默认、确定性护栏、语义安全 B 及服务端权限与确认。无需调用真实模型或部署。
+影响 `scripts/smoke.mjs`、生产装配回归测试和运行配置文档。按[产品验收基线](../../../product-scope.md#按影响选择验证范围)核验确定性配置与业务结果。公开部署保留 DeepSeek 默认、确定性护栏、语义安全 B 及服务端权限与确认。无需调用真实模型或部署。

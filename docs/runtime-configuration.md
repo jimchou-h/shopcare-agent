@@ -49,4 +49,4 @@
 
 同层 `CHAT_MODE=preset` 与 `POLICY_ANSWER_CHAIN=simplified` 冲突并拒绝启动；显式 deepseek 缺 Key 也拒绝。切换到 preset 时较低优先级的真实模式从属默认项不继承。历史 rewrite、candidate 和策略对照仍由评测入口支持。预计算路径留空表示在线编码，显式失效路径的处理见向量部署说明。
 
-**当轮情绪**　`EMOTION_AWARE_ENABLED` 接受 `true` 或 `false`，忽略大小写和首尾空白，留空按默认值处理。其他值会阻止启动。`pnpm start` 与一键开发的应用进程均在启动时读取。直接运行时重启应用，Compose 修改环境文件后重新执行 `docker compose --env-file <受保护文件> up -d --no-deps app`。真实模式的情绪 A/B 均使用 `deepseek-flash` 非思考分类。`preset` 使用本地预置。应用以安全 B0 装配时始终关闭情绪。受控 A/B 回放可独立注入策略。详见[当轮情绪 Change](../openspec/changes/add-emotion-aware-response/design.md#4-生产采用与独立回退)。
+**当轮情绪**　`EMOTION_AWARE_ENABLED` 接受 `true` 或 `false`，忽略大小写和首尾空白，留空按默认值处理。其他值会阻止启动。`pnpm start` 与一键开发的应用进程均在启动时读取。直接运行时重启应用，Compose 修改环境文件后重新执行 `docker compose --env-file <受保护文件> up -d --no-deps app`。真实模式的情绪 A/B 均使用 `deepseek-flash` 非思考分类。`preset` 使用本地预置。应用以安全 B0 装配时始终关闭情绪。受控 A/B 回放可独立注入策略。详见[当轮情绪 Change](../openspec/changes/archive/2026-12-26-add-emotion-aware-response/design.md#4-生产采用与独立回退)。

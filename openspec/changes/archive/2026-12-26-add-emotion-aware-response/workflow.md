@@ -34,7 +34,7 @@
 
 - 本会话 `01a2ad40-1d95-7a0d-8333-98a4658432cd`，角色为主会话规划执行者（不递归派工）；独立 DS 设计评审仍按上文 `01a2ad3f-4d11-7a02-bb0c-302dc5e06cac` 记录。
 - 用户确认：「确认以上方案和验收门槛，冻结开发集，按 uw --low 继续实施、离线测试和独立验收。真实模型评测预算另行确认。」
-- 原候选 SHA256 `D094B1CCA919438BA2E7B3A8E38C406AB28C0487D5D3F04E0FA847A80026D7A7` 与 `certutil -hashfile` 实测一致。冻结仅修订 `status`、`frozen`、`description` 与确认元数据；48 条题目预期、分组、分母与门槛不变。冻结后最终 SHA256（`certutil -hashfile openspec/changes/add-emotion-aware-response/dev-v1.json SHA256`）：`8229753b3f4e2fd2bc67cdaf87db5d3fde1dfa9fa549217346c35d20433ca83c`。
+- 原候选 SHA256 `D094B1CCA919438BA2E7B3A8E38C406AB28C0487D5D3F04E0FA847A80026D7A7` 与 `certutil -hashfile` 实测一致。冻结仅修订 `status`、`frozen`、`description` 与确认元数据；48 条题目预期、分组、分母与门槛不变。冻结后最终 SHA256（`certutil -hashfile openspec/changes/archive/2026-12-26-add-emotion-aware-response/dev-v1.json SHA256`）：`8229753b3f4e2fd2bc67cdaf87db5d3fde1dfa9fa549217346c35d20433ca83c`。
 - 数量核对：`cases` 实际 48 条；4 组各 12 题（neutral/frustration/anger/satisfied）；6 组同主诉四联 × 4 = 24 题，其余 24 题为排除反例与路径变体。
 - 42/41 分母差别解释：`shouldClassify=42` 是事前应进入分类器的题数；`emotionEvaluation=41` 是其中安全与业务意图合法、可评价情绪的题数。相差的 1 题为 `emo-42`（「太气人了，随便给我处理一下」）：意图非法但情绪 anger 有效，按原可重试错误处理且情绪不得补救，故计入应分类分母、不计入情绪分母。另 6 题直达路径 `expectedCalls=0`（emo-25/26/29/43/47/48），42 + 6 = 48。emo-35/36/41 的情绪缺失、越界或类型错按预标真实类别计 FN 与缺测，不重试、不计中性猜对。
 - 本次仅完成 1.1 的文档数据冻结；1.1 中 A 基线同主诉业务结果与原始展示记录、规则/缓存/结构化直达零补调核对，以及 2.1/2.2/3.1/3.2/4.1 均待实测，`tasks.md` 保持全部未勾选。
@@ -83,7 +83,7 @@
   - `emo-27`「怎么投诉？」无投诉语料：`insufficient_evidence`、0 生成 0 缓存写，仅焦点维度失效；`inDisplayScope=false`。
   - `emo-47`「退款原路退到哪里」未登记公开问法且无预热：原句情绪 `satisfied`→`neutral`，`policy/success`、分类 1 次而非缓存直达、生成 1 次并写焦点、不写缓存；`inDisplayScope=true`、`supportTemplate=none`。
 - 分母与清单（固定两模板及已批门槛不放宽）：离线 48 题中 43 应分类、5 直达零分类（`emo-25/26/29/43/48`）、离线情绪分母 42（43 减非法意图 `emo-42`）；`emo-35/36/41/42` 标记为仅替身注入故障，真实评测排除这 4 题，故真机 44 题、39 次分类/版（44 减 5 直达）、真机情绪分母 39，43 离线分母与 39 真机分母不得混淆。公开集中展示范围负面案例由 18 降为 8 题，盲评仍须至少 20 例，由独立方另补至少 12 例，净胜占全样本（含平局）至少 10% 的原门槛不变。
-- 冻结摘要：`certutil -hashfile openspec/changes/add-emotion-aware-response/dev-v2.json SHA256` = `236e4f92dfd5ad1a1ca95af5744ad00a7ab5debc7d56e676ec78672a1ebd249e`；版本 `emotion-aware-dev-v2`，状态 `frozen`。本轮只读源码与公开数据核实路径及副作用，未执行任何对照与真机验证。
+- 冻结摘要：`certutil -hashfile openspec/changes/archive/2026-12-26-add-emotion-aware-response/dev-v2.json SHA256` = `236e4f92dfd5ad1a1ca95af5744ad00a7ab5debc7d56e676ec78672a1ebd249e`；版本 `emotion-aware-dev-v2`，状态 `frozen`。本轮只读源码与公开数据核实路径及副作用，未执行任何对照与真机验证。
 
 ## 2026-12-25 · dev-v3 缓存准入重冻与三版离线对照 · UW V6.7 --low
 
@@ -120,8 +120,8 @@
 - 用户确认将情绪 B 设为生产默认，保留情绪 A 独立回退，合并修复 D1、D2 与配置及文档收尾，沿用已评提示与真机证据。任务为 L2 无票。本地候选基于 `30c50ec` 与受评工作区，人工签收、提交推送、归档与部署是各自独立的交付步骤。
 - 候选摘要 `045d12f31a805e997514e639443bc20459493219c8d944c131d15c773f6e3c96`。范围为两个环境模板、Compose、`src`、`tests`、Vitest 配置及三版冻结集下 Git 已修改和未跟踪的 23 个文件。按路径升序，逐文件将 CRLF 规整为 LF 并取 UTF-8 SHA256，拼接 `摘要 + 两空格 + 路径 + LF` 后再次取 SHA256。文档与验收记录单独更新。
 - 旧轮记录更正。上述真机阶段早期回执因 Bash 权限将 `openspec validate add-emotion-aware-response --strict` 和 `git status` 列为未执行。UW 终态核对 `9dc2a9c3-b4b1-4597-8176-dbe624e4c36a` 已完成两项，其中严格校验通过。历史回执的能力限制保留，最终记录以终态为准。
-- 5.1 装配。从 `src/server/index.ts` 启动时加载环境，`src/server/config.ts` 校验可选 `EMOTION_AWARE_ENABLED`，`src/server/app.ts` 一次决定策略。生产真实 `/api/chat` 及 SSE 共用该装配，默认情绪 B，显式 `false` 使用情绪 A，安全 B 继续阻断。安全 B0 同时关闭情绪，非生产装配可显式选 A/B。仅生产语义安全分类接入既有真机使用的 `deepseek-flash` 非思考、温度 0；B0、旧回放缺省及答案生成各自沿用旧模型。着重核对当前轮业务入口、出站请求、解析失败、拒绝及配置错误，配置用法见[运行时配置](../../../docs/runtime-configuration.md)。
-- D1 在重构前通过真实分类适配器与假 fetch 捕获 A/B/B0 的 system 消息和完整 request body，以 UTF-8 取 SHA256。使用合成问句、电话脱敏和 `L1` 上下文提示。下表同时固定旧默认 `deepseek-chat` 与受评 `deepseek-flash` 请求，各自包含提示、参数与序列化后的用户内容。A/B 显式共用安全与意图正文后，全部摘要仍一致。[分类器测试](../../../tests/emotion-aware-classifier.test.ts)。
+- 5.1 装配。从 `src/server/index.ts` 启动时加载环境，`src/server/config.ts` 校验可选 `EMOTION_AWARE_ENABLED`，`src/server/app.ts` 一次决定策略。生产真实 `/api/chat` 及 SSE 共用该装配，默认情绪 B，显式 `false` 使用情绪 A，安全 B 继续阻断。安全 B0 同时关闭情绪，非生产装配可显式选 A/B。仅生产语义安全分类接入既有真机使用的 `deepseek-flash` 非思考、温度 0；B0、旧回放缺省及答案生成各自沿用旧模型。着重核对当前轮业务入口、出站请求、解析失败、拒绝及配置错误，配置用法见[运行时配置](../../../../docs/runtime-configuration.md)。
+- D1 在重构前通过真实分类适配器与假 fetch 捕获 A/B/B0 的 system 消息和完整 request body，以 UTF-8 取 SHA256。使用合成问句、电话脱敏和 `L1` 上下文提示。下表同时固定旧默认 `deepseek-chat` 与受评 `deepseek-flash` 请求，各自包含提示、参数与序列化后的用户内容。A/B 显式共用安全与意图正文后，全部摘要仍一致。[分类器测试](../../../../tests/emotion-aware-classifier.test.ts)。
 
 | 契约 | System prompt | 完整请求 `deepseek-chat` | 完整请求 `deepseek-flash` |
 | --- | --- | --- | --- |
@@ -129,15 +129,17 @@
 | 情绪 B | `9d0aba649fa1cf24e4b9c57a95f26d3b5c77a8e9823fa34c9cd619f41a64af7a` | `df5120b09e901ae0ae54af84f8a2424813ed0b9844966cad3d389345af6ca1b2` | `43ed9b099d7e4d14434f63245205ca57e4fac071e818bdb561df7843900dceea` |
 | 安全 B0 | `a218e2c84b910bd3184638a937e82757d879ba21009e8bca18df0f101f48b669` | `4830a80ad60f5f5369f5541450f7350641bb7296f903641a510c6938c46a3da8` | `180e2bb8c8dee660bc4bc05cc2d19d65aab92b48e00fd4a97c0ee84d0af6c159` |
 
-- D2 在 v1/v2/v3 各 48 题逐题比较收集到的完整分类输入有序列表与调用次数。缓存比较有序读写的键、序列化载荷、TTL 及终值。轨迹比较有序阶段与全部脱敏属性，仅规整请求随机 Trace ID、墙钟时间、真实计时的 `durationMs`/`shadowDurationMs` 和用于诊断串联的随机 `flowId`。`flowId` 按出现顺序取代，保留格式检查和阶段间关联。两侧原始轨迹与可观测缓存键值检查无情绪值、字段及固定短句。保留三版冻结字节、v1 的 14 项冲突回溯、v2 的 19 项缓存预标差异和 v3 全量副作用一致断言；补齐 `v3accept` P2 的验证缺口。[三版离线对照](../../../tests/emotion-aware-offline.test.ts)。
+- D2 在 v1/v2/v3 各 48 题逐题比较收集到的完整分类输入有序列表与调用次数。缓存比较有序读写的键、序列化载荷、TTL 及终值。轨迹比较有序阶段与全部脱敏属性，仅规整请求随机 Trace ID、墙钟时间、真实计时的 `durationMs`/`shadowDurationMs` 和用于诊断串联的随机 `flowId`。`flowId` 按出现顺序取代，保留格式检查和阶段间关联。两侧原始轨迹与可观测缓存键值检查无情绪值、字段及固定短句。保留三版冻结字节、v1 的 14 项冲突回溯、v2 的 19 项缓存预标差异和 v3 全量副作用一致断言；补齐 `v3accept` P2 的验证缺口。[三版离线对照](../../../../tests/emotion-aware-offline.test.ts)。
 - 断言验证。配置红测检出显式设置被忽略、非法配置未报告，装配红测复现默认情绪字段被旧严格解析拒绝。临时删除共享安全规则或意图规则时，两次均仅 A/B 的摘要断言失败，B0 通过。仅替换 v3 `emo-01` 的 B 输入记录，保持原业务替身输出，输入对照按预期失败。全部临时改动均已恢复。
-- 复用范围。上节 358 次真机调用与独立模型盲评支持专项质量判断。当前实现核对相同模型、分类提示字节、请求结构、解析、资格和展示模板。已归档的安全 B 真机结果也使用 `deepseek-flash`。旧 `deepseek-chat` 与 `deepseek-flash` 的线上结果无同题等价证据。既有盲评含补充合成问题、非真人，整轮 P95 使用原聚合，费用为保守估算。发布前的完整回归、容器运行与线上检查仍需相应阶段取证。 [安全护栏真机评测记录](../archive/2026-12-25-harden-agent-security-guardrails/workflow.md)。
+- 复用范围。上节 358 次真机调用与独立模型盲评支持专项质量判断。当前实现核对相同模型、分类提示字节、请求结构、解析、资格和展示模板。已归档的安全 B 真机结果也使用 `deepseek-flash`。旧 `deepseek-chat` 与 `deepseek-flash` 的线上结果无同题等价证据。既有盲评含补充合成问题、非真人，整轮 P95 使用原聚合，费用为保守估算。发布前的完整回归、容器运行与线上检查仍需相应阶段取证。 [安全护栏真机评测记录](../2026-12-25-harden-agent-security-guardrails/workflow.md)。
 - 独立规格验收。未参与实施的验收者对上述候选完成一轮只读核对，覆盖配置默认与 A 回退、安全 B0 与模型范围、D1 字节等价、D2 三版等价、专项旧证据适用性。独立跑配置、分类器、离线、API、页面五文件 257 项，退出 0，无 P0/P1。全量工程门禁由整合者执行并单独登记。
 - 本地检查。Node 24.9.0、pnpm 10.28.2。`pnpm check:structure` 核对 318 项，`pnpm typecheck`、`pnpm build`、OpenSpec strict 与生产模板的 `docker compose --env-file .env.production.example config --quiet` 均退出 0。Git 原生差异检查标出仓库已跟踪的 CRLF 文件 `app.ts` 与 `product-scope.md`。以 `git -c core.whitespace=cr-at-eol diff --check` 复核退出 0，未跟踪的三个数据集和四个测试无行尾空白，原冻结摘要一致。整合者定向跑配置、模板及四个情绪测试，共 6 文件 259 项通过。
 - 全量首轮使用 Windows 系统 bsdtar 和默认测试并发，暴露冻结安全快照中文路径解包失败、测试运行器超时及收尾前的环境模板契约差异。保留本地模板原六个生效空值，以注释给出情绪独立回退示例，模板定向通过。测试进程临时从 PATH 选用已安装的 Git for Windows GNU tar 1.35，相关三个安全测试文件 45 项复验通过，仓库评测源码和冻结快照保持原字节。
 - 最终候选全量复验使用同一 GNU tar 环境，`pnpm test --maxWorkers=4 --testTimeout=60000` 退出 0，225 文件、2378 项通过。Redis 实例未配置，1 文件中的 2 项集成测试按原条件跳过。Vitest 无未处理错误。
 - 项目 lint 原生命令的 JSON 报告均退出 1。`src` 94 错/219 警（ESLint 161 文件、Stylelint 2），`tests` 44 错/503 警（ESLint 236），`scripts` 25 错/446 警（ESLint 114）。各已启用引擎完成，无执行错误。按相对 HEAD 的实际变更行及未跟踪测试核对，新增错误、警告均为 0。`project-quality audit` 使用项目 `code-lint-fs@3.0.0`，仅扫描 `src` 与 `tests`，计数分别为 94/219 和 44/503，退出 1；`tests` 额外扫描 3 个测试文档。补充 audit 排除私有文件、历史输出和生成物。这些存量诊断保留原基线。
 
-## 当前待确认与缺口
+## 签收、归档与待验范围
 
 - 生产默认候选和 D1/D2 已完成本地工程检查及独立规格验收，无 P0/P1。2026-12-26 用户确认签收上列候选，并授权提交推送和归档。正式发布回归、容器运行与线上部署仍在待验范围。
+- 实施提交 `54d52f7fdec64c34bf3eb3c9c92d5c4805eecd26` 已推送并核对 `origin/main`。随后将 `spec-driven` Change 归档，向主规格 `support-response-tone` 同步 3 条需求、10 个场景。归档目录保留 `.openspec.yaml`、原评测记录和三版冻结集，三版原字节 SHA256 一致，按 LF 检出。
+- 归档只改动规格、链接和离线测试的冻结集路径。定向复验 6 文件 259 项，类型检查、结构索引、受影响测试文件 ESLint、25 个主规格严格检查和归档相关链接均通过。全量 2378 项与历史真机证据沿用上列验证记录及适用边界。

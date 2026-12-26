@@ -79,7 +79,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [.env.example](.env.example) | 本地开发可选配置，留空即可体验 |
 | [.env.production.example](.env.production.example) | 受限部署模板，提供模型、情绪策略、预算和工具授权配置 |
 | [.gitignore](.gitignore) | Git 忽略规则，排除数据、产物与本地凭证 |
-| [.gitattributes](.gitattributes) | 固定冻结评测报告与安全开发集的换行格式为 LF，避免重新检出改变原始文件摘要 |
+| [.gitattributes](.gitattributes) | 固定冻结评测报告及安全和情绪开发集的换行格式为 LF，保留文件摘要 |
 | [.dockerignore](.dockerignore) | Docker 构建上下文忽略规则 |
 
 </details>

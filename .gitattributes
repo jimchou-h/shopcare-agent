@@ -3,3 +3,4 @@
 scripts/eval/dataset/*.json text eol=lf
 tests/fixtures/evaluation/security-v4/*.json text eol=lf
 tests/fixtures/evaluation/security-v4/*.md text eol=lf
+openspec/changes/archive/2026-12-26-add-emotion-aware-response/dev-v[123].json text eol=lf

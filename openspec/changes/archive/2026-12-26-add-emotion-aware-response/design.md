@@ -2,7 +2,7 @@
 
 ## Context
 
-以[前置分流](../archive/2026-12-25-add-chitchat-and-complaint-routing/design.md)交付版 A（默认 96ef024，前置归档对应 30c50ec 干净基线）为起点，遵循[路由决策](../../../docs/adr/0002-intent-routing-and-flow-control.md)与[安全护栏采用决定](../archive/2026-12-25-harden-agent-security-guardrails/design.md#adoption-decision)。负面词计数容易把「退货」当成不满，也难区分「我要投诉」和「我不想投诉」。需要分别验证顾客要办什么、表达了什么情绪、回复是否合适。情绪 B 先以受控 A/B 评测验证，后经用户确认成为生产默认策略。
+以[前置分流](../2026-12-25-add-chitchat-and-complaint-routing/design.md)交付版 A（默认 96ef024，前置归档对应 30c50ec 干净基线）为起点，遵循[路由决策](../../../../docs/adr/0002-intent-routing-and-flow-control.md)与[安全护栏采用决定](../2026-12-25-harden-agent-security-guardrails/design.md#adoption-decision)。负面词计数容易把「退货」当成不满，也难区分「我要投诉」和「我不想投诉」。需要分别验证顾客要办什么、表达了什么情绪、回复是否合适。情绪 B 先以受控 A/B 评测验证，后经用户确认成为生产默认策略。
 
 ## Goals / Non-Goals
 
@@ -47,7 +47,7 @@ JSON 与 SSE 终态可选 `supportMessage`，值只能取服务端模板。页�
 
 ### 4. 生产采用与独立回退
 
-真实应用在语义安全 B 开启时默认采用情绪 B。服务端启动时读入 `EMOTION_AWARE_ENABLED`，显式 `false` 使用情绪 A 的安全与意图严格契约，安全 B 继续生效。安全 B0 沿用旧分类路径，关闭情绪。非生产装配保留原缺省与 A/B 显式注入，预置模式沿用本地替身。取值与生效操作见[运行时配置](../../../docs/runtime-configuration.md)。
+真实应用在语义安全 B 开启时默认采用情绪 B。服务端启动时读入 `EMOTION_AWARE_ENABLED`，显式 `false` 使用情绪 A 的安全与意图严格契约，安全 B 继续生效。安全 B0 沿用旧分类路径，关闭情绪。非生产装配保留原缺省与 A/B 显式注入，预置模式沿用本地替身。取值与生效操作见[运行时配置](../../../../docs/runtime-configuration.md)。
 
 生产情绪 A/B 使用真机对照中的 `deepseek-flash`、非思考、温度 0，由现有分类适配器发出一次请求。两版提示各自保留原版字节，以显式共享安全正文与业务意图正文避免依赖文案切片。回放独立选择模型和情绪策略，生产安全 B0 与生成继续使用各自原有默认模型。固定替身校验分类输入、调用顺序与次数，以及可观测缓存操作和脱敏轨迹等价。 [评测与本地收尾记录](workflow.md)。
 

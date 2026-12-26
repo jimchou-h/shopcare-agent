@@ -38,7 +38,10 @@ const HOST = 'emotion-offline.test';
 const ORIGIN = `http://${HOST}`;
 const SAME_ORIGIN = { host: HOST, origin: ORIGIN };
 const T0 = Date.UTC(2026, 11, 25, 10, 0, 0);
-const DATASET_DIR = new URL('../openspec/changes/add-emotion-aware-response/', import.meta.url);
+const DATASET_DIR = new URL(
+  '../openspec/changes/archive/2026-12-26-add-emotion-aware-response/',
+  import.meta.url
+);
 /** 冻结摘要来自 certutil 核对；三版均只读，不在测试中改写。 */
 const DATASET_FILES = {
   v1: {

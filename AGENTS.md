@@ -56,6 +56,7 @@ src/
 scripts/eval/  评测装配、历史影子判定及冻结候选选择
 scripts/eval/promptfoo/  Promptfoo 统一入口：intent/policy/security/conversation/multi-policy/tasks 套件、共享报告/门禁/执行层、判分、登记回归与查看器
 scripts/eval/tasks/  合成售后任务、供应商计量与 Promptfoo 报告
+scripts/bench/  合成向量库对照、隔离实验实例、精确真值和可复算报告
 tests/       通过 HTTP 或界面行为验证业务路径
 openspec/    进行中的 Change 和归档后的行为规格
 ```
@@ -66,6 +67,7 @@ openspec/    进行中的 Change 和归档后的行为规格
 - 改未解决反馈时，从 `src/web/chat/feedback-control.tsx` 经 `src/shared/feedback.ts` 查看 `src/server/feedback/`。核对 JSON 与 SSE 的凭据签发、访客归属、重复提交和本地复核。公开回归只能使用合成样例，严禁复制反馈记录与生产诊断 ID。
 - 改退货时，从 `src/web/App.tsx` 的退货入口或 `POST /api/chat` 开始，沿 `src/shared/returns.ts` 找到 `src/server/returns/` 的办理步骤和资格判断。确认由 `POST /api/returns/confirm` 接收，按编号回读走 `GET /api/returns/receipts/:applicationId`，退货工具在 `src/server/orders-mcp/` 注册。用 `tests/return-flow.api.test.ts` 核对办理过程。
 - 改人工接待时，从 `src/web/handoff/agent-page.tsx` 或 `GET /api/handoff/conversation` 开始。沿 `src/shared/handoff.ts` 找到 `src/server/handoff/handoff-conversation-route.ts` 和工单存储；通用意图规则仍在 `src/server/chat/handoff.ts`。用 `tests/handoff-chat.api.test.ts` 验证消息和状态，用 `tests/handoff-intent.api.test.ts` 验证原办理接续。
+- 查离线向量库基准时，从 `scripts/bench/vector-store.ts` 经 `vector-plan.ts`、`vector-run.ts` 核对数据版本、实际查询组及权限边界，再用 `vector-report.ts` 复算保存在本次运行目录的分母和性能。运行及清理见[操作指南](docs/operations.md#离线向量库基准)。
 
 ## 文件导航维护
 

@@ -1,0 +1,87 @@
+services:
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.25
+    container_name: "${BENCH_PROJECT}-etcd"
+    command: etcd -advertise-client-urls=http://etcd:2379 -listen-client-urls http://0.0.0.0:2379 --data-dir /etcd
+    cpus: 1
+    mem_limit: 512m
+    labels: &bench-labels
+      io.shopcare.bench.run: "${BENCH_RUN}"
+      io.shopcare.bench.token: "${BENCH_TOKEN}"
+    volumes:
+      - etcd:/etcd
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 2s
+      timeout: 4s
+      retries: 30
+
+  minio:
+    image: milvusdb/minio:RELEASE.2024-12-18T13-15-44Z
+    container_name: "${BENCH_PROJECT}-minio"
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["exec minio server /data --console-address :9001"]
+    cpus: 1
+    mem_limit: 512m
+    environment:
+      MINIO_ROOT_USER: "${BENCH_MINIO_USER}"
+      MINIO_ROOT_PASSWORD: "${BENCH_MINIO_PASSWORD}"
+    labels: *bench-labels
+    volumes:
+      - minio:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 2s
+      timeout: 4s
+      retries: 30
+
+  milvus:
+    image: milvusdb/milvus:v2.6.28
+    container_name: "${BENCH_PROJECT}-milvus"
+    command: ["milvus", "run", "standalone"]
+    security_opt: ["seccomp:unconfined"]
+    cpus: 6
+    mem_limit: 8g
+    environment:
+      COMMON_SECURITY_AUTHORIZATIONENABLED: "true"
+      DATACOORD_SEGMENT_MINSEGMENTSIZETOENABLEINDEX: "1"
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+      MINIO_ACCESS_KEY_ID: "${BENCH_MINIO_USER}"
+      MINIO_SECRET_ACCESS_KEY: "${BENCH_MINIO_PASSWORD}"
+    labels: *bench-labels
+    ports:
+      - "127.0.0.1:${BENCH_PORT}:19530"
+    volumes:
+      - milvus:/var/lib/milvus
+    depends_on:
+      etcd:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9091/healthz"]
+      interval: 2s
+      timeout: 4s
+      retries: 90
+      start_period: 8s
+
+networks:
+  default:
+    name: "${BENCH_PROJECT}-network"
+    driver: bridge
+    # Docker Desktop 仅在可发布端口的桥接网络提供宿主回环映射。禁用出站 SNAT。
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+    labels: *bench-labels
+
+volumes:
+  etcd:
+    name: "${BENCH_PROJECT}-etcd"
+    labels: *bench-labels
+  minio:
+    name: "${BENCH_PROJECT}-minio"
+    labels: *bench-labels
+  milvus:
+    name: "${BENCH_PROJECT}-milvus"
+    labels: *bench-labels

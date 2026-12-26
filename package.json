@@ -17,6 +17,7 @@
     "build:server": "tsc -p tsconfig.server.json",
     "build:products": "tsx scripts/build-products.ts",
     "build:policy-vectors": "tsx src/server/faq/policy-vectors/cli.ts",
+    "bench:vector-store": "tsx scripts/bench/vector-store.ts",
     "vector:up": "tsx scripts/vector.ts up",
     "vector:init": "tsx scripts/vector.ts init",
     "vector:doctor": "tsx scripts/vector.ts doctor",

@@ -595,6 +595,52 @@ pnpm eval --suite=rag --mode=real --step=generate --model=<已批准模型> --ma
 
 `pnpm eval:vector-strict` 用同一固定公开问句对成功 Milvus、远端不可用、绑定失配、仅 BM25、合法空候选、直答与暖缓存七组逐组报告 `planned/passed/failed/notExecuted` 分母与稳定原因；任一组与预期不符或显式 `--mode=service` 缺少真实服务时 `exitCode=1`。默认 `--mode=fixture` 只使用进程内替身、不加载 SDK 或连接真实库，报告标注 `backendEvidence=stub`；`--mode=service` 才读取显式 Milvus 配置，在真实服务上逐组独立注入不可用、绑定失配与合法空，成功组只接受实际执行该后端的结果，故障组意外成功不得记 `passed`，暖缓存与直答记为未执行，不能冒充成功。默认 `pnpm eval` 范围与冻结数据不变。隔离栈就绪时 `pnpm exec vitest run vector-real` 覆盖真实固定向量 JSON/SSE 与 Memory 对照、停 Alias 零编码搜索、双问、旧链、零负分并列、纯商品支路与四路径脱敏 Trace，红绿证据写入 `node_modules/.cache/uw-vector-evidence/d-review.json`；本机真实栈的完整发布/回滚/清理、重启回读、在线绑定恢复和严格 service 证据由 `node --import tsx scripts/vector.ts integration` 复跑，字段与四类路径的排障阅读路径见 [docs/tracing.md](../docs/tracing.md#向量后端排障路径)，命令契约见[政策向量库](vector-store.md#真实集成验证入口)。
 
+### 离线向量库基准
+
+`pnpm bench:vector-store` 使用本机 Docker Compose、已安装的固定镜像和合成 Float32 向量，比较 Memory、Milvus FLAT 与 HNSW。使用 Node.js 24 和项目所需的 pnpm。运行前核对本机 CPU、内存和磁盘预算，停用会干扰本次量测的重负载。维护者无需项目 `.env` 或模型 Key。业务问答、引用、真实 Embedding 及端到端 Promptfoo 的验证入口属于各自专项。
+
+| 命令 | 计划 |
+| --- | --- |
+| `pnpm bench:vector-store --profile=smoke` | 1,000 条、64 个评分查询、单并发，核对三个后端和清理 |
+| `pnpm bench:vector-store` | 10,000 和 100,000 条，每档 100 个预热键、1,000 个独立评分键，分别测并发 1 和 8，各重复三轮 |
+| `pnpm bench:vector-store --profile=million` | 显式运行 1,000,000 条预算档，结果单列 |
+
+标准档先用另行冻结的 1,000 个调参键，在 100,000 条上测 `M=16`、`efConstruction=200` 以及 `ef=32/64/128/256`。只有完整的第一轮扫描无合格点才追加 `M=32`。先保存候选锁和索引指纹，再生成独立评分查询。两个标准规模沿用这组已锁参数。三后端使用同一批向量字节和查询顺序，轮转测量时只保留对应数据库集合驻留，并按计划再次预热。发布就绪试搜、试搜后的首个查询、预热与稳态各有独立分母和计时。
+
+每次运行使用自己的 `shopcare-bench-<运行 ID>` Compose 项目、专用卷和回环端口。默认自动分配端口。可显式指定 `--run-id=<16 位小写十六进制>`、匹配的 `--project=shopcare-bench-<运行 ID>` 与 `--endpoint=127.0.0.1:<端口>`。Windows 连接本机 Docker Desktop Linux 引擎，Linux 使用本机默认引擎。容器配额和固定镜像见 [Compose 配置](../scripts/bench/compose.vector-bench.yaml)。命名空间和卷归属在建库前核验。建库管理与只读查询凭证分别使用，查询失败按严格模式结算。已有同名、目标不符或身份无法核对时终止，不能把其他实例、更改回退路径或缩小分母作为同条件重试。
+
+运行 ID 和阶段进度会打印到终端。运行结束后查看 `reports/vector-store-benchmark/<运行 ID>/` 内的以下文件，避免 Windows 上读取活动 JSON 与替换写盘争用。
+
+- `plan.json`、`sources.json` 固定实验协议、环境和源码摘要。`run.json` 记录完整/部分状态、输入摘要、索引回读、清理回执及资源原始采样。应用记录进程 RSS，数据库通过本地 Docker 引擎分别采集 Milvus、etcd、MinIO 内存。磁盘由无网络的临时容器读取本次专用卷的已分配块，保持被测容器的挂载边界。
+- `inputs/<规模>/corpus.f32le` 是连续的 Float32 小端行向量，行号决定 `vec-` 开头的稳定 ID。`inputs/<规模>/<组>-truth.json` 记录独立余弦顺序、必命中集及第五名并列集。`candidate-lock.json` 记录标准档锁点，`rounds/` 保留每轮计划、返回 ID、耗时和失败状态。
+- `summary.md` 和 `tuning.svg` 展示逐轮性能、阶段、成本和调参观测。`recomputed.json` 保留可机读分子、分母、百分位、吞吐与缺证状态。Memory 和 FLAT 的有效查询须达到 100% Recall@5。HNSW 的 95% 判据受实验完整性约束，指标和运维成本均可支持保留 Memory 默认的结论。
+
+按运行目录复算报告。该入口读取冻结计划、真值和原始观测并重新输出报告文件。
+
+```bash
+pnpm exec tsx scripts/bench/vector-report.ts reports/vector-store-benchmark/<运行 ID>
+```
+
+标准档已保留完整的 100,000 条对照与候选锁，而 10,000 条发生中断时，可在同一报告根目录按原锁补跑整个 10,000 条档。补跑会验证原计划、源候选与锁，使用新运行 ID 产生独立观测。保留原始失败报告及两个目录之间的相对位置，便于复算来源。
+
+```bash
+pnpm bench:vector-store --recover-10k=<原标准运行 ID>
+```
+
+固定数据可重复生成。以下命令使用默认种子的冒烟档打印摘要，与 `run.json` 的 `datasets[].fingerprint` 比对。`pnpm exec vitest run vector-benchmark-data vector-benchmark-report` 核对实际字节、独立分组、并列手算、全负短表及缺测的复算产物。
+
+```bash
+node --import tsx --input-type=module -e "import { createVectorData } from './scripts/bench/vector-data.ts'; console.log(createVectorData({ size: 1000, dimension: 1024, seed: 20261226 }).fingerprint)"
+```
+
+取消后待当前运行停止，查阅 `instance-ownership.json` 中已登记的项目、资源以及 `run.json` 的清理状态。需要补偿清理时传入本次运行 ID。未完成清理的临时访问凭证保留在本机忽略目录内的 `instance-access.json`，用于恢复时核对数据库归属，清理完成后自动移除。
+
+```bash
+pnpm bench:vector-store --cleanup=<运行 ID>
+```
+
+恢复入口重新核对实例与本次资源归属后逐项清理，`cleanup-recovery.json` 保存回执。归属证据不足的资源保留，失败时保留报告并返回非零。
+
 ### 新增评测套件的扩展原则
 
 **R-1** 适用于新增套件或修改套件能力。同类题目按上一节追加。

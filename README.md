@@ -49,6 +49,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 复核未解决的回复 | [查看反馈与登记验证](docs/operations.md#未解决反馈) |
 | 排查回复异常 | [按 Trace ID 定位](docs/tracing.md) · [测试与构建](docs/operations.md#检查) |
 | 验证 AI 和售后流程 | [Promptfoo 快速回归](docs/operations.md#客服评测基线) · [扩展开发集与专项](docs/operations.md#公开扩展开发集) · [新增同类题](docs/operations.md#新增同类题的最小步骤与例外要求) · [语义裁判](docs/operations.md#政策语义复核) · [售后任务](docs/agent-task-baseline.md) |
+| 比较向量检索后端 | [离线向量库基准](docs/operations.md#离线向量库基准) |
 | 查行为约定 | [产品与验收基线](openspec/product-scope.md) · [生效规格](openspec/specs/) · [进行中的变更](openspec/changes/) · [历史记录](openspec/changes/archive/) |
 
 ## 文件职责索引
@@ -507,6 +508,28 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [lint.mjs](scripts/lint.mjs) | 按目录选择源码并输出规则检查报告，保留 lib 下的样式文件 |
 | [vector.ts](scripts/vector.ts) | 隔离政策向量栈与发布维护命令行入口：启动、初始化、诊断、发布、回滚、清理、保留数据停止与真实集成入口 |
 | [vector-integration.ts](scripts/vector-integration.ts) | 真实本机 Milvus 集成：V1–V3 全量发布、索引兼容回滚与受保护清理、错行/半写/受限/权限撤销、PID 证明恢复、重启回读、在线绑定与严格评测，仅操作专用集成命名空间并自动清理 |
+
+</details>
+
+<details>
+<summary>scripts/bench · 合成向量库基准</summary>
+
+| 文件 | 职责 |
+| --- | --- |
+| [vector-store.ts](scripts/bench/vector-store.ts) | 显式离线 CLI，启动基准、输出运行状态并按已登记运行 ID 恢复清理 |
+| [vector-plan.ts](scripts/bench/vector-plan.ts) | 解析作用域参数，冻结规模、查询组、超时、并发和轮转协议 |
+| [compose.vector-bench.yaml](scripts/bench/compose.vector-bench.yaml) | 固定基准用 Milvus、etcd 和 MinIO 镜像、容器配额、专用网络与数据卷 |
+| [vector-instance.ts](scripts/bench/vector-instance.ts) | 核对 Docker 实例身份，初始化专用数据库和只读角色，采样并保护按运行登记的清理 |
+| [vector-backend.ts](scripts/bench/vector-backend.ts) | 写入合成向量并核对 Milvus 实际索引，从真实适配器发出严格 Memory 或 Milvus 查询 |
+| [vector-run.ts](scripts/bench/vector-run.ts) | 保存计划和观测，先调参再锁定，按同一协议组织独立查询、资源采样和清理 |
+| [vector-recovery.ts](scripts/bench/vector-recovery.ts) | 验证原标准档的源码、候选锁及原始证据，为 10,000 条整档补跑固定输入 |
+| [vector-data.ts](scripts/bench/vector-data.ts) | 生成同一批 Float32 簇向量和独立查询流，校验向量文件字节及查询指纹 |
+| [vector-score.ts](scripts/bench/vector-score.ts) | 独立精确余弦真值、并列命中、失败分母、性能统计和候选锁定排序 |
+| [vector-report.ts](scripts/bench/vector-report.ts) | 从冻结计划、真值和逐轮记录重算指标，写人可读报告和调参曲线 |
+| [vector-offline.ts](scripts/bench/vector-offline.ts) | 封住实验进程外连，限制查询工作进程继承的环境变量 |
+| [vector-process.ts](scripts/bench/vector-process.ts) | 启动隔离查询工作进程，处理 IPC、预算、中断和退出 |
+| [vector-worker.ts](scripts/bench/vector-worker.ts) | 在独立 Node 堆读回固定向量、打开只读查询适配器并采集进程 RSS |
+| [vector-round.ts](scripts/bench/vector-round.ts) | 按并发派发单查询，核对真实后端与参数并记录耗时和失败状态 |
 
 </details>
 

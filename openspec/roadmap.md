@@ -59,6 +59,7 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 | 2a | [add-chitchat-and-complaint-routing](changes/archive/2026-12-25-add-chitchat-and-complaint-routing/proposal.md) | 安全专项确定分类契约后，支持寒暄、能力介绍与投诉引导。混合表达优先解决业务 | 对照业务误分、投诉误建单、办理接续与模型调用 |
 | 2b | [add-emotion-aware-response](changes/archive/2026-12-26-add-emotion-aware-response/proposal.md) | 已归档。同次分类的当轮情绪 B 为生产默认，仅调整回复措辞，情绪 A 可独立回退 | 复用真机 A/B 与盲评，验收生产装配、回退、业务等价与当轮隔离 |
 | 2c | [add-vector-store](changes/archive/2026-12-26-add-vector-store/proposal.md) | 已归档。政策向量默认 Memory，本机可选 Milvus，支持 FLAT 与 HNSW | 已验证只读权限、版本发布、回滚、在途保护、故障降级与严格评测。规模收益另行评估 |
+| 2d | [benchmark-vector-store](changes/archive/2026-12-27-benchmark-vector-store/proposal.md) | 已归档。用 1 万和 10 万条合成向量比较 Memory、FLAT 与 HNSW | [实测报告](changes/archive/2026-12-27-benchmark-vector-store/records/benchmark-results.md)记录召回、性能与资源取舍，生产默认继续使用 Memory |
 | 3 | `expand-commerce-domain` | 让访客拥有多笔合成订单，明细关联 SKU 和售后记录，可从咨询找到本人购买的商品 | 无匹配、一笔、多笔、历史订单、跨访客隔离。换咨询型号不换办理对象 |
 | 4 | `expand-order-mcp-tools` | 根据已授权订单明细查状态、售后记录和适用资格 | 对照服务端业务规则，工具只返回必要数据。超时或无权限时不推断资格 |
 | 5 | `add-agent-tool-planning` | 为「看一下上周买的耳机还能不能退」组合只读查询 | 先有可复现的固定步骤基线，再比较工具选择、参数、调用数和任务完成率。限制步数与耗时，写操作保留明确确认 |

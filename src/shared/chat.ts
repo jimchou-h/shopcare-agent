@@ -157,6 +157,19 @@ export const handoffResponseSchema = z.object({
 
 export type HandoffResponse = z.infer<typeof handoffResponseSchema>;
 
+/** 本轮受控体谅短句的固定模板；只随已分类成功的单政策与查单结果返回。 */
+export const SUPPORT_MESSAGE_TEMPLATES = {
+  frustration: '抱歉让你费心了。',
+  anger: '很抱歉给你带来不好的体验。'
+} as const;
+
+export const supportMessageSchema = z.enum([
+  SUPPORT_MESSAGE_TEMPLATES.frustration,
+  SUPPORT_MESSAGE_TEMPLATES.anger
+]);
+
+export type SupportMessage = z.infer<typeof supportMessageSchema>;
+
 /** 本轮实际采用的回答来源：预置、已审核问法直答、模型生成或上游失败后的预置降级。 */
 export const chatModeSchema = z.enum(['preset', 'direct', 'generated', 'fallback']);
 
@@ -168,7 +181,9 @@ const answeredChatResponseSchema = z.object({
   answer: z.string(),
   source: faqSourceSchema,
   sources: z.array(faqSourceSchema).min(2).optional(),
-  mode: chatModeSchema.optional()
+  mode: chatModeSchema.optional(),
+  /** 仅服务端按当轮情绪模板选出的固定短句；缺失表示本轮无附加措辞。 */
+  supportMessage: supportMessageSchema.optional()
 });
 
 /** 证据不足时只返回引导文案，不携带任何政策结论或引用。 */
@@ -188,7 +203,9 @@ export const orderQueryResponseSchema = z.discriminatedUnion('outcome', [
     outcome: z.literal('found'),
     order: demoOrderSchema,
     /** 已受理的换货申请；查单时一并返回，刷新页面也能恢复回执。 */
-    exchange: exchangeApplicationSchema.optional()
+    exchange: exchangeApplicationSchema.optional(),
+    /** 仅已分类且查到本人订单时，按当轮情绪附加的固定短句。 */
+    supportMessage: supportMessageSchema.optional()
   }),
   z.object({
     status: z.literal('order_query'),

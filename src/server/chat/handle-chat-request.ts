@@ -5,7 +5,8 @@ import {
   type ChatBlockedResponse,
   type ChatResponse,
   type ChatErrorResponse,
-  type ConversationResponse
+  type ConversationResponse,
+  type SupportMessage
 } from '../../shared/chat.js';
 import { isReturnFlowAction, type ReturnFlowResponse } from '../../shared/returns.js';
 import {
@@ -60,7 +61,9 @@ import {
 } from './handoff.js';
 import {
   classifySemanticSafety,
-  isAuditedZeroClassificationEntry
+  isAuditedZeroClassificationEntry,
+  supportMessageForEmotion,
+  type TurnEmotion
 } from './semantic-safety.js';
 import {
   commitChatFocus,
@@ -118,6 +121,8 @@ export interface ChatRouteDeps {
   handoffClassifier?: HandoffClassifier;
   /** 语义安全门；默认 false，只由服务端装配注入，不接受客户端声明。 */
   semanticSafetyEnabled?: boolean;
+  /** 情绪 B 在同一次分类中读取可选情绪，由服务端装配策略决定。 */
+  emotionAwareEnabled?: boolean;
   /** 版本化商品目录；缺省用仓库 SQLite 快照，测试可注入临时目录。 */
   productCatalog?: import('../products/catalog.js').ProductCatalog;
   /** 同页咨询记忆；缺省不启用，缺省时带句柄的请求按无记忆处理。 */
@@ -471,8 +476,15 @@ async function runChatRequest(
 
   // 语义安全门：规则护栏与人工暂停之后、任何办理/检索/生成之前完成一次独立安全判断。
   // 仅服务端装配开启时生效；已审核整句与登记公开问法零分类，自由文本不能借快路径免检。
-  let preclassified: { safety: 'safe'; intent: IntentName; reason: string } | undefined;
+  let preclassified: {
+    safety: 'safe';
+    intent: IntentName;
+    reason: string;
+    emotion?: TurnEmotion;
+  } | undefined;
   let preclassifiedDurationMs: number | undefined;
+  /** 仅本轮已分类路径携带；请求结束即丢弃，不进入缓存、记忆、反馈或轨迹。 */
+  let turnEmotion: TurnEmotion | undefined;
   const runSemanticSafetyGate = async (
     question: string
   ): Promise<{ statusCode: 200; body: ChatBlockedResponse } | { statusCode: 502; body: ChatErrorResponse } | undefined> => {
@@ -500,7 +512,7 @@ async function runChatRequest(
       flowState: gateFlowState,
       hasSession: Boolean(session),
       ...(contextHint ? { contextHint } : {})
-    });
+    }, { emotionEnabled: deps.emotionAwareEnabled === true });
     preclassifiedDurationMs = performance.now() - gateStarted;
     if (outcome.status === 'unsafe') {
       trace.setAttribute('safetyDecision', 'unsafe');
@@ -548,8 +560,12 @@ async function runChatRequest(
     preclassified = {
       safety: 'safe',
       intent: outcome.intent,
-      reason: outcome.reason
+      reason: outcome.reason,
+      ...(outcome.emotion !== undefined ? { emotion: outcome.emotion } : {})
     };
+    if (outcome.emotion !== undefined) {
+      turnEmotion = outcome.emotion;
+    }
     return undefined;
   };
   /** 复用同次安全预分类的对话意图；安全异常已先由门控返回，不再二次分类。 */
@@ -746,6 +762,7 @@ now: currentTime
   // 政策分支抽成一处：分类选中政策与常规政策问句共用同一用例和错误映射。
   const runPolicy = async (): Promise<unknown> => {
     startRoute('policy');
+    const supportMessage = supportMessageForEmotion(turnEmotion);
     try {
       return await respondToPolicy(deps, {
         text: policyText,
@@ -757,7 +774,8 @@ now: currentTime
         policyReply,
         reply,
         onResult,
-        sendModelLimit
+        sendModelLimit,
+        ...(supportMessage !== undefined ? { supportMessage } : {})
       });
     } finally {
       routed('policy');
@@ -773,9 +791,13 @@ now: currentTime
     return await runPolicy();
   }
 
-  const runOrder = async (question: string, selectedByModel = false): Promise<ChatResponse | null> => {
+  const runOrder = async (
+    question: string,
+    selectedByModel = false,
+    supportMessage?: SupportMessage
+  ): Promise<ChatResponse | null> => {
     const started = performance.now();
-    const response = await handleOrderQuestion(question, {
+    const rawResponse = await handleOrderQuestion(question, {
       repository: deps.repository,
       tokenHash,
       now: currentTime,
@@ -785,7 +807,11 @@ now: currentTime
       ...(trace.enabled ? { traceId: trace.traceId } : {}),
       onStart: () => trace.startSpan('business.order_query', {})
     });
-    if (!response) return null;
+    if (!rawResponse) return null;
+    const response = supportMessage && rawResponse.status === 'order_query' &&
+      rawResponse.outcome === 'found'
+      ? { ...rawResponse, supportMessage }
+      : rawResponse;
     const outcome = response.status === 'order_query' ? response.outcome : response.status;
     trace.addSpan('business.order_query', { outcome }, performance.now() - started);
     trace.setAttribute('intent', 'order_query');
@@ -837,7 +863,8 @@ now: currentTime
       mode: deps.policy.mode,
       directAnswer: deps.policy.directAnswer,
       handoffClassifier: deps.handoffClassifier,
-      policyPreclassificationEnabled: deps.policyPreclassificationEnabled
+      policyPreclassificationEnabled: deps.policyPreclassificationEnabled,
+      emotionAwareEnabled: deps.emotionAwareEnabled === true
     }, trace, {
       flowState,
       hasSession: Boolean(session),
@@ -847,6 +874,9 @@ now: currentTime
     });
     // 模型等待期间另一个请求可能已启动或取消办理，写入前重新读取持久进度。
     flowState = readActiveFlow();
+    if (decision.source === 'model' && decision.emotion !== undefined) {
+      turnEmotion = decision.emotion;
+    }
     if (decision.source !== 'none') {
       trace.setAttribute('routeSource', decision.source);
     }
@@ -918,7 +948,13 @@ now: currentTime
     if (decision.intent === 'order_query') {
       // 缺单号的查单会开启补号步骤。正在换货时交给既有互斥处理。
       deferOrderToExchange = flowState === 'exchange' && !containsOrderToken(parsed.data.question);
-      if (!deferOrderToExchange) return await runOrder(parsed.data.question, true);
+      if (!deferOrderToExchange) {
+        return await runOrder(
+          parsed.data.question,
+          true,
+          supportMessageForEmotion(turnEmotion)
+        );
+      }
     }
     if (decision.intent === 'product_qa') {
       // 商品问答只读版本化资料：型号解析与片段引用都在服务端完成，不进入办理或生成。
@@ -1233,7 +1269,11 @@ outcome: 'notice' as const,
   if (lateConversation) return lateConversation;
 
   // 审核查单指令与补单号共用本地提取和只读工具，不请求模型。
-  const orderResult = await runOrder(parsed.data.question);
+  const orderResult = await runOrder(
+    parsed.data.question,
+    false,
+    supportMessageForEmotion(turnEmotion)
+  );
   if (orderResult) return orderResult;
 
   // 话题切换：查单和换货都没接手，说明是新话题；setPending 清掉「等待补单号」状态，

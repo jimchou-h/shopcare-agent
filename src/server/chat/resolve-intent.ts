@@ -9,6 +9,10 @@ import {
   type IntentContextHint,
   type IntentName
 } from './handoff.js';
+import {
+  classifySemanticSafety,
+  type TurnEmotion
+} from './semantic-safety.js';
 
 export type BusinessFlow = Exclude<FlowState, 'none'>;
 
@@ -21,12 +25,16 @@ export interface IntentDeps {
   policyPreclassificationEnabled?: boolean;
   directAnswer?: DirectAnswerConfig;
   handoffClassifier?: HandoffClassifier;
+  /** 情绪 B 读取分类结果中的可选当轮情绪。 */
+  emotionAwareEnabled?: boolean;
 }
 
 export interface IntentResolution {
   intent: IntentName | 'continue';
   source: 'none' | 'rule' | 'model';
   reason: string;
+  /** 仅本次模型分类合法时附带的当轮情绪；规则与直达路径不携带。 */
+  emotion?: TurnEmotion;
   /** 分类选中的办理入口：流程本身仍负责参数、归属和确认。 */
   forcedFlow?: BusinessFlow;
   /** 多意图澄清等特殊文案；缺省由流程状态决定。 */
@@ -42,7 +50,12 @@ export interface IntentContext {
   /** 已核实的咨询类型与公开标识；只作提示，不替顾客确认型号。 */
   contextHint?: IntentContextHint;
   /** 语义安全门在同一次分类中已验证 safe 的结果；复用它，不再调用分类器。 */
-  preclassified?: { safety: 'safe'; intent: IntentName; reason: string };
+  preclassified?: {
+    safety: 'safe';
+    intent: IntentName;
+    reason: string;
+    emotion?: TurnEmotion;
+  };
   /** 门控那一次分类的实测耗时，用于轨迹只记一次分类时间。 */
   preclassifiedDurationMs?: number;
 }
@@ -107,7 +120,7 @@ export async function resolveIntent(
   trace.startSpan('chat.intent_route', {});
   if (context.preclassified) {
     // 安全判定已在入口完成，这里只消费合法业务标签；多意图与强制流程仍按既有规则处理。
-    const { intent, reason } = context.preclassified;
+    const { intent, reason, emotion } = context.preclassified;
     trace.addSpan(
       'chat.intent_route',
       {
@@ -122,6 +135,7 @@ export async function resolveIntent(
       intent,
       source: 'model',
       reason,
+      ...(emotion !== undefined ? { emotion } : {}),
       ...(multiIntent ? { message: MULTI_INTENT_CLARIFY_MESSAGE } : {}),
       ...(intent === 'exchange' || intent === 'address' || intent === 'return_request'
         ? { forcedFlow: intent }
@@ -143,22 +157,38 @@ export async function resolveIntent(
   let intent: IntentName = 'clarify';
   let reason = 'intent_unavailable';
   let failed = false;
+  let emotion: TurnEmotion | undefined;
   if (deps.mode === 'deepseek' && deps.handoffClassifier) {
     try {
-      const classification = await deps.handoffClassifier.classify({
+      const input = {
         question: context.policyText,
         flowState: context.flowState,
         hasSession: context.hasSession,
         // 提示走独立字段：分类器输入不掺入历史消息、候选或上一轮答复。
         ...(context.contextHint ? { contextHint: context.contextHint } : {})
-      });
-      const result = normalizeIntent(typeof classification === 'object' && classification
-        ? classification.intent : classification);
-      if (result) {
-        intent = result;
-        reason = 'intent_model';
+      };
+      if (deps.emotionAwareEnabled) {
+        // 情绪 B 的直达分类仍沿用安全、意图与可选情绪契约；分流只读取业务标签。
+        const outcome = await classifySemanticSafety(deps.handoffClassifier, input, {
+          emotionEnabled: true
+        });
+        if (outcome.status === 'safe') {
+          intent = outcome.intent;
+          reason = 'intent_model';
+          emotion = outcome.emotion;
+        } else {
+          failed = true;
+        }
       } else {
-        failed = true;
+        const classification = await deps.handoffClassifier.classify(input);
+        const result = normalizeIntent(typeof classification === 'object' && classification
+          ? classification.intent : classification);
+        if (result) {
+          intent = result;
+          reason = 'intent_model';
+        } else {
+          failed = true;
+        }
       }
     } catch {
       // 服务超时/异常与普通不确定分开：前者提示重试，后者才问主诉。
@@ -179,6 +209,7 @@ export async function resolveIntent(
     intent,
     source: reason === 'intent_model' ? 'model' : 'none',
     reason,
+    ...(emotion !== undefined ? { emotion } : {}),
     ...(multiIntent ? { message: MULTI_INTENT_CLARIFY_MESSAGE } : {}),
     ...(failed ? { error: true } : {}),
     ...(intent === 'exchange' || intent === 'address' || intent === 'return_request' ? { forcedFlow: intent } : {})

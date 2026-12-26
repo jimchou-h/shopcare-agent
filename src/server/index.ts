@@ -29,7 +29,7 @@ async function main(): Promise<void> {
   const port = Number(env.PORT ?? 3000);
   const host = env.HOST ?? '0.0.0.0';
 
-  // 生产默认采用 B：同一次意图分类附带安全判断；回滚 B0 时显式设为 false。
+  // 生产默认启用语义安全 B。情绪 A/B 由应用装配读取部署配置；安全 B0 同时关闭情绪。
   const app = buildApp({
     config,
     production: true,

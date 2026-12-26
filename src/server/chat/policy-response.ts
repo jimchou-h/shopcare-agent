@@ -1,5 +1,5 @@
 import type { FastifyReply } from 'fastify';
-import type { ChatErrorResponse } from '../../shared/chat.js';
+import type { ChatErrorResponse, SupportMessage } from '../../shared/chat.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION } from '../faq/corpus.js';
 import { answerChatQuestion, ChatUpstreamError, type AnswerChatDeps } from '../policy/answer-question.js';
 import type { RequestTrace } from '../tracing/index.js';
@@ -21,6 +21,8 @@ interface PolicyTurn {
   reply: FastifyReply;
   onResult?: (status: number, body: unknown) => void;
   sendModelLimit: () => unknown;
+  /** 仅情绪 B 的本轮已分类成功政策答复附带；在生成、缓存与焦点处理后组装。 */
+  supportMessage?: SupportMessage;
 }
 
 /**
@@ -32,7 +34,7 @@ export async function respondToPolicy(
   turn: PolicyTurn
 ): Promise<unknown> {
   const { text: policyText, cacheQuestion, now, cacheNow, chatContext,
-    trace, policyReply, reply, onResult, sendModelLimit } = turn;
+    trace, policyReply, reply, onResult, sendModelLimit, supportMessage } = turn;
   const cacheRuntime = deps.answerCache;
   try {
     const answer = await answerChatQuestion(policyText, {
@@ -73,8 +75,12 @@ export async function respondToPolicy(
       if (decision.commit) commitChatFocus(deps, chatContext, decision.focus, now());
       else if (decision.invalidateAspect) invalidateAspectChatFocus(deps, chatContext, now());
     }
-    onResult?.(reply.statusCode, answer);
-    return answer;
+    // 受控措辞在缓存写入、焦点提交和证据核验之后附加到终态副本；原答复不被改写。
+    const response = supportMessage && answer.status === 'answered'
+      ? { ...answer, supportMessage }
+      : answer;
+    onResult?.(reply.statusCode, response);
+    return response;
   } catch (error) {
     if (deps.modelBudget?.denied()) return sendModelLimit();
     if (error instanceof ChatUpstreamError) {

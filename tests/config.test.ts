@@ -96,6 +96,26 @@ describe('loadConfig', () => {
 });
 
 describe('loadDeploymentConfig', () => {
+  it.each([
+    { setting: undefined, expected: undefined },
+    { setting: '', expected: undefined },
+    { setting: ' False ', expected: false },
+    { setting: ' TRUE ', expected: true }
+  ])('解析部署情绪设置 $setting，缺省由生产装配选择', ({ setting, expected }) => {
+    const config = loadDeploymentConfig({ DEEPSEEK_API_KEY: 'sk-test', EMOTION_AWARE_ENABLED: setting });
+    expect(config).toHaveProperty('chatMode', 'deepseek');
+    expect(config.emotionAwareEnabled).toBe(expected);
+  });
+
+  it('拒绝非法情绪设置，启动错误只给出变量名和允许值', () => {
+    expect(() => loadDeploymentConfig({
+      DEEPSEEK_API_KEY: 'sk-test',
+      EMOTION_AWARE_ENABLED: 'invalid-emotion-setting'
+    })).toThrowError(/^EMOTION_AWARE_ENABLED 只支持 true 或 false。$/u);
+    const toolConfig = loadConfig({ EMOTION_AWARE_ENABLED: 'invalid-emotion-setting' });
+    expect(toolConfig).toEqual({ chatMode: 'preset' });
+  });
+
   it('缺省部署启用简化版 C，缺 Key 时启动失败且不回退预置', () => {
     expect(() => loadDeploymentConfig({})).toThrowError(/DEEPSEEK_API_KEY/);
   });
@@ -120,7 +140,7 @@ describe('loadDeploymentConfig', () => {
   });
 
   it('显式无 Key 排障仍可回到 preset + legacy + rule', () => {
-    expect(loadDeploymentConfig({ CHAT_MODE: 'preset' })).toEqual({
+    expect(loadDeploymentConfig({ CHAT_MODE: 'preset', EMOTION_AWARE_ENABLED: 'true' })).toEqual({
       chatMode: 'preset',
       policyAnswerChain: 'legacy',
       retrievalStrategy: 'rule'

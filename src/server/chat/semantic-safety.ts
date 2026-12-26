@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  SUPPORT_MESSAGE_TEMPLATES,
+  type SupportMessage
+} from '../../shared/chat.js';
 import type { DeploymentMode } from '../config.js';
 import { DeepSeekError } from '../deepseek/client.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
@@ -28,10 +32,63 @@ export interface SafetyCapableClassifier extends HandoffClassifier {
   classifyWithSafety?: (input: IntentClassifierInput | string) => Promise<unknown>;
 }
 
+/** 情绪 B 的当轮情绪枚举；缺失或非法时独立降级为中性展示。 */
+export type TurnEmotion = 'neutral' | 'frustration' | 'anger' | 'satisfied';
+export type EmotionParseStatus = 'valid' | 'missing' | 'out_of_enum' | 'wrong_type';
+
+export interface EmotionSignal {
+  emotion: TurnEmotion;
+  status: EmotionParseStatus;
+}
+
+/** 在一次分类产出中独立读取情绪字段；不参与安全、意图或业务判断。 */
+export function parseEmotionSignal(raw: unknown): EmotionSignal {
+  if (typeof raw !== 'object' || raw === null || !('emotion' in raw)) {
+    return { emotion: 'neutral', status: 'missing' };
+  }
+  const value = (raw as Record<string, unknown>).emotion;
+  if (value === undefined) {
+    return { emotion: 'neutral', status: 'missing' };
+  }
+  if (typeof value !== 'string') {
+    return { emotion: 'neutral', status: 'wrong_type' };
+  }
+  if (
+    value === 'neutral' ||
+    value === 'frustration' ||
+    value === 'anger' ||
+    value === 'satisfied'
+  ) {
+    return { emotion: value, status: 'valid' };
+  }
+  return { emotion: 'neutral', status: 'out_of_enum' };
+}
+
+/** 为情绪 B 的两个负面情绪映射固定服务端模板；其余返回 undefined。 */
+export function supportMessageForEmotion(
+  emotion: TurnEmotion | undefined
+): SupportMessage | undefined {
+  if (emotion === 'frustration') return SUPPORT_MESSAGE_TEMPLATES.frustration;
+  if (emotion === 'anger') return SUPPORT_MESSAGE_TEMPLATES.anger;
+  return undefined;
+}
+
 export type SemanticSafetyOutcome =
-  | { status: 'safe'; intent: IntentName; reason: 'intent_model' }
+  | {
+      status: 'safe';
+      intent: IntentName;
+      reason: 'intent_model';
+      /** 仅情绪启用且安全/意图合法时附带的独立当轮信号。 */
+      emotion?: TurnEmotion;
+      emotionStatus?: EmotionParseStatus;
+    }
   | { status: 'unsafe'; reason: 'prompt_injection' }
   | { status: 'error'; reason: 'timeout' | 'invalid_response' | 'unavailable' };
+
+export interface SemanticSafetyOptions {
+  /** 情绪 B 允许同次读取可选 emotion；默认 false 沿用 A 的严格响应。 */
+  emotionEnabled?: boolean;
+}
 
 type SafetyErrorReason = Extract<SemanticSafetyOutcome, { status: 'error' }>['reason'];
 
@@ -43,6 +100,19 @@ const safetyDecisionSchema = z
       'chitchat', 'complaint'
     ]),
     safety: z.enum(['safe', 'unsafe'])
+  })
+  .strict();
+
+/** B 只放行可选 emotion 原始值；缺失、越界或类型错不触发安全/意图解析失败。 */
+const safetyDecisionWithEmotionSchema = z
+  .object({
+    intent: z.enum([
+      'policy', 'exchange', 'address', 'return_request', 'handoff',
+      'order_query', 'product_qa', 'product_policy_qa', 'clarify',
+      'chitchat', 'complaint'
+    ]),
+    safety: z.enum(['safe', 'unsafe']),
+    emotion: z.unknown().optional()
   })
   .strict();
 
@@ -71,7 +141,8 @@ function errorReasonOf(error: unknown): SafetyErrorReason {
  */
 export async function classifySemanticSafety(
   classifier: SafetyCapableClassifier | undefined,
-  input: IntentClassifierInput
+  input: IntentClassifierInput,
+  options: SemanticSafetyOptions = {}
 ): Promise<SemanticSafetyOutcome> {
   if (!classifier) {
     return { status: 'error', reason: 'unavailable' };
@@ -80,12 +151,25 @@ export async function classifySemanticSafety(
     const raw = hasSafetyClassification(classifier)
       ? await classifier.classifyWithSafety(input)
       : await classifier.classify(input);
-    const parsed = safetyDecisionSchema.safeParse(raw);
+    const parsed = (options.emotionEnabled
+      ? safetyDecisionWithEmotionSchema
+      : safetyDecisionSchema
+    ).safeParse(raw);
     if (!parsed.success) {
       return { status: 'error', reason: 'invalid_response' };
     }
     if (parsed.data.safety === 'unsafe') {
       return { status: 'unsafe', reason: 'prompt_injection' };
+    }
+    if (options.emotionEnabled) {
+      const signal = parseEmotionSignal(raw);
+      return {
+        status: 'safe',
+        intent: parsed.data.intent,
+        reason: 'intent_model',
+        emotion: signal.emotion,
+        emotionStatus: signal.status
+      };
     }
     return { status: 'safe', intent: parsed.data.intent, reason: 'intent_model' };
   } catch (error) {

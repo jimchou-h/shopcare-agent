@@ -40,6 +40,9 @@ export function OrderMessage({
             }
           ]}
         />
+        {response.supportMessage && (
+          <p className="order-card__support" data-testid="support-message">{response.supportMessage}</p>
+        )}
         <div style={{ marginTop: 12 }}>
           {/* 有换货申请：展示回执；否则引导用户继续办理换货。 */}
           {response.exchange ? (

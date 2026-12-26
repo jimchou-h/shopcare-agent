@@ -6,13 +6,14 @@
 
 **网站备案号**　部署时在受保护的环境文件里设置 `ICP_FILING_NUMBER`，填写核发的网站备案号全文（含网站序号，不填网址）。首次升级需构建新版镜像。之后仅改号码时执行 `docker compose --env-file <受保护文件> up -d --no-deps --force-recreate app`，无需重建前端。非容器部署重启应用即可。打开首页与 `/agent`，核对底部居中显示的编号，点击应在新标签页打开[工信部备案系统](https://beian.miit.gov.cn/)。本地 Vite 和部署配置留空时显示本站默认备案号 `粤ICP备2026210735号-1`。部署到其他网站时请设置该网站自己的备案号。Fastify 会替换默认页脚，配置格式错误会阻止启动。展示要求见[《非经营性互联网信息服务备案管理办法》第十三条](https://www.miit.gov.cn/gyhxxhb/jgsj/cyzcyfgs/bmgz/xxtxl/art/2024/art_84a0cfa0ebd049bbbe751dca9a008e56.html)。
 
-下表保留旧示例的 35 项。默认值区分开发入口和部署入口；直接调用 `loadConfig` 的测试和历史评测仍按原有规则，不推断开发模式。生产模板仅列部署常用项，未列项仍可由相应消费者覆盖。
+默认值区分开发入口和部署入口。直接调用 `loadConfig` 的测试和历史评测沿用各自的模式与装配。生产模板列出常用项，其他变量见各自消费者。
 
 | 原变量 | 默认值及消费者 / 去向 |
 | --- | --- |
 | CHAT_MODE | dev 按 Key 选择；部署 deepseek。服务端模式，显式 preset 可回到预置 |
 | DEEPSEEK_API_KEY | 空；服务端真实模型必填，开发模板与部署模板 |
 | DEEPSEEK_MODEL | 历史对照评测使用，默认 deepseek-chat。日常问答不读取此变量 |
+| EMOTION_AWARE_ENABLED | 真实部署默认 true，在同次语义安全分类中读取情绪 B；false 回退情绪 A，安全 B 继续启用。两个模板与 Compose 均可设置 |
 | RETRIEVAL_STRATEGY | dev 随模式 rule 或 rrf-rerank；部署 rrf-rerank；检索服务，部署模板 |
 | POLICY_ANSWER_CHAIN | dev 随模式 legacy 或 simplified；部署 simplified；问答服务，部署模板 |
 | POLICY_PRECLASSIFICATION_ENABLED | simplified 默认开启；问答服务，Compose 可覆盖 |
@@ -47,3 +48,5 @@
 | APP_PORT | 3000；Compose 宿主机回环映射，部署模板 |
 
 同层 `CHAT_MODE=preset` 与 `POLICY_ANSWER_CHAIN=simplified` 冲突并拒绝启动；显式 deepseek 缺 Key 也拒绝。切换到 preset 时较低优先级的真实模式从属默认项不继承。历史 rewrite、candidate 和策略对照仍由评测入口支持。预计算路径留空表示在线编码，显式失效路径的处理见向量部署说明。
+
+**当轮情绪**　`EMOTION_AWARE_ENABLED` 接受 `true` 或 `false`，忽略大小写和首尾空白，留空按默认值处理。其他值会阻止启动。`pnpm start` 与一键开发的应用进程均在启动时读取。直接运行时重启应用，Compose 修改环境文件后重新执行 `docker compose --env-file <受保护文件> up -d --no-deps app`。真实模式的情绪 A/B 均使用 `deepseek-flash` 非思考分类。`preset` 使用本地预置。应用以安全 B0 装配时始终关闭情绪。受控 A/B 回放可独立注入策略。详见[当轮情绪 Change](../openspec/changes/add-emotion-aware-response/design.md#4-生产采用与独立回退)。

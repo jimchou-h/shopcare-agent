@@ -75,9 +75,9 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [tsconfig.scripts.json](tsconfig.scripts.json) | 单独检查直接导入 TS 的顶层 Node 脚本，不生成构建产物 |
 | [tsconfig.server.json](tsconfig.server.json) | 服务端编译输出配置 |
 | [vite.config.ts](vite.config.ts) | Vite 前端构建与 /api 代理配置 |
-| [vitest.config.ts](vitest.config.ts) | Vitest 测试环境配置 |
+| [vitest.config.ts](vitest.config.ts) | Vitest 测试环境配置；测试期将源码 React 解析到项目根同一 Node 实例 |
 | [.env.example](.env.example) | 本地开发可选配置，留空即可体验 |
-| [.env.production.example](.env.production.example) | 受限部署模板，提供模型、预算和工具授权占位项 |
+| [.env.production.example](.env.production.example) | 受限部署模板，提供模型、情绪策略、预算和工具授权配置 |
 | [.gitignore](.gitignore) | Git 忽略规则，排除数据、产物与本地凭证 |
 | [.gitattributes](.gitattributes) | 固定冻结评测报告与安全开发集的换行格式为 LF，避免重新检出改变原始文件摘要 |
 | [.dockerignore](.dockerignore) | Docker 构建上下文忽略规则 |
@@ -90,8 +90,8 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 文件 | 职责 |
 | --- | --- |
 | [index.ts](src/server/index.ts) | 生产启动入口，读取配置并启动 Fastify |
-| [app.ts](src/server/app.ts) | 应用装配：构建依赖并向 JSON、SSE 等路由注册入口 |
-| [config.ts](src/server/config.ts) | 环境变量解析、校验与部署模式默认值 |
+| [app.ts](src/server/app.ts) | 应用装配：构建依赖并注册 JSON、SSE 等路由；真实部署默认随语义安全分类读当轮情绪，支持独立回退 |
+| [config.ts](src/server/config.ts) | 环境变量解析、校验与部署模式默认值，包括当轮情绪策略的服务端覆盖 |
 
 </details>
 
@@ -102,16 +102,16 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | --- | --- |
 | [route.ts](src/server/chat/route.ts) | 注册 JSON 问答入口，负责 HTTP 状态与请求 Trace |
 | [stream-route.ts](src/server/chat/stream-route.ts) | 注册 SSE 问答入口，负责响应头、阶段帧与终态 |
-| [handle-chat-request.ts](src/server/chat/handle-chat-request.ts) | JSON 与 SSE 共用的分流、状态重读与业务处理协调 |
-| [resolve-intent.ts](src/server/chat/resolve-intent.ts) | 单轮业务分流，处理快路径、模型分类、歧义和分类失败 |
-| [policy-response.ts](src/server/chat/policy-response.ts) | 统一政策响应，按本轮预算和资格写缓存、提交咨询焦点并映射上游错误 |
+| [handle-chat-request.ts](src/server/chat/handle-chat-request.ts) | JSON 与 SSE 共用的分流、状态重读与业务处理协调；本轮情绪仅用于成功终态措辞 |
+| [resolve-intent.ts](src/server/chat/resolve-intent.ts) | 单轮业务分流，处理快路径、模型分类、歧义和分类失败，独立读取当轮情绪结果 |
+| [policy-response.ts](src/server/chat/policy-response.ts) | 统一政策响应，按本轮预算和资格写缓存、提交咨询焦点、附加受控终态短句并映射上游错误 |
 | [conversation-focus.ts](src/server/chat/conversation-focus.ts) | 咨询焦点推导、按代次提交与按访客作废 |
 | [request-context.ts](src/server/chat/request-context.ts) | 请求级咨询上下文档案，避免同轮重复读取 |
 | [context-route.ts](src/server/chat/context-route.ts) | 咨询上下文句柄签发与清除的 HTTP 路由 |
 | [context-store.ts](src/server/chat/context-store.ts) | 同页咨询焦点的进程内存储与代次校验 |
 | [handoff.ts](src/server/chat/handoff.ts) | 跨业务意图规则、多意图识别与澄清文案 |
-| [handoff-classifier.ts](src/server/chat/handoff-classifier.ts) | 多业务意图的模型分类器：单轮归一类；受控开启时可切换安全版提示与严格 safety 解析，默认维持旧契约 |
-| [semantic-safety.ts](src/server/chat/semantic-safety.ts) | 语义安全门：复用同次分类校验独立 safety 枚举，仅对已审核整句与登记公开问法放行零分类 |
+| [handoff-classifier.ts](src/server/chat/handoff-classifier.ts) | 单轮业务意图分类；情绪 A/B 共用安全与意图规则，分别校验输出并保留旧标签兼容 |
+| [semantic-safety.ts](src/server/chat/semantic-safety.ts) | 语义安全门：复用同次分类校验 safety 与业务标签，情绪 B 独立解析并降级为中性 |
 | [input-guardrail.ts](src/server/chat/input-guardrail.ts) | 输入护栏：提示注入与跑题识别 |
 | [model-budget.ts](src/server/chat/model-budget.ts) | 演示模型并发与每日调用额度控制 |
 | [answer-cache.ts](src/server/chat/answer-cache.ts) | 答案缓存资格、指纹与命中判定 |
@@ -378,7 +378,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 
 | 文件 | 职责 |
 | --- | --- |
-| [chat.ts](src/shared/chat.ts) | 问答请求、响应与错误码契约 |
+| [chat.ts](src/shared/chat.ts) | 问答请求、响应与错误码契约，含固定体谅短句枚举 |
 | [feedback.ts](src/shared/feedback.ts) | 未解决反馈的提交、回执与短期凭据契约 |
 | [chat-stream.ts](src/shared/chat-stream.ts) | SSE 阶段、增量与终态事件契约 |
 | [context.ts](src/shared/context.ts) | 咨询上下文句柄与状态头契约 |
@@ -416,7 +416,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [feedback-control.tsx](src/web/chat/feedback-control.tsx) | 单条答复的原因选择、提交与重试 |
 | [use-chat.ts](src/web/chat/use-chat.ts) | 聊天消息、草稿与请求状态管理 |
 | [context-client.ts](src/web/chat/context-client.ts) | 咨询上下文句柄的页面客户端 |
-| [policy-reply.tsx](src/web/chat/policy-reply.tsx) | 政策答复、出处与流式正文渲染 |
+| [policy-reply.tsx](src/web/chat/policy-reply.tsx) | 政策答复、出处、流式正文与终态单次受控短句渲染 |
 | [process-panel.tsx](src/web/chat/process-panel.tsx) | 每轮处理流程与耗时展示 |
 | [stream-decoder.ts](src/web/chat/stream-decoder.ts) | SSE 事件解码与阶段归并 |
 
@@ -427,7 +427,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 
 | 文件 | 职责 |
 | --- | --- |
-| [order-message.tsx](src/web/orders/order-message.tsx) | 查单命中卡片与未命中引导 |
+| [order-message.tsx](src/web/orders/order-message.tsx) | 查单命中卡片（含单次受控短句）与未命中引导 |
 
 </details>
 

@@ -115,6 +115,8 @@ export interface AnswerCacheConfig {
 
 export interface ServerConfig {
   chatMode: DeploymentMode;
+  /** 真实部署的当轮情绪设置；缺省时采用 B，显式 false 回退 A。 */
+  emotionAwareEnabled?: boolean;
   /** 服务器演示在受限验收和公开发布时都启用相同的数据约束。 */
   demoAccess?: 'local' | 'restricted' | 'public';
   trustedProxyAddress?: string;
@@ -361,7 +363,11 @@ export function parseAnswerCacheConfig(
 export function loadDeploymentConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const mode = (env.CHAT_MODE ?? 'deepseek').trim().toLowerCase();
   const simplifiedDefaults = mode === 'deepseek';
-  return loadConfig({
+  const emotionAwareSetting = env.EMOTION_AWARE_ENABLED?.trim().toLowerCase();
+  if (emotionAwareSetting && emotionAwareSetting !== 'true' && emotionAwareSetting !== 'false') {
+    throw new ConfigError('EMOTION_AWARE_ENABLED 只支持 true 或 false。');
+  }
+  const config = loadConfig({
     ...env,
     CHAT_MODE: env.CHAT_MODE ?? 'deepseek',
     POLICY_ANSWER_CHAIN:
@@ -369,6 +375,11 @@ export function loadDeploymentConfig(env: NodeJS.ProcessEnv = process.env): Serv
     RETRIEVAL_STRATEGY: env.RETRIEVAL_STRATEGY ?? (simplifiedDefaults ? 'rrf-rerank' : 'rule'),
     RERANK_ENABLED: env.RERANK_ENABLED ?? (simplifiedDefaults ? 'true' : 'false')
   });
+  // 只为应用入口解析情绪策略，订单工具与旧评测仍使用共有装配配置。
+  if (config.chatMode === 'deepseek' && emotionAwareSetting) {
+    config.emotionAwareEnabled = emotionAwareSetting === 'true';
+  }
+  return config;
 }
 
 /** 本地默认把演示状态写到工作目录下的 data，容器部署会覆盖为数据卷路径。 */

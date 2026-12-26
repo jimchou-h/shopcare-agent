@@ -78,9 +78,14 @@ export function PolicyReply({
   return (
     <div className="policy-reply" data-testid={testId} aria-busy={!final}>
       {answer || final ? (
-        <p className="policy-reply__text" data-testid={final?.status === 'insufficient_evidence' ? 'insufficient-message' : 'answer-text'}>
-          {[answer, ...caveats].join('')}
-        </p>
+        <>
+          <p className="policy-reply__text" data-testid={final?.status === 'insufficient_evidence' ? 'insufficient-message' : 'answer-text'}>
+            {[answer, ...caveats].join('')}
+          </p>
+          {final?.status === 'answered' && final.supportMessage && (
+            <p className="policy-reply__support" data-testid="support-message">{final.supportMessage}</p>
+          )}
+        </>
       ) : (
         <p className="policy-reply__waiting" data-testid="pending-stage" role="status">正在生成回复…</p>
       )}

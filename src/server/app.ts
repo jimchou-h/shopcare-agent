@@ -107,6 +107,8 @@ export interface BuildAppOptions {
   handoffClassifier?: import('./chat/semantic-safety.js').SafetyCapableClassifier;
   /** 语义安全门；生产入口显式启用（B），显式 false 回滚 B0，不接受客户端声明。 */
   semanticSafetyEnabled?: boolean;
+  /** 评测可显式选择情绪 A/B；生产入口由服务端配置决定。 */
+  emotionAwareEnabled?: boolean;
   /** 订单工具客户端替身；未提供时按配置构造真实 MCP 客户端。 */
   orderToolClient?: OrderToolClient;
   /** 退货写工具替身，未配置真实 MCP 时不回退到本地写入。 */
@@ -441,6 +443,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const replay = !options.production && options.handoffClassifier && config.chatMode === 'deepseek'
     && options.policyPlanReplay?.enabled ? options.policyPlanReplay : undefined;
   const semanticSafetyEnabled = options.semanticSafetyEnabled === true;
+  // 安全 B0 沿用纯意图分类。非生产装配只有显式注入才启用情绪。
+  const productionSemanticClassifier = options.production === true && semanticSafetyEnabled;
+  const productionEmotionEnabled = productionSemanticClassifier && config.chatMode === 'deepseek'
+    && config.emotionAwareEnabled !== false;
+  const emotionAwareEnabled = semanticSafetyEnabled &&
+    (options.emotionAwareEnabled ?? productionEmotionEnabled);
   // 语义安全版与旧版共用同一脱敏请求体，只切换服务端提示、严格解析与替身包装。
   const resolveHandoffClassifier = ():
     import('./chat/semantic-safety.js').SafetyCapableClassifier | undefined => {
@@ -467,7 +475,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       return createHandoffClassifier({
         apiKey: config.deepseekApiKey,
         fetchImpl: budgetedFetch,
-        ...(semanticSafetyEnabled ? { safetyEnabled: true } : {})
+        // 情绪 A/B 的生产分类使用真机对照的模型。其余客户端保持各自默认值。
+        ...(productionSemanticClassifier ? { model: 'deepseek-flash' } : {}),
+        ...(semanticSafetyEnabled ? { safetyEnabled: true } : {}),
+        ...(emotionAwareEnabled ? { emotionEnabled: true } : {})
       });
     }
     return undefined;
@@ -498,6 +509,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     tracer: tracing.tracer,
     handoffClassifier: resolveHandoffClassifier(),
     semanticSafetyEnabled,
+    emotionAwareEnabled,
     productCatalog: options.productCatalog,
     chatContext: chatContextStore,
     feedbackBindings,

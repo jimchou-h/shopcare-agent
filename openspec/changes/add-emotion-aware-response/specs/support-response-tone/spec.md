@@ -4,6 +4,25 @@
 
 ## ADDED Requirements
 
+### Requirement: 真实部署默认启用与独立回退
+
+真实部署启用语义安全 B 时，系统 SHALL 默认在同一次安全与意图分类中请求情绪 B。系统 SHALL 支持启动时通过服务端配置独立切回情绪 A。两版使用 `deepseek-flash` 非思考分类，保留原业务意图和语义安全判定契约。
+
+#### Scenario: 默认生产分类与显式回退
+
+- **WHEN** 真实部署开启语义安全且本轮需要分类
+- **THEN** 默认使用情绪 B 的提示与解析。显式 `EMOTION_AWARE_ENABLED=false` 时使用情绪 A 的安全与意图提示与严格解析，继续执行安全阻断
+
+#### Scenario: 安全 B0 与无模型预置
+
+- **WHEN** 服务端以安全 B0 装配，或使用无模型的预置模式
+- **THEN** 保留对应旧分类或预置路径，关闭情绪分类和情绪附加措辞
+
+#### Scenario: 非法部署设置
+
+- **WHEN** 归一空白与大小写后 `EMOTION_AWARE_ENABLED` 非空且既非 `true` 也非 `false`
+- **THEN** 启动失败并报告配置项与允许值
+
 ### Requirement: 情绪信号独立解析
 
 系统 SHALL 仅随已有分类读取可选的 neutral、frustration、anger 或 satisfied，且情绪不得参与业务分流、查询补全、工具调用或状态变更。

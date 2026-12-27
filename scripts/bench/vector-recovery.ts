@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { buildProtocol } from './vector-plan.js';
+import { buildProtocol, matchesFrozenProtocol } from './vector-plan.js';
+import type { ScaleResult } from './vector-report.js';
 import { fingerprintBenchIndex } from './vector-score.js';
 
 const digestSchema = z.string().regex(/^[0-9a-f]{64}$/);
@@ -12,11 +13,6 @@ const sourceSchema = z.object({ head: z.string(), aggregateSha256: digestSchema,
 export type SourceSnapshot = z.infer<typeof sourceSchema>;
 
 const indexParams = z.object({ m: z.number().int(), efConstruction: z.number().int(), ef: z.number().int() });
-const indexSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('memory') }),
-  z.object({ kind: z.literal('flat') }),
-  indexParams.extend({ kind: z.literal('hnsw') })
-]);
 const lockSchema = z.object({
   index: indexParams,
   qualified: z.boolean(),
@@ -46,20 +42,6 @@ const stateSchema = z.object({
   candidateLock: lockSchema,
   datasets: z.array(sourceDatasetSchema)
 });
-const reportSchema = z.object({
-  scales: z.array(z.object({ size: z.number(), complete: z.boolean(), exactBaseline: z.string() })),
-  rounds: z.array(z.object({
-    size: z.number(),
-    group: z.string(),
-    status: z.string(),
-    index: indexSchema,
-    repeat: z.number(),
-    concurrency: z.number(),
-    summary: z.object({ complete: z.boolean(), planned: z.number(), succeeded: z.number(), denominator: z.number() }).nullable(),
-    problems: z.array(z.string())
-  }))
-});
-
 export interface BenchRecovery {
   provenance: {
     sourceRunId: string;
@@ -73,6 +55,7 @@ export interface BenchRecovery {
   lockBytes: Buffer;
   dataset: z.infer<typeof sourceDatasetSchema>;
   truthSha256: string;
+  originalScale: ScaleResult;
 }
 
 interface WorkerRepairFile {
@@ -193,37 +176,15 @@ export function verifyMeasurementSources(
   };
 }
 
-function verify100kCoverage(
-  report: z.infer<typeof reportSchema>, lock: z.infer<typeof lockSchema>, plan: ReturnType<typeof buildProtocol>
-): void {
-  const scale = report.scales.find(({ size }) => size === plan.tuning.size);
-  const rounds = report.rounds.filter(({ size, group }) => size === plan.tuning.size && group === 'holdout');
-  const keys = new Set<string>();
-  for (const { index, repeat, concurrency, status, summary, problems } of rounds) {
-    const key = `${index.kind}:${repeat}:${concurrency}`;
-    if (repeat < 1 || repeat > plan.repeats || !Number.isInteger(repeat) || !plan.concurrency.includes(concurrency) ||
-      keys.has(key) || status !== 'complete' || !summary?.complete || problems.length > 0 ||
-      summary.planned !== plan.queryCounts.holdout || summary.succeeded !== summary.planned ||
-      summary.denominator !== plan.topK * summary.planned ||
-      (index.kind === 'hnsw' && !isDeepStrictEqual(index, { kind: 'hnsw', ...lock.index }))) {
-      throw new Error('bench_recovery_original_100k_incomplete');
-    }
-    keys.add(key);
-  }
-  if (!scale?.complete || scale.exactBaseline !== 'consistent' || keys.size !== 3 * plan.repeats * plan.concurrency.length) {
-    throw new Error('bench_recovery_original_100k_incomplete');
-  }
-}
-
 /** 补跑只读取既有证据。历史目录及其参数锁始终保留，100,000 条查询不在补跑计划内。 */
 export async function loadBenchRecovery(
-  directory: string, sourceRunId: string, current: SourceSnapshot
+  directory: string, sourceRunId: string, current: SourceSnapshot,
+  readSourceMeasurement: (directory: string, runId: string, lock: unknown) => Promise<ScaleResult>
 ): Promise<BenchRecovery> {
   const state = await readJson(directory, 'run.json', stateSchema);
   const source = await readJson(directory, 'sources.json', sourceSchema);
-  const report = await readJson(directory, 'recomputed.json', reportSchema);
   const originalPlan = buildProtocol('standard');
-  if (state.runId !== sourceRunId || !isDeepStrictEqual(state.plan, originalPlan) || source.head !== current.head ||
+  if (state.runId !== sourceRunId || !matchesFrozenProtocol(state.plan, originalPlan, sourceRunId) || source.head !== current.head ||
     state.source.head !== source.head || state.source.aggregateSha256 !== source.aggregateSha256 ||
     state.source.fileCount !== source.files.length || digest(JSON.stringify(source.files)) !== source.aggregateSha256) {
     throw new Error('bench_recovery_original_identity_mismatch');
@@ -245,7 +206,7 @@ export async function loadBenchRecovery(
     }, `hnsw_m${m}_ec${efConstruction}_ef${ef}`)) {
     throw new Error('bench_recovery_original_lock_mismatch');
   }
-  verify100kCoverage(report, candidateLock, originalPlan);
+  const originalScale = await readSourceMeasurement(directory, sourceRunId, candidateLock);
   const dataset = state.datasets.find(({ size }) => size === 10_000);
   if (!dataset || dataset.dimensions !== originalPlan.dimension || dataset.seed !== originalPlan.seed ||
     dataset.querySets.find(({ group }) => group === 'holdout')?.truthPath !== 'inputs/10000/holdout-truth.json') {
@@ -261,6 +222,7 @@ export async function loadBenchRecovery(
     candidateLock,
     lockBytes,
     dataset,
+    originalScale,
     truthSha256: digest(await readFile(join(directory, 'inputs', '10000', 'holdout-truth.json')))
   };
 }

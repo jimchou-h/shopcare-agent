@@ -12,13 +12,14 @@ import {
   type VectorData, type VectorQueryGroup, type VectorRow
 } from './vector-data.js';
 import { cleanupBenchInstance, startBenchInstance } from './vector-instance.js';
-import { buildProtocol, rotate, type BenchCommand, type BenchProfile, type BenchProtocol } from './vector-plan.js';
+import { buildProtocol, rotate, tuningIndexes, type BenchCommand, type BenchProfile, type BenchProtocol } from './vector-plan.js';
 import { startBenchWorker, type BenchWorkerExit } from './vector-process.js';
-import { loadBenchRecovery, verifyRecoveredQueries, type BenchRecovery } from './vector-recovery.js';
+import { verifyRecoveredQueries, type BenchRecovery } from './vector-recovery.js';
+import { loadBenchRecovery, readTuningEvidence } from './vector-report.js';
 import { failureCode, sameActual, type RoundObservation } from './vector-round.js';
 import {
-  createExactReference, fingerprintBenchIndex, selectTuningCandidate, summarizeRound,
-  type BenchRoundSummary, type ExactTopK, type TuningPoint, type TuningSelection
+  createExactReference, fingerprintBenchIndex, summarizeRound,
+  type BenchRoundSummary, type ExactTopK, type TuningSelection
 } from './vector-score.js';
 import type { AppSample } from './vector-worker.js';
 
@@ -301,11 +302,12 @@ class BenchmarkRun {
         chosen = { kind: 'hnsw', ...scan.index };
         const matching = this.manifest.groups.find((item) =>
           item.group === 'tuning' && indexLabel(item.index) === indexLabel(chosen));
+        if (!matching?.actual) throw new Error('bench_tuning_evidence_incomplete');
         this.manifest.candidateLock = {
           ...scan,
           indexFingerprint: fingerprintBenchIndex(data, indexLabel(chosen)),
           lockedAt: new Date().toISOString(),
-          tuningPhysicalName: matching?.actual?.physicalName
+          tuningPhysicalName: matching.actual.physicalName
         };
         await persistJson(join(this.directory, 'candidate-lock.json'), this.manifest.candidateLock);
         await this.persist();
@@ -391,26 +393,18 @@ class BenchmarkRun {
   }
 
   private async scan(data: VectorData, entry: DatasetEntry, tuning: QuerySet): Promise<TuningSelection> {
-    const points: TuningPoint[] = [];
     for (const m of this.plan.tuning.mValues) {
-      const indexes = this.plan.tuning.efValues.map((ef): Hnsw =>
-        ({ kind: 'hnsw', m, efConstruction: this.plan.tuning.efConstruction, ef }));
-      const batch = await this.measure(data, entry, tuning, indexes);
-      for (const index of indexes) {
-        points.push({
-          index: { m: index.m, efConstruction: index.efConstruction, ef: index.ef },
-          rounds: batch.filter((round) => indexLabel(round.index) === indexLabel(index)).map((round) => ({
-            concurrency: round.concurrency,
-            summary: { ...round.summary!, complete: round.status === 'complete' && round.summary!.complete }
-          }))
-        });
+      await this.measure(data, entry, tuning, tuningIndexes(this.plan, m));
+      this.signal.throwIfAborted();
+      const evidence = await readTuningEvidence(this.directory);
+      if (this.manifest.errors.length > 0 || evidence.problems.length > 0) {
+        this.manifest.errors.push(...evidence.problems);
+        break;
       }
-      const result = selectTuningCandidate(points);
-      if (!result) throw new Error('bench_tuning_no_results');
-      if (batch.some(({ status }) => status !== 'complete')) return { ...result, qualified: false };
-      if (result.qualified) return result;
+      if (evidence.selected) return evidence.selected;
+      if (!evidence.extend) break;
     }
-    return selectTuningCandidate(points)!;
+    throw new Error('bench_tuning_evidence_incomplete');
   }
 
   private async query(
@@ -665,7 +659,6 @@ class BenchmarkRun {
       }
       await this.persist();
     }
-    return rounds;
   }
 }
 
@@ -681,8 +674,7 @@ export async function runBenchmark(
   if (command.recover10k === runId) throw new Error('bench_recovery_requires_new_run');
   const recovery = command.recover10k ?
     await loadBenchRecovery(join(dirname(directory), command.recover10k), command.recover10k, snapshot) : undefined;
-  const initialPlan = buildProtocol(command.profile);
-  const plan = recovery ? { ...initialPlan, sizes: [10_000] } : initialPlan;
+  const plan = buildProtocol(command.profile, recovery !== undefined);
   await mkdir(directory);
   await mkdir(join(directory, 'rounds'));
   const manifest: BenchRunManifest = {

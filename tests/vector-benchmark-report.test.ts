@@ -2,7 +2,7 @@ import { mkdtemp, readFile, writeFile, mkdir, unlink, rmdir } from 'node:fs/prom
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it } from 'vitest';
-import { buildProtocol } from '../scripts/bench/vector-plan.js';
+import { buildProtocol, matchesFrozenProtocol } from '../scripts/bench/vector-plan.js';
 import { createVectorData, fingerprintQueries } from '../scripts/bench/vector-data.js';
 import { createExactReference, selectTuningCandidate, summarizeRound } from '../scripts/bench/vector-score.js';
 import { renderBenchmarkReport } from '../scripts/bench/vector-report.js';
@@ -117,6 +117,7 @@ it('复算从冻结清单结算遗漏、回退或伪成功，并输出部分证�
     await writeFile(join(directory, truthPath), JSON.stringify([...truth]));
     await writeFile(join(directory, path), JSON.stringify(round));
     await writeFile(join(directory, 'run.json'), JSON.stringify(manifest));
+    await writeFile(join(directory, 'plan.json'), JSON.stringify(plan));
     const report = await renderBenchmarkReport(directory);
     expect(report.rounds[0]?.summary).toMatchObject({
       numerator: 5,
@@ -150,7 +151,7 @@ it('复算从冻结清单结算遗漏、回退或伪成功，并输出部分证�
     expect(recovered.complete).toBe(false);
     expect(recovered.problems).toContain('bench_report_recovery_unverified');
   } finally {
-    for (const name of ['run.json', truthPath, path, 'summary.md', 'tuning.svg', 'recomputed.json']) {
+    for (const name of ['run.json', 'plan.json', truthPath, path, 'summary.md', 'tuning.svg', 'recomputed.json']) {
       await unlink(join(directory, name)).catch(() => undefined);
     }
     for (const name of ['rounds', 'inputs/1000', 'inputs']) {
@@ -158,4 +159,23 @@ it('复算从冻结清单结算遗漏、回退或伪成功，并输出部分证�
     }
     await rmdir(directory);
   }
+});
+
+it('冻结协议逐字段拒绝漂移且只兼容实测旧冒烟缺少 IPC 预算说明', () => {
+  const plan = buildProtocol('standard');
+  const amendments = [
+    { topK: 6 }, { tieTolerance: 0 }, { timeoutMs: 10_000 }, { prepareTimeoutMs: 10_000 },
+    { concurrency: [1] }, { repeats: 4 }, { queryCounts: { ...plan.queryCounts, holdout: 999 } },
+    { fixedHnsw: { ...plan.fixedHnsw, ef: 32 } }, { tuning: { ...plan.tuning, efValues: [32, 64] } },
+    { selection: { ...plan.selection, minRecall: 1 } }, { selection: { ...plan.selection, tieBreaks: ['ef'] } }
+  ];
+  expect(matchesFrozenProtocol(plan, buildProtocol('standard'), '0123456789abcdef')).toBe(true);
+  for (const change of amendments) {
+    expect(matchesFrozenProtocol({ ...plan, ...change }, plan, '0123456789abcdef'), JSON.stringify(change)).toBe(false);
+  }
+  const smoke = buildProtocol('smoke');
+  const { workerRoundBudget: _description, ...oldSmoke } = smoke;
+  expect(matchesFrozenProtocol(oldSmoke, smoke, '5a0ce001dec26002')).toBe(true);
+  expect(matchesFrozenProtocol(oldSmoke, smoke, '0123456789abcdef')).toBe(false);
+  expect(matchesFrozenProtocol({ ...oldSmoke, workerRoundBudget: 'drifted' }, smoke, '5a0ce001dec26002')).toBe(false);
 });

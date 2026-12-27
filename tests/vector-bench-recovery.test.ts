@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { buildProtocol } from '../scripts/bench/vector-plan';
-import { loadBenchRecovery, verifyRecoveredQueries } from '../scripts/bench/vector-recovery';
+import { loadBenchRecovery } from '../scripts/bench/vector-report';
 import { persistJson, runBenchmark } from '../scripts/bench/vector-run';
 import { fingerprintBenchIndex } from '../scripts/bench/vector-score';
 import { removeTempDir } from './support/temp';
@@ -64,7 +64,7 @@ it('归档后的基准源码清单包含冻结设计与批准的规格增量', a
   }
 });
 
-it('补跑使用旧锁与同源计量源码，拒绝锁替换、漏轮和题序变更', async () => {
+it('摘要声称 100k 完整也不能补跑缺少原始观测的报告', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'shopcare-bench-recovery-'));
   const runId = '0123456789abcdef';
   const plan = buildProtocol('standard');
@@ -108,25 +108,24 @@ it('补跑使用旧锁与同源计量源码，拒绝锁替换、漏轮和题序�
       profile: 'standard',
       status: 'incomplete',
       plan,
+      startedAt: '2026-12-26T10:00:00.000Z',
+      groups: [],
+      rounds: [],
+      errors: [],
+      optionalMillion: 'not_run',
       cleanup: { status: 'cleaned' },
       source: { ...source, fileCount: files.length },
       candidateLock: lock,
-      datasets: [{ ...dataset, size: 100_000 }, { ...dataset, size: 10_000 }]
+      datasets: [{ ...dataset, size: 100_000, generationMs: 0, referenceMs: 0 },
+        { ...dataset, size: 10_000, generationMs: 0, referenceMs: 0 }]
     });
     await write('recomputed.json', report);
+    await write('plan.json', plan);
     await write('candidate-lock.json', lock);
     await write(query.truthPath, []);
-    const restored = await loadBenchRecovery(temporary, runId, source);
-    expect(restored.candidateLock).toEqual(lock);
-    expect(restored.provenance.sourceLockSha256).toBe(hash(JSON.stringify(lock)));
-    expect(() => verifyRecoveredQueries(restored, query, Buffer.from('[]'))).not.toThrow();
-    expect(() => verifyRecoveredQueries(restored, { ...query, queryIds: ['wrong'] }, Buffer.from('[]')))
-      .toThrow('bench_recovery_query_plan_mismatch');
+    await expect(loadBenchRecovery(temporary, runId, source)).rejects.toThrow('bench_recovery_original_tuning_incomplete');
     await expect(loadBenchRecovery(temporary, runId, { ...source, files: [{ ...files[0]!, sha256: 'b'.repeat(64) }] }))
       .rejects.toThrow('bench_recovery_measurement_source_mismatch');
-    await write('recomputed.json', { ...report, rounds: rounds.slice(0, -1) });
-    await expect(loadBenchRecovery(temporary, runId, source)).rejects.toThrow('bench_recovery_original_100k_incomplete');
-    await write('recomputed.json', report);
     await write('candidate-lock.json', { ...lock, index: { ...index, ef: 64 } });
     await expect(loadBenchRecovery(temporary, runId, source)).rejects.toThrow('bench_recovery_original_lock_mismatch');
   } finally {

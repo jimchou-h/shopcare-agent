@@ -6,11 +6,11 @@ import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { fingerprintQueries, generateVectorQueries, isVectorRowId } from './vector-data.js';
-import { buildProtocol } from './vector-plan.js';
-import { verifyMeasurementSources } from './vector-recovery.js';
+import { buildProtocol, matchesFrozenProtocol, tuningIndexes, type BenchProtocol } from './vector-plan.js';
+import { loadBenchRecovery as readRecoveryWithMeasurement, verifyRecoveredQueries, type SourceSnapshot } from './vector-recovery.js';
 import {
   BENCH_TOP_K, OBSERVATION_STATUSES, HNSW_MIN_RECALL, fingerprintBenchIndex, median, selectTuningCandidate, summarizeRound,
-  type BenchObservation, type BenchRoundSummary, type ExactTopK, type TuningSelection
+  type BenchObservation, type BenchRoundSummary, type ExactTopK, type TuningPoint, type TuningSelection
 } from './vector-score.js';
 
 const pathId = z.string().regex(/^[A-Za-z0-9_-]+$/u);
@@ -66,6 +66,7 @@ const roundSchema = z.object({
 });
 const roundEntrySchema = roundSchema.extend({ status: itemStatus, path: z.string() });
 const rawRoundSchema = roundSchema.extend({
+  status: itemStatus,
   planQueryIds: z.array(z.string()),
   observations: z.array(rawObservationSchema),
   wallMs: number.nullable(),
@@ -124,26 +125,7 @@ const groupSchema = z.object({
   status: itemStatus,
   failureCode: z.string().optional()
 });
-const planSchema = z.looseObject({
-  version: z.literal('vector-store-benchmark-v1'),
-  sizes: z.array(positiveInteger).min(1),
-  dimension: positiveInteger,
-  seed: z.number().int().nonnegative(),
-  timeoutMs: positiveInteger,
-  metric: z.literal('COSINE'),
-  topK: z.literal(BENCH_TOP_K),
-  tieTolerance: z.literal(1e-6),
-  queryCounts: z.record(queryGroup, z.number().int().nonnegative()),
-  concurrency: z.array(positiveInteger).min(1),
-  repeats: positiveInteger,
-  fixedHnsw: indexSchema,
-  tuning: z.object({
-    size: positiveInteger,
-    efValues: z.array(positiveInteger),
-    mValues: z.array(positiveInteger),
-    efConstruction: positiveInteger
-  })
-});
+const planFileSchema = z.looseObject({ source: z.unknown().optional(), environment: z.unknown().optional(), recovery: z.unknown().optional() });
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/u);
 const sourcesSchema = z.object({ head: z.string(), aggregateSha256: sha256, files: z.array(z.object({ path: z.string(), sha256 })) });
 const recoverySchema = z.object({
@@ -168,7 +150,7 @@ const manifestSchema = z.looseObject({
   profile: z.enum(['smoke', 'standard', 'million']),
   status: z.enum(['running', 'complete', 'incomplete']),
   startedAt: z.string(),
-  plan: planSchema,
+  plan: z.unknown(),
   datasets: z.array(datasetSchema),
   rounds: z.array(roundEntrySchema),
   groups: z.array(groupSchema),
@@ -178,7 +160,8 @@ const manifestSchema = z.looseObject({
   recovery: recoverySchema.optional()
 });
 
-type Manifest = z.infer<typeof manifestSchema>;
+type RecordedManifest = z.infer<typeof manifestSchema>;
+type Manifest = RecordedManifest & { plan: BenchProtocol };
 type Dataset = z.infer<typeof datasetSchema>;
 type RoundEntry = z.infer<typeof roundEntrySchema>;
 type GroupEvidence = z.infer<typeof groupSchema>;
@@ -202,7 +185,7 @@ interface CurvePoint {
   readonly complete: boolean;
 }
 
-interface ScaleResult {
+export interface ScaleResult {
   readonly size: number;
   readonly complete: boolean;
   readonly exactBaseline: 'consistent' | 'inconsistent' | 'missing';
@@ -256,6 +239,38 @@ function matchesActual(raw: unknown, expected: Pick<RoundEntry, 'index' | 'physi
 
 async function readJson(directory: string, path: string): Promise<unknown> {
   return JSON.parse(await readFile(join(directory, path), 'utf8')) as unknown;
+}
+
+async function readReportManifest(directory: string, input?: unknown) {
+  const stored = manifestSchema.parse(await readJson(directory, 'run.json'));
+  const raw = input === undefined ? stored : manifestSchema.parse(input);
+  const plan = buildProtocol(raw.profile, raw.recovery !== undefined);
+  const matches = (value: unknown) => matchesFrozenProtocol(value, plan, raw.runId);
+  const problems: string[] = [];
+  try {
+    const { source: _source, environment: _environment, recovery, ...document } =
+      planFileSchema.parse(await readJson(directory, 'plan.json'));
+    if (!matches(document) || !isDeepStrictEqual(recovery, raw.recovery)) {
+      problems.push('bench_report_frozen_plan_mismatch');
+    }
+  } catch {
+    problems.push('bench_report_frozen_plan_unavailable');
+  }
+  if (!matches(raw.plan) || !matches(stored.plan) || stored.runId !== raw.runId ||
+    stored.profile !== raw.profile || !isDeepStrictEqual(stored.recovery, raw.recovery)) {
+    if (!problems.includes('bench_report_frozen_plan_mismatch')) problems.push('bench_report_frozen_plan_mismatch');
+  }
+  return { manifest: { ...raw, plan }, stored, problems };
+}
+
+async function matchesLockFile(directory: string, manifest: Manifest, stored: RecordedManifest): Promise<boolean> {
+  if (!manifest.candidateLock || !isDeepStrictEqual(manifest.candidateLock, stored.candidateLock)) return false;
+  try {
+    const lock = lockSchema.parse(await readJson(directory, 'candidate-lock.json'));
+    return isDeepStrictEqual(lock, manifest.candidateLock);
+  } catch {
+    return false;
+  }
 }
 
 async function readTruth(directory: string, dataset: Dataset, group: 'tuning' | 'holdout', queryIds: readonly string[]) {
@@ -330,6 +345,7 @@ async function recomputeRounds(directory: string, manifest: Manifest): Promise<R
         raw.timeoutMs !== manifest.plan.timeoutMs || !sameIds(raw.planQueryIds, cohort.ids)) {
         throw new Error('bench_report_round_plan_mismatch');
       }
+      if (raw.status !== round.status) problems.push('bench_report_round_status_mismatch');
       observations = raw.observations.map((item): BenchObservation => {
         const hits = hitsSchema.safeParse(item.hits);
         let status = item.status;
@@ -345,8 +361,8 @@ async function recomputeRounds(directory: string, manifest: Manifest): Promise<R
         sampleWaitMs: raw.sampleWaitMs
       };
       if (manifest.profile === 'standard' && observations.length > 0 &&
-        (!completePhase(raw.roundWarmup, manifest.plan.queryCounts.warmup, expected, dataset) ||
-          (raw.roundReloadMs !== undefined && !completePhase(raw.roundReadiness, manifest.plan.queryCounts.readiness, expected, dataset)))) {
+        (!completePhase(raw.roundWarmup, 'warmup', manifest.plan, expected, dataset) ||
+          (raw.roundReloadMs !== undefined && !completePhase(raw.roundReadiness, 'readiness', manifest.plan, expected, dataset)))) {
         problems.push('bench_report_round_warmup_unverified');
       }
     } catch {
@@ -369,7 +385,7 @@ function isComplete(round: RecomputedRound): boolean {
   return round.status === 'complete' && round.problems.length === 0 && round.summary?.complete === true;
 }
 
-function roundCoverage(plan: Manifest['plan'], rounds: readonly RecomputedRound[]): boolean {
+function roundCoverage(plan: BenchProtocol, rounds: readonly RecomputedRound[]): boolean {
   const expected = plan.concurrency.flatMap((concurrency) => Array.from({ length: plan.repeats },
     (_unused, repeat) => `${concurrency}/${repeat + 1}`));
   return sameIds([...rounds.map((round) => `${round.concurrency}/${round.repeat}`)].sort(), expected.sort());
@@ -377,21 +393,26 @@ function roundCoverage(plan: Manifest['plan'], rounds: readonly RecomputedRound[
 
 function collectTuning(manifest: Manifest, rounds: readonly RecomputedRound[]) {
   const points = new Map<string, { index: HnswIndex; rounds: RecomputedRound[] }>();
-  for (const round of rounds) {
-    if (round.group !== 'tuning' || round.index.kind !== 'hnsw' || round.size !== manifest.plan.tuning.size) continue;
+  const tuningRounds = rounds.filter(({ group }) => group === 'tuning');
+  const tuningGroups = manifest.groups.filter(({ group }) => group === 'tuning');
+  const plan = manifest.plan;
+  for (const round of tuningRounds) {
+    if (round.index.kind !== 'hnsw' || round.size !== plan.tuning.size) continue;
     const name = indexLabel(round.index);
     const existing = points.get(name);
     if (existing) existing.rounds.push(round);
     else points.set(name, { index: round.index, rounds: [round] });
   }
   const curve: CurvePoint[] = [];
-  const selection = [];
+  const selection = new Map<string, TuningPoint>();
   for (const { index, rounds: observed } of points.values()) {
-    const complete = roundCoverage(manifest.plan, observed) && observed.every(isComplete);
+    const compared = tuningGroups.filter((item) => item.size === plan.tuning.size && sameIndex(item.index, index));
+    const complete = roundCoverage(plan, observed) && observed.every(isComplete) &&
+      compared.length === 1 && hasGroupEvidence(manifest, compared[0]!, observed);
     const eligible = observed.flatMap((round) => (round.summary
       ? [{ concurrency: round.concurrency, summary: { ...round.summary, complete } }]
       : []));
-    selection.push({ index, rounds: eligible });
+    selection.set(indexLabel(index), { index: { m: index.m, efConstruction: index.efConstruction, ef: index.ef }, rounds: eligible });
     for (const concurrency of manifest.plan.concurrency) {
       const summaries = eligible.filter((round) => round.concurrency === concurrency).map(({ summary }) => summary);
       if (summaries.length === 0) continue;
@@ -405,11 +426,50 @@ function collectTuning(manifest: Manifest, rounds: readonly RecomputedRound[]) {
       });
     }
   }
-  return { curve, selected: selectTuningCandidate(selection), points };
+  const problems: string[] = [];
+  const [firstM, secondM] = plan.tuning.mValues;
+  const first = tuningIndexes(plan, firstM);
+  const second = tuningIndexes(plan, secondM);
+  const all = [...first, ...second];
+  if ([...tuningRounds, ...tuningGroups].some(({ size, index }) =>
+    size !== plan.tuning.size || !all.some((expected) => sameIndex(expected, index)))) {
+    problems.push('bench_report_tuning_unexpected_combination');
+  }
+  const verifyBatch = (indexes: readonly HnswIndex[]) => {
+    const measured = indexes.flatMap((index) => {
+      const point = selection.get(indexLabel(index));
+      if (!point || !point.rounds.every(({ summary }) => summary.complete) ||
+        point.rounds.length !== plan.repeats * plan.concurrency.length) {
+        problems.push(`bench_report_tuning_coverage:${indexLabel(index)}`);
+        return [];
+      }
+      return [point];
+    });
+    return measured.length === indexes.length ? measured : undefined;
+  };
+  const initial = verifyBatch(first);
+  if (!initial) return { curve, problems };
+  const initialSelection = selectTuningCandidate(initial);
+  const hasSecond = [...tuningRounds, ...tuningGroups].some(({ index }) =>
+    index.kind === 'hnsw' && index.m === secondM);
+  if (initialSelection?.qualified && hasSecond) problems.push('bench_report_tuning_unexpected_expansion');
+  if (problems.length > 0 || !initialSelection) return { curve, problems };
+  if (initialSelection.qualified) return { curve, problems, selected: initialSelection };
+  if (!hasSecond) return { curve, problems, extend: true };
+  const expanded = verifyBatch(second);
+  const selected = expanded && selectTuningCandidate([...initial, ...expanded]);
+  return { curve, problems, selected };
 }
 
-function completePhase(phase: Phase | undefined, planned: number, expected: { index: BenchIndex; physicalName?: string }, data: Dataset): boolean {
-  return phase?.planned === planned && phase.observations.length === planned && phase.observations.every((item) => {
+function completePhase(
+  phase: Phase | undefined, group: 'readiness' | 'first' | 'warmup', plan: BenchProtocol,
+  expected: Pick<RoundEntry, 'index' | 'physicalName'>, data: Dataset
+): boolean {
+  const set = data.querySets.find((entry) => entry.group === group);
+  const planned = plan.queryCounts[group];
+  if (!phase || phase.planned !== planned || set?.count !== planned || new Set(set.queryIds).size !== planned ||
+    !sameIds(phase.observations.map(({ queryId }) => queryId), set.queryIds)) return false;
+  return phase.observations.every((item) => {
     const hits = hitsSchema.safeParse(item.hits).data;
     return item.status === 'ok' && item.durationMs !== null && matchesActual(item.actual, expected, data) && hits?.length === BENCH_TOP_K &&
       hits.every(({ id }) => isVectorRowId(id, data.size)) && new Set(hits.map(({ id }) => id)).size === BENCH_TOP_K;
@@ -440,10 +500,11 @@ function hasGroupEvidence(manifest: Manifest, group: GroupEvidence, rounds: read
   const data = manifest.datasets.find((dataset) => dataset.size === group.size);
   const expected = { index: group.index, physicalName: group.actual?.physicalName };
   const app = group.resources?.app;
-  if (group.status !== 'complete' || !group.phases || !data || !group.actual || !app || !matchesActual(group.actual, expected, data)) return false;
-  if (!completePhase(group.readiness, manifest.plan.queryCounts.readiness, expected, data) ||
-    !completePhase(group.first, manifest.plan.queryCounts.first, expected, data) ||
-    !completePhase(group.warmup, manifest.plan.queryCounts.warmup, expected, data)) return false;
+  if (group.status !== 'complete' || group.phases?.timeToReadyMs === undefined || !data || !group.actual || !app ||
+    !matchesActual(group.actual, expected, data) || rounds.some(({ physicalName }) => physicalName !== expected.physicalName)) return false;
+  if (!completePhase(group.readiness, 'readiness', manifest.plan, expected, data) ||
+    !completePhase(group.first, 'first', manifest.plan, expected, data) ||
+    !completePhase(group.warmup, 'warmup', manifest.plan, expected, data)) return false;
   const sampled = appResourceSummary(app);
   if (sampled.baselineBytes === null || sampled.buildPeakBytes === null || sampled.queryPeakBytes === null ||
     !rounds.every(({ roundId }) => sampled.queryWindows.some((window) => window.roundId === roundId && window.peakBytes !== null))) return false;
@@ -455,48 +516,50 @@ function hasGroupEvidence(manifest: Manifest, group: GroupEvidence, rounds: read
     rounds.every(({ roundId }) => summary.memory?.queryWindows.some((window) => window.roundId === roundId && window.peak !== null));
 }
 
-function measure(manifest: Manifest, rounds: readonly RecomputedRound[], recovered?: RecoveryEvidence): ReportMeasurement {
-  const tuning = collectTuning(manifest, rounds);
-  const problems = [...manifest.errors];
-  const frozen = buildProtocol(manifest.profile);
-  const plan = manifest.plan;
-  const expectedSizes = manifest.recovery ? [10_000] : frozen.sizes;
-  if (plan.dimension !== frozen.dimension || plan.seed !== frozen.seed || plan.timeoutMs !== frozen.timeoutMs ||
-    plan.repeats !== frozen.repeats || !sameIndex(plan.fixedHnsw, frozen.fixedHnsw) ||
-    JSON.stringify(plan.sizes) !== JSON.stringify(expectedSizes) || JSON.stringify(plan.concurrency) !== JSON.stringify(frozen.concurrency) ||
-    Object.entries(frozen.queryCounts).some(([group, count]) => plan.queryCounts[group as keyof typeof plan.queryCounts] !== count) ||
-    JSON.stringify(plan.tuning) !== JSON.stringify(frozen.tuning)) {
-    problems.push('bench_report_frozen_plan_mismatch');
-  }
-  let candidateMatches = false;
-  const lock = manifest.candidateLock;
-  if (manifest.recovery) {
-    candidateMatches = recovered !== undefined && manifest.profile === 'standard' && rounds.every((round) => round.group === 'holdout' && round.size === 10_000);
-    if (!candidateMatches) problems.push('bench_report_recovery_unverified');
-  } else if (lock && tuning.selected) {
-    const tuningDataset = manifest.datasets.find((dataset) => dataset.size === manifest.plan.tuning.size);
-    const lockedIndex = { ...lock.index, kind: 'hnsw' as const };
-    const lockedGroup = manifest.groups.find((group) => group.group === 'tuning' && group.size === tuningDataset?.size && sameIndex(group.index, lockedIndex));
-    const indexKey = `hnsw_m${lock.index.m}_ec${lock.index.efConstruction}_ef${lock.index.ef}`;
-    candidateMatches = tuningDataset !== undefined && lock.indexFingerprint === fingerprintBenchIndex({
-      fingerprint: tuningDataset.fingerprint, size: tuningDataset.size, dimension: tuningDataset.dimensions
-    }, indexKey) && lock.tuningPhysicalName === lockedGroup?.actual?.physicalName &&
-      sameIndex(lockedIndex, { ...tuning.selected.index, kind: 'hnsw' }) &&
-      lock.qualified === tuning.selected.qualified && Math.abs(lock.recall - tuning.selected.recall) < 1e-12 &&
-      lock.medianP95Ms === tuning.selected.medianP95Ms && Number.isFinite(Date.parse(lock.lockedAt));
-  }
-  if (manifest.profile === 'standard' && !manifest.recovery && !candidateMatches) problems.push('bench_report_tuning_lock_unverified');
+function candidateMatchesTuning(manifest: Manifest, tuning: ReturnType<typeof collectTuning>): boolean {
+  const { candidateLock: lock } = manifest;
+  if (!lock || !tuning.selected) return false;
+  const data = manifest.datasets.find(({ size }) => size === manifest.plan.tuning.size);
+  const index = { ...lock.index, kind: 'hnsw' as const };
+  const group = manifest.groups.find((item) => item.group === 'tuning' && item.size === data?.size && sameIndex(item.index, index));
+  const indexKey = `hnsw_m${index.m}_ec${index.efConstruction}_ef${index.ef}`;
+  return data !== undefined && lock.indexFingerprint === fingerprintBenchIndex({
+    fingerprint: data.fingerprint, size: data.size, dimension: data.dimensions
+  }, indexKey) && lock.tuningPhysicalName === group?.actual?.physicalName &&
+    sameIndex(index, { ...tuning.selected.index, kind: 'hnsw' }) &&
+    lock.qualified === tuning.selected.qualified && Math.abs(lock.recall - tuning.selected.recall) < 1e-12 &&
+    lock.medianP95Ms === tuning.selected.medianP95Ms && Number.isFinite(Date.parse(lock.lockedAt));
+}
 
-  const scales = manifest.plan.sizes.map((size): ScaleResult => {
-    const hnsw = lock ? { ...lock.index, kind: 'hnsw' as const } : manifest.plan.fixedHnsw;
+function measure(
+  manifest: Manifest, rounds: readonly RecomputedRound[], planProblems: readonly string[],
+  lockVerified: boolean, recovered?: RecoveryEvidence
+): ReportMeasurement {
+  const tuning = collectTuning(manifest, rounds);
+  const problems = [...manifest.errors, ...planProblems];
+  const { plan, candidateLock: lock } = manifest;
+  const candidateMatches = lockVerified && planProblems.length === 0 && (manifest.recovery
+    ? recovered !== undefined && manifest.profile === 'standard' &&
+      rounds.every((round) => round.group === 'holdout' && plan.sizes.includes(round.size))
+    : candidateMatchesTuning(manifest, tuning));
+  if (manifest.recovery && !candidateMatches) problems.push('bench_report_recovery_unverified');
+  if (manifest.profile === 'standard' && !manifest.recovery) {
+    problems.push(...tuning.problems);
+    if (!candidateMatches) problems.push('bench_report_tuning_lock_unverified');
+  } else if (rounds.some(({ group }) => group === 'tuning') || manifest.groups.some(({ group }) => group === 'tuning')) {
+    problems.push('bench_report_tuning_unexpected_combination');
+  }
+
+  const scales = plan.sizes.map((size): ScaleResult => {
+    const hnsw = lock ? { ...lock.index, kind: 'hnsw' as const } : plan.fixedHnsw;
     const expected: BenchIndex[] = [{ kind: 'memory' }, { kind: 'flat' }, hnsw];
     const scale = rounds.filter((round) => round.group === 'holdout' && round.size === size);
     const byIndex = (index: BenchIndex) => scale.filter((round) => sameIndex(round.index, index));
-    const queriesCovered = (index: BenchIndex) => roundCoverage(manifest.plan, byIndex(index)) && byIndex(index).every(isComplete);
+    const queriesCovered = (index: BenchIndex) => roundCoverage(plan, byIndex(index)) && byIndex(index).every(isComplete);
     const covered = (index: BenchIndex) => {
-      const group = manifest.groups.find((item) => item.size === size && item.group === 'holdout' && sameIndex(item.index, index));
+      const groups = manifest.groups.filter((item) => item.size === size && item.group === 'holdout' && sameIndex(item.index, index));
       const queries = queriesCovered(index);
-      const evidence = group !== undefined && hasGroupEvidence(manifest, group, byIndex(index));
+      const evidence = groups.length === 1 && hasGroupEvidence(manifest, groups[0]!, byIndex(index));
       if (!queries) problems.push(`bench_report_holdout_query_coverage:${size}:${indexLabel(index)}`);
       if (!evidence) problems.push(`bench_report_holdout_phase_or_resource_evidence:${size}:${indexLabel(index)}`);
       return queries && evidence;
@@ -509,24 +572,19 @@ function measure(manifest: Manifest, rounds: readonly RecomputedRound[], recover
     const approximation = scale.filter((round) => round.index.kind === 'hnsw').flatMap(({ summary }) => (summary ? [summary] : []));
     const hnswRecall = approximation.length ? approximation.reduce((sum, summary) => sum + summary.recall, 0) / approximation.length : null;
     const coverage = expected.map(covered);
-    const complete = coverage.every(Boolean) && scale.length === expected.length * manifest.plan.repeats * manifest.plan.concurrency.length;
+    const complete = coverage.every(Boolean) && scale.length === expected.length * plan.repeats * plan.concurrency.length;
     return {
       size,
       complete,
       exactBaseline,
       hnswRecall,
-      qualifies: complete && exactBaseline === 'consistent' && (manifest.profile !== 'standard' || (candidateMatches && lock?.qualified === true)) &&
-        hnswRecall !== null && hnswRecall >= HNSW_MIN_RECALL
+      qualifies: complete && exactBaseline === 'consistent' && planProblems.length === 0 &&
+        (manifest.profile !== 'standard' || (candidateMatches && lock?.qualified === true)) &&
+        hnswRecall !== null && hnswRecall >= plan.selection.minRecall
     };
   });
-  if (manifest.profile === 'standard' && !manifest.recovery) {
-    const firstM = manifest.plan.tuning.mValues[0];
-    const requiredIndices = manifest.plan.tuning.efValues.map((ef) => ({ kind: 'hnsw' as const, m: firstM!, ef, efConstruction: manifest.plan.tuning.efConstruction }));
-    if (!requiredIndices.every((index) => tuning.points.has(indexLabel(index)))) problems.push('bench_report_tuning_coverage');
-    for (const { index, rounds: observed } of tuning.points.values()) {
-      const evidence = manifest.groups.find((group) => group.group === 'tuning' && group.size === manifest.plan.tuning.size && sameIndex(group.index, index));
-      if (!evidence || !hasGroupEvidence(manifest, evidence, observed)) problems.push(`bench_report_tuning_resources:${indexLabel(index)}`);
-    }
+  if (rounds.some(({ group, size }) => group === 'holdout' && !plan.sizes.includes(size))) {
+    problems.push('bench_report_holdout_unexpected_scale');
   }
   const complete = manifest.status === 'complete' && problems.length === 0 && scales.every((scale) => scale.complete) &&
     rounds.every(isComplete) && scales.every((scale) => scale.exactBaseline === 'consistent');
@@ -536,49 +594,68 @@ function measure(manifest: Manifest, rounds: readonly RecomputedRound[], recover
     scales,
     tuning: tuning.curve,
     resources: manifest.groups.map(groupResources),
-    selectedTuning: tuning.selected,
+    selectedTuning: planProblems.length === 0 ? tuning.selected : undefined,
     recovery: manifest.recovery ? { ...manifest.recovery, evidence: recovered } : undefined,
     problems
   };
 }
 
-/** 复算补跑时同时核对同级原始证据。原标准里中断的 1 万轮不作为补跑观测。 */
+/** 候选锁建立前回读实际持久化的调参观测，锁前与复算使用同一组证据。 */
+export async function readTuningEvidence(directory: string) {
+  const { manifest, problems } = await readReportManifest(directory);
+  if (problems.length > 0) return { problems, selected: undefined, extend: false };
+  const rounds = await recomputeRounds(directory, { ...manifest, rounds: manifest.rounds.filter(({ group }) => group === 'tuning') });
+  return collectTuning(manifest, rounds);
+}
+
+/** 恢复准入只核对原运行的调参和完整 100k 独立组，不读取或更新缓存报告。 */
+async function readRecoverySourceMeasurement(directory: string, runId: string, expectedLock: unknown): Promise<ScaleResult> {
+  const { manifest, stored, problems } = await readReportManifest(directory);
+  if (problems.length > 0 || manifest.runId !== runId || manifest.rounds.some(({ size }) => !manifest.plan.sizes.includes(size))) {
+    throw new Error('bench_recovery_original_identity_mismatch');
+  }
+  const matchesLock = isDeepStrictEqual(manifest.candidateLock, expectedLock) && await matchesLockFile(directory, manifest, stored);
+  if (!matchesLock) throw new Error('bench_recovery_original_lock_mismatch');
+  const size = manifest.plan.tuning.size;
+  const rounds = await recomputeRounds(directory, {
+    ...manifest,
+    rounds: manifest.rounds.filter((round) => round.group === 'tuning' || round.size === size)
+  });
+  const report = measure(manifest, rounds, problems, matchesLock);
+  if (report.problems.some((problem) => problem.startsWith('bench_report_tuning_'))) {
+    throw new Error('bench_recovery_original_tuning_incomplete');
+  }
+  const scale = report.scales.find((item) => item.size === size);
+  if (!scale?.complete || scale.exactBaseline !== 'consistent') throw new Error('bench_recovery_original_100k_incomplete');
+  return scale;
+}
+
+/** 执行和报告都按本地持久化的原始证据核准补跑来源。 */
+export function loadBenchRecovery(directory: string, sourceRunId: string, current: SourceSnapshot) {
+  return readRecoveryWithMeasurement(directory, sourceRunId, current, readRecoverySourceMeasurement);
+}
+
+/** 补跑报告沿用 CLI 的来源准入，再核对本次保留的输入与来源证明。 */
 async function loadRecoveryEvidence(directory: string, current: Manifest): Promise<RecoveryEvidence | undefined> {
   const recovery = current.recovery;
   if (!recovery || !current.candidateLock || recovery.sourceRunId === current.runId) return undefined;
   const originalDirectory = join(dirname(resolve(directory)), recovery.sourceRunId);
   try {
-    const original = manifestSchema.parse(await readJson(originalDirectory, 'run.json'));
-    const source = z.object({ aggregateSha256: sha256 }).parse(original.source);
-    if (original.profile !== 'standard' || original.status === 'running' || original.recovery ||
-      original.runId !== recovery.sourceRunId || source.aggregateSha256 !== recovery.sourceAggregateSha256 ||
-      !sameIds(original.plan.sizes.map(String), ['10000', '100000'])) return undefined;
-    const lockBytes = await readFile(join(originalDirectory, 'candidate-lock.json'));
-    if (createHash('sha256').update(lockBytes).digest('hex') !== recovery.sourceLockSha256) return undefined;
-    const lock = lockSchema.parse(JSON.parse(lockBytes.toString('utf8')) as unknown);
-    if (JSON.stringify(lock) !== JSON.stringify(current.candidateLock) || JSON.stringify(lock) !== JSON.stringify(original.candidateLock)) return undefined;
-    const oldSources = sourcesSchema.parse(await readJson(originalDirectory, 'sources.json'));
-    const newSources = sourcesSchema.parse(await readJson(directory, 'sources.json'));
-    const newSource = z.object({ aggregateSha256: sha256 }).parse(current.source);
-    const digestFiles = (snapshot: z.infer<typeof sourcesSchema>) => createHash('sha256').update(JSON.stringify(snapshot.files)).digest('hex');
-    if (oldSources.aggregateSha256 !== source.aggregateSha256 || newSources.aggregateSha256 !== newSource.aggregateSha256 ||
-      digestFiles(oldSources) !== oldSources.aggregateSha256 || digestFiles(newSources) !== newSources.aggregateSha256) return undefined;
-    const measured = verifyMeasurementSources(oldSources, newSources, recovery.sourceRunId, recovery.sourceLockSha256);
-    if (measured.measurementSourceSha256 !== recovery.measurementSourceSha256 ||
-      measured.replayMeasurementSourceSha256 !== recovery.replayMeasurementSourceSha256 ||
-      !isDeepStrictEqual(measured.workerRepairFiles, recovery.workerRepairFiles)) return undefined;
-    const priorData = original.datasets.find((dataset) => dataset.size === 10_000);
-    const newData = current.datasets.find((dataset) => dataset.size === 10_000);
-    const priorQueries = priorData?.querySets.find((querySet) => querySet.group === 'holdout');
-    const newQueries = newData?.querySets.find((querySet) => querySet.group === 'holdout');
-    if (!priorData || !newData || priorData.fingerprint !== newData.fingerprint || !priorQueries || !newQueries ||
-      priorQueries.fingerprint !== newQueries.fingerprint || !sameIds(priorQueries.queryIds, newQueries.queryIds)) return undefined;
-    const originalRounds = await recomputeRounds(originalDirectory, { ...original, rounds: original.rounds.filter((round) => round.size === 100_000) });
-    const prior = measure(original, originalRounds);
-    const size = prior.scales.find((scale) => scale.size === 100_000);
-    if (!size?.complete || size.exactBaseline !== 'consistent' || prior.problems.some((problem) =>
-      problem.startsWith('bench_report_tuning_') || problem === 'bench_report_frozen_plan_mismatch')) return undefined;
-    return { originalScale: size, originalRunStatus: original.status, candidateQualifies: lock.qualified };
+    const currentSources = sourcesSchema.parse(await readJson(directory, 'sources.json'));
+    const manifestSource = z.object({ head: z.string(), aggregateSha256: sha256, fileCount: positiveInteger }).parse(current.source);
+    if (manifestSource.head !== currentSources.head || manifestSource.aggregateSha256 !== currentSources.aggregateSha256 ||
+      manifestSource.fileCount !== currentSources.files.length ||
+      createHash('sha256').update(JSON.stringify(currentSources.files)).digest('hex') !== currentSources.aggregateSha256) return undefined;
+
+    const proof = await loadBenchRecovery(originalDirectory, recovery.sourceRunId, currentSources);
+    if (!isDeepStrictEqual(proof.provenance, recovery) || !isDeepStrictEqual(proof.candidateLock, current.candidateLock)) return undefined;
+    const data = current.datasets.find((dataset) => dataset.size === proof.dataset.size);
+    if (!data || data.fingerprint !== proof.dataset.fingerprint ||
+      data.dimensions !== proof.dataset.dimensions || data.seed !== proof.dataset.seed) return undefined;
+    const queries = data.querySets.find((set) => set.group === 'holdout');
+    if (queries?.truthPath !== `inputs/${data.size}/holdout-truth.json`) return undefined;
+    verifyRecoveredQueries(proof, queries, await readFile(join(directory, queries.truthPath)));
+    return { originalScale: proof.originalScale, originalRunStatus: 'incomplete', candidateQualifies: proof.candidateLock.qualified };
   } catch {
     return undefined;
   }
@@ -824,10 +901,11 @@ function tuningFigure(points: readonly CurvePoint[]): string {
 /** 只读计划、真值与原始观测，重算后在同一运行目录生成可复核报告。 */
 export async function renderBenchmarkReport(directory: string, manifestInput?: unknown): Promise<ReportMeasurement> {
   const started = performance.now();
-  const manifest = manifestSchema.parse(manifestInput ?? await readJson(directory, 'run.json'));
+  const { manifest, stored, problems } = await readReportManifest(directory, manifestInput);
   const rounds = await recomputeRounds(directory, manifest);
-  const recovered = await loadRecoveryEvidence(directory, manifest);
-  const result = measure(manifest, rounds, recovered);
+  const lockVerified = await matchesLockFile(directory, manifest, stored);
+  const recovered = lockVerified && problems.length === 0 ? await loadRecoveryEvidence(directory, manifest) : undefined;
+  const result = measure(manifest, rounds, problems, lockVerified, recovered);
   const summary = markdown(manifest, result);
   const chart = tuningFigure(result.tuning);
   await writeFile(join(directory, 'summary.md'), summary);

@@ -1,3 +1,6 @@
+import { isDeepStrictEqual } from 'node:util';
+import { BENCH_TIE_TOLERANCE, BENCH_TOP_K, HNSW_MIN_RECALL } from './vector-score.js';
+
 export type BenchProfile = 'smoke' | 'standard' | 'million';
 
 export type BenchCommand =
@@ -49,17 +52,17 @@ export function parseBenchCommand(args: readonly string[]): BenchCommand {
 }
 
 /** v1 固定数据种子、轮转、并发和时间口径，改动后须重新冻结报告。 */
-export function buildProtocol(profile: BenchProfile) {
+export function buildProtocol(profile: BenchProfile, recover10k = false) {
   const smoke = profile === 'smoke';
   return {
     version: 'vector-store-benchmark-v1',
     profile,
-    sizes: { smoke: [1_000], standard: [10_000, 100_000], million: [1_000_000] }[profile],
+    sizes: recover10k ? [10_000] : { smoke: [1_000], standard: [10_000, 100_000], million: [1_000_000] }[profile],
     dimension: 1_024,
     seed: 20_261_226,
     metric: 'COSINE',
-    topK: 5,
-    tieTolerance: 1e-6,
+    topK: BENCH_TOP_K,
+    tieTolerance: BENCH_TIE_TOLERANCE,
     timeoutMs: 2_000,
     prepareTimeoutMs: 1_200_000,
     workerRoundBudget: 'Number of planned requests multiplied by timeoutMs plus 30000 ms for scheduling and IPC.',
@@ -70,7 +73,7 @@ export function buildProtocol(profile: BenchProfile) {
     repeats: smoke ? 1 : 3,
     tuning: { size: 100_000, efValues: [32, 64, 128, 256], mValues: [16, 32], efConstruction: 200 },
     fixedHnsw: { kind: 'hnsw' as const, m: 16, efConstruction: 200, ef: 64 },
-    selection: { minRecall: 0.95, tieBreaks: ['median-r1-p95', 'ef', 'm'] },
+    selection: { minRecall: HNSW_MIN_RECALL, tieBreaks: ['median-r1-p95', 'ef', 'm'] },
     rotation: 'For each repeat and concurrency, rotate by repeat index. Measure one backend at a time.',
     rotationWarmup: 'Repeat the readiness probe after a database reload. Reuse the same distinct warmup queries before every round. Both stages are outside steady timing.',
     databaseMemoryScope: 'Only the currently measured collection is loaded. Disk costs use each build’s measured volume delta.',
@@ -85,6 +88,19 @@ export function buildProtocol(profile: BenchProfile) {
 }
 
 export type BenchProtocol = ReturnType<typeof buildProtocol>;
+
+/** 旧冒烟报告早于 IPC 预算说明入档。缺省说明只兼容该次已核实运行。 */
+export function matchesFrozenProtocol(recorded: unknown, frozen: BenchProtocol, runId: string): boolean {
+  if (frozen.profile === 'smoke' && runId === '5a0ce001dec26002' &&
+    recorded !== null && typeof recorded === 'object' && !Object.hasOwn(recorded, 'workerRoundBudget')) {
+    return isDeepStrictEqual({ ...recorded, workerRoundBudget: frozen.workerRoundBudget }, frozen);
+  }
+  return isDeepStrictEqual(recorded, frozen);
+}
+
+export function tuningIndexes(plan: BenchProtocol, m: number) {
+  return plan.tuning.efValues.map((ef) => ({ kind: 'hnsw' as const, m, efConstruction: plan.tuning.efConstruction, ef }));
+}
 
 export function rotate<T>(items: readonly T[], offset: number): T[] {
   const pivot = offset % items.length;

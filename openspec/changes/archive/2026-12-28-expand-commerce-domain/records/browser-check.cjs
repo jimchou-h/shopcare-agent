@@ -1,8 +1,8 @@
 const { spawn, spawnSync } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
-const { chromium } = require('../../../../node_modules/.pnpm/playwright@1.66.0/node_modules/playwright');
-const root = path.resolve(__dirname, '../../../..');
+const { chromium } = require('../../../../../node_modules/.pnpm/playwright@1.66.0/node_modules/playwright');
+const root = path.resolve(__dirname, '../../../../..');
 const app = process.argv[2] === 'parent' ? path.join(root, 'reports/commerce-browser-parent-6af737c-verified') : path.join(root, 'reports/commerce-browser-candidate-snapshot');
 const version = process.argv[2] === 'parent' ? 'parent' : 'candidate';
 const port = version === 'parent' ? 43003 : 43203;

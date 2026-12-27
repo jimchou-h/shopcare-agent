@@ -6,7 +6,7 @@
 - 候选两视口：同样领取、查询默认订单；询问 L1 规格，点击「查看我买过的这款」，显示近期和 14 天前两条记录。选历史行退货，显示超过 7 天期限；选近期行，选择无理由、商品完好，摘要显示对应订单和 L1 第 1 项，明确点击确认后得到同一明细的退货回执。两个独立浏览器上下文中，第二访客查询第一访客订单显示未找到，读取其回执返回 404。退货进行中询问 L1 Pro，旧购买卡按钮在两个视口均禁用；点击页面「继续退货」仍显示原近期 L1 明细和原因步骤。确认后刷新页面，再点击「继续退货」，页面显示与提交时相同编号及明细的回执；同时用浏览器同源请求按申请编号回读，返回 200 且明细一致。证据 `reports/commerce-candidate-r4-browser.log` 与 `reports/commerce-candidate-{1280,390}-{purchases,historical,switch-resume,summary,receipt,resume-after-refresh}.png`；这些忽略目录中的本机文件只含合成数据。
 - 人工查看窄屏购买卡和桌面摘要截图，按钮及两条记录可辨。完整横向溢出、伪造旧动作的服务端拒绝、同页并发等仍依对应组件、接口与独立验收验证；本记录不替代两轮独立验收。
 
-运行入口为 [browser-check.cjs](browser-check.cjs) 与 [固定分类装配](browser-stub.ts)，父版启动准备见 [browser-server.ps1](browser-server.ps1)。候选快照放在忽略的 `reports/commerce-browser-candidate-snapshot`，须在候选稳定时从工作树复制 `src`、`scripts`、`content` 和根配置并逐文件核对，再运行 `node openspec/changes/expand-commerce-domain/records/browser-check.cjs candidate`；父版用参数 `parent`。脚本使用新临时数据库并结束自己的进程；截图与 r4 日志为同一次运行。固定替身仅验证业务交互，不能证明真实模型识别效果。
+运行入口为 [browser-check.cjs](browser-check.cjs) 与 [固定分类装配](browser-stub.ts)，父版启动准备见 [browser-server.ps1](browser-server.ps1)。候选快照放在忽略的 `reports/commerce-browser-candidate-snapshot`，须在候选稳定时从工作树复制 `src`、`scripts`、`content` 和根配置并逐文件核对，再运行 `node openspec/changes/archive/2026-12-28-expand-commerce-domain/records/browser-check.cjs candidate`；父版用参数 `parent`。脚本使用新临时数据库并结束自己的进程；截图与 r4 日志为同一次运行。固定替身仅验证业务交互，不能证明真实模型识别效果。
 
 ## 启动过程例外
 
@@ -19,7 +19,7 @@
 在仓库根目录、Node 24 和现有依赖就绪时执行：
 
 ```powershell
-node openspec/changes/expand-commerce-domain/records/browser-experience.cjs
+node openspec/changes/archive/2026-12-28-expand-commerce-domain/records/browser-experience.cjs
 ```
 
 启动器先逐文件核对忽略目录 `reports/commerce-browser-candidate-snapshot` 与工作树 `src/`、`scripts/`、`content/` 相同，不同或缺失时停止；r4 的隔离副本已在本机准备。若需要重建，在仓库根目录选择不存在的新目录，按上述三目录及 `package.json`、`pnpm-lock.yaml`、`tsconfig.base.json`、`tsconfig.json`、`tsconfig.server.json`、`tsconfig.scripts.json`、`vite.config.ts` 复制到该目录，核对后将其放到启动器指定的快照路径。启动器不会覆盖已有快照。等待 `本地订单工具就绪`、`synthetic stub API ready` 和 Vite 提示，再访问 <http://127.0.0.1:43103/>。实际启动测试三项均已就绪，Ctrl+C 可停止本次启动的进程。

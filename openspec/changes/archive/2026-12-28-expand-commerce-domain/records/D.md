@@ -25,4 +25,4 @@
 
 与票 B 合跑十文件 117/117。收口后复验购后选定、退货步骤、确认、旧卷恢复、非默认明细转人工共五文件 74/74。类型检查和 OpenSpec 严格校验通过。全量工程门禁及两轮独立验收由整合阶段记录。
 
-[主流程](../../../../src/server/returns/flow.ts) · [退货写事务](../../../../src/server/returns/submission-store.ts) · [真实 MCP 同单及竞态](../../../../tests/return-confirm.api.test.ts) · [中断回读](../../../../tests/return-recovery-fault.api.test.ts) · [旧卷迁移](../../../../tests/return-mcp-migration.api.test.ts) · [界面验收](../../../../tests/return-chat.web.test.tsx)。
+[主流程](../../../../../src/server/returns/flow.ts) · [退货写事务](../../../../../src/server/returns/submission-store.ts) · [真实 MCP 同单及竞态](../../../../../tests/return-confirm.api.test.ts) · [中断回读](../../../../../tests/return-recovery-fault.api.test.ts) · [旧卷迁移](../../../../../tests/return-mcp-migration.api.test.ts) · [界面验收](../../../../../tests/return-chat.web.test.tsx)。

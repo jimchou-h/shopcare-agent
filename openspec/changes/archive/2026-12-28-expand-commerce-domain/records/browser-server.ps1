@@ -1,6 +1,6 @@
 param([ValidateSet('parent', 'candidate')][string]$Version = 'parent')
 $ErrorActionPreference = 'Stop'
-$root = (Resolve-Path (Join-Path $PSScriptRoot '../../../..')).Path
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../../../../..')).Path
 $app = $root
 if ($Version -eq 'parent') {
   $app = Join-Path $root 'reports/commerce-browser-parent-6af737c-verified'

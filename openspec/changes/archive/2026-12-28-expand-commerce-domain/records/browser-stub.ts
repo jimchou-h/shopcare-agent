@@ -1,7 +1,7 @@
-import { buildApp } from '../../../../reports/commerce-browser-candidate-snapshot/src/server/app.ts';
-import { retrieveFaq } from '../../../../reports/commerce-browser-candidate-snapshot/src/server/faq/retrieve.ts';
-import { resolveProductModel } from '../../../../reports/commerce-browser-candidate-snapshot/src/server/products/catalog.ts';
-import { productCatalog } from '../../../../reports/commerce-browser-candidate-snapshot/src/server/products/corpus.ts';
+import { buildApp } from '../../../../../reports/commerce-browser-candidate-snapshot/src/server/app.ts';
+import { retrieveFaq } from '../../../../../reports/commerce-browser-candidate-snapshot/src/server/faq/retrieve.ts';
+import { resolveProductModel } from '../../../../../reports/commerce-browser-candidate-snapshot/src/server/products/catalog.ts';
+import { productCatalog } from '../../../../../reports/commerce-browser-candidate-snapshot/src/server/products/corpus.ts';
 
 // 人工体验只使用本轮实际入选的公开条款，歧义和缺证交回原有处理。
 function answer({ question, candidates }: {

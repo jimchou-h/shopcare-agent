@@ -3,7 +3,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const root = path.resolve(__dirname, '../../../..');
+const root = path.resolve(__dirname, '../../../../..');
 const snapshot = path.join(root, 'reports/commerce-browser-candidate-snapshot');
 function files(base, sub) {
   const dir = path.join(base, sub);

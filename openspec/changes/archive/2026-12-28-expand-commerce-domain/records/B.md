@@ -17,4 +17,4 @@
 
 ## 入口
 
-[顾客演示](../../../../docs/operations.md#docker-部署) · [动作契约](../../../../src/shared/purchases.ts) · [服务端核验](../../../../src/server/chat/purchase-actions.ts) · [顾客购买卡](../../../../src/web/orders/purchase-message.tsx) · [JSON/SSE 回归](../../../../tests/conversation-memory.api.test.ts) · [真实 MCP 回归](../../../../tests/order-mcp.api.test.ts) · [界面组件回归](../../../../tests/chat-context.web.test.tsx)。
+[顾客演示](../../../../../docs/operations.md#docker-部署) · [动作契约](../../../../../src/shared/purchases.ts) · [服务端核验](../../../../../src/server/chat/purchase-actions.ts) · [顾客购买卡](../../../../../src/web/orders/purchase-message.tsx) · [JSON/SSE 回归](../../../../../tests/conversation-memory.api.test.ts) · [真实 MCP 回归](../../../../../tests/order-mcp.api.test.ts) · [界面组件回归](../../../../../tests/chat-context.web.test.tsx)。

@@ -124,16 +124,27 @@ operationIds,
   };
 }
 
-it('顾客主动转人工时，坐席看到退货状态，结单后继续核对原质量问题', async () => {
-  const { app, post, claim, selectOrder, ticket, closeTicket, close } = await makeHarness();
+it('非默认订单的商品行转人工后，结单继续仍显示原行和质量问题', async () => {
+  const { app, post, claim, ticket, closeTicket, close } = await makeHarness();
   try {
     const session = await claim();
     const { cookie } = session;
-    const reason = await selectOrder(session);
+    const offered = (await post('/api/chat', { action: { type: 'return_start' } }, cookie)).json();
+    const { orders }: { orders: Array<{
+      orderId: string;
+      items: Array<{ itemId: string; lineNumber: number }>;
+    }> } = offered;
+    const recent = orders.find((order) => order.items.length === 2);
+    if (!recent || !recent.items[1]) throw new Error('缺少合成多明细订单');
+    expect(recent.orderId).not.toBe(session.orderId);
+    const item = recent.items[1];
+    const reason = (await post('/api/chat', { action: {
+      type: 'return_order', orderId: recent.orderId, itemId: item.itemId, interactionId: offered.interactionId
+    } }, cookie)).json();
     const manual = (await post('/api/chat', { action: {
       type: 'return_reason', interactionId: reason.interactionId, value: 'quality'
     } }, cookie)).json();
-    expect(manual).toMatchObject({ status: 'return_flow', outcome: 'manual' });
+    expect(manual).toMatchObject({ status: 'return_flow', outcome: 'manual', orderId: recent.orderId, item });
     const open = await ticket(cookie);
     expect(open).toMatchObject({ flowKind: 'return', flowStep: 'reason' });
     const snapshot = (await app.inject({
@@ -144,7 +155,10 @@ it('顾客主动转人工时，坐席看到退货状态，结单后继续核对�
     const actionUrl = await closeTicket(cookie, open.ticketId);
     const resumed = await post(actionUrl, { action: 'resume' }, cookie);
     expect(resumed.json()).toMatchObject({
-      outcome: 'resumed', response: { status: 'return_flow', outcome: 'manual', message: expect.stringMatching(/质量/) }
+      outcome: 'resumed',
+      response: {
+        status: 'return_flow', outcome: 'manual', orderId: recent.orderId, item, message: expect.stringMatching(/质量/)
+      }
     });
     expect(resumed.json().response.interactionId).not.toBe(reason.interactionId);
   } finally {
@@ -239,9 +253,9 @@ it('MCP 已提交稍后回包时，回执在人工接待期间及结单后仍可
     const receipt = await harness.app.inject({
       url: `/api/returns/receipts/${applicationId}`, headers: { host: HOST, cookie }
     });
-    expect(receipt.json()).toEqual({ status: 'submitted', applicationId });
+    expect(receipt.json()).toMatchObject({ status: 'submitted', applicationId, item: { skuId: 'commuter-backpack' } });
     replying.release();
-    expect((await pending).json()).toEqual({ status: 'submitted', applicationId });
+    expect((await pending).json()).toEqual(receipt.json());
     await harness.closeTicket(cookie, open.ticketId);
     expect((await harness.post('/api/chat', { action: { type: 'return_resume' } }, cookie)).json())
       .toMatchObject({ status: 'return_flow', outcome: 'receipt', applicationId });

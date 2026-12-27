@@ -21,8 +21,8 @@ const REJECTIONS: Record<Rejection, { http: number; message: string }> = {
   handoff_active: { http: 409, message: '退货办理已暂停，请在人工接待结束后点击「继续原办理」。' },
   not_signed: { http: 409, message: '订单尚未签收。请在签收后重新核对退货资格。' },
   overdue: { http: 409, message: '已超过签收日起 7 天的无理由退货期限。' },
-  exchange_exists: { http: 409, message: '这笔订单已有换货申请，无法再提交退货。' },
-  return_exists: { http: 409, message: '这笔订单已有退货申请。' },
+  exchange_exists: { http: 409, message: '这件商品已有换货申请，无法再提交退货。' },
+  return_exists: { http: 409, message: '这件商品已有退货申请。' },
   origin_not_allowed: { http: 403, message: '请从当前页面确认退货。' },
   invalid_request: { http: 400, message: '退货确认请求格式无效。' },
   rate_limited: { http: 429, message: '请求过于频繁，请稍后再试。' }
@@ -56,11 +56,11 @@ export function registerReturnRoute(app: FastifyInstance, deps: ReturnRouteDepen
     if (!deps.rateLimiter.consume(request.ip)) return reply.code(429).send(unavailable);
     const token = readCookie(request.headers.cookie, DEMO_SESSION_COOKIE);
     const params = returnReceiptParamsSchema.safeParse(request.params);
-    const applicationId = token && params.success && isTrustedSameOrigin(request)
+    const receipt = token && params.success && isTrustedSameOrigin(request)
       ? deps.store.findReceipt(hashSessionToken(token), now(), params.data.applicationId)
       : null;
-    if (!applicationId) return reply.code(404).send(unavailable);
-    const response: ReturnReceiptResponse = { status: 'submitted', applicationId };
+    if (!receipt) return reply.code(404).send(unavailable);
+    const response: ReturnReceiptResponse = { status: 'submitted', ...receipt };
     return response;
   });
 
@@ -90,8 +90,9 @@ export function registerReturnRoute(app: FastifyInstance, deps: ReturnRouteDepen
       if (!parsed.success) return deny('invalid_request');
       const token = readCookie(request.headers.cookie, DEMO_SESSION_COOKIE);
       if (!token) return deny('session_required');
+      const tokenHash = hashSessionToken(token);
       const authorization = deps.store.authorize({
-        tokenHash: hashSessionToken(token),
+        tokenHash,
         confirmationId: parsed.data.confirmationId,
         now
       });
@@ -100,7 +101,13 @@ export function registerReturnRoute(app: FastifyInstance, deps: ReturnRouteDepen
       const result = await deps.tool.submit(authorization.binding, trace.enabled ? trace.traceId : undefined);
       resultCode = result.resultCode;
       if (result.resultCode === 'submitted') {
-        const response: ReturnConfirmResponse = { status: 'submitted', applicationId: result.applicationId };
+        const receipt = deps.store.findReceipt(tokenHash, now(), result.applicationId);
+        const { orderId, itemId } = authorization.binding;
+        if (!receipt || receipt.orderId !== orderId || receipt.item.itemId !== itemId) {
+          resultCode = 'unavailable';
+          return unknownResult(reply);
+        }
+        const response: ReturnConfirmResponse = { status: 'submitted', ...receipt };
         return response;
       }
       if (result.resultCode === 'unavailable' || result.resultCode === 'invalid_delegation' || result.resultCode === 'forbidden') {

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { faqSourceSchema } from './faq.js';
-import { DEMO_ORDER_ID_PATTERN, demoOrderSchema } from './orders.js';
+import { DEMO_ORDER_ID_PATTERN, demoOrderDetailsSchema, orderItemSchema } from './orders.js';
 
 const interactionId = z.string().trim().min(1).max(64);
 const orderId = z.string().regex(DEMO_ORDER_ID_PATTERN);
@@ -12,7 +12,7 @@ export const returnFlowActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('return_start') }),
   z.object({ type: z.literal('return_resume') }),
   z.object({ type: z.literal('return_cancel'), interactionId }),
-  z.object({ type: z.literal('return_order'), interactionId, orderId }),
+  z.object({ type: z.literal('return_order'), interactionId, orderId, itemId: orderItemSchema.shape.itemId.optional() }),
   z.object({ type: z.literal('return_reason'), interactionId, value: reason }),
   z.object({ type: z.literal('return_declaration'), interactionId, value: condition })
 ]);
@@ -31,6 +31,7 @@ export type ReturnIneligibleReason = z.infer<typeof returnIneligibleReasonSchema
 export const returnSummarySchema = z.object({
   orderId,
   productName: z.string(),
+  item: orderItemSchema.optional(),
   reason: z.literal('no_reason'),
   reasonLabel: z.string(),
   condition: z.string(),
@@ -45,17 +46,19 @@ const stepBase = { ...responseBase, outcome: z.literal('step'), message: z.strin
 /** 办理结果只展示当前访客的选择与步骤。 */
 export const returnFlowResponseSchema = z.discriminatedUnion('outcome', [
   z.discriminatedUnion('step', [
-    z.object({ ...stepBase, step: z.literal('order'), orders: z.array(demoOrderSchema) }),
+    z.object({ ...stepBase, step: z.literal('order'), orders: z.array(demoOrderDetailsSchema) }),
     z.object({
       ...stepBase,
 step: z.literal('reason'),
-orderId,
+      orderId,
+      item: orderItemSchema.optional(),
       options: z.array(z.object({ value: reason, label: z.string() }))
     }),
     z.object({
       ...stepBase,
 step: z.literal('declaration'),
-orderId,
+      orderId,
+      item: orderItemSchema.optional(),
       options: z.array(z.object({ value: condition, label: z.string() }))
     })
   ]),
@@ -71,6 +74,8 @@ orderId,
     ...responseBase,
     outcome: z.literal('manual'),
     interactionId,
+    orderId: orderId.optional(),
+    item: orderItemSchema.optional(),
     message: z.string(),
     sources: z.array(faqSourceSchema)
   }),
@@ -81,8 +86,22 @@ orderId,
     message: z.string(),
     sources: z.array(faqSourceSchema)
   }),
-  z.object({ ...responseBase, outcome: z.literal('receipt'), applicationId, message: z.string() }),
-  z.object({ ...responseBase, outcome: z.literal('pending'), confirmationId: z.uuid(), message: z.string() }),
+  z.object({
+    ...responseBase,
+    outcome: z.literal('receipt'),
+    applicationId,
+    orderId: orderId.optional(),
+    item: orderItemSchema.optional(),
+    message: z.string()
+  }),
+  z.object({
+    ...responseBase,
+    outcome: z.literal('pending'),
+    confirmationId: z.uuid(),
+    orderId: orderId.optional(),
+    item: orderItemSchema.optional(),
+    message: z.string()
+  }),
   z.object({
     ...responseBase,
     outcome: z.enum(['notice', 'session_required', 'cancelled']),
@@ -102,7 +121,9 @@ export const returnSubmissionDenialSchema = z.enum([
   'not_signed', 'overdue', 'exchange_exists', 'return_exists'
 ]);
 
-const submittedReceiptSchema = z.object({ status: z.literal('submitted'), applicationId });
+const submittedReceiptSchema = z.object({
+  status: z.literal('submitted'), applicationId, orderId: orderId.optional(), item: orderItemSchema.optional()
+});
 
 export const returnConfirmResponseSchema = z.discriminatedUnion('status', [
   submittedReceiptSchema,

@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import type { PurchaseTarget } from '../../shared/purchases.js';
 
 /**
  * 单实例、服务端有界内存的咨询上下文存储。
@@ -64,7 +65,23 @@ export interface ReadChatContextInput {
   cookieDigest?: string;
   visitorId?: string;
   now: number;
+  /** 购买卡只核对已提交代次，不能让正在进行的咨询丢失提交资格。 */
+  readOnly?: boolean;
 }
+
+interface PurchaseChoice {
+  interactionId: string;
+  targets: readonly PurchaseTarget[];
+}
+
+/** 每页至多保留一次购买查询及其最新候选，或一次 MCP 查单的明细选择。 */
+export type ChatPurchaseState = { sessionDigest: string } & (
+  | {
+      lookup: { actionId: string; skuId: string; catalogFingerprint: string };
+      choice?: PurchaseChoice;
+    }
+  | { lookup?: undefined; choice: PurchaseChoice }
+);
 
 export interface InvalidateChatContextInput {
   contextId: string;
@@ -79,6 +96,9 @@ export interface ChatContextStore {
   read: (input: ReadChatContextInput) => ChatContextSnapshot | undefined;
   /** 省略 focus 表示清除可沿用的焦点；代次或归属不符时不写入。 */
   commit: (snapshot: ChatContextSnapshot, change: { focus?: ChatFocus; now: number }) => boolean;
+  /** 购买动作只在签发它的页和代次有效；读写都不会续期。 */
+  readPurchase: (snapshot: ChatContextSnapshot, now: number) => ChatPurchaseState | undefined;
+  writePurchase: (snapshot: ChatContextSnapshot, value: ChatPurchaseState, now: number) => boolean;
   /**
    * 仅失效本轮维度锚点：保留焦点其余字段（含仍有效的商品绑定），不写新焦点、不续期。
    *
@@ -126,6 +146,7 @@ interface ChatContextEntry {
   lastAccessedAt: number;
   expiresAt: number;
   focus?: ChatFocus;
+  purchase?: { sequence: number; state: ChatPurchaseState };
 }
 
 export interface ChatContextStoreOptions {
@@ -186,6 +207,11 @@ export function createChatContextStore(
     return { key, entry };
   }
 
+  function atCurrentSequence(snapshot: ChatContextSnapshot, now: number) {
+    const found = lookup({ contextId: snapshot.contextId, ...snapshot.binding, now });
+    return found?.entry.sequence === snapshot.sequence ? found : undefined;
+  }
+
   return {
     issue(input) {
       evictExpired(input.now);
@@ -209,9 +235,11 @@ export function createChatContextStore(
       if (!found) return undefined;
       const { key, entry } = found;
       // 读取分配新的代次，让更早开始的请求无法在完成时覆盖更新的焦点。
-      entry.sequence += 1;
-      entry.lastAccessedAt = input.now;
-      touch(key, entry);
+      if (!input.readOnly) {
+        entry.sequence += 1;
+        entry.lastAccessedAt = input.now;
+        touch(key, entry);
+      }
       return {
         contextId: input.contextId,
         sequence: entry.sequence,
@@ -224,18 +252,9 @@ export function createChatContextStore(
     },
 
     commit(snapshot, change) {
-      const key = hashContextToken(snapshot.contextId);
-      const entry = entries.get(key);
-      if (!entry) return false;
-      // 过期、绑定变化或已被清除都无法提交；迟到结果不得重建记录。
-      if (entry.expiresAt <= change.now) {
-        entries.delete(key);
-        return false;
-      }
-      if (entry.cookieDigest !== snapshot.binding.cookieDigest) return false;
-      if (anonymous(entry.visitorId) !== anonymous(snapshot.binding.visitorId)) return false;
-      // 代次不符说明同一页已有更新的请求：迟到结果不得覆盖，也不得续期。
-      if (entry.sequence !== snapshot.sequence) return false;
+      const found = atCurrentSequence(snapshot, change.now);
+      if (!found) return false;
+      const { key, entry } = found;
 
       // 只有真正提交了可沿用的焦点才算「一次有效咨询」并延长有效期；
       // 澄清、拦截、失败与取消都不续期，避免失败轮无限期保留旧状态。
@@ -245,24 +264,28 @@ export function createChatContextStore(
       } else {
         delete entry.focus;
       }
+      delete entry.purchase;
       entry.lastAccessedAt = change.now;
       touch(key, entry);
       evictOverflow();
       return true;
     },
 
+    readPurchase(snapshot, now) {
+      const purchase = atCurrentSequence(snapshot, now)?.entry.purchase;
+      return purchase?.sequence === snapshot.sequence ? purchase.state : undefined;
+    },
+
+    writePurchase(snapshot, state, now) {
+      const found = atCurrentSequence(snapshot, now);
+      if (!found) return false;
+      found.entry.purchase = { sequence: snapshot.sequence, state };
+      return true;
+    },
+
     invalidateAspect(snapshot, now) {
-      const key = hashContextToken(snapshot.contextId);
-      const entry = entries.get(key);
+      const entry = atCurrentSequence(snapshot, now)?.entry;
       if (!entry) return false;
-      // 与 commit 同口径：过期、绑定变化或代次不符都不能改动当前记录。
-      if (entry.expiresAt <= now) {
-        entries.delete(key);
-        return false;
-      }
-      if (entry.cookieDigest !== snapshot.binding.cookieDigest) return false;
-      if (anonymous(entry.visitorId) !== anonymous(snapshot.binding.visitorId)) return false;
-      if (entry.sequence !== snapshot.sequence) return false;
       if (!entry.focus) return true;
       // corpusVersion 还用于校验 policyTopic，不能顺带删除；只移除维度身份字段。
       const focus = { ...entry.focus };

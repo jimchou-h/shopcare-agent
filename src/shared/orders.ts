@@ -15,6 +15,32 @@ export const demoOrderSchema = z.object({
 
 export type DemoOrder = z.infer<typeof demoOrderSchema>;
 
+/** 一条明细代表一件商品。历史订单没有可验证的商品映射时，SKU 为 null。 */
+export const orderItemSchema = z.object({
+  itemId: z.string().min(1).max(128),
+  skuId: z.string().min(1).nullable(),
+  productName: z.string().min(1),
+  lineNumber: z.number().int().positive()
+});
+
+export type OrderItem = z.infer<typeof orderItemSchema>;
+
+/** 订单详情保留领取回包的兼容字段，并附上签收时刻及购买时的明细快照。 */
+export const demoOrderDetailsSchema = demoOrderSchema.extend({
+  signedAt: z.number().int().nullable().optional(),
+  items: z.array(orderItemSchema).min(1).optional()
+});
+
+export type DemoOrderDetails = z.infer<typeof demoOrderDetailsSchema>;
+
+export const purchaseRecordSchema = demoOrderSchema.pick({ orderId: true, status: true }).extend({
+  signedAt: z.number().int().nullable(),
+  purchasedAt: z.number().int(),
+  item: orderItemSchema
+});
+
+export type PurchaseRecord = z.infer<typeof purchaseRecordSchema>;
+
 /** 领取示例订单的成功响应。重复领取同一有效会话返回同一笔订单。 */
 export const demoSessionResponseSchema = z.object({
   status: z.literal('claimed'),

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { migrateCommerceOrders } from './commerce-migration.js';
 
 interface Migration {
   version: number;
@@ -9,6 +10,8 @@ interface Migration {
    * 需要按列是否存在再决定是否加列，避免重复升级时报 duplicate column。
    */
   ensure?: (db: DatabaseSync) => void;
+  /** 重建父表时，事务内保留各从属表并在提交前用 foreign_key_check 复核。 */
+  rebuildTables?: boolean;
 }
 
 // SQLite 在实际写事务内校验交接状态，覆盖独立 SQL 与 BEGIN IMMEDIATE 路径。
@@ -33,7 +36,7 @@ const HANDOFF_WRITE_GUARDS = `${[
 
 /**
  * 迁移按版本顺序执行，且已记录的版本不会重复执行。
- * 演示库只需要增量结构，回滚应用镜像时保留数据卷即可继续使用。
+ * 结构版本决定兼容边界。涉及重建的迁移须应用和 MCP 同版启动。
  */
 const MIGRATIONS: readonly Migration[] = [
   {
@@ -340,7 +343,8 @@ const MIGRATIONS: readonly Migration[] = [
         evidence TEXT NOT NULL
       ) STRICT;
     `
-  }
+  },
+  { version: 16, sql: '', ensure: migrateCommerceOrders, rebuildTables: true }
 ];
 
 export function runMigrations(db: DatabaseSync): void {
@@ -364,8 +368,9 @@ export function runMigrations(db: DatabaseSync): void {
       continue;
     }
 
-    db.exec('BEGIN IMMEDIATE');
+    if (migration.rebuildTables) db.exec('PRAGMA foreign_keys = OFF; PRAGMA legacy_alter_table = ON');
     try {
+      db.exec('BEGIN IMMEDIATE');
       // 另一个进程可能在等锁期间完成这一版，锁内再次确认后才执行升级。
       if (db.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(migration.version)) {
         db.exec('COMMIT');
@@ -380,8 +385,10 @@ export function runMigrations(db: DatabaseSync): void {
       db.exec('COMMIT');
     } catch (error) {
       // 任一语句失败就回滚本次迁移，避免留下半套结构导致下次启动卡死。
-      db.exec('ROLLBACK');
+      if (db.isTransaction) db.exec('ROLLBACK');
       throw error;
+    } finally {
+      if (migration.rebuildTables) db.exec('PRAGMA legacy_alter_table = OFF; PRAGMA foreign_keys = ON');
     }
   }
 }

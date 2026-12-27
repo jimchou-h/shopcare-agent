@@ -200,6 +200,15 @@ describe('POST /api/demo/session 领取示例订单', () => {
       findOrder() {
         return null;
       },
+      findOrderItem() {
+        return null;
+      },
+      listPurchases() {
+        return [];
+      },
+      listOrders() {
+        return [];
+      },
       replacePreview() {
         throw new Error('db down');
       },
@@ -208,6 +217,9 @@ describe('POST /api/demo/session 领取示例订单', () => {
       },
       findExchangeApplication() {
         return null;
+      },
+      findExchangeApplications() {
+        return [];
       },
       countApplications() {
         return 0;
@@ -224,6 +236,9 @@ describe('POST /api/demo/session 领取示例订单', () => {
       restartExpiredFlow() {
         throw new Error('db down');
       },
+      reopenLegacyFlow() {
+        throw new Error('db down');
+      },
       findFlow() {
         return null;
       },
@@ -231,12 +246,6 @@ describe('POST /api/demo/session 领取示例订单', () => {
         throw new Error('db down');
       },
       rotateFlowInteraction() {
-        throw new Error('db down');
-      },
-      setFlowDeclaration() {
-        throw new Error('db down');
-      },
-      setFlowConfirmation() {
         throw new Error('db down');
       },
       clearFlow() {
@@ -271,13 +280,15 @@ describe('POST /api/chat 查询自己的示例订单', () => {
       const response = await ask(app, `查订单 ${orderId}`, { cookie });
 
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({
+      expect(response.json()).toMatchObject({
         status: 'order_query',
         outcome: 'found',
         order: {
           orderId,
           productName: SEED_PRODUCT,
-          status: '已签收'
+          status: '已签收',
+          signedAt: expect.any(Number),
+          items: [{ lineNumber: 1, skuId: 'commuter-backpack', productName: SEED_PRODUCT }]
         }
       });
     });
@@ -426,10 +437,15 @@ describe('POST /api/chat 查单缺单号时补充', () => {
       });
 
       const result = await ask(app, `  ${orderId.toLowerCase()}  `, { cookie });
-      expect(result.json()).toEqual({
+      expect(result.json()).toMatchObject({
         status: 'order_query',
         outcome: 'found',
-        order: { orderId, productName: SEED_PRODUCT, status: '已签收' }
+        order: {
+          orderId,
+          productName: SEED_PRODUCT,
+          status: '已签收',
+          items: [{ itemId: expect.any(String), skuId: 'commuter-backpack', lineNumber: 1, productName: SEED_PRODUCT }]
+        }
       });
 
       // 成功查询后待补状态结束，单独单号不再被自动消费。

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Card, Descriptions, Flex, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, Flex } from 'antd';
+import { ApplicationCard, CommerceCard } from '../orders/commerce-card';
 import {
   exchangeConfirmResponseSchema,
   exchangeErrorResponseSchema,
@@ -70,24 +71,19 @@ export function SourceList({ sources }: { sources: FaqSource[] }) {
 /** 已受理的换货申请回执；消息与订单查询共用。 */
 export function ApplicationReceipt({ application }: { application: ExchangeApplication }) {
   return (
-    <Alert
-      className="receipt-card"
-      type="success"
-      showIcon
-      data-testid="exchange-receipt"
-      title={
-        <span>
-          换货申请已提交 ·{' '}
-          <span data-testid="exchange-application-id">{application.applicationId}</span>
-        </span>
-      }
-      // 只有填写过说明才生成一行，React 默认转义保证按纯文本展示。
-      description={application.reasonNote ? (
-        <span data-testid="receipt-reason-note" style={{ whiteSpace: 'pre-wrap' }}>
+    <ApplicationCard kind="exchange" applicationId={application.applicationId}>
+      {application.item && (
+        <div data-testid="exchange-receipt-item">
+          {application.orderId} · 第 {application.item.lineNumber} 件
+          {' · '}{application.item.productName}
+        </div>
+      )}
+      {application.reasonNote && (
+        <div data-testid="receipt-reason-note" style={{ whiteSpace: 'pre-wrap' }}>
           其他原因说明：{application.reasonNote}
-        </span>
-      ) : undefined}
-    />
+        </div>
+      )}
+    </ApplicationCard>
   );
 }
 
@@ -276,13 +272,21 @@ export function ExchangeSummaryCard({
 
   // 待确认分支：展示订单、原因、配送说明与出处，提供确认提交入口。
   return (
-    <Card size="small" className="flow-card summary-card" title="待确认的换货申请" data-testid="exchange-summary">
+    <CommerceCard icon="doc" className="summary-card" title="待确认的换货申请" data-testid="exchange-summary">
       <Descriptions
         size="small"
         column={1}
         items={[
-          { key: 'order', label: '订单号', children: summary.orderId },
-          { key: 'product', label: '商品', children: summary.productName },
+          { key: 'order', label: '订单号', children: <span className="mono">{summary.orderId}</span> },
+          {
+            key: 'product',
+            label: '商品',
+            children: summary.item ? (
+              <span data-testid="exchange-summary-item">
+                第 {summary.item.lineNumber} 件 · {summary.item.productName}
+              </span>
+            ) : summary.productName
+          },
           {
             key: 'reason',
             label: '换货原因',
@@ -320,30 +324,28 @@ export function ExchangeSummaryCard({
           style={{ marginTop: 12 }}
         />
       )}
-      <Button
-        type="primary"
-        block
-        loading={state.kind === 'pending'}
-        disabled={state.kind === 'pending' || locked}
-        onClick={() => void requestConfirm()}
-        style={{ marginTop: 12 }}
-      >
-        确认提交
-      </Button>
       {onEditReason && !expired && (
-        <div data-testid="exchange-edit-reason" style={{ marginTop: 8 }}>
-          <Typography.Paragraph type="secondary" style={{ marginBottom: 4, fontSize: 12 }}>
-            修改后需重新申报，原摘要将失效
-          </Typography.Paragraph>
+        <p className="commerce-hint">修改后需重新申报，原摘要将失效</p>
+      )}
+      <div className="commerce-actions commerce-actions--confirm">
+        <Button
+          type="primary"
+          loading={state.kind === 'pending'}
+          disabled={state.kind === 'pending' || locked}
+          onClick={() => void requestConfirm()}
+        >
+          确认提交
+        </Button>
+        {onEditReason && !expired && (
           <Button
-            size="small"
+            data-testid="exchange-edit-reason"
             disabled={state.kind === 'pending' || locked}
             onClick={onEditReason}
           >
             返回修改原因
           </Button>
-        </div>
-      )}
-    </Card>
+        )}
+      </div>
+    </CommerceCard>
   );
 }

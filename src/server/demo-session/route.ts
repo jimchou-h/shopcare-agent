@@ -18,7 +18,7 @@ export interface DemoSessionRouteDeps {
 }
 
 /**
- * 领取示例订单：创建或复用当前浏览器的演示会话，并把会话绑定到一笔合成订单。
+ * 领取示例订单：创建或复用当前浏览器的一组演示订单，按旧卡片契约返回默认订单。
  * 同源校验在读取或写入任何 Cookie 之前完成，外部页面不能借已有 Cookie 建立新会话。
  */
 export function registerDemoSessionRoute(
@@ -67,7 +67,7 @@ export function registerDemoSessionRoute(
       // 避免旧 Cookie 因重新领取而重新生效并指向新订单。
       const token =
         existingSession && existingToken ? existingToken : createSessionToken();
-      // 领取会话：claimSession 同事务清理过期数据并绑定一笔合成订单，重复领取返回同一单号。
+      // 领取会话：claimSession 同事务清理过期数据并补齐本人整组订单，重复领取返回同一默认单号。
       const claimed = deps.repository.claimSession(hashSessionToken(token), currentTime);
 
       // Cookie 下发：新建或换发令牌时写回浏览器，复用旧令牌不重复下发；secure 随请求协议决定。

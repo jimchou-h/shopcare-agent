@@ -14,7 +14,8 @@ import type {
   ExchangeReason,
   ExchangeSummary
 } from '../../shared/exchange.js';
-import type { DemoOrderRecord, DemoRepository } from '../demo-session/repository.js';
+import type { OrderItem } from '../../shared/orders.js';
+import type { DemoRepository } from '../demo-session/repository.js';
 import { containsOrderToken, hasOrderQueryPhrase } from '../orders/query.js';
 import {
   evaluateExchangeEligibility,
@@ -371,8 +372,13 @@ function parseDeclaration(question: string): ExchangeDeclaration | null {
   };
 }
 
+interface StepTarget {
+  orderId: string;
+  item?: OrderItem;
+}
+
 function reasonStep(
-  orderId: string,
+  target: StepTarget,
   interactionId: string,
   replacesInteractionId?: string,
   message?: string
@@ -381,7 +387,7 @@ function reasonStep(
     status: 'exchange_flow',
     outcome: 'step',
     step: 'reason',
-    orderId,
+    ...target,
     interactionId,
     // 只有同一步接续轮换标识时才指向上一标识；首问与重提示都不生成。
     ...(replacesInteractionId ? { replacesInteractionId } : {}),
@@ -391,7 +397,7 @@ function reasonStep(
 }
 
 function declarationStep(
-  orderId: string,
+  target: StepTarget,
   reason: ExchangeReason,
   interactionId: string,
   reasonNote?: string,
@@ -401,7 +407,7 @@ function declarationStep(
     status: 'exchange_flow',
     outcome: 'step',
     step: 'declaration',
-    orderId,
+    ...target,
     interactionId,
     reason,
     // 说明按纯文本随步骤回读，只有填写过才生成字段。
@@ -414,7 +420,7 @@ function declarationStep(
 }
 
 function declarationUnknownStep(
-  orderId: string,
+  target: StepTarget,
   reason: ExchangeReason,
   interactionId: string,
   reasonNote?: string
@@ -423,7 +429,7 @@ function declarationUnknownStep(
     status: 'exchange_flow',
     outcome: 'step',
     step: 'declaration',
-    orderId,
+    ...target,
     interactionId,
     reason,
     ...(reasonNote ? { reasonNote } : {}),
@@ -433,14 +439,7 @@ function declarationUnknownStep(
 }
 
 function stepResponse(
-  flow: {
-    visitorId: string;
-    orderId: string;
-    step: string;
-    reason: ExchangeReason | null;
-    reasonNote?: string | null;
-    interactionId: string | null;
-  },
+  flow: FlowRecord,
   deps: ExchangeFlowDeps,
   interactionId?: string,
   replacesInteractionId?: string
@@ -448,18 +447,20 @@ function stepResponse(
   // 旧进度没有交互标识时补发一个，页面按钮随后可携带它提交。
   const currentInteractionId =
     interactionId ?? flow.interactionId ?? deps.repository.rotateFlowInteraction(flow.visitorId, deps.now) ?? '';
+  const target = stepTarget(flow, deps);
   // 处于原因步骤或还没记录原因时先问原因；已有原因则进入商品申报。
   if (flow.step === 'reason' || !flow.reason) {
-    return reasonStep(flow.orderId, currentInteractionId, replacesInteractionId);
+    return reasonStep(target, currentInteractionId, replacesInteractionId);
   }
   return declarationStep(
-    flow.orderId, flow.reason, currentInteractionId,
+    target, flow.reason, currentInteractionId,
     flow.reasonNote ?? undefined, replacesInteractionId
   );
 }
 
 function summaryResponse(input: {
-  order: Pick<DemoOrderRecord, 'orderId' | 'productName'>;
+  orderId: string;
+  item: OrderItem;
   reason: ExchangeReason;
   confirmationId: string;
   expiresAt: number;
@@ -467,8 +468,9 @@ function summaryResponse(input: {
 }): ExchangeFlowResponse {
   // 摘要展示用的原因名、运费承担与政策出处都取自 policies，保证与 FAQ 口径一致。
   const summary: ExchangeSummary = {
-    orderId: input.order.orderId,
-    productName: input.order.productName,
+    orderId: input.orderId,
+    productName: input.item.productName,
+    item: input.item,
     reason: input.reason,
     reasonLabel: exchangeReasonLabel(input.reason),
     shipping: exchangeShippingNotice(input.reason),
@@ -540,6 +542,8 @@ export interface ExchangeFlowRequest {
    * 变成发起而重置原因、说明与摘要；普通整句命令仍由运行器识别。
    */
   intent?: Exclude<Intent, null>;
+  /** 本站已核验的购买动作传入具体目标，流程再次核对实际归属。 */
+  target?: { orderId: string; itemId: string };
   /**
    * 分类开始前看到的办理关联标识。恢复时若与当前标识不一致，说明另一页已
    * 取消并重开同单，迟到结果只展示当前步骤，不轮换新卡、不迁移草稿。
@@ -553,6 +557,11 @@ interface ExchangeSession {
 }
 
 type FlowRecord = NonNullable<ReturnType<DemoRepository['findFlow']>>;
+
+function stepTarget(flow: FlowRecord, deps: ExchangeFlowDeps): StepTarget {
+  const selected = deps.repository.findOrderItem(flow.visitorId, flow.orderId, flow.itemId);
+  return { orderId: flow.orderId, item: selected?.item };
+}
 
 function ensureInteraction(flow: FlowRecord, deps: ExchangeFlowDeps): string {
   // 已有标识直接复用；旧进度没有标识时轮换一个新的供本轮按钮携带。
@@ -577,18 +586,20 @@ function summaryFromFlow(
   ) {
     return null;
   }
+  if (flow.needsReview) return notice(EXCHANGE_FLOW_MESSAGES.legacyReview);
   // 摘要过期时不再拼出带确认标识的可提交卡片：页面否则会显示可点确认，
   // 只有点击后才报 expired。这里直接返回失效提示，引导顾客重新核对。
   if (flow.expiresAt <= deps.now) {
     return notice(EXCHANGE_FLOW_MESSAGES.confirmExpired, 'expired');
   }
   // 订单查不到时同样不展示摘要，避免引用失效订单的信息。
-  const order = deps.repository.findOrder(visitorId, flow.orderId);
-  if (!order) {
+  const target = deps.repository.findOrderItem(visitorId, flow.orderId, flow.itemId);
+  if (!target) {
     return null;
   }
   return summaryResponse({
-    order,
+    orderId: flow.orderId,
+    item: target.item,
     reason: flow.reason,
     confirmationId: flow.confirmationId,
     expiresAt: flow.expiresAt,
@@ -611,11 +622,16 @@ function resumeOwnFlow(
 ): ChatResponse {
   // 已受理的订单不再推进，清理遗留进度并返回原回执。
   const application = deps.repository.findExchangeApplication(
-    session.visitorId, session.orderId
+    session.visitorId, flow.orderId, flow.itemId
   );
   if (application) {
     deps.repository.clearFlow(session.visitorId);
     return alreadySubmitted(application);
+  }
+
+  if (flow.needsReview) {
+    const reviewed = rotate ? deps.repository.reopenLegacyFlow(flow, deps.now) : null;
+    return reviewed ? stepResponse(reviewed, deps) : notice(EXCHANGE_FLOW_MESSAGES.legacyReview);
   }
 
   // 明确再次发起或恢复时，过期确认不再只给提示：先原子作废旧摘要、清空说明并
@@ -630,7 +646,7 @@ function resumeOwnFlow(
     const restarted = deps.repository.restartExpiredFlow(session.visitorId, deps.now);
     if (restarted.outcome === 'restarted') {
       return reasonStep(
-        session.orderId,
+        stepTarget(flow, deps),
         restarted.interactionId,
         undefined,
         EXCHANGE_FLOW_MESSAGES.expiredRestart
@@ -638,7 +654,7 @@ function resumeOwnFlow(
     }
     // 并发提交等预条件变化：回读本人回执，不按旧快照写任何东西。
     const submitted = deps.repository.findExchangeApplication(
-      session.visitorId, session.orderId
+      session.visitorId, flow.orderId, flow.itemId
     );
     if (submitted) {
       deps.repository.clearFlow(session.visitorId);
@@ -683,19 +699,20 @@ function completeDeclaration(
   }
 
   // 订单已不存在则结束办理并提示，避免对失效订单生成摘要。
-  const order = deps.repository.findOrder(session.visitorId, flow.orderId);
-  if (!order) {
+  const target = deps.repository.findOrderItem(session.visitorId, flow.orderId, flow.itemId);
+  if (!target) {
     deps.repository.cancelFlow(session.visitorId, deps.now);
     return notice(EXCHANGE_MESSAGES.notFound);
   }
-  if (deps.repository.hasSubmittedReturn(session.visitorId, order.orderId)) {
+  const { order, item } = target;
+  if (deps.repository.hasSubmittedReturn(session.visitorId, order.orderId, item.itemId)) {
     deps.repository.cancelFlow(session.visitorId, deps.now);
     return ineligible('return_exists');
   }
 
   // 用服务端签收时间与顾客申报重新判定资格，不沿用此前步骤的结论。
   const eligibility = evaluateExchangeEligibility({
-    signedAt: order.signedAt,
+    signedAt: order.status === '已签收' ? order.signedAt : null,
     now: deps.now,
     declaration
   });
@@ -705,34 +722,31 @@ function completeDeclaration(
     return ineligible(eligibility.reason);
   }
 
-  // 申报落库并生成唯一的待确认摘要，确认标识与有效期供后续提交和过期判断。
-  deps.repository.setFlowDeclaration(session.visitorId, declaration, deps.now);
+  // 申报、摘要和确认步骤在同一事务迁移，防止旧按钮推进换行后的新流程。
   const preview = deps.repository.replacePreview({
     tokenHash: deps.tokenHash,
     visitorId: session.visitorId,
     orderId: flow.orderId,
+    itemId: flow.itemId,
     reason: flow.reason,
     declaration,
     now: deps.now,
     // 说明从办理进度复制到摘要，确认时从摘要还原。
     ...(flow.reasonNote ? { reasonNote: flow.reasonNote } : {}),
-    // 摘要继承办理的关联标识：确认请求无需再读进度也能回查到同一办理。
-    ...(flow.flowId ? { flowId: flow.flowId } : {})
+    flow: { interactionId: flow.interactionId, flowId: flow.flowId }
   });
   if (!preview) {
-    deps.repository.cancelFlow(session.visitorId, deps.now);
-    return ineligible('return_exists');
+    if (deps.repository.hasSubmittedReturn(session.visitorId, order.orderId, item.itemId)) {
+      deps.repository.cancelFlow(session.visitorId, deps.now);
+      return ineligible('return_exists');
+    }
+    const current = deps.repository.findFlow(session.visitorId);
+    return current ? repromptCurrent(current, deps) : notice(EXCHANGE_FLOW_MESSAGES.noActiveFlow);
   }
-  // 进度推进到确认步骤，恢复时可据此重新展示摘要。
-  deps.repository.setFlowConfirmation(
-    session.visitorId,
-    preview.confirmationId,
-    preview.expiresAt,
-    deps.now
-  );
 
   return summaryResponse({
-    order,
+    orderId: flow.orderId,
+    item,
     reason: flow.reason,
     confirmationId: preview.confirmationId,
     expiresAt: preview.expiresAt,
@@ -746,10 +760,10 @@ function repromptCurrent(flow: FlowRecord, deps: ExchangeFlowDeps): ChatResponse
     return summaryFromFlow(flow, flow.visitorId, deps) ?? notice(EXCHANGE_FLOW_MESSAGES.confirmHint);
   }
   if (flow.step === 'reason' || !flow.reason) {
-    return reasonStep(flow.orderId, ensureInteraction(flow, deps));
+    return reasonStep(stepTarget(flow, deps), ensureInteraction(flow, deps));
   }
   return declarationUnknownStep(
-    flow.orderId, flow.reason, ensureInteraction(flow, deps), flow.reasonNote ?? undefined
+    stepTarget(flow, deps), flow.reason, ensureInteraction(flow, deps), flow.reasonNote ?? undefined
   );
 }
 
@@ -767,16 +781,6 @@ function handleAction(
   // 没有会话归属时按钮动作无从校验，提示先领取订单。
   if (!session) {
     return sessionRequired();
-  }
-
-  // 已受理的订单不再推进，清理遗留进度并返回原回执。
-  const application = deps.repository.findExchangeApplication(
-    session.visitorId,
-    session.orderId
-  );
-  if (application) {
-    deps.repository.clearFlow(session.visitorId);
-    return alreadySubmitted(application);
   }
 
   // 没有进行中的办理时动作无效，提示当前没有可继续或取消的流程。
@@ -835,7 +839,7 @@ function handleAction(
     const interactionId = deps.repository.setFlowReason(
       flow.visitorId, action.value, deps.now, note
     );
-    return declarationStep(flow.orderId, action.value, interactionId, note);
+    return declarationStep(stepTarget(flow, deps), action.value, interactionId, note);
   }
 
   // 申报按钮同样要求处于申报步骤、已有原因且标识匹配。
@@ -846,10 +850,11 @@ function handleAction(
 }
 
 /** 把换货仓储的进度操作适配为运行器的进度存储；业务字段仍由换货用例解释。 */
-function createProgressStore(repository: DemoRepository): FlowProgressStore {
+function createProgressStore(repository: DemoRepository, itemId?: string): FlowProgressStore {
   return {
     start({ visitorId, orderId, now }) {
-      return repository.startFlow({ visitorId, orderId, now });
+      if (itemId === undefined) throw new Error('换货办理需要明确商品明细。');
+      return repository.startFlow({ visitorId, orderId, itemId, now });
     },
     find(visitorId) {
       return repository.findFlow(visitorId);
@@ -916,7 +921,7 @@ function handleExchangeText(
         status: 'exchange_flow',
         outcome: 'step',
         step: 'reason',
-        orderId: flow.orderId,
+        ...stepTarget(flow, deps),
         interactionId: ensureInteraction(flow, deps),
         message: EXCHANGE_FLOW_MESSAGES.reasonUnknown,
         options: REASON_OPTIONS
@@ -924,7 +929,7 @@ function handleExchangeText(
     }
     // 识别成功后记录原因并进入申报，返回的新标识供下一轮按钮携带。
     const interactionId = deps.repository.setFlowReason(flow.visitorId, reason, deps.now);
-    return declarationStep(flow.orderId, reason, interactionId);
+    return declarationStep(stepTarget(flow, deps), reason, interactionId);
   }
 
   if (flow.step === 'declaration') {
@@ -935,7 +940,9 @@ function handleExchangeText(
       if (!flow.reason) {
         return stepResponse(flow, deps);
       }
-      return declarationUnknownStep(flow.orderId, flow.reason, ensureInteraction(flow, deps));
+      return declarationUnknownStep(
+        stepTarget(flow, deps), flow.reason, ensureInteraction(flow, deps)
+      );
     }
     return completeDeclaration(flow, declaration, ctx.session, deps);
   }
@@ -945,7 +952,7 @@ function handleExchangeText(
 }
 
 /** 注册到共用运行器的换货流程定义；编排由运行器负责，这里只声明业务语义。 */
-function createExchangeDefinition(deps: ExchangeFlowDeps): FlowDefinition {
+function createExchangeDefinition(deps: ExchangeFlowDeps, selectedItemId?: string): FlowDefinition {
   return {
     type: 'exchange',
     initialStep: 'reason',
@@ -979,9 +986,11 @@ function createExchangeDefinition(deps: ExchangeFlowDeps): FlowDefinition {
       (hasOrderQueryPhrase(question) && !containsOrderToken(question)) ||
       /^(?:我想|我要|请帮我|帮我|麻烦)?(?:改地址|修改地址|修改收货地址|更换地址)$/.test(question.trim()),
     findCompleted(session, intent) {
+      const flow = deps.repository.findFlow(session.visitorId);
       const application = deps.repository.findExchangeApplication(
         session.visitorId,
-        session.orderId
+        flow?.orderId ?? session.orderId,
+        flow?.itemId ?? selectedItemId
       );
       if (!application) {
         return null;
@@ -997,7 +1006,8 @@ function createExchangeDefinition(deps: ExchangeFlowDeps): FlowDefinition {
       if (ctx.tokenHash) {
         deps.repository.setPending(ctx.tokenHash, false, ctx.now);
       }
-      return reasonStep(ctx.session.orderId, ctx.progress.interactionId ?? '');
+      const flow = deps.repository.findFlow(ctx.session.visitorId);
+      return flow ? stepResponse(flow, deps) : notice(EXCHANGE_FLOW_MESSAGES.noActiveFlow);
     },
     resumeResponse(ctx) {
       const flow = deps.repository.findFlow(ctx.session.visitorId);
@@ -1045,29 +1055,36 @@ export function handleExchangeFlow(
   input: ExchangeFlowRequest,
   deps: ExchangeFlowDeps
 ): ChatResponse | null {
-  const runDeps: import('../flows/runner.js').RunFlowDeps = {
-    store: createProgressStore(deps.repository),
-    tokenHash: deps.tokenHash,
-    now: deps.now,
-    findSession: () =>
-      (deps.tokenHash ? deps.repository.findSession(deps.tokenHash, deps.now) : null)
-  };
-
-  // 换货专属：重复发起或恢复同一订单时接续当前进度，不改变运行器对其他业务的语义。
-  // 只有本人、同单、进行中的办理才接续；没有进度或已换单时仍走原来的发起路径。
   const intent = input.intent ?? detectIntent(input.question ?? '');
-  if ((intent === 'start' || intent === 'resume') && deps.tokenHash) {
-    const session = deps.repository.findSession(deps.tokenHash, deps.now);
-    if (session) {
-      const flow = deps.repository.findFlow(session.visitorId);
-      if (flow && flow.orderId === session.orderId) {
-        // 分类迟到且期间被另一页重开：标识不匹配就不轮换新卡、不迁移草稿。
-        const rotate =
-          input.expectedFlowId === undefined || flow.flowId === input.expectedFlowId;
-        return resumeOwnFlow(session, flow, deps, rotate);
+  const session = deps.tokenHash ? deps.repository.findSession(deps.tokenHash, deps.now) : null;
+  let selectedItemId: string | undefined;
+  let flowSession = session;
+  if (session && (intent === 'start' || intent === 'resume')) {
+    const flow = deps.repository.findFlow(session.visitorId);
+    if (flow) {
+      if (input.target && (
+        input.target.orderId !== flow.orderId || input.target.itemId !== flow.itemId
+      )) {
+        return notice(EXCHANGE_FLOW_MESSAGES.targetConflict);
       }
+      // 分类迟到且期间被另一页重开时只展示当前步骤，不轮换按钮。
+      const rotate = input.expectedFlowId === undefined || flow.flowId === input.expectedFlowId;
+      return resumeOwnFlow(session, flow, deps, rotate);
+    }
+    if (intent === 'start') {
+      const selected = deps.repository.findOrderItem(
+        session.visitorId, input.target?.orderId ?? session.orderId, input.target?.itemId
+      );
+      if (!selected) return notice(EXCHANGE_MESSAGES.notFound);
+      selectedItemId = selected.item.itemId;
+      flowSession = { ...session, orderId: selected.order.orderId };
     }
   }
 
-  return runFlow(input, runDeps, createExchangeDefinition(deps));
+  return runFlow(input, {
+    store: createProgressStore(deps.repository, selectedItemId),
+    tokenHash: deps.tokenHash,
+    now: deps.now,
+    findSession: () => flowSession
+  }, createExchangeDefinition(deps, selectedItemId));
 }

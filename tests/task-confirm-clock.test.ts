@@ -1,12 +1,106 @@
 import { mkdtempSync } from 'node:fs';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { Worker } from 'node:worker_threads';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import { removeTempDir } from './support/temp';
 
 const headers = { host: 'shopcare.test', origin: 'http://shopcare.test' };
+
+it('另一连接持锁期间换货明细确认到期，锁释放后首次写入被拒绝', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'shopcare-exchange-lock-'));
+  const databasePath = join(directory, 'orders.sqlite');
+  const initial = Date.UTC(2026, 10, 25, 6);
+  const signal = new Int32Array(new SharedArrayBuffer(3 * Int32Array.BYTES_PER_ELEMENT));
+  let deadline: number | undefined;
+  let beforeDeadline = initial;
+  const app = buildApp({
+    config: { chatMode: 'preset', databasePath },
+    now: () => (deadline !== undefined && Atomics.load(signal, 2) === 1 ? deadline : beforeDeadline)
+  });
+  const db = new DatabaseSync(databasePath);
+  let worker: Worker | undefined;
+  try {
+    const claimed = await app.inject({ method: 'POST', url: '/api/demo/session', headers });
+    const raw = claimed.headers['set-cookie'];
+    const cookie = (Array.isArray(raw) ? raw[0] : raw)?.split(';')[0];
+    if (!cookie) throw new Error('缺少当前演示会话');
+    const defaultOrder = claimed.json().order.orderId;
+    const target = db.prepare(`
+      SELECT o.order_id, i.item_id FROM demo_orders o JOIN demo_order_items i USING (order_id)
+      WHERE i.sku_id = 'l1-pro' AND o.visitor_id = (SELECT visitor_id FROM demo_orders WHERE order_id = ?)
+    `).get(defaultOrder);
+    if (!target) throw new Error('合成订单缺少 L1 Pro 明细');
+    const post = (url: string, payload: object) => app.inject({ method: 'POST', url, headers: { ...headers, cookie }, payload });
+    const payload = {
+      orderId: String(target.order_id),
+      itemId: String(target.item_id),
+      reason: 'quality',
+      declaration: {
+        itemIntact: true, accessoriesComplete: true, originalPackaging: true, giftComplete: true
+      }
+    };
+    const preview = (await post('/api/exchange/preview', payload)).json();
+    expect(preview).toMatchObject({ outcome: 'eligible', summary: { item: { itemId: target.item_id } } });
+    deadline = preview.expiresAt as number;
+    beforeDeadline = deadline - 1;
+    worker = new Worker(`
+      const { parentPort, workerData } = require('node:worker_threads');
+      const { DatabaseSync } = require('node:sqlite');
+      const signal = new Int32Array(workerData.buffer);
+      const db = new DatabaseSync(workerData.databasePath);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        Atomics.store(signal, 0, 1);
+        parentPort.postMessage('locked');
+        if (Atomics.wait(signal, 1, 0, 1500) === 'timed-out') throw new Error('确认入口未尝试取得写锁');
+        // 主线程随即进入真实 SQLite BEGIN，独立线程继续持锁并推进业务时钟。
+        Atomics.wait(signal, 2, 0, 100);
+        Atomics.store(signal, 2, 1);
+        db.exec('COMMIT');
+      } finally {
+        db.close();
+      }
+    `, { eval: true, workerData: { databasePath, buffer: signal.buffer } });
+    expect(await once(worker, 'message')).toEqual(['locked']);
+    const finished = once(worker, 'exit');
+    const { exec } = DatabaseSync.prototype;
+    let waitingTime = 0;
+    const spy = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql) {
+      if (sql !== 'BEGIN IMMEDIATE') return exec.call(this, sql);
+      expect(Atomics.load(signal, 0)).toBe(1);
+      expect(Atomics.load(signal, 2)).toBe(0);
+      const entered = performance.now();
+      Atomics.store(signal, 1, 1);
+      Atomics.notify(signal, 1);
+      exec.call(this, sql);
+      waitingTime = performance.now() - entered;
+    });
+    const result = await post('/api/exchange/confirm', { confirmationId: preview.confirmationId })
+      .finally(() => spy.mockRestore());
+    expect(await finished).toEqual([0]);
+    expect(waitingTime).toBeGreaterThan(50);
+    expect(result.json()).toMatchObject({ outcome: 'expired' });
+    expect(db.prepare('SELECT * FROM exchange_applications').all()).toEqual([]);
+    expect(db.prepare('SELECT consumed_at FROM exchange_summaries WHERE confirmation_id = ?').get(preview.confirmationId))
+      .toEqual({ consumed_at: null });
+
+    const fresh = (await post('/api/exchange/preview', payload)).json();
+    expect((await post('/api/exchange/confirm', { confirmationId: fresh.confirmationId })).json())
+      .toMatchObject({ outcome: 'submitted', application: { item: { itemId: target.item_id } } });
+    expect(db.prepare('SELECT order_id, item_id FROM exchange_applications').all()).toEqual([
+      { order_id: target.order_id, item_id: target.item_id }
+    ]);
+  } finally {
+    await worker?.terminate();
+    db.close();
+    await app.close();
+    removeTempDir(directory);
+  }
+});
 
 describe.each(['exchange', 'address'] as const)('%s 首次确认时间边界', (kind) => {
   const sessionDenied = kind === 'exchange' ? 'session_required' : 'invalid_confirmation';

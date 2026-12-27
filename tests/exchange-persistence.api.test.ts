@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { removeTempDir } from './support/temp';
+import { commerceParent, writeCommerceParentFixture } from './support/commerce-parent';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/server/app';
 import { createExchangeStore } from '../src/server/exchange/store';
@@ -115,7 +116,7 @@ describe('换货申请在数据卷重建后恢复', () => {
         });
 
         const resumed = await ask(rebuilt, `查订单 ${orderId}`, cookie);
-        expect(resumed.json<ChatResponse>()).toEqual({
+        expect(resumed.json<ChatResponse>()).toMatchObject({
           status: 'order_query',
           outcome: 'found',
           order: { orderId, productName: '轻量通勤双肩包', status: '已签收' },
@@ -148,28 +149,11 @@ describe('换货申请在数据卷重建后恢复', () => {
   it('旧数据卷升级后历史空说明不生成字段，新说明仍可写入回读', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'shopcare-exchange-note-migration-'));
     const databasePath = join(directory, 'shopcare.sqlite');
-    const now = START;
+    const { now } = commerceParent;
 
     try {
-      let cookie: string;
-      let orderId: string;
-
-      // 先用当前版本生成一笔不含说明的历史申请。
-      const seed = buildApp({ config: { chatMode: 'preset', databasePath }, now: () => now });
-      try {
-        const claimed = await post(seed, '/api/demo/session', {});
-        cookie = readCookie(claimed.headers);
-        orderId = claimed.json<DemoSessionResponse>().order.orderId;
-        const preview = await post(
-          seed, '/api/exchange/preview',
-          { orderId, reason: 'quality', declaration: DECLARATION }, cookie
-        );
-        const { confirmationId } = preview.json();
-        expect((await post(seed, '/api/exchange/confirm', { confirmationId }, cookie)).json())
-          .toMatchObject({ outcome: 'submitted' });
-      } finally {
-        await seed.close();
-      }
+      writeCommerceParentFixture(databasePath);
+      const { cookie, order: { orderId } } = commerceParent.exchangeDone;
 
       // 冻结到迁移 13：移除说明列并删除对应迁移记录，复刻升级前的数据卷。
       const legacy = new DatabaseSync(databasePath);
@@ -198,7 +182,7 @@ describe('换货申请在数据卷重建后恢复', () => {
             const columns = migrated.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
             expect(columns.map((column) => column.name)).toContain('reason_note');
           }
-          expect(migrated.prepare('SELECT reason_note FROM exchange_applications').get())
+          expect(migrated.prepare('SELECT reason_note FROM exchange_applications WHERE order_id = ?').get(orderId))
             .toEqual({ reason_note: null });
         } finally {
           migrated.close();
@@ -292,6 +276,70 @@ describe('换货申请在数据卷重建后恢复', () => {
         }, cookie)).json()).toMatchObject({ outcome: 'submitted' });
       } finally {
         await rebuilt.close();
+      }
+    } finally {
+      removeTempDir(directory);
+    }
+  });
+
+  it('迁移后只回读已完成的旧确认，原草稿携本人历史明细重新核对后可提交', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'shopcare-exchange-v15-confirm-'));
+    const databasePath = join(directory, 'shopcare.sqlite');
+    try {
+      writeCommerceParentFixture(databasePath);
+      const { exchangeDone, exchangeDraft, exchangeFlowConfirmation, other } = commerceParent;
+      const app = buildApp({ config: { chatMode: 'preset', databasePath }, now: () => commerceParent.now });
+      const db = new DatabaseSync(databasePath, { readOnly: true });
+      try {
+        const confirmation = (confirmationId: string, cookie: string) =>
+          post(app, '/api/exchange/confirm', { confirmationId }, cookie);
+        const count = () => db.prepare('SELECT COUNT(*) AS n FROM exchange_applications').get()?.n;
+        expect(count()).toBe(2);
+        const previous = await confirmation(exchangeDone.confirmationId, exchangeDone.cookie);
+        expect(previous.json()).toMatchObject({
+          outcome: 'submitted',
+          application: {
+            applicationId: exchangeDone.applicationId,
+            orderId: exchangeDone.order.orderId,
+            item: { itemId: 'legacy', skuId: 'commuter-backpack' }
+          }
+        });
+        const states = await Promise.all([
+          confirmation(exchangeDone.confirmationId, other.cookie),
+          confirmation(exchangeDraft.confirmationId, exchangeDraft.cookie),
+          confirmation(exchangeDraft.confirmationId, other.cookie),
+          confirmation(exchangeFlowConfirmation.confirmationId, exchangeFlowConfirmation.cookie),
+          confirmation(exchangeFlowConfirmation.confirmationId, other.cookie)
+        ]);
+        expect(states.map((state) => state.json().outcome)).toEqual([
+          'invalid_confirmation', 'superseded', 'invalid_confirmation', 'superseded',
+          'invalid_confirmation'
+        ]);
+        expect(count()).toBe(2);
+        expect(db.prepare('SELECT step, reason, item_id, item_intact, needs_review FROM exchange_flows WHERE order_id = ?')
+          .get(exchangeFlowConfirmation.order.orderId)).toEqual({
+          step: 'confirmation', reason: 'quality', item_id: 'legacy', item_intact: 1, needs_review: 1
+        });
+        const resumed = await ask(app, '继续换货', exchangeFlowConfirmation.cookie);
+        const recheck = resumed.json();
+        expect(recheck).toMatchObject({
+          outcome: 'step', step: 'declaration', reason: 'quality', item: { itemId: 'legacy' }
+        });
+        const fresh = (await post(app, '/api/chat', {
+          action: { type: 'exchange_declaration', interactionId: recheck.interactionId, value: 'complete' }
+        }, exchangeFlowConfirmation.cookie)).json();
+        expect(fresh).toMatchObject({ outcome: 'summary', summary: { item: { itemId: 'legacy' }, reason: 'quality' } });
+        expect(fresh.confirmationId).not.toBe(exchangeFlowConfirmation.confirmationId);
+        const accepted = await confirmation(fresh.confirmationId, exchangeFlowConfirmation.cookie);
+        expect(accepted.json()).toMatchObject({
+          outcome: 'submitted', application: { item: { itemId: 'legacy' } }
+        });
+        expect(count()).toBe(3);
+        expect(db.prepare('SELECT item_id FROM exchange_applications WHERE order_id = ?')
+          .all(exchangeFlowConfirmation.order.orderId)).toEqual([{ item_id: 'legacy' }]);
+      } finally {
+        db.close();
+        await app.close();
       }
     } finally {
       removeTempDir(directory);

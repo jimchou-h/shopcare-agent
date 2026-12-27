@@ -1,12 +1,16 @@
+import assert from 'node:assert/strict';
 import type { FastifyInstance } from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import type { IntentClassifierInput } from '../src/server/chat/handoff';
 import type { DeepSeekGenerator } from '../src/server/deepseek/client';
+import { createSqliteDemoRepository, type DemoRepository } from '../src/server/demo-session/repository';
+import { hashSessionToken } from '../src/server/demo-session/token';
 import type { ProductCatalog } from '../src/server/products/catalog';
 import type { ChatResponse } from '../src/shared/chat';
 import { CHAT_CONTEXT_HEADER, CHAT_CONTEXT_STATE_HEADER } from '../src/shared/context';
 import type { DemoSessionResponse } from '../src/shared/orders';
+import type { PurchaseAction, PurchaseLookupAction, PurchaseQueryResponse } from '../src/shared/purchases';
 import { createRecordingTracer, type SupportTracer, type TraceRecord } from '../src/server/tracing/index';
 import { tempCatalog, type CatalogFixture } from './helpers/product-catalog';
 
@@ -61,6 +65,7 @@ function memoryApp(options: {
   rateLimit?: { limit?: number; windowMs?: number };
   now?: () => number;
   tracer?: SupportTracer;
+  repository?: DemoRepository;
 } = {}): MemoryApp {
   const classify = vi.fn(options.classify ?? (async () => 'product_qa' as const));
   const generator = zeroGenerate() as {
@@ -79,7 +84,8 @@ function memoryApp(options: {
     ...(options.catalog ? { productCatalog: options.catalog } : {}),
     ...(options.rateLimit ? { rateLimit: options.rateLimit } : {}),
     ...(options.now ? { now: options.now } : {}),
-    ...(options.tracer ? { tracer: options.tracer } : {})
+    ...(options.tracer ? { tracer: options.tracer } : {}),
+    ...(options.repository ? { repository: options.repository } : {})
   });
   return { app, classify, generate: generator.generate, streamPolicy: generator.streamPolicy };
 }
@@ -140,6 +146,7 @@ interface StreamEvent {
   stage?: string;
   attributes?: Record<string, unknown>;
   response?: ChatResponse;
+  error?: { status: string; message: string };
 }
 
 function eventsOf(body: string): StreamEvent[] {
@@ -197,6 +204,412 @@ async function claimSession(app: FastifyInstance): Promise<string> {
   expect(response.json<DemoSessionResponse>().order.orderId).toMatch(/^SC-/u);
   return demo!;
 }
+
+async function shopperPage(app: FastifyInstance) {
+  const session = await claimSession(app);
+  const context = await issueContext(app, session);
+  return { ...context, cookie: `${context.cookie}; ${session}`, session };
+}
+
+function purchaseLookupOf(response: ChatResponse | undefined): PurchaseLookupAction {
+  expect(response).toMatchObject({ status: 'answered', purchaseAction: { type: 'purchase_lookup', actionId: expect.any(String) } });
+  if (response?.status !== 'answered' || !response.purchaseAction) throw new Error('未签发商品动作');
+  return response.purchaseAction;
+}
+
+function purchaseMatches(response: ChatResponse | undefined): Extract<PurchaseQueryResponse, { outcome: 'matches' }> {
+  expect(response).toMatchObject({ status: 'purchase_query', outcome: 'matches' });
+  if (response?.status !== 'purchase_query' || response.outcome !== 'matches') throw new Error('没有购买候选');
+  return response;
+}
+
+function purchaseAction(
+  app: FastifyInstance,
+  page: IssuedContext,
+  action: PurchaseAction & { skuId?: string },
+  transport: 'json' | 'sse' = 'json'
+): Promise<Inject> {
+  return app.inject({
+    method: 'POST',
+    url: transport === 'json' ? '/api/chat' : '/api/chat/stream',
+    headers: { ...SAME_ORIGIN, cookie: page.cookie, [CHAT_CONTEXT_HEADER]: page.contextId },
+    payload: { action }
+  });
+}
+
+function sessionDigest(session: string) {
+  return hashSessionToken(session.slice(session.indexOf('=') + 1));
+}
+
+function purchaseSideEffects(repository: DemoRepository, session: string, now: number) {
+  const db = repository.database!;
+  return {
+    pending: repository.findSession(sessionDigest(session), now)?.pendingOrderQuery,
+    exchangeFlow: db.prepare('SELECT * FROM exchange_flows').all(),
+    returnFlow: db.prepare('SELECT * FROM return_flows').all(),
+    exchanges: db.prepare('SELECT COUNT(*) AS count FROM exchange_applications').get()?.count,
+    returns: db.prepare('SELECT COUNT(*) AS count FROM return_applications').get()?.count
+  };
+}
+
+describe('商品咨询后的本人购买查询', () => {
+  it('L1 Pro 的真实商品动作只返回本人的近期明细，点击不调用模型', async () => {
+    const { app, classify, generate, streamPolicy } = memoryApp();
+    try {
+      const page = await shopperPage(app);
+      const answer = await ask(app, 'L1 Pro 的续航多久？', page);
+      const action = purchaseLookupOf(answer.json<ChatResponse>());
+
+      classify.mockClear();
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/chat',
+        headers: { ...SAME_ORIGIN, cookie: page.cookie, [CHAT_CONTEXT_HEADER]: page.contextId },
+        payload: { action }
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        status: 'purchase_query',
+        outcome: 'matches',
+        interactionId: expect.any(String),
+        records: [{
+          orderId: expect.stringMatching(/^SC-/u),
+          status: '已签收',
+          item: { skuId: 'l1-pro', lineNumber: 2 }
+        }]
+      });
+      expect(classify).not.toHaveBeenCalled();
+      expect(generate).not.toHaveBeenCalled();
+      expect(streamPolicy).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it.each(['json', 'sse'] as const)('%s 分开列出近期同款两行和历史购买，读取保留待补状态', async (transport) => {
+    const now = Date.UTC(2026, 11, 27);
+    const repository = createSqliteDemoRepository({ databasePath: ':memory:' });
+    const { app, classify, generate } = memoryApp({ repository, now: () => now });
+    try {
+      const page = await shopperPage(app);
+      expect((await ask(app, '查订单', page)).json()).toMatchObject({ outcome: 'number_required' });
+      const before = purchaseSideEffects(repository, page.session, now);
+      expect(before).toMatchObject({
+        pending: true,
+        exchangeFlow: [],
+        returnFlow: [],
+        exchanges: 0,
+        returns: 0
+      });
+
+      const { visitorId } = repository.findSession(sessionDigest(page.session), now)!;
+      const [recent, historical] = repository.listPurchases(visitorId, 'l1');
+      assert.ok(recent && historical);
+      repository.database!.prepare(
+        'INSERT INTO demo_order_items (order_id, item_id, sku_id, product_name, line_number) VALUES (?, ?, ?, ?, ?)'
+      ).run(recent.orderId, 'extra-l1', 'l1', 'L1 蓝牙耳机', 3);
+      const response = transport === 'json' ? (await ask(app, 'L1 的续航多久？', page)).json<ChatResponse>()
+        : finalResponseOf(await askSse(app, 'L1 的续航多久？', page));
+      const action = purchaseLookupOf(response);
+      const calls = classify.mock.calls.length;
+      const bought = await purchaseAction(app, page, action, transport);
+      const result = transport === 'json' ? bought.json<ChatResponse>() : finalResponseOf(bought);
+      const rows = purchaseMatches(result).records.map(
+        ({ orderId, signedAt, item }) => [orderId, signedAt, item.lineNumber]
+      );
+      expect(rows).toEqual([
+        [recent.orderId, now, 1],
+        [recent.orderId, now, 3],
+        [historical.orderId, now - 14 * 86400_000, 1]
+      ]);
+      expect(purchaseSideEffects(repository, page.session, now)).toEqual(before);
+      expect(classify).toHaveBeenCalledTimes(calls);
+      expect(generate).not.toHaveBeenCalled();
+
+      const detail = await askSse(app, recent.orderId, page);
+      expect(finalResponseOf(detail)).toMatchObject({
+        status: 'order_query',
+        outcome: 'found',
+        order: { orderId: recent.orderId },
+        purchaseInteractionId: expect.any(String)
+      });
+      expect(eventsOf(detail.body).map((event) => event.stage)).toContain('business.order_query');
+      expect(purchaseSideEffects(repository, page.session, now).pending).toBe(false);
+    } finally {
+      await app.close();
+      repository.close();
+    }
+  });
+
+  it('某款只有另一位访客购买时，本站 JSON/SSE 仍一致返回无记录', async () => {
+    const now = Date.UTC(2026, 11, 27);
+    const repository = createSqliteDemoRepository({ databasePath: ':memory:' });
+    const fixture = tempCatalog({
+      products: [{ skuId: 'n0-earbuds', name: 'N0 耳机', model: 'N0', category: '耳机' }],
+      specs: [{ skuId: 'n0-earbuds', key: 'runtime', label: '续航', value: '9 小时' }]
+    });
+    const { app, classify, streamPolicy } = memoryApp({
+      repository,
+      catalog: fixture.catalog,
+      now: () => now
+    });
+    try {
+      const a = await shopperPage(app);
+      const b = await shopperPage(app);
+      const bOrder = repository.findSession(sessionDigest(b.session), now)!.orderId;
+      repository.database!.prepare('UPDATE demo_order_items SET sku_id = ? WHERE order_id = ?').run('n0-earbuds', bOrder);
+      const aOffer = purchaseLookupOf((await ask(app, 'N0 的续航多久？', a)).json<ChatResponse>());
+      const bOffer = purchaseLookupOf(finalResponseOf(await askSse(app, 'N0 的续航多久？', b)));
+      const calls = classify.mock.calls.length;
+      const empty = (await purchaseAction(app, a, aOffer)).json();
+      expect(empty).toMatchObject({ status: 'purchase_query', outcome: 'no_matches', message: expect.stringContaining('按单号') });
+      expect(empty).not.toHaveProperty('records');
+      expect(finalResponseOf(await purchaseAction(app, a, aOffer, 'sse'))).toEqual(empty);
+      expect(purchaseMatches((await purchaseAction(app, b, bOffer)).json<ChatResponse>()).records)
+        .toMatchObject([{ orderId: bOrder }]);
+      expect(classify).toHaveBeenCalledTimes(calls);
+      expect(streamPolicy).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+      repository.close();
+      fixture.cleanup();
+    }
+  });
+
+  it('同一会话的另一页、另一访客和串换行均被拒绝，本人真实卡仍可查询', async () => {
+    const now = Date.UTC(2026, 11, 27);
+    const repository = createSqliteDemoRepository({ databasePath: ':memory:' });
+    const traces: TraceRecord[] = [];
+    const tracer = createRecordingTracer({ sink: { record: (row) => traces.push(row) } });
+    const { app, classify, generate } = memoryApp({ repository, tracer, now: () => now });
+    try {
+      const a = await shopperPage(app);
+      const a2 = await issueContext(app, a.cookie);
+      const b = await shopperPage(app);
+      const offerA = purchaseLookupOf((await ask(app, 'L1 的续航多久？', a)).json<ChatResponse>());
+      const offerA2 = purchaseLookupOf((await ask(app, 'L1 Pro 的续航多久？', a2)).json<ChatResponse>());
+      const offerB = purchaseLookupOf((await ask(app, 'L1 的续航多久？', b)).json<ChatResponse>());
+      const listA = purchaseMatches((await purchaseAction(app, a, offerA)).json<ChatResponse>());
+      const listA2 = purchaseMatches(finalResponseOf(await purchaseAction(app, a2, offerA2, 'sse')));
+      const listB = purchaseMatches((await purchaseAction(app, b, offerB)).json<ChatResponse>());
+      const [recent, historical] = listA.records;
+      const [otherProduct] = listA2.records;
+      const [otherVisitor] = listB.records;
+      assert.ok(recent && historical && otherProduct && otherVisitor);
+      const selection = {
+        type: 'purchase_select' as const,
+        operation: 'return' as const,
+        interactionId: listA.interactionId,
+        orderId: recent.orderId,
+        itemId: recent.item.itemId
+      };
+      const before = purchaseSideEffects(repository, a.session, now);
+      const count = classify.mock.calls.length;
+      const fake = await purchaseAction(app, a, { ...selection, interactionId: 'invalid' });
+      expect(fake.statusCode).toBe(400);
+      expect(fake.json()).toEqual({ status: 'invalid_request', message: '这张购买卡已不可用，请重新查询商品或订单。' });
+      const attempts = [
+        await purchaseAction(app, a2, selection),
+        await purchaseAction(app, b, selection),
+        await purchaseAction(app, { contextId: a.contextId, cookie: `${a.cookie.split(';')[0]}; ${b.session}` }, selection),
+        await purchaseAction(app, a, { ...selection, orderId: historical.orderId }),
+        await purchaseAction(app, a, { ...selection, itemId: otherProduct.item.itemId }),
+        await purchaseAction(app, a, {
+          ...selection, orderId: otherVisitor.orderId, itemId: otherVisitor.item.itemId
+        }),
+        await purchaseAction(app, a, { ...offerA, skuId: 'l1-pro' })
+      ];
+      for (const attempt of attempts) {
+        expect(attempt.statusCode).toBe(fake.statusCode);
+        expect(attempt.json()).toEqual(fake.json());
+      }
+      const sse = await purchaseAction(app, a2, selection, 'sse');
+      expect(eventsOf(sse.body).at(-1)).toMatchObject({ type: 'error', error: fake.json() });
+      expect(purchaseSideEffects(repository, a.session, now)).toEqual(before);
+      expect(classify).toHaveBeenCalledTimes(count);
+      expect(generate).not.toHaveBeenCalled();
+      expect(purchaseMatches((await purchaseAction(app, a, offerA)).json<ChatResponse>()).records)
+        .toEqual(listA.records);
+      expect(purchaseMatches((await purchaseAction(app, a2, offerA2)).json<ChatResponse>()).records)
+        .toEqual(listA2.records);
+
+      await ask(app, `L1 的配件有哪些，单号是 ${recent.orderId}`, a);
+      const publicData = JSON.stringify({
+        traces,
+        classifications: classify.mock.calls,
+        stages: eventsOf(sse.body)
+      });
+      const privateFields = [
+        a.contextId, a.session, offerA.actionId,
+        selection.interactionId, selection.itemId, selection.orderId
+      ];
+      for (const value of privateFields) {
+        expect(publicData).not.toContain(value);
+      }
+    } finally {
+      await app.close();
+      repository.close();
+    }
+  });
+
+  it('同页开始切款后旧动作立即失效，迟到结果无法签发；清除只影响本页', async () => {
+    let entered!: () => void;
+    let unblock!: () => void;
+    const enteredClassification = new Promise<void>((resolve) => { entered = resolve; });
+    const classificationGate = new Promise<void>((resolve) => { unblock = resolve; });
+    const { app } = memoryApp({
+      classify: async ({ question }) => {
+        if (question.includes('Pro')) {
+          entered();
+          await classificationGate;
+        }
+        return 'product_qa';
+      }
+    });
+    try {
+      const page = await shopperPage(app);
+      const sameBrowser = await issueContext(app, page.cookie);
+      const prior = purchaseLookupOf((await ask(app, 'L1 的续航多久？', page)).json<ChatResponse>());
+      const other = purchaseLookupOf((await ask(app, 'L1 的续航多久？', sameBrowser)).json<ChatResponse>());
+      const pending = askSse(app, 'L1 Pro 的续航多久？', page);
+      await enteredClassification;
+      expect((await purchaseAction(app, page, prior)).statusCode).toBe(400);
+      const cleared = await clearContext(app, { handle: page.contextId, cookie: page.cookie });
+      expect(cleared.statusCode).toBe(204);
+      unblock();
+      expect(finalResponseOf(await pending)).toMatchObject({ status: 'answered' });
+      expect(finalResponseOf(await pending)).not.toHaveProperty('purchaseAction');
+      expect((await purchaseAction(app, page, prior)).statusCode).toBe(400);
+      const otherRead = await purchaseAction(app, sameBrowser, other);
+      expect(purchaseMatches(otherRead.json<ChatResponse>()).records).toHaveLength(2);
+    } finally {
+      unblock();
+      await app.close();
+    }
+  });
+
+  it('旧焦点过期、目录换版和会话到期都拒绝旧候选', async () => {
+    let now = Date.UTC(2026, 11, 27);
+    const repository = createSqliteDemoRepository({ databasePath: ':memory:', ttlMs: 45 * 60_000 });
+    const fixture = tempCatalog(backpackFixture());
+    const { app } = memoryApp({ repository, catalog: fixture.catalog, now: () => now });
+    try {
+      const page = await shopperPage(app);
+      const issueLookup = async (where = page) =>
+        purchaseLookupOf((await ask(app, '轻量通勤双肩包的容量是多少？', where)).json<ChatResponse>());
+      const first = await issueLookup();
+      expect((await purchaseAction(app, page, first)).statusCode).toBe(200);
+      fixture.catalog.fingerprint = 'new-public-version';
+      expect((await purchaseAction(app, page, first)).statusCode).toBe(400);
+
+      const afterCatalogChange = await issueLookup();
+      expect((await purchaseAction(app, page, afterCatalogChange)).statusCode).toBe(200);
+      now += 30 * 60_000;
+      expect((await purchaseAction(app, page, afterCatalogChange)).statusCode).toBe(400);
+      const replacement = { ...await issueContext(app, page.cookie), session: page.session };
+      const beforeSessionExpiry = await issueLookup(replacement);
+      expect((await purchaseAction(app, replacement, beforeSessionExpiry)).statusCode).toBe(200);
+      now += 15 * 60_000;
+      const expired = await purchaseAction(app, replacement, beforeSessionExpiry);
+      expect(expired.statusCode).toBe(400);
+      expect(expired.json()).toEqual({ status: 'invalid_request', message: '这张购买卡已不可用，请重新查询商品或订单。' });
+    } finally {
+      await app.close();
+      repository.close();
+      fixture.cleanup();
+    }
+  });
+
+  it('历史明细返回超期，同一候选卡可另选近期明细；插问另一款不改绑', async () => {
+    const now = Date.UTC(2026, 11, 27);
+    const repository = createSqliteDemoRepository({ databasePath: ':memory:' });
+    const { app, classify, generate } = memoryApp({ repository, now: () => now });
+    try {
+      const page = await shopperPage(app);
+      const offer = purchaseLookupOf((await ask(app, 'L1 的续航多久？', page)).json<ChatResponse>());
+      const list = purchaseMatches(finalResponseOf(await purchaseAction(app, page, offer, 'sse')));
+      const [recent, historical] = list.records;
+      assert.ok(recent && historical);
+      const select = (record: typeof recent) => ({
+        type: 'purchase_select' as const,
+        operation: 'return' as const,
+        interactionId: list.interactionId,
+        orderId: record.orderId,
+        itemId: record.item.itemId
+      });
+      const calls = classify.mock.calls.length;
+      const initial = purchaseSideEffects(repository, page.session, now);
+      expect((await purchaseAction(app, page, select(historical))).json())
+        .toMatchObject({ status: 'return_flow', outcome: 'ineligible', reason: 'overdue' });
+      expect(purchaseSideEffects(repository, page.session, now)).toEqual(initial);
+      const started = finalResponseOf(await purchaseAction(app, page, select(recent), 'sse'));
+      expect(started).toMatchObject({ status: 'return_flow', outcome: 'step', step: 'reason', orderId: recent.orderId });
+      expect(classify).toHaveBeenCalledTimes(calls);
+      const bound = purchaseSideEffects(repository, page.session, now);
+      const boundItem = { order_id: recent.orderId, item_id: recent.item.itemId };
+      expect(bound.returnFlow).toMatchObject([boundItem]);
+
+      const anotherOffer = purchaseLookupOf((await ask(app, 'L1 Pro 的续航多久？', page)).json<ChatResponse>());
+      const anotherReply = await purchaseAction(app, page, anotherOffer);
+      const anotherList = purchaseMatches(anotherReply.json<ChatResponse>());
+      const [differentItem] = anotherList.records;
+      assert.ok(differentItem);
+      expect((await purchaseAction(app, page, {
+        type: 'purchase_select',
+        operation: 'exchange',
+        interactionId: anotherList.interactionId,
+        orderId: differentItem.orderId,
+        itemId: differentItem.item.itemId
+      })).json()).toMatchObject({ status: 'purchase_query', outcome: 'active_flow' });
+      expect(purchaseSideEffects(repository, page.session, now)).toEqual(bound);
+      expect(generate).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+      repository.close();
+    }
+  });
+
+  it('从完整订单卡可在同单两个明细中明确选择换货', async () => {
+    const now = Date.UTC(2026, 11, 27);
+    const repository = createSqliteDemoRepository({ databasePath: ':memory:' });
+    const { app, classify } = memoryApp({ repository, now: () => now });
+    try {
+      const page = await shopperPage(app);
+      const offer = purchaseLookupOf((await ask(app, 'L1 Pro 的续航多久？', page)).json<ChatResponse>());
+      const list = purchaseMatches((await purchaseAction(app, page, offer)).json<ChatResponse>());
+      const [pro] = list.records;
+      assert.ok(pro);
+      const detail = finalResponseOf(await askSse(app, `查订单 ${pro.orderId}`, page));
+      expect(detail).toMatchObject({
+        status: 'order_query',
+        outcome: 'found',
+        purchaseInteractionId: expect.any(String),
+        order: { items: [{ skuId: 'l1' }, { skuId: 'l1-pro' }] }
+      });
+      if (detail?.status !== 'order_query' || detail.outcome !== 'found' || !detail.purchaseInteractionId) {
+        throw new Error('查单未附本人明细操作');
+      }
+      const before = purchaseSideEffects(repository, page.session, now);
+      const calls = classify.mock.calls.length;
+      const selected = (await purchaseAction(app, page, {
+        type: 'purchase_select',
+        operation: 'exchange',
+        interactionId: detail.purchaseInteractionId,
+        orderId: pro.orderId,
+        itemId: pro.item.itemId
+      })).json<ChatResponse>();
+      expect(selected).toMatchObject({ status: 'exchange_flow', outcome: 'step', step: 'reason', orderId: pro.orderId });
+      const after = purchaseSideEffects(repository, page.session, now);
+      const boundItem = { order_id: pro.orderId, item_id: pro.item.itemId };
+      expect(after.exchangeFlow).toMatchObject([boundItem]);
+      expect({ ...after, exchangeFlow: [] }).toEqual(before);
+      expect(classify).toHaveBeenCalledTimes(calls);
+    } finally {
+      await app.close();
+      repository.close();
+    }
+  });
+});
 
 /** 未声明家族与变体的背包：家族字段留空时同款回指仍要可用。 */
 function backpackFixture(): CatalogFixture {

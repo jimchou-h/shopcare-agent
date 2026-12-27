@@ -1,59 +1,78 @@
-import { Alert, Button, Card, Descriptions, Space, Tag, Typography } from 'antd';
+import { Alert, Button } from 'antd';
+import { CommerceCard } from './commerce-card';
 import type { ChatResponse } from '../../shared/chat';
+import type { PurchaseAction } from '../../shared/purchases';
 import { ApplicationReceipt } from '../exchange/exchange-message';
+import { PurchaseLineActions } from './purchase-message';
 
 type OrderQuery = Extract<ChatResponse, { status: 'order_query' }>;
 
 /**
  * 查单消息：命中时展示本人订单卡片，未命中时展示查单引导。
- * 卡片与回执沿用原选择器与文案，只按消息类型归位到订单目录。
+ * 多明细回执放在对应商品行内，避免窄屏换行后看不出申请归属。
  */
 export function OrderMessage({
   response,
   onClaim,
-  claimPending
+  claimPending,
+  purchaseActionsLocked,
+  onAction
 }: {
   response: OrderQuery;
   onClaim: () => void;
   claimPending: boolean;
+  purchaseActionsLocked?: boolean;
+  onAction: (action: PurchaseAction, label: string) => void;
 }) {
-  // 命中：展示订单详情，已有换货申请时附带回执。
+  // 单明细兼容旧回执位置；多明细回执随受理行展示。
   if (response.outcome === 'found') {
+    const { items, orderId } = response.order;
+    const interactionId = response.purchaseInteractionId;
     return (
-      <Card size="small" className="order-card" data-testid="order-card">
-        <Space size={8} wrap style={{ marginBottom: 12 }}>
-          <Typography.Text strong style={{ fontSize: 18 }} data-testid="order-id">
-            {response.order.orderId}
-          </Typography.Text>
-          <Tag className="status-tag" data-testid="order-status">
-            {response.order.status}
-          </Tag>
-        </Space>
-        <Descriptions
-          size="small"
-          column={1}
-          items={[
-            {
-              key: 'product',
-              label: '商品',
-              children: <span data-testid="order-product">{response.order.productName}</span>
-            }
-          ]}
-        />
-        {response.supportMessage && (
-          <p className="order-card__support" data-testid="support-message">{response.supportMessage}</p>
-        )}
-        <div style={{ marginTop: 12 }}>
-          {/* 有换货申请：展示回执；否则引导用户继续办理换货。 */}
-          {response.exchange ? (
-            <ApplicationReceipt application={response.exchange} />
-          ) : (
-            <Typography.Text type="secondary">
-              回复「我想换货」可在对话里继续办理换货。
-            </Typography.Text>
-          )}
+      <CommerceCard
+        icon="box"
+        title="订单查询"
+        data-testid="order-card"
+        extra={<span className="commerce-status" data-testid="order-status">{response.order.status}</span>}
+      >
+        <div className="order-reference">
+          订单号 <strong className="mono" data-testid="order-id">{orderId}</strong>
         </div>
-      </Card>
+        <ul className="purchase-list">
+          {items ? items.map((item) => (
+            <li key={item.itemId}>
+              <div className="purchase-details__title">
+                <strong data-testid="order-product">{item.productName}</strong>
+                <small>第 {item.lineNumber} 项</small>
+              </div>
+              {interactionId && (
+                <PurchaseLineActions
+                  orderId={orderId}
+                  item={item}
+                  interactionId={interactionId}
+                  disabled={purchaseActionsLocked}
+                  onAction={onAction}
+                />
+              )}
+              {response.exchanges
+                ?.filter((application) => application.item?.itemId === item.itemId)
+                .map((application) => (
+                  <ApplicationReceipt key={application.applicationId} application={application} />
+                ))}
+            </li>
+          )) : (
+            <li><strong data-testid="order-product">{response.order.productName}</strong></li>
+          )}
+        </ul>
+        {response.supportMessage && (
+          <p className="commerce-hint" data-testid="support-message">{response.supportMessage}</p>
+        )}
+        {response.exchange ? (
+          <ApplicationReceipt application={response.exchange} />
+        ) : !interactionId && response.exchanges === undefined && (
+          <p className="commerce-hint">回复「我想换货」可在对话里继续办理换货。</p>
+        )}
+      </CommerceCard>
     );
   }
 

@@ -18,7 +18,8 @@
 | 政策回答引用了哪条依据 | [问答编排](../src/server/policy/answer-question.ts) → [召回与精排](../src/server/policy/collect-candidates.ts) → [生成核验](../src/server/policy/validate-generation.ts)。数据来自 [语料](../src/server/faq/corpus.ts) 和 [向量索引](../src/server/faq/policy-vectors/) | [候选保护](../tests/candidate-protection.test.ts)、[索引加载](../tests/policy-vector-runtime.test.ts) |
 | 可选 Milvus 后端、只读权限、在线绑定、发布与清理 | [向量配置](../src/server/config.ts) → [轻量查询适配器](../src/server/faq/policy-vectors/store.ts#L1) → [在线绑定与降级](../src/server/faq/policy-vectors/online.ts) → [离线发布与未决保护](../src/server/faq/policy-vectors/publish.ts) → [本机隔离栈与命令](vector-store.md) | [配置与回退](../tests/vector-store.test.ts)、[在线共享召回与恢复](../tests/vector-online.test.ts)、[发布/回滚/清理](../tests/vector-publish.test.ts)、[真实固定向量](../tests/vector-store-milvus.test.ts)、[真实在线绑定](../tests/vector-online-milvus.test.ts) |
 | 商品参数与政策一起问 | [商品定位](../src/server/products/target.ts) → [模板答复](../src/server/products/answer.ts) → [联合问答](../src/server/products/joint-answer.ts) | [联合回归](../tests/product-policy-joint.api.test.ts) |
-| 查单和办理 | [订单归属核验](../src/server/orders/query.ts) → [订单工具客户端](../src/server/orders-mcp/client.ts)。办理入口按目录分为 [换货](../src/server/exchange/flow.ts)、[退货](../src/server/returns/flow.ts) 和 [改地址](../src/server/address/flow.ts) | [查单](../tests/orders.api.test.ts)、[换货](../tests/exchange-flow.api.test.ts)、[退货](../tests/return-flow.api.test.ts)、[改地址](../tests/address-chat.api.test.ts) |
+| 查单和办理 | [订单归属核验](../src/server/orders/query.ts) → [订单工具客户端](../src/server/orders-mcp/client.ts) → [本人订单明细](../src/server/orders/read-store.ts)。办理入口按目录分为 [换货](../src/server/exchange/flow.ts)、[退货](../src/server/returns/flow.ts) 和 [改地址](../src/server/address/flow.ts) | [查单](../tests/orders.api.test.ts)、[换货](../tests/exchange-flow.api.test.ts)、[退货](../tests/return-flow.api.test.ts)、[改地址](../tests/address-chat.api.test.ts) |
+| 从咨询找本人购买 | [当前页购买动作](../src/server/chat/purchase-actions.ts) → [本人 SKU 查询](../src/server/orders/read-store.ts) → [候选与办理入口](../src/web/orders/purchase-message.tsx) | [焦点与隔离](../tests/conversation-memory.api.test.ts)、[所选明细接续](../tests/conversation-memory-flow.api.test.ts) |
 | 重复确认换货 | [流程运行器](../src/server/flows/runner.ts) → [换货仓储](../src/server/exchange/store.ts)。确认标识与申请同事务写入，重试返回原结果 | [换货回归](../tests/exchange-flow.api.test.ts) |
 | 人工接待与恢复 | [意图规则](../src/server/chat/handoff.ts) → [工单路由](../src/server/handoff/handoff-route.ts) → [工单存储](../src/server/handoff/handoff-store.ts)。[坐席页面](../src/web/handoff/agent-page.tsx) 通过 [会话路由](../src/server/handoff/handoff-conversation-route.ts) 收发消息 | [人工消息](../tests/handoff-chat.api.test.ts)、[办理接续](../tests/handoff-intent.api.test.ts) |
 | 定位一次失败 | [追踪入口](../src/server/tracing/index.ts) → [评测入口](../scripts/eval/promptfoo/entry.ts) | [客服评测基线](#客服评测基线) |
@@ -62,23 +63,24 @@ Compose 会同时启动 `app`（页面与 HTTP API，映射到宿主机 3000）�
 查单演示：
 
 1. 点击「领取示例订单」，页面会显示服务端绑定的示例单号。
-2. 点击「查询示例订单」后点「查询」，或输入 `查订单 SC-...`，结果直接显示单号、商品名和「已签收」。
+2. 点击「查询示例订单」后点「查询」，或输入 `查订单 SC-...`，结果显示单号、商品明细和当前状态。
 3. 只输入 `查订单` 时页面提示补充单号，下一轮直接输入该单号即可完成查询。
+4. 使用已启用商品意图分类的实例，在同页问「L1 的续航多久？」。确认型号后点击「查看我买过的这款」。用单号、签收日期和行序区分近期与历史记录，点击该行的「办理退货」或「办理换货」进入对应核对。查看候选只读取记录。无匹配时可点「按单号查订单」。
 
 对话内换货演示：
 
-4. 在输入框发送「我想换货」，按助手提示依次回复「质量问题」或「其他原因」，再选择商品现状「齐全」或「不齐全」。商品状态以明确选项为准，自由文本无法判断时会继续询问。
-5. 助手消息中核对待确认摘要、运费说明与政策出处后点击「确认提交」，页面显示 `EX-` 开头的申请编号和「已提交」。直接发送「确认」只会提示点击按钮，不会写入申请。
-6. 办理途中可以插问政策问题，回答后继续补充商品申报；缺单号的查单请求会提示先完成或取消换货。
-7. 刷新页面后发送「继续换货」恢复原步骤；发送「取消换货」结束办理并作废未提交的确认摘要。
+1. 在输入框发送「我想换货」，按助手提示依次回复「质量问题」或「其他原因」，再选择商品现状「齐全」或「不齐全」。商品状态以明确选项为准，自由文本无法判断时会继续询问。
+2. 助手消息中核对待确认摘要、运费说明与政策出处后点击「确认提交」，页面显示 `EX-` 开头的申请编号和「已提交」。直接发送「确认」只会提示点击按钮，不会写入申请。
+3. 办理途中可以插问政策问题，回答后继续补充商品申报；缺单号的查单请求会提示先完成或取消换货。
+4. 刷新页面后发送「继续换货」恢复原步骤；发送「取消换货」结束办理并作废未提交的确认摘要。
 
 **对话内退货演示**
 
-1. 领取示例订单，从顾客页的退货入口发起办理。选择该订单，按页面选项填写原因与商品现状。
-2. 符合无理由退货条件时，核对摘要中的订单、寄回运费与政策出处。签收第 7 天仍可核对资格。质量问题可选择转人工。
+1. 领取示例订单，从顾客页的退货入口发起办理。选择要退货的商品明细，按页面选项填写原因与商品现状。
+2. 符合无理由退货条件时，核对摘要中的订单、商品明细、寄回运费与政策出处。签收第 7 天仍可核对资格。质量问题可选择转人工。
 3. 办理途中可插问退货政策，或取消未确认的草稿。资格核对与摘要阶段只保存办理进度。
-4. 核对当前摘要后点击「确认提交」，页面显示 `RT-` 开头的申请编号和「已提交」。同一确认重复操作会返回原编号。该订单已有已提交的换货时，页面说明冲突。
-5. 如果提交结果待确认，使用页面的核对或重试按钮。刷新或重启后，原有效会话可点「继续退货」找回原回执或继续核对同一次提交。
+4. 核对当前摘要后点击「确认提交」，页面显示 `RT-` 开头的申请编号和「已提交」。同一确认重复操作会返回原编号。当前明细已有已提交的换货时，页面说明冲突。
+5. 如果提交结果待确认，使用页面的核对或重试按钮。刷新后「继续退货」优先展示当前办理的明细。原有效会话还可通过 `GET /api/returns/receipts/:applicationId` 查询该申请关联的商品行与结果。
 
 **模拟人工交接**
 
@@ -92,7 +94,7 @@ Compose 会同时启动 `app`（页面与 HTTP API，映射到宿主机 3000）�
 
 模拟坐席仅供演示，不会接通真实客服。
 
-所有问答、查单、换货步骤、摘要与回执都显示在同一条对话流中，订单消息只展示单号、商品、状态和办理提示，不再提供独立的换货表单。
+所有问答、查单、办理步骤、摘要与回执都显示在同一条对话流中。订单卡按行展示商品、办理入口和对应的换货回执。
 
 演示会话通过 `HttpOnly` Cookie 识别，订单、会话、换货摘要、申请与对话办理进度保存在 SQLite 中。领取和问答接口按来源 IP 限制每分钟 60 次，超限返回 429。同一聊天页另有独立 Cookie 与服务端进程内短期咨询焦点（30 分钟无有效咨询、单实例最多 2000 页），只用于接续「它的配件呢」这类追问，不代表订单或办理权限；刷新、新开页面、更换访客或重启后重新开始。该 Cookie 是浏览器会话 Cookie，不按签发时刻计时，30 分钟空闲失效完全由服务端统一执行；句柄失效的那一轮仍按完整问句作答，页面会说明「本次咨询未续记」，下一轮需要重新说明型号。已确认的商品同样可用于商品与政策的联合追问，例如 L1 之后问「它的充电线丢了还能退吗」仍按 L1 取规格与配件，并用本轮原问检索政策；本轮原问没有明确型号、也没有可核验的回指时只要求补充型号。已登记的完整政策问法可独立成立，带商品焦点时也不会被改判为商品追问，仍按审核直答与公共缓存处理；政策答复成功后焦点切换为该政策主题，旧型号不再自动沿用（未登记但成功作答的政策问法同样切换）。进入查单、换货、改地址、退货办理或转人工后本页咨询焦点退出，办理步骤、订单与提交权限只来自原流程记录；人工接管会同时作废该访客其它页面的焦点，坐席与顾客在接待中的原文都不建立新焦点，结单后需重新提问才能接续商品追问。顾客页右侧「清除咨询记忆」只作废本页的咨询焦点并立即换用新句柄，历史消息、未发送草稿、订单与办理进度都不受影响；服务端未确认清除时页面只声明本页已重置，旧记录会在 30 分钟内自然过期。Docker Compose 使用命名卷 `shopcare-data` 挂载到 `/app/data`；`docker compose down` 会保留数据卷，重建容器后原浏览器仍可继续查询未过期的会话、已提交的换货申请和未提交的办理进度。需要清空演示数据时执行：
 
@@ -103,6 +105,14 @@ docker compose down -v
 若本机 3000 端口已被占用，可改用 `APP_PORT=3200 docker compose up --build -d`，并把下文地址中的端口相应替换为 3200。注意 `APP_PORT` 只影响页面对外端口，工具服务仍只在 Compose 内网 3100，不要改成宿主机端口。
 
 两个服务通过 `MCP_INTERNAL_TOKEN`（服务间身份）和 `MCP_DELEGATION_SECRET`（委托签名）通信。默认值仅用于本机开发。服务器上将 `DEMO_ACCESS_MODE` 设为 `restricted`，为每个变量独立生成一个至少 32 字符的随机值，使用干净的演示卷启动服务。受限模式与公开模式的改地址均使用预置合成地址。预检发现来源未确认的旧地址记录时，先改用干净卷或离线处置旧卷。
+
+### 订单明细迁移与版本边界
+
+SQLite 迁移 16 将旧订单映射到唯一的历史明细。会话保留默认单号、签收时间、待补状态和有效期。旧会话再次领取时补齐近期双明细单和 14 天前的历史单。已完成的退换货保留原确认、申请与回执，未提交的旧摘要须重新核对。旧退货授权的原指纹仍保留，未落单的授权在迁移时撤销。
+
+发布前停止顾客写入，停止应用与内网 MCP，并制作经过验证的 SQLite 一致性备份。在隔离卷中先用同版应用与 MCP 演练启动、读取旧回执、重领和办理新明细。首个写连接完成迁移后，再核对两项服务的健康状态和正式卷的迁移版本。迁移报旧记录关联异常时，保留原卷和诊断，修复关联后重新演练。
+
+只有迁移后尚未发生新的业务写入，才可用升级前的备份和对应的成对镜像恢复。已有新写入时保留数据库并前滚修复，数据恢复另行授权。旧镜像须使用与它对应的备份卷。迁移实测入口见 [数据卷回归](../tests/order-persistence.api.test.ts) 和 [旧版 MCP 迁移](../tests/return-mcp-migration.api.test.ts)。
 
 ### 服务器受限验收
 

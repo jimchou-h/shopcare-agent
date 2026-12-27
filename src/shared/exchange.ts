@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { faqSourceSchema } from './faq.js';
-import { DEMO_ORDER_ID_PATTERN } from './orders.js';
+import { DEMO_ORDER_ID_PATTERN, orderItemSchema } from './orders.js';
 
 /** 换货原因只允许两种结构化取值，运费说明由服务端按原因给出。 */
 export const exchangeReasonSchema = z.enum(['quality', 'other']);
@@ -44,6 +44,8 @@ export const EXCHANGE_APPLICATION_ID_PATTERN = /^EX-[A-Z0-9]{12}$/;
 export const exchangeApplicationSchema = z.object({
   applicationId: z.string().regex(EXCHANGE_APPLICATION_ID_PATTERN),
   status: z.literal('submitted'),
+  orderId: z.string().regex(DEMO_ORDER_ID_PATTERN).optional(),
+  item: orderItemSchema.optional(),
   /** 其他原因说明仅在顾客填写且归属本人时出现；历史申请不含该字段。 */
   reasonNote: z.string().optional()
 });
@@ -58,6 +60,7 @@ export const exchangePreviewRequestSchema = z.object({
     .trim()
     .toUpperCase()
     .regex(DEMO_ORDER_ID_PATTERN, { message: '订单号格式不正确。' }),
+  itemId: orderItemSchema.shape.itemId.optional(),
   reason: exchangeReasonSchema,
   declaration: exchangeDeclarationSchema
 });
@@ -95,6 +98,7 @@ export const exchangeShippingSchema = z.object({
 export const exchangeSummarySchema = z.object({
   orderId: z.string(),
   productName: z.string(),
+  item: orderItemSchema.optional(),
   reason: exchangeReasonSchema,
   reasonLabel: z.string(),
   shipping: exchangeShippingSchema,
@@ -144,6 +148,12 @@ const notFoundPreviewSchema = z.object({
   message: z.string()
 });
 
+const itemRequiredPreviewSchema = z.object({
+  ...exchangePreviewBase,
+  outcome: z.literal('item_required'),
+  message: z.string()
+});
+
 /**
  * 同单正在聊天办理时旧预览入口返回：先继续或取消原办理，不替换聊天进度。
  * 不携带任何摘要或确认标识，避免与对话中的可提交卡并存。
@@ -161,6 +171,7 @@ export const exchangePreviewResponseSchema = z.discriminatedUnion('outcome', [
   alreadySubmittedPreviewSchema,
   sessionRequiredPreviewSchema,
   notFoundPreviewSchema,
+  itemRequiredPreviewSchema,
   activeFlowPreviewSchema
 ]);
 

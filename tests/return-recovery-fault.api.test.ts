@@ -136,7 +136,8 @@ url,
     expect(await action(owner.cookie, 'return_resume')).toMatchObject({
       status: 'return_flow', outcome: 'receipt', applicationId
     });
-    expect((await confirm()).json()).toEqual({ status: 'submitted', applicationId });
+    const retried = (await confirm()).json();
+    expect(retried).toMatchObject({ status: 'submitted', applicationId, orderId: owner.orderId, item: { skuId: 'commuter-backpack' } });
     expect(applicationIds()).toEqual([applicationId]);
 
     await running.close();
@@ -144,7 +145,7 @@ url,
     running = await start();
     const own = await readReceipt(applicationId, owner.cookie);
     expect(own.statusCode).toBe(200);
-    expect(own.json()).toEqual({ status: 'submitted', applicationId });
+    expect(own.json()).toEqual(retried);
     expect(await action(owner.cookie, 'return_resume')).toMatchObject({
       status: 'return_flow', outcome: 'receipt', applicationId
     });

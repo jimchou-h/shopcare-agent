@@ -166,6 +166,58 @@ async function withHarness(
 }
 
 describe('POST /api/exchange/preview 核对换货资格', () => {
+  it('多明细要求本人选中行，分行提交并拒绝错单、他人确认和跨来源', async () => {
+    await withHarness(async ({ claim, preview, confirm, ask, readAll: readRows }) => {
+      const owner = await claim();
+      const other = await claim();
+      const rows = readRows<{ orderId: string; itemId: string; skuId: string; signedAt: number }>(`
+        SELECT o.order_id AS orderId, i.item_id AS itemId, i.sku_id AS skuId, o.signed_at AS signedAt
+        FROM demo_orders o JOIN demo_order_items i USING (order_id)
+        WHERE o.visitor_id = (SELECT visitor_id FROM demo_orders WHERE order_id = ?) AND i.sku_id IN ('l1', 'l1-pro')
+        ORDER BY signedAt DESC, i.line_number
+      `, owner.orderId);
+      const [first, second, history] = rows;
+      expect(first?.skuId).toBe('l1');
+      expect(second?.skuId).toBe('l1-pro');
+      expect(history?.signedAt).toBe(NOW - 14 * DAY_MS);
+      if (!first || !second || !history) throw new Error('缺少标准订单明细');
+      const payload = { orderId: first.orderId, reason: 'quality', declaration: ALL_DECLARED };
+      const own = { cookie: owner.cookie };
+      const missing = await preview(payload, own);
+      expect(missing.json()).toMatchObject({ outcome: 'item_required' });
+      expect(missing.json()).not.toHaveProperty('summary');
+      const unknown = (await preview({ ...payload, itemId: 'unavailable-item' }, own)).json();
+      expect(unknown).toEqual((await preview({ ...payload, itemId: history.itemId }, own)).json());
+      const foreign = await preview({ ...payload, itemId: second.itemId }, { cookie: other.cookie });
+      expect(unknown).toEqual(foreign.json());
+      expect(unknown).toMatchObject({ outcome: 'not_found' });
+      expect(readRows('SELECT * FROM exchange_summaries')).toEqual([]);
+
+      const one = (await preview({ ...payload, itemId: first.itemId }, own)).json();
+      expect(one).toMatchObject({ outcome: 'eligible', summary: { item: { itemId: first.itemId, skuId: 'l1' } } });
+      const confirmation = { confirmationId: one.confirmationId };
+      expect((await confirm(confirmation, { cookie: other.cookie })).json()).toMatchObject({ outcome: 'invalid_confirmation' });
+      expect((await confirm(confirmation, { ...own, origin: 'https://external.test' })).statusCode).toBe(403);
+      expect(readRows('SELECT * FROM exchange_applications')).toEqual([]);
+      const parallel = await Promise.all([confirm(confirmation, own), confirm(confirmation, own)]);
+      expect(parallel[0]!.json()).toEqual(parallel[1]!.json());
+      const firstApplication = parallel[0]!.json();
+      expect(firstApplication).toMatchObject({ outcome: 'submitted', application: { item: { itemId: first.itemId } } });
+      const two = (await preview({ ...payload, itemId: second.itemId }, own)).json();
+      expect(two).toMatchObject({ outcome: 'eligible', summary: { item: { itemId: second.itemId, skuId: 'l1-pro' } } });
+      const secondApplication = (await confirm({ confirmationId: two.confirmationId }, own)).json();
+      expect(secondApplication).toMatchObject({ outcome: 'submitted', application: { item: { itemId: second.itemId } } });
+      expect((await confirm(confirmation, own)).json()).toEqual(firstApplication);
+      expect(readRows('SELECT order_id, item_id FROM exchange_applications ORDER BY rowid')).toEqual([
+        { order_id: first.orderId, item_id: first.itemId },
+        { order_id: first.orderId, item_id: second.itemId }
+      ]);
+      expect((await ask(`查订单 ${first.orderId}`, own)).json()).toMatchObject({
+        outcome: 'found', exchanges: [firstApplication.application, secondApplication.application]
+      });
+    });
+  });
+
   it('符合条件时返回待确认摘要、两类运费说明与政策出处', async () => {
     await withHarness(async (harness) => {
       const { cookie, orderId } = await harness.claim();
@@ -657,11 +709,12 @@ describe('查单结果恢复换货回执', () => {
       const { cookie, orderId } = await harness.claim();
 
       const before = await harness.ask(`查订单 ${orderId}`, { cookie });
-      expect(before.json()).toEqual({
+      expect(before.json()).toMatchObject({
         status: 'order_query',
         outcome: 'found',
         order: { orderId, productName: SEED_PRODUCT, status: '已签收' }
       });
+      expect(before.json()).not.toHaveProperty('exchange');
 
       const preview = await harness.preview(
         { orderId, reason: 'quality', declaration: ALL_DECLARED },
@@ -673,7 +726,7 @@ describe('查单结果恢复换货回执', () => {
       );
 
       const after = await harness.ask(`查订单 ${orderId}`, { cookie });
-      expect(after.json()).toEqual({
+      expect(after.json()).toMatchObject({
         status: 'order_query',
         outcome: 'found',
         order: { orderId, productName: SEED_PRODUCT, status: '已签收' },

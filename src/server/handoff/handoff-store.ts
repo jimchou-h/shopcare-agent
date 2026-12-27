@@ -8,9 +8,12 @@ import { createHandoffConversationStore } from './handoff-conversation-store.js'
 const HISTORY_PAGE_SIZE = 20;
 type HandoffFlowKind = NonNullable<HandoffTicket['flowKind']>;
 
-function flowBinding(visitorId: string, kind: HandoffFlowKind, flow: Record<string, unknown>): string {
+function flowBinding(
+  visitorId: string, kind: HandoffFlowKind, flow: Record<string, unknown>, legacyBinding = false
+): string {
   const binding = [visitorId, kind, flow.order_id, flow.step, flow.interaction_id, flow.confirmation_id];
   if (kind === 'return') binding.push(flow.manual_reason);
+  if ((kind === 'exchange' || kind === 'return') && !legacyBinding) binding.push(flow.item_id);
   return createHash('sha256').update(JSON.stringify(binding)).digest('hex');
 }
 
@@ -36,7 +39,7 @@ export function createHandoffStore(db: DatabaseSync) {
   const byId = db.prepare('SELECT * FROM handoff_tickets WHERE visitor_id = ? AND ticket_id = ?');
   const open = db.prepare("SELECT * FROM handoff_tickets WHERE visitor_id = ? AND state IN ('waiting', 'in_progress')");
   const returnFlow = db.prepare(`
-    SELECT order_id, step, interaction_id, confirmation_id, manual_reason, paused_handoff_id
+    SELECT order_id, item_id, step, interaction_id, confirmation_id, manual_reason, paused_handoff_id
     FROM return_flows WHERE visitor_id = ?
   `);
   const pauseReturn = db.prepare('UPDATE return_flows SET paused_handoff_id = ? WHERE visitor_id = ?');
@@ -114,7 +117,10 @@ export function createHandoffStore(db: DatabaseSync) {
         const kind = flowKind(ticket);
         if (kind === 'return') {
           const flow = returnFlow.get(visitorId);
-          if (!flow || flow.paused_handoff_id !== id || flowBinding(visitorId, kind, flow) !== ticket.flow_binding) {
+          const hasPriorBinding = flow?.item_id === 'legacy' &&
+            flowBinding(visitorId, kind, flow, true) === ticket.flow_binding;
+          if (!flow || flow.paused_handoff_id !== id ||
+              (flowBinding(visitorId, kind, flow) !== ticket.flow_binding && !hasPriorBinding)) {
             db.exec('COMMIT');
             return { outcome: 'chat_only' as const };
           }
@@ -133,19 +139,30 @@ export function createHandoffStore(db: DatabaseSync) {
           return { outcome: 'chat_only' as const };
         }
         const flow = db.prepare(`SELECT * FROM ${kind === 'exchange' ? 'exchange_flows' : 'address_flows'} WHERE visitor_id = ?`).get(visitorId);
-        if (!flow || flowBinding(visitorId, kind, flow) !== ticket.flow_binding) {
+        const hasPriorBinding = kind === 'exchange' && flow?.item_id === 'legacy' &&
+          flowBinding(visitorId, kind, flow, true) === ticket.flow_binding;
+        if (
+          !flow || (flowBinding(visitorId, kind, flow) !== ticket.flow_binding && !hasPriorBinding)
+        ) {
           db.exec('COMMIT');
           return { outcome: 'chat_only' as const };
         }
-        const completedTable = kind === 'exchange' ? 'exchange_applications' : 'address_changes';
-        const completed = db.prepare(`SELECT 1 FROM ${completedTable} WHERE visitor_id = ? AND order_id = ?`).get(visitorId, String(flow.order_id));
+        const completed = kind === 'exchange'
+          ? db.prepare(`
+              SELECT 1 FROM exchange_applications WHERE visitor_id = ? AND order_id = ? AND item_id = ?
+            `)
+            .get(visitorId, String(flow.order_id), String(flow.item_id))
+          : db.prepare('SELECT 1 FROM address_changes WHERE visitor_id = ? AND order_id = ?').get(visitorId, String(flow.order_id));
         if (completed) {
           db.exec('COMMIT');
           return { outcome: 'chat_only' as const };
         }
         const order = kind === 'address'
           ? db.prepare('SELECT status FROM shipping_orders WHERE order_id = ? AND visitor_id = ?').get(String(flow.order_id), visitorId)
-          : db.prepare('SELECT signed_at FROM demo_orders WHERE order_id = ? AND visitor_id = ?').get(String(flow.order_id), visitorId);
+          : db.prepare(`
+              SELECT o.signed_at FROM demo_orders o JOIN demo_order_items i USING (order_id)
+              WHERE o.order_id = ? AND o.visitor_id = ? AND i.item_id = ? AND o.status = '已签收'
+            `).get(String(flow.order_id), visitorId, String(flow.item_id));
         const eligible = kind === 'address'
           ? order?.status === '待发货'
           : Boolean(order && order.signed_at !== null && isWithinExchangeWindow(Number(order.signed_at), now));
@@ -153,11 +170,15 @@ export function createHandoffStore(db: DatabaseSync) {
           db.exec('COMMIT');
           return { outcome: 'needs_review' as const };
         }
-        if (flow.step === 'confirmation') {
+        if (flow.step === 'confirmation' && !(kind === 'exchange' && flow.needs_review === 1)) {
           const summary = db.prepare(`SELECT * FROM ${kind === 'exchange' ? 'exchange_summaries' : 'address_summaries'} WHERE confirmation_id = ? AND visitor_id = ?`).get(String(flow.confirmation_id), visitorId);
-          let valid = Boolean(summary && summary.order_id === flow.order_id && summary.consumed_at === null && summary.superseded_at === null && Number(summary.expires_at) === Number(flow.expires_at) && Number(summary.expires_at) > now);
+          let valid = Boolean(
+            summary && summary.order_id === flow.order_id && summary.consumed_at === null &&
+            summary.superseded_at === null &&
+            Number(summary.expires_at) === Number(flow.expires_at) && Number(summary.expires_at) > now
+          );
           if (valid && kind === 'exchange' && summary && order) {
-            valid = evaluateExchangeEligibility({
+            valid = summary.item_id === flow.item_id && evaluateExchangeEligibility({
               signedAt: order.signed_at === null ? null : Number(order.signed_at),
               now,
               declaration: {
@@ -231,10 +252,10 @@ export function createHandoffStore(db: DatabaseSync) {
           return ticket;
         }
         // 同事务读取原步骤，避免交接绑定并发变化后的流程。
-        const exchange = db.prepare('SELECT order_id, step, interaction_id, confirmation_id FROM exchange_flows WHERE visitor_id = ?').get(visitorId);
+        const exchange = db.prepare('SELECT order_id, item_id, step, interaction_id, confirmation_id FROM exchange_flows WHERE visitor_id = ?').get(visitorId);
         const address = exchange ? undefined : db.prepare('SELECT order_id, step, interaction_id, confirmation_id FROM address_flows WHERE visitor_id = ?').get(visitorId);
         const returnDraft = exchange || address ? undefined : returnFlow.get(visitorId);
-        const returned = returnDraft?.order_id === orderId ? returnDraft : undefined;
+        const returned = returnDraft;
         const flow = exchange ?? address ?? returned;
         const kind = exchange ? 'exchange' : address ? 'address' : returned ? 'return' : null;
         const binding = flow && kind ? flowBinding(visitorId, kind, flow) : null;
@@ -242,7 +263,8 @@ export function createHandoffStore(db: DatabaseSync) {
         // 先冻结草稿再写入待接单工单，整笔写入和 MCP 首次提交按锁顺序生效。
         if (returned) pauseReturn.run(id, visitorId);
         db.prepare('INSERT INTO handoff_tickets (ticket_id, visitor_id, order_id, state, created_at, flow_kind, flow_step, flow_binding, return_bound) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(id, visitorId, orderId, 'waiting', now, kind === 'return' ? null : kind, flow ? String(flow.step) : null, binding, kind === 'return' ? 1 : 0);
+          .run(id, visitorId, returned ? String(returned.order_id) : orderId, 'waiting', now, kind === 'return' ? null : kind,
+            flow ? String(flow.step) : null, binding, kind === 'return' ? 1 : 0);
         const ticket = publicTicket(byId.get(visitorId, id)!);
         conversation.recordTicket(visitorId, ticket);
         db.exec('COMMIT');

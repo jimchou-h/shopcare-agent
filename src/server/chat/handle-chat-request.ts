@@ -9,6 +9,7 @@ import {
   type SupportMessage
 } from '../../shared/chat.js';
 import { isReturnFlowAction, type ReturnFlowResponse } from '../../shared/returns.js';
+import { hasPurchaseActionType, isPurchaseAction } from '../../shared/purchases.js';
 import {
   CHAT_CONTEXT_STATE_HEADER,
   CHAT_CONTEXT_STATE_RESET
@@ -84,6 +85,9 @@ import { answerProductPolicyQuestion } from '../products/joint-answer.js';
 import { productCatalog } from '../products/corpus.js';
 import type { ChatContextStore } from './context-store.js';
 import { resolveRequestContext } from './request-context.js';
+import {
+  attachOrderSelection, attachPurchaseLookup, PURCHASE_ACTION_UNAVAILABLE, resolvePurchaseAction
+} from './purchase-actions.js';
 import type { ReplayResolver } from '../policy/replay-intent.js';
 import type { PolicyReplyOutput } from '../policy/policy-reply-stream.js';
 import { containsSensitiveInfo, redactPolicyText } from '../guardrails/redact.js';
@@ -139,7 +143,7 @@ export interface ChatRouteDeps {
   /** 改地址持久化；未提供时不启用改地址流程。 */
   addressStore?: AddressStore;
   returnStore?: ReturnStore;
-  returnSubmissionStore?: Pick<ReturnSubmissionStore, 'recover'>;
+  returnSubmissionStore?: Pick<ReturnSubmissionStore, 'recover' | 'findReceiptForItem'>;
   addressDemoOnly?: boolean;
   now?: () => number;
 }
@@ -271,7 +275,8 @@ async function runChatRequest(
   // 时间源：测试注入固定时钟可复现会话过期和资格边界，生产用真实时间。
   const now = deps.now ?? Date.now;
   // SSE 客户端断开后不得提交迟到结果：业务结果照旧返回给调用方，但不再写入咨询记忆。
-  const clientGone = (): boolean => policyReply?.signal.aborted === true;
+  const clientGone = (): boolean =>
+    policyReply?.signal.aborted === true || request.raw.aborted || reply.raw.destroyed;
   /** JSON 与 SSE 的政策终态共用提交判断：成功写焦点，已发布缺证只失效维度。 */
   const applyPolicyFocusDecision = (
     decision: ReturnType<typeof policyFocusOf>
@@ -344,20 +349,23 @@ async function runChatRequest(
 
   // 解析：用 shared 的 zod schema 把外部输入收敛成「文本问题」或「换货按钮动作」之一。
   // safeParse 不抛异常，结构不合法时走统一的错误响应，不进入后续分发。
+  const rawAction = (request.body as { action?: unknown } | null)?.action;
   const parsed = chatRequestSchema.safeParse(request.body);
   if (!parsed.success) {
     startRoute('invalid');
     routed('invalid');
     const error: ChatErrorResponse = {
       status: 'invalid_request',
-      message: parsed.error.issues[0]?.message ?? '请求格式不正确，请提供 question 字段。'
+      message: hasPurchaseActionType(rawAction)
+        ? PURCHASE_ACTION_UNAVAILABLE
+        : parsed.error.issues[0]?.message ?? '请求格式不正确，请提供 question 字段。'
     };
     onResult?.(400, error);
     return reply.code(400).send(error);
   }
+  const purchaseAction = isPurchaseAction(parsed.data.action) ? parsed.data.action : undefined;
 
   // 换货说明的语义校验在任何状态写入与模型调用之前完成，违规原文不入库、不进日志。
-  const rawAction = (request.body as { action?: unknown } | null)?.action;
   const rawNotePresent =
     typeof rawAction === 'object' && rawAction !== null && 'reasonNote' in rawAction;
   const actionError = validateExchangeAction(
@@ -390,7 +398,7 @@ async function runChatRequest(
     parsed.data.question !== undefined &&
     isStandalonePublicQuestion(parsed.data.question, PUBLIC_POLICY_CORPUS);
   const focusNeedsContext = chatContext.snapshot?.focus !== undefined && !standalonePublic;
-  const contextHint = focusNeedsContext
+  const contextHint = focusNeedsContext && !purchaseAction
     ? intentContextHintOf(chatContext.snapshot?.focus, deps)
     : undefined;
 
@@ -430,6 +438,19 @@ async function runChatRequest(
   const currentTime = now();
 
   const session = tokenHash ? deps.repository.findSession(tokenHash, currentTime) : null;
+  const purchasePage = (at: number) => {
+    // 商品分类与 MCP 等待期间会话可能失效；仅在已绑定页面重读当前会话。
+    const currentSession = tokenHash && chatContext.snapshot?.binding.visitorId
+      ? deps.repository.findSession(tokenHash, at)
+      : null;
+    return {
+      context: chatContext,
+      store: deps.chatContext,
+      session: currentSession,
+      sessionDigest: tokenHash,
+      now: at
+    };
+  };
   let activeTicket;
   try {
     activeTicket = session ? deps.handoffStore.active(session.visitorId) : null;
@@ -618,14 +639,15 @@ async function runChatRequest(
     if (!deps.returnStore || !deps.returnSubmissionStore) return null;
     const returnDeps = {
       repository: deps.repository,
-store: deps.returnStore,
-submissionStore: deps.returnSubmissionStore,
+      store: deps.returnStore,
+      submissionStore: deps.returnSubmissionStore,
       tokenHash,
-now: currentTime
+      now: input.target ? now() : currentTime
     };
     let response: ReturnFlowResponse | null;
     try {
-      response = recoverReturnFlow(returnDeps);
+      const isStart = input.command === 'start' || input.action?.type === 'return_start';
+      response = isStart ? null : recoverReturnFlow(returnDeps);
       if (!response && (activeFlow === 'exchange' || activeFlow === 'address')) {
         const current = activeFlow === 'exchange' ? '换货' : '改地址';
         response = { status: 'return_flow', outcome: 'notice', message: `正在办理${current}，请先完成或取消后再办理退货。` };
@@ -644,11 +666,86 @@ now: currentTime
       startRoute('return_request', attributes);
       routed('return_request', attributes);
       // 进入退货办理即退出咨询焦点：办理绑定、确认与提交权限仍由原流程决定。
-      exitChatFocus(deps, chatContext, now());
+      if (!input.target || ['step', 'summary', 'pending'].includes(response.outcome)) {
+        exitChatFocus(deps, chatContext, now());
+      }
       onResult?.(reply.statusCode, response);
     }
     return response;
   };
+  if (purchaseAction) {
+    reply.header('cache-control', 'no-store');
+    startRoute('purchase_query');
+    let result: ReturnType<typeof resolvePurchaseAction>;
+    try {
+      result = clientGone()
+        ? { kind: 'invalid' }
+        : resolvePurchaseAction(
+            purchaseAction, purchasePage(now()), deps.repository,
+            () => deps.productCatalog ?? productCatalog()
+          );
+    } catch {
+      routed('purchase_query', { outcome: 'unavailable' });
+      const error: ChatErrorResponse = { status: 'upstream_error', message: '暂时无法查询购买记录，请稍后重试。' };
+      onResult?.(503, error);
+      return reply.code(503).send(error);
+    }
+    if (result.kind === 'invalid') {
+      routed('purchase_query', { outcome: 'invalid' });
+      const error: ChatErrorResponse = { status: 'invalid_request', message: PURCHASE_ACTION_UNAVAILABLE };
+      onResult?.(400, error);
+      return reply.code(400).send(error);
+    }
+    if (result.kind === 'response') {
+      const { response } = result;
+      routed('purchase_query', {
+        outcome: response.outcome,
+        candidateCount: response.outcome === 'matches' ? response.records.length : 0
+      });
+      onResult?.(200, response);
+      return response;
+    }
+    if (readActiveFlow() !== 'none') {
+      routed('purchase_query', { outcome: 'active_flow' });
+      const response = {
+        status: 'purchase_query' as const,
+        outcome: 'active_flow' as const,
+        message: '请先完成或取消当前办理，再选择这条明细。'
+      };
+      onResult?.(200, response);
+      return response;
+    }
+    routed('purchase_query', { outcome: 'selected' });
+    if (result.operation === 'return') {
+      const response = runReturn({ command: 'start', target: result.target }, 'none');
+      if (response) return response;
+    } else {
+      let response: ChatResponse | null;
+      try {
+        response = handleExchangeFlow(
+          { intent: 'start', target: result.target },
+          { repository: deps.repository, tokenHash, now: now() }
+        );
+      } catch (error) {
+        const paused = isHandoffBlocked(error)
+          ? currentHandoff(request, deps.repository, deps.handoffStore, now(), true)
+          : null;
+        if (!paused) throw error;
+        onResult?.(200, paused);
+        return paused;
+      }
+      if (response) {
+        if (response.status === 'exchange_flow' && (response.outcome === 'step' || response.outcome === 'summary')) {
+          exitChatFocus(deps, chatContext, now());
+        }
+        onResult?.(200, response);
+        return response;
+      }
+    }
+    const error: ChatErrorResponse = { status: 'upstream_error', message: '办理暂时无法开始，请稍后重试。' };
+    onResult?.(503, error);
+    return reply.code(503).send(error);
+  }
   if (parsed.data.action && isReturnFlowAction(parsed.data.action)) {
     const response = runReturn({ action: parsed.data.action }, flowState);
     if (response) return response;
@@ -818,7 +915,7 @@ now: currentTime
       onStart: () => trace.startSpan('business.order_query', {})
     });
     if (!rawResponse) return null;
-    const response = supportMessage && rawResponse.status === 'order_query' &&
+    let response = supportMessage && rawResponse.status === 'order_query' &&
       rawResponse.outcome === 'found'
       ? { ...rawResponse, supportMessage }
       : rawResponse;
@@ -830,7 +927,13 @@ now: currentTime
     startRoute('order_query', attributes);
     routed('order_query', attributes);
     // 查单进入业务分支：本轮不再沿用咨询商品，避免把查单结果误当成商品咨询上下文。
-    exitChatFocus(deps, chatContext, now());
+    const publishedAt = now();
+    if (!clientGone() && commitChatFocus(deps, chatContext, undefined, publishedAt)) {
+      response = attachOrderSelection(response, purchasePage(publishedAt));
+      if (response.status === 'order_query' && response.outcome === 'found' && response.purchaseInteractionId) {
+        reply.header('cache-control', 'no-store');
+      }
+    }
     onResult?.(reply.statusCode, response);
     return response;
   };
@@ -982,7 +1085,12 @@ now: currentTime
       trace.setAttribute('memoryDecision', memoryDecision);
       // 只有 answered 且唯一 SKU 才写入焦点，判断归位到 focus 模块；入口只管提交时机。
       // 客户端已断开（SSE 取消）时不提交本轮焦点，避免迟到结果改变下一轮。
-      if (!clientGone()) commitChatFocus(deps, chatContext, productFocusOf(answer, catalog), now());
+      const focus = productFocusOf(answer, catalog);
+      const publishedAt = now();
+      const response = !clientGone() && commitChatFocus(deps, chatContext, focus, publishedAt)
+        ? attachPurchaseLookup(answer.response, focus, purchasePage(publishedAt))
+        : answer.response;
+      if (response.status === 'answered' && response.purchaseAction) reply.header('cache-control', 'no-store');
       const attributes = {
         capability: 'product_qa',
         status: answer.response.status,
@@ -991,8 +1099,8 @@ now: currentTime
       trace.addSpan('chat.route', attributes, performance.now() - started);
       trace.setAttribute('capability', 'product_qa');
       routed('product_qa', attributes);
-      onResult?.(reply.statusCode, answer.response);
-      return answer.response;
+      onResult?.(reply.statusCode, response);
+      return response;
     }
     if (decision.intent === 'product_policy_qa') {
       // 联合问答：商品与政策证据进入同一次生成，正文分段核验后发布；全程只读。
@@ -1018,10 +1126,15 @@ now: currentTime
         trace.setAttribute('memoryDecision', memoryDecision);
         // 只有 answered 且带出唯一 SKU 才写联合焦点，判断归位到 focus 模块；入口只管提交时机。
         // 已发布的联合澄清/证据不足只失效维度，保留仍有效的商品绑定；取消与未发布不提交。
+        let { response } = answer;
         if (!clientGone()) {
           const focus = jointFocusOf(answer, catalog);
-          if (focus) commitChatFocus(deps, chatContext, focus, now());
-          else if (answer.response.status === 'insufficient_evidence') {
+          if (focus) {
+            const publishedAt = now();
+            if (commitChatFocus(deps, chatContext, focus, publishedAt)) {
+              response = attachPurchaseLookup(response, focus, purchasePage(publishedAt));
+            }
+          } else if (answer.response.status === 'insufficient_evidence') {
             invalidateAspectChatFocus(deps, chatContext, now());
           } else {
             commitChatFocus(deps, chatContext, undefined, now());
@@ -1032,11 +1145,12 @@ now: currentTime
           status: answer.response.status,
           memoryDecision
         };
+        if (response.status === 'answered' && response.purchaseAction) reply.header('cache-control', 'no-store');
         trace.addSpan('chat.route', attributes, performance.now() - started);
         trace.setAttribute('capability', 'product_policy_qa');
         routed('product_policy_qa', attributes);
-        onResult?.(reply.statusCode, answer.response);
-        return answer.response;
+        onResult?.(reply.statusCode, response);
+        return response;
       } catch (error) {
         trace.addSpan('chat.route', { capability: 'product_policy_qa', status: 'error' }, performance.now() - started);
         routed('product_policy_qa', { status: 'error' });

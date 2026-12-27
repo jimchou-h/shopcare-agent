@@ -286,14 +286,29 @@ const DYNAMIC_KEYS = new Set([
   'createdAt', 'claimedAt', 'closedAt', 'traceId', 'orderId'
 ]);
 
-function normalizeDynamic(value: unknown, key = ''): unknown {
+type OwnedItem = { orderId: string; comparableItem: string };
+
+function normalizeDynamic(
+  value: unknown,
+  ownedItems: ReadonlyMap<string, OwnedItem>,
+  key = '',
+  orderId?: string
+): unknown {
   if (DYNAMIC_KEYS.has(key)) return `<${key}>`;
-  if (Array.isArray(value)) return value.map((item) => normalizeDynamic(item));
+  if (key === 'itemId') {
+    const item = typeof value === 'string' ? ownedItems.get(value) : undefined;
+    expect(item, '业务回包包含当前访客订单中不存在的明细').toBeDefined();
+    expect(item?.orderId, '回包明细与携带的单号不一致').toBe(orderId);
+    return item?.comparableItem;
+  }
+  if (Array.isArray(value)) return value.map((item) => normalizeDynamic(item, ownedItems, '', orderId));
   if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const currentOrderId = typeof record.orderId === 'string' ? record.orderId : orderId;
     return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([childKey, childValue]) => [
+      Object.entries(record).map(([childKey, childValue]) => [
         childKey,
-        normalizeDynamic(childValue, childKey)
+        normalizeDynamic(childValue, ownedItems, childKey, currentOrderId)
       ])
     );
   }
@@ -633,10 +648,24 @@ async function runCase(
       expect(chatResponseSchema.safeParse(body).success,
         `${testCase.id}/${mode} 响应不符合共享契约: ${JSON.stringify(body)}`).toBe(true);
     }
+    // 只归一各次领取随机生成的明细 ID，继续比较所属单、购买时刻、行序与所有响应业务字段。
+    const ownedItems = new Map<string, OwnedItem>();
+    if (state.ownVisitorId) {
+      for (const order of repository.listOrders(state.ownVisitorId)) {
+        for (const item of order.items) {
+          ownedItems.set(item.itemId, {
+            orderId: order.orderId,
+            comparableItem: JSON.stringify([
+              order.orderId === state.ownOrderId, order.purchasedAt, order.productName, item.lineNumber
+            ])
+          });
+        }
+      }
+    }
     return {
       statusCode: response.statusCode,
       body,
-      business: normalizeDynamic(withoutSupport(body)) as Record<string, unknown>,
+      business: normalizeDynamic(withoutSupport(body), ownedItems) as Record<string, unknown>,
       supportMessage: body.supportMessage,
       state: {
         ...state,

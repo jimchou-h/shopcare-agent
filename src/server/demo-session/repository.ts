@@ -1,8 +1,11 @@
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from '../db/database.js';
 import { createExchangeStore, type ExchangeStore } from '../exchange/store.js';
 import { createHandoffStore, type HandoffStore } from '../handoff/handoff-store.js';
+import { createOrdersReadStore, type DemoOrderRecord } from '../orders/read-store.js';
+
+export type { DemoOrderRecord } from '../orders/read-store.js';
 
 /** 公开演示的会话有效期；固定 24 小时，避免公开实例长期积累身份。 */
 export const DEFAULT_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -11,15 +14,10 @@ const PRODUCT_NAME = '轻量通勤双肩包';
 const ORDER_STATUS = '已签收';
 const ORDER_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ORDER_ID_RANDOM_LENGTH = 12;
-
-export interface DemoOrderRecord {
-  orderId: string;
-  visitorId: string;
-  productName: string;
-  status: string;
-  /** 签收时刻；未签收为 null。演示订单领取时即视为已签收。 */
-  signedAt: number | null;
-}
+const HISTORICAL_PURCHASE_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+const BACKPACK = { skuId: 'commuter-backpack', productName: PRODUCT_NAME };
+const HEADPHONES = { skuId: 'l1', productName: 'L1 蓝牙耳机' };
+const HEADPHONES_PRO = { skuId: 'l1-pro', productName: 'L1 Pro 蓝牙耳机' };
 
 export interface DemoSessionRecord {
   visitorId: string;
@@ -39,7 +37,7 @@ export interface ClaimedSession {
  * 查单所需的持久化操作。HTTP 层只依赖该接口，测试可用同一实现配合可控时钟，
  * 生产实现落在 SQLite，归属判断始终由 `visitorId` 与单号共同完成。
  */
-export interface DemoRepository extends ExchangeStore {
+export interface DemoRepository extends ExchangeStore, ReturnType<typeof createOrdersReadStore> {
   handoffStore?: HandoffStore;
   /** 应用装配时内存数据库必须共享连接。 */
   database?: DatabaseSync;
@@ -49,8 +47,6 @@ export interface DemoRepository extends ExchangeStore {
   findSession: (tokenHash: string, now: number) => DemoSessionRecord | null;
   /** 更新待补单号状态；会话不存在或已过期时静默忽略。 */
   setPending: (tokenHash: string, pending: boolean, now: number) => void;
-  /** 按访客与单号共同定位订单，越界访问与不存在返回相同结果。 */
-  findOrder: (visitorId: string, orderId: string) => DemoOrderRecord | null;
   close: () => void;
 }
 
@@ -68,17 +64,6 @@ function createVisitorId(): string {
   return `visitor_${randomBytes(12).toString('hex')}`;
 }
 
-// 行映射：把 SQLite 的 snake_case 列转成仓储记录的 camelCase 字段；signed_at 空值保持 null。
-function toOrder(row: Record<string, unknown>): DemoOrderRecord {
-  return {
-    orderId: String(row.order_id),
-    visitorId: String(row.visitor_id),
-    productName: String(row.product_name),
-    status: String(row.status),
-    signedAt: row.signed_at === null || row.signed_at === undefined ? null : Number(row.signed_at)
-  };
-}
-
 // 冲突识别：只把唯一约束错误当作可重试的单号碰撞，其它数据库错误立即抛出。
 function isUniqueConstraintError(error: unknown): boolean {
   return error instanceof Error && error.message.includes('UNIQUE constraint failed');
@@ -93,27 +78,56 @@ export function createSqliteDemoRepository(options: {
   // 有效期：测试可注入短 TTL，生产用默认 24 小时。
   const ttlMs = options.ttlMs ?? DEFAULT_SESSION_TTL_MS;
 
-  // 预编译查询：分别用于领取校验、会话查询和按访客+单号定位订单，参数化避免 SQL 注入。
-  const findValidOrder = db.prepare(`
-    SELECT o.order_id, o.visitor_id, o.product_name, o.status, o.signed_at
-    FROM demo_sessions s
-    JOIN demo_orders o ON o.order_id = s.order_id
-    WHERE s.token_hash = ? AND s.expires_at > ?
-  `);
+  const orderRead = createOrdersReadStore(db);
   const findSession = db.prepare(`
     SELECT visitor_id, order_id, pending_order_query, expires_at
     FROM demo_sessions
     WHERE token_hash = ? AND expires_at > ?
   `);
-  const findOrder = db.prepare(`
-    SELECT order_id, visitor_id, product_name, status, signed_at
-    FROM demo_orders
-    WHERE order_id = ? AND visitor_id = ?
+  const hasCollection = db.prepare('SELECT 1 FROM demo_order_collections WHERE visitor_id = ?');
+  const writeCollection = db.prepare('INSERT INTO demo_order_collections (visitor_id, order_id) VALUES (?, ?)');
+  const writeOrder = db.prepare(`
+    INSERT INTO demo_orders (order_id, visitor_id, product_name, status, created_at, signed_at)
+    VALUES (?, ?, ?, ?, ?, ?)
   `);
+  const writeItem = db.prepare(`
+    INSERT INTO demo_order_items (order_id, item_id, line_number, sku_id, product_name)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  const writeSession = db.prepare(`
+    INSERT INTO demo_sessions (token_hash, visitor_id, order_id, pending_order_query, expires_at, created_at)
+    VALUES (?, ?, ?, 0, ?, ?)
+  `);
+  const expiredVisitors = `
+    SELECT visitor_id FROM demo_sessions WHERE expires_at <= ?
+    EXCEPT SELECT visitor_id FROM demo_sessions WHERE expires_at > ?
+  `;
+  const clearShipping = db.prepare(`DELETE FROM shipping_orders WHERE visitor_id IN (${expiredVisitors})`);
+  const clearOrders = db.prepare(`DELETE FROM demo_orders WHERE visitor_id IN (${expiredVisitors})`);
+  const clearExpiredSessions = db.prepare('DELETE FROM demo_sessions WHERE expires_at <= ?');
+
+  function insertOrder(
+    visitorId: string, time: number, first: typeof BACKPACK, ...rest: Array<typeof BACKPACK>
+  ) {
+    const orderId = createOrderId();
+    writeOrder.run(orderId, visitorId, first.productName, ORDER_STATUS, time, time);
+    for (const [index, item] of [first, ...rest].entries()) {
+      writeItem.run(orderId, randomUUID(), index + 1, item.skuId, item.productName);
+    }
+    return orderId;
+  }
+
+  function ensureCollection(visitorId: string, orderId: string, now: number) {
+    if (hasCollection.get(visitorId)) return;
+    insertOrder(visitorId, now, HEADPHONES, HEADPHONES_PRO);
+    insertOrder(visitorId, now - HISTORICAL_PURCHASE_AGE_MS, HEADPHONES);
+    writeCollection.run(visitorId, orderId);
+  }
 
   return {
     // 换货存储：createExchangeStore 复用同一连接，让查单与换货共用数据库和归属规则。
     ...createExchangeStore(db),
+    ...orderRead,
     handoffStore: createHandoffStore(db),
     database: db,
 
@@ -121,54 +135,37 @@ export function createSqliteDemoRepository(options: {
       // 领取事务：BEGIN IMMEDIATE 串行化并发领取，避免同一令牌建出多个会话。
       db.exec('BEGIN IMMEDIATE');
       try {
-        // 改址订单独立于演示订单，先沿访客归属回收地址与从属记录。
-        db.prepare(
-          'DELETE FROM shipping_orders WHERE visitor_id IN (SELECT visitor_id FROM demo_sessions WHERE expires_at <= ?) AND visitor_id NOT IN (SELECT visitor_id FROM demo_sessions WHERE expires_at > ?)'
-        ).run(now, now);
-        // 领取时删除过期会话及其订单。
-        db.prepare(
-          'DELETE FROM demo_orders WHERE order_id IN (SELECT order_id FROM demo_sessions WHERE expires_at <= ?)'
-        ).run(now);
+        // 回收只剩过期会话的访客整组订单，级联移除申请、明细、领取标记及工单。
+        clearShipping.run(now, now);
+        clearOrders.run(now, now);
+        clearExpiredSessions.run(now);
 
-        // 会话复用：findValidOrder 只认未过期令牌，命中就直接提交并返回原订单，不重复建单。
-        const existing = findValidOrder.get(tokenHash, now);
-        if (existing) {
+        const existing = findSession.get(tokenHash, now);
+        if (existing && hasCollection.get(String(existing.visitor_id))) {
+          const order = orderRead.findOrder(String(existing.visitor_id), String(existing.order_id));
+          if (!order) throw new Error('原演示订单缺少明细。');
           db.exec('COMMIT');
-          return { order: toOrder(existing), created: false };
+          return { order, created: false };
         }
 
-        // 建单重试：最多 5 次生成不重复的订单号与访客标识，碰撞时只重试号段。
         for (let attempt = 0; attempt < 5; attempt += 1) {
-          const orderId = createOrderId();
-          const visitorId = createVisitorId();
+          // 同次尝试的任一订单、明细或会话写入失败，整组撤回后再尝试。
+          db.exec('SAVEPOINT claim_order_collection');
           try {
-            // 落库：订单与会话同事务写入，会话默认不带待补标记并设置过期时间。
-            db.prepare(
-              'INSERT INTO demo_orders (order_id, visitor_id, product_name, status, created_at, signed_at) VALUES (?, ?, ?, ?, ?, ?)'
-            ).run(orderId, visitorId, PRODUCT_NAME, ORDER_STATUS, now, now);
-            db.prepare(
-              `INSERT INTO demo_sessions
-                 (token_hash, visitor_id, order_id, pending_order_query, expires_at, created_at)
-               VALUES (?, ?, ?, 0, ?, ?)`
-            ).run(tokenHash, visitorId, orderId, now + ttlMs, now);
-            // 提交：两张表都写入成功才提交，返回新建订单并标记需要下发 Cookie。
+            const visitorId = existing ? String(existing.visitor_id) : createVisitorId();
+            const orderId = existing
+              ? String(existing.order_id)
+              : insertOrder(visitorId, now, BACKPACK);
+            ensureCollection(visitorId, orderId, now);
+            if (!existing) writeSession.run(tokenHash, visitorId, orderId, now + ttlMs, now);
+            const order = orderRead.findOrder(visitorId, orderId);
+            if (!order) throw new Error('领取示例订单后缺少明细。');
+            db.exec('RELEASE claim_order_collection');
             db.exec('COMMIT');
-            return {
-              order: {
-                orderId,
-                visitorId,
-                productName: PRODUCT_NAME,
-                status: ORDER_STATUS,
-                signedAt: now
-              },
-              created: true
-            };
+            return { order, created: !existing };
           } catch (error) {
-            // 异常分流：非唯一约束错误或重试耗尽都抛出，交给外层回滚。
-            if (!isUniqueConstraintError(error) || attempt === 4) {
-              throw error;
-            }
-            // 碰撞重试：只有唯一约束冲突且还有次数才重来，外层事务保持打开。
+            if (!isUniqueConstraintError(error) || attempt === 4) throw error;
+            db.exec('ROLLBACK TO claim_order_collection; RELEASE claim_order_collection');
           }
         }
 
@@ -200,12 +197,6 @@ export function createSqliteDemoRepository(options: {
       db.prepare(
         'UPDATE demo_sessions SET pending_order_query = ? WHERE token_hash = ? AND expires_at > ?'
       ).run(pending ? 1 : 0, tokenHash, now);
-    },
-
-    // 订单查询：按单号与访客标识联合定位，越界访问和查无此单返回相同结果。
-    findOrder(visitorId, orderId) {
-      const row = findOrder.get(orderId, visitorId);
-      return row ? toOrder(row) : null;
     },
 
     // 关闭连接：进程退出或测试收尾时释放数据库。

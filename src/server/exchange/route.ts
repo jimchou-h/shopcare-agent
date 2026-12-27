@@ -117,8 +117,16 @@ export function registerExchangeRoute(
       if (paused) return reply.code(409).send(paused);
 
       // 越界订单与不存在订单返回同一结果，避免泄露其他访客的单号。
-      const order = deps.repository.findOrder(session.visitorId, parsed.data.orderId);
-      if (!order) {
+      const { orderId, itemId } = parsed.data;
+      const target = deps.repository.findOrderItem(session.visitorId, orderId, itemId);
+      if (!target) {
+        if (itemId === undefined &&
+          (deps.repository.findOrder(session.visitorId, orderId)?.items.length ?? 0) > 1) {
+          const body: ExchangePreviewResponse = {
+            status: 'exchange_preview', outcome: 'item_required', message: '请先选择这笔订单中要换货的商品。'
+          };
+          return body;
+        }
         const body: ExchangePreviewResponse = {
           status: 'exchange_preview',
           outcome: 'not_found',
@@ -126,23 +134,25 @@ export function registerExchangeRoute(
         };
         return body;
       }
+      const { order, item } = target;
 
       // 同单正在聊天办理时旧预览不得替换摘要，先提示继续或取消原办理，
       // 避免对话卡与预览入口同时给出两份可提交内容。无聊天进度时保留原契约。
       const activeFlow = deps.repository.findFlow(session.visitorId);
-      if (activeFlow && activeFlow.orderId === order.orderId) {
+      if (activeFlow) {
         const body: ExchangePreviewResponse = {
           status: 'exchange_preview',
           outcome: 'active_flow_in_progress',
-          message: '你正在聊天中办理这笔订单的换货，请先继续或取消原办理，再使用此入口。'
+          message: '你正在聊天中办理换货，请先继续或取消原办理，再使用此入口。'
         };
         return body;
       }
 
-      // 同一订单只保留一笔申请，已受理时直接返回原回执。
+      // 同一明细已受理时直接返回原回执。
       const existingApplication = deps.repository.findExchangeApplication(
         session.visitorId,
-        order.orderId
+        order.orderId,
+        item.itemId
       );
       if (existingApplication) {
         const body: ExchangePreviewResponse = {
@@ -152,13 +162,13 @@ export function registerExchangeRoute(
         };
         return body;
       }
-      if (deps.repository.hasSubmittedReturn(session.visitorId, order.orderId)) {
+      if (deps.repository.hasSubmittedReturn(session.visitorId, order.orderId, item.itemId)) {
         return previewDenied('return_exists');
       }
 
       // 以服务端签收时间和顾客申报判定资格，不信任页面对期限或商品状态的描述。
       const eligibility = evaluateExchangeEligibility({
-        signedAt: order.signedAt,
+        signedAt: order.status === '已签收' ? order.signedAt : null,
         now: currentTime,
         declaration: parsed.data.declaration
       });
@@ -171,11 +181,16 @@ export function registerExchangeRoute(
         tokenHash,
         visitorId: session.visitorId,
         orderId: order.orderId,
+        itemId: item.itemId,
         reason: parsed.data.reason,
         declaration: parsed.data.declaration,
         now: currentTime
       });
-      if (!preview) return previewDenied('return_exists');
+      if (!preview) {
+        return deps.repository.hasSubmittedReturn(session.visitorId, order.orderId, item.itemId)
+          ? previewDenied('return_exists')
+          : { status: 'exchange_preview', outcome: 'not_found', message: EXCHANGE_MESSAGES.notFound };
+      }
 
       const body: ExchangePreviewResponse = {
         status: 'exchange_preview',
@@ -184,7 +199,8 @@ export function registerExchangeRoute(
         expiresAt: preview.expiresAt,
         summary: {
           orderId: order.orderId,
-          productName: order.productName,
+          productName: item.productName,
+          item,
           reason: parsed.data.reason,
           reasonLabel: exchangeReasonLabel(parsed.data.reason),
           shipping: exchangeShippingNotice(parsed.data.reason),

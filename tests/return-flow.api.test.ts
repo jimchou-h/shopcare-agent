@@ -67,7 +67,11 @@ it('从对话按钮发起退货时只显示当前访客可选的订单', async (
       outcome: 'step',
       step: 'order',
       interactionId: expect.any(String),
-      orders: [{ orderId: current.order.orderId }]
+      orders: [
+        { orderId: current.order.orderId, items: [{ skuId: 'commuter-backpack' }] },
+        { items: [{ skuId: 'l1' }, { skuId: 'l1-pro' }] },
+        { items: [{ skuId: 'l1' }] }
+      ]
     });
     expect(response.body).not.toContain(other.order.orderId);
   });

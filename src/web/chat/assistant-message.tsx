@@ -1,9 +1,11 @@
-import { Alert } from 'antd';
+import { Alert, Button } from 'antd';
 import type { ChatMode, ChatResponse } from '../../shared/chat';
 import { AddressFlowMessage } from '../address/address-message';
 import type { ChatFlowAction } from './use-chat';
 import { PolicyReply } from './policy-reply';
+import { ChatIcon } from './chat-icon';
 import { OrderMessage } from '../orders/order-message';
+import { PurchaseMessage } from '../orders/purchase-message';
 import { ExchangeFlowMessage, type ExchangeCardState, type ExchangeNoteInteraction, type ExchangeSubmissionStatus } from '../exchange/exchange-flow-message';
 import { ReturnFlowMessage } from '../returns/return-message';
 import type { ReturnSubmissionStatus } from '../returns/return-summary-card';
@@ -46,6 +48,7 @@ export function AssistantMessage({
   onProcess,
   exchangeStepSuperseded,
   exchangeActionsLocked,
+  purchaseActionsLocked,
   exchangeNote,
   exchangeCardState,
   messageId,
@@ -71,6 +74,7 @@ export function AssistantMessage({
   exchangeStepSuperseded?: boolean;
   /** 人工接管或本页已有在途请求：换货卡片与确认入口全部暂停。 */
   exchangeActionsLocked?: boolean;
+  purchaseActionsLocked?: boolean;
   /** 当前换货原因卡的选填说明交互，由页面按 interactionId 提供。 */
   exchangeNote?: ExchangeNoteInteraction;
   /** 页面按完整消息列表推导的卡片生命周期。 */
@@ -82,19 +86,32 @@ export function AssistantMessage({
 }) {
   // 等待、正文到达与终态共用同一个节点，避免终态替换尚在显示的正文。
   if (!response || response.status === 'answered' || response.status === 'multi_policy' || response.status === 'insufficient_evidence') {
+    const purchaseAction = response?.status === 'answered' ? response.purchaseAction : undefined;
     return (
-      <PolicyReply
-        feedbackToken={feedbackToken}
-        response={response}
-        streamedAnswer={streamedAnswer}
-        draftRevision={draftRevision}
-        onClearDraft={onClearDraft}
-        onScrollToLatest={onScrollToLatest}
-        onCancel={onCancel}
-        modeLabel={response?.status === 'answered' || (response?.status === 'insufficient_evidence' && response.mode)
-          ? modeLabel(response.mode)
-          : undefined}
-      />
+      <>
+        <PolicyReply
+          feedbackToken={feedbackToken}
+          response={response}
+          streamedAnswer={streamedAnswer}
+          draftRevision={draftRevision}
+          onClearDraft={onClearDraft}
+          onScrollToLatest={onScrollToLatest}
+          onCancel={onCancel}
+          modeLabel={response?.status === 'answered' || (response?.status === 'insufficient_evidence' && response.mode)
+            ? modeLabel(response.mode)
+            : undefined}
+        />
+        {purchaseAction && (
+          <Button
+            className="purchase-lookup"
+            icon={<ChatIcon name="bag" size={16} />}
+            disabled={purchaseActionsLocked}
+            onClick={() => onAction(purchaseAction, '查看我买过的这款')}
+          >
+            查看我买过的这款
+          </Button>
+        )}
+      </>
     );
   }
 
@@ -134,7 +151,26 @@ export function AssistantMessage({
 
   // 查单：订单卡片与引导归位到 orders/order-message，复用原选择器与文案。
   if (response.status === 'order_query') {
-    return <OrderMessage response={response} onClaim={onClaim} claimPending={claimPending} />;
+    return (
+      <OrderMessage
+        response={response}
+        onClaim={onClaim}
+        claimPending={claimPending}
+        onAction={onAction}
+        purchaseActionsLocked={purchaseActionsLocked}
+      />
+    );
+  }
+
+  if (response.status === 'purchase_query') {
+    return (
+      <PurchaseMessage
+        response={response}
+        actionsLocked={purchaseActionsLocked}
+        onAction={onAction}
+        onOrderSearch={() => onSend('查订单')}
+      />
+    );
   }
 
   // 改地址：交给 AddressFlowMessage 按办理结果渲染。

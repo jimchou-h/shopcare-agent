@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { demoOrderDetailsSchema } from './orders.js';
 
 /** 只读订单工具名；协议层与调用方共用同一常量，避免两端漂移。 */
 export const ORDER_TOOL_NAME = 'orders_get_status';
@@ -17,11 +18,7 @@ export const orderToolArgumentsSchema = z.object({
   orderId: z.string().regex(/^SC-[A-Z0-9]{12}$/)
 });
 
-export const orderToolOrderSchema = z.object({
-  orderId: z.string(),
-  productName: z.string(),
-  status: z.string()
-});
+export const orderToolOrderSchema = demoOrderDetailsSchema;
 
 export const orderToolResultCodeSchema = z.enum([
   'ok',

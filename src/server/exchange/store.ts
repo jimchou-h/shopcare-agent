@@ -1,6 +1,8 @@
 import { randomBytes, randomInt } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import type { ExchangeDeclaration, ExchangeReason } from '../../shared/exchange.js';
+import type { OrderItem } from '../../shared/orders.js';
+import { toOrderItem } from '../orders/read-store.js';
 import { evaluateExchangeEligibility, type ExchangeIneligibleReason } from './eligibility.js';
 
 /** 待确认摘要的有效期；过期或被替换后必须重新预览。 */
@@ -11,13 +13,14 @@ export interface ExchangePreviewInput {
   tokenHash: string;
   visitorId: string;
   orderId: string;
+  itemId?: string;
   reason: ExchangeReason;
   declaration: ExchangeDeclaration;
   now: number;
   /** 其他原因说明；仅来自本人有效的「其他原因」动作，空值按未填处理。 */
   reasonNote?: string;
-  /** 对话内办理的关联标识；预览接口直接提交时为空。 */
-  flowId?: string;
+  /** 对话预览须在同一事务内匹配当前申报步骤并推进摘要。 */
+  flow?: { interactionId: string | null; flowId: string | null };
 }
 
 export interface ExchangePreviewRecord {
@@ -28,6 +31,8 @@ export interface ExchangePreviewRecord {
 export interface ExchangeApplicationRecord {
   applicationId: string;
   status: 'submitted';
+  orderId: string;
+  item: OrderItem;
   /** 其他原因说明；历史申请与未填写时不带该字段。 */
   reasonNote?: string;
 }
@@ -45,6 +50,8 @@ export type ExchangeFlowStep = 'reason' | 'declaration' | 'confirmation';
 export interface ExchangeFlowRecord {
   visitorId: string;
   orderId: string;
+  itemId: string;
+  needsReview: boolean;
   step: ExchangeFlowStep;
   reason: ExchangeReason | null;
   /** 当前已选原因的说明；历史进度或未填写为 null。 */
@@ -66,6 +73,7 @@ export interface ExchangeFlowRecord {
 export interface StartExchangeFlowInput {
   visitorId: string;
   orderId: string;
+  itemId: string;
   now: number;
 }
 
@@ -112,15 +120,19 @@ export type ConfirmExchangeResult =
 /** 换货持久化操作；HTTP 层只依赖该接口，事务边界留在实现内。 */
 export interface ExchangeStore {
   /**
-   * 替换该订单当前唯一的待确认摘要并返回新的确认标识。
+   * 替换该明细当前唯一的待确认摘要并返回新的确认标识。
    *
    * 旧摘要会被标记为已替换，即使顾客拿到过旧标识也无法继续提交。
    */
   replacePreview: (input: ExchangePreviewInput) => ExchangePreviewRecord | null;
-  /** 当前访客的同一订单已有退货申请时，换货预览和首次提交在写事务内复核。 */
-  hasSubmittedReturn: (visitorId: string, orderId: string) => boolean;
-  /** 按访客与订单共同定位已受理的申请，越界访问与不存在返回相同结果。 */
-  findExchangeApplication: (visitorId: string, orderId: string) => ExchangeApplicationRecord | null;
+  /** 换货预览和首次提交在写事务内复核该明细的退货申请。 */
+  hasSubmittedReturn: (visitorId: string, orderId: string, itemId: string) => boolean;
+  /** 省略明细时仅定位本人单明细订单的申请。 */
+  findExchangeApplication: (
+    visitorId: string, orderId: string, itemId?: string
+  ) => ExchangeApplicationRecord | null;
+  /** 只列出当前访客在指定订单上已经受理的明细申请，按明细行排序。 */
+  findExchangeApplications: (visitorId: string, orderId: string) => ExchangeApplicationRecord[];
   /**
    * 只读统计某订单的申请记录数，不对业务层开放写入。
    *
@@ -131,8 +143,8 @@ export interface ExchangeStore {
   /**
    * 取得写锁后统一取时，复核会话、摘要、订单归属与当前资格，再写入申请。
    *
-   * 确认标识是幂等键：同一确认重复或并发提交返回原申请；同一订单只保留一笔申请。
-   * 提交成功后清除该访客的办理进度。
+   * 确认标识是幂等键：同一确认重复或并发提交返回原申请；同一明细只保留一笔申请。
+   * 提交成功后清除与本摘要匹配的办理进度。
    */
   confirmExchange: (input: ConfirmExchangeInput) => ConfirmExchangeResult;
   /** 从原因步骤重新开始一段办理；已有进度会被重置，返回新步骤的交互标识。 */
@@ -153,6 +165,8 @@ export interface ExchangeStore {
    * 成功时轮换交互标识与办理关联标识，供新一轮办理使用。
    */
   restartExpiredFlow: (visitorId: string, now: number) => RestartExpiredFlowResult;
+  /** 旧确认重新核对时保留已填原因、申报和明细，并让旧确认及动作失效。 */
+  reopenLegacyFlow: (flow: ExchangeFlowRecord, now: number) => ExchangeFlowRecord | null;
   /** 读取当前访客的办理进度；不存在时返回 null。 */
   findFlow: (visitorId: string) => ExchangeFlowRecord | null;
   /**
@@ -162,19 +176,6 @@ export interface ExchangeStore {
   setFlowReason: (visitorId: string, reason: ExchangeReason, now: number, reasonNote?: string) => string;
   /** 为当前步骤生成新的交互标识；没有进度时返回 null。 */
   rotateFlowInteraction: (visitorId: string, now: number) => string | null;
-  /** 保存商品申报；步骤保持为申报，直到生成摘要。 */
-  setFlowDeclaration: (
-    visitorId: string,
-    declaration: ExchangeDeclaration,
-    now: number
-  ) => void;
-  /** 摘要生成后进入确认步骤，并记录摘要有效期供恢复时展示。 */
-  setFlowConfirmation: (
-    visitorId: string,
-    confirmationId: string,
-    expiresAt: number,
-    now: number
-  ) => void;
   /** 只删除办理进度，不影响任何摘要；用于已提交后清理遗留状态。 */
   clearFlow: (visitorId: string) => void;
   /**
@@ -217,11 +218,13 @@ function reasonNoteOf(row: Record<string, unknown>): string | undefined {
   return value === null || value === undefined || value === '' ? undefined : String(value);
 }
 
-function toApplication(row: Record<string, unknown>): ExchangeApplicationRecord {
+function toApplication(row: Record<string, SQLOutputValue>): ExchangeApplicationRecord {
   const reasonNote = reasonNoteOf(row);
   return {
     applicationId: String(row.application_id),
     status: 'submitted',
+    orderId: String(row.order_id),
+    item: toOrderItem(row),
     ...(reasonNote ? { reasonNote } : {})
   };
 }
@@ -230,6 +233,8 @@ function toFlow(row: Record<string, unknown>): ExchangeFlowRecord {
   return {
     visitorId: String(row.visitor_id),
     orderId: String(row.order_id),
+    itemId: String(row.item_id),
+    needsReview: Number(row.needs_review) === 1,
     step: String(row.step) as ExchangeFlowStep,
     reason: row.reason === null || row.reason === undefined ? null : (String(row.reason) as ExchangeReason),
     reasonNote: row.reason_note === null || row.reason_note === undefined ? null : String(row.reason_note),
@@ -259,46 +264,52 @@ function toSqliteBoolean(value: boolean): number {
   return value ? 1 : 0;
 }
 
-function isUniqueConstraintError(error: unknown): boolean {
-  return error instanceof Error && error.message.includes('UNIQUE constraint failed');
-}
-
 /** 创建换货仓储：所有事务性 SQL 收在此处，预览与确认的原子性和幂等由实现保证。 */
 export function createExchangeStore(db: DatabaseSync): ExchangeStore {
   const findSummary = db.prepare(`
-    SELECT token_hash, visitor_id, order_id, reason, reason_note,
+    SELECT token_hash, visitor_id, order_id, item_id, reason, reason_note,
            item_intact, accessories_complete, original_packaging, gift_complete,
            flow_trace_id, expires_at, superseded_at, consumed_at
     FROM exchange_summaries
     WHERE confirmation_id = ?
   `);
-  const findApplicationByConfirmation = db.prepare(`
-    SELECT application_id, visitor_id, order_id, status, reason_note
-    FROM exchange_applications
-    WHERE confirmation_id = ?
-  `);
-  const findApplicationByOrder = db.prepare(`
-    SELECT application_id, visitor_id, status, reason_note FROM exchange_applications WHERE order_id = ?
-  `);
+  const applicationProjection = `
+    SELECT a.application_id, a.visitor_id, a.order_id, a.item_id, a.status, a.reason_note,
+           i.line_number, i.sku_id, i.product_name AS item_name
+    FROM exchange_applications a JOIN demo_order_items i USING (order_id, item_id)
+  `;
+  const findApplicationByConfirmation = db.prepare(`${applicationProjection} WHERE a.confirmation_id = ?`);
   const findOwnedApplication = db.prepare(`
-    SELECT application_id, status, reason_note FROM exchange_applications WHERE order_id = ? AND visitor_id = ?
+    ${applicationProjection} WHERE a.visitor_id = ? AND a.order_id = ? AND a.item_id = ?
+  `);
+  const findOwnedApplications = db.prepare(`
+    ${applicationProjection} WHERE a.visitor_id = ? AND a.order_id = ? ORDER BY i.line_number
   `);
   const findOrderState = db.prepare(`
-    SELECT visitor_id, signed_at FROM demo_orders WHERE order_id = ?
+    SELECT o.status, o.signed_at
+    FROM demo_orders o JOIN demo_order_items i USING (order_id)
+    WHERE o.visitor_id = ? AND o.order_id = ? AND i.item_id = ?
+  `);
+  const findSoleItem = db.prepare(`
+    SELECT i.item_id FROM demo_orders o JOIN demo_order_items i USING (order_id)
+    WHERE o.visitor_id = ? AND o.order_id = ?
+    AND (SELECT count(*) FROM demo_order_items WHERE order_id = o.order_id) = 1
   `);
   const findFlowRow = db.prepare(`
-    SELECT visitor_id, order_id, step, reason, reason_note,
+    SELECT visitor_id, order_id, item_id, needs_review, step, reason, reason_note,
            item_intact, accessories_complete, original_packaging, gift_complete,
            interaction_id, confirmation_id, expires_at, flow_trace_id
     FROM exchange_flows
     WHERE visitor_id = ?
   `);
 
-  const submittedReturn = db.prepare('SELECT 1 FROM return_applications WHERE order_id = ? AND visitor_id = ?');
+  const submittedReturn = db.prepare('SELECT 1 FROM return_applications WHERE visitor_id = ? AND order_id = ? AND item_id = ?');
+  const hasActiveHandoff = db.prepare("SELECT 1 FROM handoff_tickets WHERE visitor_id = ? AND state IN ('waiting', 'in_progress')");
+  const hasActiveSession = db.prepare('SELECT 1 FROM demo_sessions WHERE token_hash = ? AND visitor_id = ? AND expires_at > ?');
 
   return {
-    hasSubmittedReturn(visitorId, orderId) {
-      return Boolean(submittedReturn.get(orderId, visitorId));
+    hasSubmittedReturn(visitorId, orderId, itemId) {
+      return Boolean(submittedReturn.get(visitorId, orderId, itemId));
     },
     replacePreview(input) {
       // 24 位 base64url 随机串，不含业务含义，只作为摘要与幂等键。
@@ -307,42 +318,71 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
 
       db.exec('BEGIN IMMEDIATE');
       try {
-        if (submittedReturn.get(input.orderId, input.visitorId)) {
+        const itemId = input.itemId ?? findSoleItem.get(input.visitorId, input.orderId)?.item_id;
+        if (
+          typeof itemId !== 'string' || !findOrderState.get(input.visitorId, input.orderId, itemId) ||
+          submittedReturn.get(input.visitorId, input.orderId, itemId)
+        ) {
           db.exec('COMMIT');
           return null;
         }
-        // 先把该订单尚未使用或替换的旧摘要标记为替换，凭旧标识提交时即告失效。
+        const current = input.flow ? findFlowRow.get(input.visitorId) : undefined;
+        if (input.flow && (
+          !current || current.step !== 'declaration' ||
+          current.order_id !== input.orderId || current.item_id !== itemId ||
+          current.interaction_id !== input.flow.interactionId ||
+          current.flow_trace_id !== input.flow.flowId
+        )) {
+          db.exec('COMMIT');
+          return null;
+        }
+        const flowId = input.flow ? input.flow.flowId ?? createFlowId() : null;
+        // 按明细作废旧摘要，避免另一个已办明细的确认受到影响。
         // 旧快照中的说明随作废一起清空，只保留在新摘要与最终申请里。
         db.prepare(
           `UPDATE exchange_summaries
               SET superseded_at = ?, reason_note = NULL
-            WHERE order_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
-        ).run(input.now, input.orderId);
+            WHERE visitor_id = ? AND order_id = ? AND item_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
+        ).run(input.now, input.visitorId, input.orderId, itemId);
 
         // 写入新摘要，绑定会话摘要、原因、商品状态与有效期供确认时复核。
         // 关联标识随摘要留存，确认请求即使换了一轮对话也能回查到同一办理。
         // 说明随原因一起写入摘要，确认时从摘要还原，不依赖页面在确认时重发。
         db.prepare(
           `INSERT INTO exchange_summaries
-             (confirmation_id, token_hash, visitor_id, order_id, reason, reason_note,
+             (confirmation_id, token_hash, visitor_id, order_id, item_id, reason, reason_note,
               item_intact, accessories_complete, original_packaging, gift_complete,
               flow_trace_id, created_at, expires_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           confirmationId,
           input.tokenHash,
           input.visitorId,
           input.orderId,
+          itemId,
           input.reason,
           input.reasonNote ?? null,
           toSqliteBoolean(input.declaration.itemIntact),
           toSqliteBoolean(input.declaration.accessoriesComplete),
           toSqliteBoolean(input.declaration.originalPackaging),
           toSqliteBoolean(input.declaration.giftComplete),
-          input.flowId ?? null,
+          flowId,
           input.now,
           expiresAt
         );
+        if (input.flow) {
+          db.prepare(`
+            UPDATE exchange_flows SET step = 'confirmation', confirmation_id = ?, expires_at = ?,
+              interaction_id = ?, updated_at = ?, flow_trace_id = ?, needs_review = 0,
+              item_intact = ?, accessories_complete = ?, original_packaging = ?, gift_complete = ?
+            WHERE visitor_id = ? AND order_id = ? AND item_id = ?
+          `).run(confirmationId, expiresAt, createInteractionId(), input.now, flowId,
+            toSqliteBoolean(input.declaration.itemIntact),
+            toSqliteBoolean(input.declaration.accessoriesComplete),
+            toSqliteBoolean(input.declaration.originalPackaging),
+            toSqliteBoolean(input.declaration.giftComplete),
+            input.visitorId, input.orderId, itemId);
+        }
 
         db.exec('COMMIT');
         return { confirmationId, expiresAt };
@@ -352,9 +392,14 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
       }
     },
 
-    findExchangeApplication(visitorId, orderId) {
-      const row = findOwnedApplication.get(orderId, visitorId);
+    findExchangeApplication(visitorId, orderId, itemId) {
+      const selected = itemId ?? findSoleItem.get(visitorId, orderId)?.item_id;
+      const row = typeof selected === 'string' ? findOwnedApplication.get(visitorId, orderId, selected) : undefined;
       return row ? toApplication(row) : null;
+    },
+
+    findExchangeApplications(visitorId, orderId) {
+      return findOwnedApplications.all(visitorId, orderId).map(toApplication);
     },
 
     countApplications(orderId) {
@@ -383,9 +428,7 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
       try {
         // 等锁期间会话可能失效，回读原回执也必须先验证当前访客。
         const now = input.clock();
-        const session = db.prepare(
-          'SELECT 1 FROM demo_sessions WHERE token_hash = ? AND visitor_id = ? AND expires_at > ?'
-        ).get(input.tokenHash, input.visitorId, now);
+        const session = hasActiveSession.get(input.tokenHash, input.visitorId, now);
         if (!session) {
           db.exec('COMMIT');
           return { outcome: 'session_required' };
@@ -393,10 +436,14 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
 
         // 已完成的确认直接返回原申请，响应丢失后的重试因此安全；
         // 但必须先校验归属，避免其他访客凭确认标识拿到他人回执。
+        const summary = findSummary.get(input.confirmationId);
         const existing = findApplicationByConfirmation.get(input.confirmationId);
         if (existing) {
           db.exec('COMMIT');
-          if (String(existing.visitor_id) !== input.visitorId) {
+          if (
+            existing.visitor_id !== input.visitorId || summary?.token_hash !== input.tokenHash ||
+            summary.order_id !== existing.order_id || summary.item_id !== existing.item_id
+          ) {
             return { outcome: 'invalid_confirmation' };
           }
           const flowId = flowIdOf(input.confirmationId);
@@ -410,10 +457,9 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         }
 
         // 已提交的幂等回执优先；新确认在同一写事务中检查交接状态。
-        if (db.prepare("SELECT 1 FROM handoff_tickets WHERE visitor_id = ? AND state IN ('waiting', 'in_progress')").get(input.visitorId)) {
+        if (hasActiveHandoff.get(input.visitorId)) {
           throw new Error('handoff_active');
         }
-        const summary = findSummary.get(input.confirmationId);
         if (
           !summary ||
           String(summary.token_hash) !== input.tokenHash ||
@@ -425,6 +471,7 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         }
 
         const orderId = String(summary.order_id);
+        const itemId = String(summary.item_id);
         // 摘要上的关联标识随首次写入一起回传，供确认轨迹与办理轨迹对齐。
         const summaryFlowId =
           summary.flow_trace_id === null || summary.flow_trace_id === undefined
@@ -433,25 +480,9 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
         // 申请采用摘要中的说明，确认请求无法替换；历史摘要的空值不生成说明字段。
         const summaryReasonNote = reasonNoteOf(summary);
 
-        // 同一订单已有申请时复用原结果，保持「一单一申请」；归属不符按无效确认处理。
-        const applicationForOrder = findApplicationByOrder.get(orderId);
-        if (applicationForOrder) {
-          db.exec('COMMIT');
-          if (String(applicationForOrder.visitor_id) !== input.visitorId) {
-            return { outcome: 'invalid_confirmation' };
-          }
-          const flowId = flowIdOf(input.confirmationId);
-          return {
-            outcome: 'submitted',
-            application: toApplication(applicationForOrder),
-            firstWrite: false,
-            ...(flowId ? { flowId } : {})
-          };
-        }
-
         // 已验证摘要归属且没有原换货结果时，先说明已经提交的退货冲突。
         // 退货工具在同一数据库用写事务复核换货申请；先提交的一方才会写入。
-        if (submittedReturn.get(orderId, input.visitorId)) {
+        if (submittedReturn.get(input.visitorId, orderId, itemId)) {
           clearIneligibleNote.run(input.confirmationId);
           db.exec('COMMIT');
           return {
@@ -481,16 +512,30 @@ reason: 'return_exists',
           return { outcome: 'expired', ...(summaryFlowId ? { flowId: summaryFlowId } : {}) };
         }
 
-        // 订单不存在或不属于该访客时按未找到处理，不泄露订单归属。
-        const order = findOrderState.get(orderId);
-        if (!order || String(order.visitor_id) !== input.visitorId) {
+        // 对话摘要必须仍对应当前流程；表单摘要只能在没有当前对话办理时首次提交。
+        const current = findFlowRow.get(input.visitorId);
+        const flowMatches = current?.order_id === orderId && current.item_id === itemId &&
+          current.flow_trace_id === summary.flow_trace_id && current.step === 'confirmation' &&
+          current.confirmation_id === input.confirmationId &&
+          current.expires_at === summary.expires_at && current.needs_review === 0;
+        if (
+          (summaryFlowId ? !flowMatches : Boolean(current)) ||
+          findOwnedApplication.get(input.visitorId, orderId, itemId)
+        ) {
+          db.exec('COMMIT');
+          return { outcome: 'superseded', ...(summaryFlowId ? { flowId: summaryFlowId } : {}) };
+        }
+
+        // 同时复核访客、原单号和明细，不能用相邻行的签收和业务结果代替。
+        const order = findOrderState.get(input.visitorId, orderId, itemId);
+        if (!order) {
           db.exec('COMMIT');
           return { outcome: 'not_found', ...(summaryFlowId ? { flowId: summaryFlowId } : {}) };
         }
 
         // 预览与确认之间可能跨过期限或订单状态变化，以写入时刻重新判断。
         const eligibility = evaluateExchangeEligibility({
-          signedAt: order.signed_at === null ? null : Number(order.signed_at),
+          signedAt: order.status === '已签收' && order.signed_at !== null ? Number(order.signed_at) : null,
           now,
           declaration: {
             itemIntact: Number(summary.item_intact) === 1,
@@ -514,13 +559,14 @@ reason: 'return_exists',
         const applicationId = createApplicationId();
         db.prepare(
           `INSERT INTO exchange_applications
-             (application_id, confirmation_id, visitor_id, order_id, reason, reason_note, status, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'submitted', ?)`
+             (application_id, confirmation_id, visitor_id, order_id, item_id, reason, reason_note, status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'submitted', ?)`
         ).run(
           applicationId,
           input.confirmationId,
           input.visitorId,
           orderId,
+          itemId,
           String(summary.reason),
           summaryReasonNote ?? null,
           now
@@ -530,60 +576,21 @@ reason: 'return_exists',
           'UPDATE exchange_summaries SET consumed_at = ?, reason_note = NULL WHERE confirmation_id = ?'
         ).run(now, input.confirmationId);
 
-        // 已提交后不再保留对话办理进度；恢复时直接返回已受理的申请。
-        db.prepare('DELETE FROM exchange_flows WHERE visitor_id = ?').run(input.visitorId);
+        // 只删除与本确认绑定的进度，旧回执重试不影响当前办理。
+        db.prepare(`DELETE FROM exchange_flows WHERE visitor_id = ? AND order_id = ? AND item_id = ? AND confirmation_id = ?`)
+          .run(input.visitorId, orderId, itemId, input.confirmationId);
 
+        const saved = findApplicationByConfirmation.get(input.confirmationId);
+        if (!saved) throw new Error('换货申请写入后无法读取原明细。');
         db.exec('COMMIT');
         return {
           outcome: 'submitted',
-          application: {
-            applicationId,
-            status: 'submitted',
-            ...(summaryReasonNote ? { reasonNote: summaryReasonNote } : {})
-          },
+          application: toApplication(saved),
           firstWrite: true,
           ...(summaryFlowId ? { flowId: summaryFlowId } : {})
         };
       } catch (error) {
         db.exec('ROLLBACK');
-
-        // 唯一约束兜底：并发写入方已提交同一确认或同一订单时，返回已存在的结果。
-        // 与主路径一致，命中已有申请时先校验归属，不向其他访客泄露回执。
-        if (isUniqueConstraintError(error)) {
-          const existing = findApplicationByConfirmation.get(input.confirmationId);
-          if (existing) {
-            if (String(existing.visitor_id) !== input.visitorId) {
-              return { outcome: 'invalid_confirmation' };
-            }
-            const flowId = flowIdOf(input.confirmationId);
-            return {
-              outcome: 'submitted',
-              application: toApplication(existing),
-              firstWrite: false,
-              ...(flowId ? { flowId } : {})
-            };
-          }
-          const summary = findSummary.get(input.confirmationId);
-          if (
-            summary &&
-            String(summary.visitor_id) === input.visitorId &&
-            String(summary.token_hash) === input.tokenHash
-          ) {
-            const applicationForOrder = findApplicationByOrder.get(String(summary.order_id));
-            if (
-              applicationForOrder &&
-              String(applicationForOrder.visitor_id) === input.visitorId
-            ) {
-              const flowId = flowIdOf(input.confirmationId);
-              return {
-                outcome: 'submitted',
-                application: toApplication(applicationForOrder),
-                firstWrite: false,
-                ...(flowId ? { flowId } : {})
-              };
-            }
-          }
-        }
 
         throw error;
       }
@@ -595,6 +602,11 @@ reason: 'return_exists',
       const flowId = createFlowId();
       db.exec('BEGIN IMMEDIATE');
       try {
+        const current = findFlowRow.get(input.visitorId);
+        if (current) {
+          db.exec('COMMIT');
+          return String(current.interaction_id ?? '');
+        }
         // 重新发起即作废该访客尚未提交的摘要，避免旧确认沿用旧原因和运费条件提交。
         // 作废快照不再保存说明。
         db.prepare(
@@ -603,25 +615,11 @@ reason: 'return_exists',
             WHERE visitor_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
         ).run(input.now, input.visitorId);
 
-        // 同一访客重新发起时重置已有进度，但始终绑定当前会话的订单。
+        // 已有进度只能显式取消；新步骤由重核后的订单与明细绑定。
         db.prepare(
-          `INSERT INTO exchange_flows (visitor_id, order_id, step, interaction_id, flow_trace_id, updated_at)
-           VALUES (?, ?, 'reason', ?, ?, ?)
-           ON CONFLICT(visitor_id) DO UPDATE SET
-             order_id = excluded.order_id,
-             step = 'reason',
-             reason = NULL,
-             reason_note = NULL,
-             item_intact = 0,
-             accessories_complete = 0,
-             original_packaging = 0,
-             gift_complete = 0,
-             interaction_id = excluded.interaction_id,
-             flow_trace_id = excluded.flow_trace_id,
-             confirmation_id = NULL,
-             expires_at = NULL,
-             updated_at = excluded.updated_at`
-        ).run(input.visitorId, input.orderId, interactionId, flowId, input.now);
+          `INSERT INTO exchange_flows (visitor_id, order_id, item_id, step, interaction_id, flow_trace_id, updated_at)
+           VALUES (?, ?, ?, 'reason', ?, ?, ?)`
+        ).run(input.visitorId, input.orderId, input.itemId, interactionId, flowId, input.now);
 
         db.exec('COMMIT');
         return interactionId;
@@ -640,14 +638,15 @@ reason: 'return_exists',
           return { outcome: 'invalid' };
         }
         const orderId = String(flow.order_id);
+        const itemId = String(flow.item_id);
         // 已受理只回原回执：确认先成功时修改不能重新开启一笔。
-        const application = findOwnedApplication.get(orderId, visitorId);
+        const application = findOwnedApplication.get(visitorId, orderId, itemId);
         if (application) {
           db.exec('COMMIT');
           return { outcome: 'already_submitted', application: toApplication(application) };
         }
         // 人工接管期间禁止一切推进与撤销；触发既有交接守卫。
-        if (db.prepare("SELECT 1 FROM handoff_tickets WHERE visitor_id = ? AND state IN ('waiting', 'in_progress')").get(visitorId)) {
+        if (hasActiveHandoff.get(visitorId)) {
           throw new Error('handoff_active');
         }
 
@@ -675,6 +674,7 @@ reason: 'return_exists',
             !summary ||
             String(summary.visitor_id) !== visitorId ||
             String(summary.order_id) !== orderId ||
+            String(summary.item_id) !== itemId ||
             summary.superseded_at !== null ||
             summary.consumed_at !== null ||
             Number(summary.expires_at) <= now
@@ -684,19 +684,19 @@ reason: 'return_exists',
           }
         }
 
-        // 同一写事务里作废该访客所有未消费摘要，并撤销下游申报与失效说明。
+        // 同一写事务作废当前明细的未消费摘要，并撤销下游申报与失效说明。
         db.prepare(
           `UPDATE exchange_summaries
               SET superseded_at = ?, reason_note = NULL
-            WHERE visitor_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
-        ).run(now, visitorId);
+            WHERE visitor_id = ? AND order_id = ? AND item_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
+        ).run(now, visitorId, orderId, itemId);
         const interactionId = createInteractionId();
         db.prepare(
           `UPDATE exchange_flows
               SET step = 'reason', reason = NULL, reason_note = NULL,
                   item_intact = 0, accessories_complete = 0,
                   original_packaging = 0, gift_complete = 0,
-                  confirmation_id = NULL, expires_at = NULL,
+                  confirmation_id = NULL, expires_at = NULL, needs_review = 0,
                   interaction_id = ?, updated_at = ?
             WHERE visitor_id = ?`
         ).run(interactionId, now, visitorId);
@@ -723,13 +723,14 @@ reason: 'return_exists',
           return { outcome: 'invalid' };
         }
         const orderId = String(flow.order_id);
+        const itemId = String(flow.item_id);
         // 已受理或并发提交时只回当前状态，不重开办理、不写第二笔申请。
-        if (findOwnedApplication.get(orderId, visitorId)) {
+        if (findOwnedApplication.get(visitorId, orderId, itemId)) {
           db.exec('COMMIT');
           return { outcome: 'invalid' };
         }
         // 人工接管期间禁止恢复；沿用与其他写操作相同的交接守卫。
-        if (db.prepare("SELECT 1 FROM handoff_tickets WHERE visitor_id = ? AND state IN ('waiting', 'in_progress')").get(visitorId)) {
+        if (hasActiveHandoff.get(visitorId)) {
           throw new Error('handoff_active');
         }
 
@@ -737,9 +738,9 @@ reason: 'return_exists',
         db.prepare(
           `UPDATE exchange_summaries
               SET superseded_at = ?, reason_note = NULL
-            WHERE visitor_id = ? AND order_id = ?
+            WHERE visitor_id = ? AND order_id = ? AND item_id = ?
               AND superseded_at IS NULL AND consumed_at IS NULL`
-        ).run(now, visitorId, orderId);
+        ).run(now, visitorId, orderId, itemId);
 
         const interactionId = createInteractionId();
         const flowId = createFlowId();
@@ -748,7 +749,7 @@ reason: 'return_exists',
               SET step = 'reason', reason = NULL, reason_note = NULL,
                   item_intact = 0, accessories_complete = 0,
                   original_packaging = 0, gift_complete = 0,
-                  confirmation_id = NULL, expires_at = NULL,
+                  confirmation_id = NULL, expires_at = NULL, needs_review = 0,
                   interaction_id = ?, flow_trace_id = ?, updated_at = ?
             WHERE visitor_id = ?`
         ).run(interactionId, flowId, now, visitorId);
@@ -763,6 +764,16 @@ reason: 'return_exists',
 
     findFlow(visitorId) {
       const row = findFlowRow.get(visitorId);
+      return row ? toFlow(row) : null;
+    },
+
+    reopenLegacyFlow(flow, now) {
+      const row = db.prepare(`
+        UPDATE exchange_flows SET step = 'declaration', confirmation_id = NULL, expires_at = NULL,
+          needs_review = 0, interaction_id = ?, updated_at = ?
+        WHERE visitor_id = ? AND order_id = ? AND item_id = ? AND confirmation_id = ? AND needs_review = 1
+        RETURNING *
+      `).get(createInteractionId(), now, flow.visitorId, flow.orderId, flow.itemId, flow.confirmationId);
       return row ? toFlow(row) : null;
     },
 
@@ -788,33 +799,6 @@ reason: 'return_exists',
         `UPDATE exchange_flows SET interaction_id = ?, updated_at = ? WHERE visitor_id = ?`
       ).run(interactionId, now, visitorId);
       return interactionId;
-    },
-
-    setFlowDeclaration(visitorId, declaration, now) {
-      db.prepare(
-        `UPDATE exchange_flows
-            SET item_intact = ?, accessories_complete = ?, original_packaging = ?,
-                gift_complete = ?, updated_at = ?
-          WHERE visitor_id = ?`
-      ).run(
-        toSqliteBoolean(declaration.itemIntact),
-        toSqliteBoolean(declaration.accessoriesComplete),
-        toSqliteBoolean(declaration.originalPackaging),
-        toSqliteBoolean(declaration.giftComplete),
-        now,
-        visitorId
-      );
-    },
-
-    setFlowConfirmation(visitorId, confirmationId, expiresAt, now) {
-      // 进入确认步骤时更换交互标识，申报步骤的旧按钮随之失效。
-      const interactionId = createInteractionId();
-      db.prepare(
-        `UPDATE exchange_flows
-            SET step = 'confirmation', confirmation_id = ?, expires_at = ?,
-                interaction_id = ?, updated_at = ?
-          WHERE visitor_id = ?`
-      ).run(confirmationId, expiresAt, interactionId, now, visitorId);
     },
 
     clearFlow(visitorId) {

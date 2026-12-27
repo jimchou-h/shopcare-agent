@@ -155,6 +155,36 @@ async function reachSummary(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('顾客在对话里办理换货', () => {
+  it('办理步骤、确认摘要及回执展示同一笔订单内已选的商品行', async () => {
+    if (summaryResponse.status !== 'exchange_flow' || summaryResponse.outcome !== 'summary') throw new Error('缺少换货摘要');
+    const item = { itemId: 'fixture-item-second', productName: 'L1 Pro 蓝牙耳机', skuId: 'l1-pro', lineNumber: 2 };
+    const fetchMock = mockConversation([
+      { ...reasonStep, item },
+      { ...declarationStep, item },
+      {
+        ...summaryResponse,
+        summary: { ...summaryResponse.summary, productName: item.productName, item }
+      }
+    ], {
+      ...submittedResponse,
+      application: { ...submittedResponse.application, orderId: demoOrder.orderId, item }
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '领取示例订单' }));
+    await reachSummary(user);
+    expect(screen.getAllByTestId('exchange-step-item')).toHaveLength(2);
+    for (const step of screen.getAllByTestId('exchange-step-item')) {
+      expect(step).toHaveTextContent('第 2 件 · L1 Pro 蓝牙耳机');
+    }
+    expect(screen.getByTestId('exchange-summary-item')).toHaveTextContent('第 2 件 · L1 Pro 蓝牙耳机');
+    await user.click(screen.getByRole('button', { name: '确认提交' }));
+    expect(await screen.findByTestId('exchange-receipt-item')).toHaveTextContent(
+      `${demoOrder.orderId} · 第 2 件 · L1 Pro 蓝牙耳机`
+    );
+  });
+
   it('逐轮补充原因和申报，摘要展示订单、运费、出处并可确认提交', async () => {
     const fetchMock = mockConversation([reasonStep, declarationStep, summaryResponse]);
     vi.stubGlobal('fetch', fetchMock);

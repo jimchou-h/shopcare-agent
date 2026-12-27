@@ -1,17 +1,25 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
+import type { OrderItem } from '../../shared/orders.js';
+import type { PurchaseTarget } from '../../shared/purchases.js';
 import type { ReturnDelegation, ReturnToolResult } from '../orders-mcp/return-tool.js';
 import { checkReturnOrder } from './eligibility.js';
 
-export type ReturnOperationBinding = Pick<ReturnDelegation, 'visitorId' | 'orderId' | 'operationId' | 'fingerprint'>;
+export type ReturnOperationBinding = Pick<ReturnDelegation, 'visitorId' | 'orderId' | 'itemId' | 'operationId' | 'fingerprint'>;
+
+interface ReturnReceipt {
+  applicationId: string;
+  orderId: string;
+  item: OrderItem;
+}
 
 type AuthorizationResult =
   | { status: 'authorized'; binding: ReturnOperationBinding }
   | { status: 'rejected'; reason: 'session_required' | 'confirmation_unavailable' | 'handoff_active' };
 
 type ReturnRecovery =
-  | { status: 'submitted'; applicationId: string }
-  | { status: 'pending'; confirmationId: string }
+  | ({ status: 'submitted' } & ReturnReceipt)
+  | { status: 'pending'; confirmationId: string; orderId: string; item: OrderItem }
   | { status: 'ineligible'; reason: NonNullable<ReturnType<typeof checkReturnOrder>> };
 
 interface AuthorizationInput {
@@ -22,83 +30,122 @@ interface AuthorizationInput {
 
 export interface ReturnSubmissionStore {
   /** 仅原有效会话可回读持久回执，申请期限和当前办理状态不影响只读结果。 */
-  findReceipt: (tokenHash: string, now: number, applicationId: string) => string | null;
-  /** 区分已写入回执与待核对确认。换货已提交时，只结束仍匹配原确认的退货草稿。 */
+  findReceipt: (tokenHash: string, now: number, applicationId: string) => ReturnReceipt | null;
+  findReceiptForItem: (
+    tokenHash: string, now: number, target: PurchaseTarget
+  ) => ReturnReceipt | null;
+  /** 当前草稿优先。只有没有进行中的办理时才查看最近完成的申请。 */
   recover: (tokenHash: string, now: number) => ReturnRecovery | null;
-  /**
-   * 从当前同源顾客的确认中确定唯一操作。授权事务应在向工具发请求前结束；
-   * 任一待授权字段变化都会要求新的确认。
-   */
   authorize: (input: AuthorizationInput) => AuthorizationResult;
-  /**
-   * 按已经校验的短期写委托提交。首次写入和唯一业务回执在同一 SQLite 事务中完成。
-   * 现有回执在有效原会话内可重复读取。
-   */
+  /** 写锁内再次核对委托、授权、明细归属、资格及同明细冲突。 */
   submit: (delegation: ReturnDelegation, now: () => number) => ReturnToolResult;
 }
 
+type Row = Record<string, SQLOutputValue>;
+
+function receiptFrom(row: Row | undefined): ReturnReceipt | null {
+  if (!row) return null;
+  return {
+    applicationId: String(row.application_id),
+    orderId: String(row.order_id),
+    item: itemFrom(row)
+  };
+}
+
+function itemFrom(row: Row): OrderItem {
+  return {
+    itemId: String(row.item_id),
+    skuId: row.sku_id === null ? null : String(row.sku_id),
+    productName: String(row.product_name),
+    lineNumber: Number(row.line_number)
+  };
+}
+function authorizationFingerprint(
+  operationId: string, confirmationId: string, visitorId: string, orderId: string,
+  tokenHash: string, expiresAt: number, itemId?: string
+): string {
+  const target = itemId === undefined ? [orderId] : [orderId, itemId];
+  return createHash('sha256')
+    .update(JSON.stringify([operationId, confirmationId, visitorId, ...target, tokenHash, 'no_reason', 'complete', expiresAt]))
+    .digest('hex');
+}
+
 export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionStore {
-  const activeSession = db.prepare(`
-    SELECT visitor_id, order_id FROM demo_sessions WHERE token_hash = ? AND expires_at > ?
-  `);
+  const activeSession = db.prepare('SELECT visitor_id FROM demo_sessions WHERE token_hash = ? AND expires_at > ?');
   const activeHandoff = db.prepare(`
     SELECT 1 FROM handoff_tickets WHERE visitor_id = ? AND state IN ('waiting', 'in_progress')
   `);
   const activeSummary = db.prepare(`
-    SELECT expires_at, paused_handoff_id FROM return_flows
-    WHERE confirmation_id = ? AND token_hash = ? AND visitor_id = ? AND order_id = ?
-      AND step = 'confirmation' AND reason = 'no_reason' AND condition = 'complete'
+    SELECT f.order_id, f.item_id, f.expires_at, f.paused_handoff_id
+    FROM return_flows f
+    JOIN demo_orders o ON o.order_id = f.order_id AND o.visitor_id = f.visitor_id
+    JOIN demo_order_items i ON i.order_id = f.order_id AND i.item_id = f.item_id
+    WHERE f.confirmation_id = ? AND f.token_hash = ? AND f.visitor_id = ?
+      AND f.step = 'confirmation' AND f.reason = 'no_reason' AND f.condition = 'complete' AND f.needs_review = 0
   `);
   const previousAuthorization = db.prepare(`
-    SELECT operation_id, fingerprint FROM return_authorizations
-    WHERE confirmation_id = ? AND token_hash = ? AND visitor_id = ? AND order_id = ?
+    SELECT operation_id, order_id, item_id, fingerprint, revoked_at FROM return_authorizations
+    WHERE confirmation_id = ? AND token_hash = ? AND visitor_id = ?
   `);
   const insertAuthorization = db.prepare(`
     INSERT INTO return_authorizations
-      (operation_id, confirmation_id, visitor_id, order_id, token_hash, reason, condition, expires_at, fingerprint)
-    VALUES (?, ?, ?, ?, ?, 'no_reason', 'complete', ?, ?)
+      (operation_id, confirmation_id, visitor_id, order_id, item_id, token_hash, reason, condition, expires_at, fingerprint)
+    VALUES (?, ?, ?, ?, ?, ?, 'no_reason', 'complete', ?, ?)
   `);
   const boundAuthorization = db.prepare(`
-    SELECT confirmation_id, token_hash, expires_at FROM return_authorizations
+    SELECT confirmation_id, item_id, token_hash, expires_at, revoked_at FROM return_authorizations
     WHERE operation_id = ? AND visitor_id = ? AND order_id = ? AND fingerprint = ?
   `);
-  const applicationForOperation = db.prepare('SELECT application_id FROM return_applications WHERE operation_id = ?');
-  const submissionForSession = db.prepare(`
-    SELECT application.application_id, authorization.confirmation_id, session.visitor_id, session.order_id,
-      demo_order.status, demo_order.signed_at,
-      EXISTS (SELECT 1 FROM exchange_applications WHERE order_id = session.order_id) AS has_exchange
-    FROM demo_sessions session
-    JOIN demo_orders demo_order ON demo_order.order_id = session.order_id AND demo_order.visitor_id = session.visitor_id
-    JOIN return_authorizations authorization ON authorization.token_hash = session.token_hash
-      AND authorization.order_id = session.order_id AND authorization.visitor_id = session.visitor_id
-    LEFT JOIN return_applications application ON application.operation_id = authorization.operation_id
-      AND application.order_id = session.order_id AND application.visitor_id = session.visitor_id
-    LEFT JOIN return_flows flow ON flow.confirmation_id = authorization.confirmation_id
-      AND flow.order_id = session.order_id AND flow.visitor_id = session.visitor_id AND flow.token_hash = session.token_hash
-    WHERE session.token_hash = ? AND session.expires_at > ?
-      AND (? IS NULL OR application.application_id = ?)
-      AND (application.application_id IS NOT NULL OR (
-        flow.step = 'confirmation' AND flow.paused_handoff_id IS NULL AND authorization.expires_at > ?
-      ))
-    ORDER BY application.application_id IS NULL
-    LIMIT 1
+  const applicationForOperation = db.prepare(`
+    SELECT application_id FROM return_applications WHERE operation_id = ? AND visitor_id = ? AND order_id = ? AND item_id = ?
   `);
-  const applicationForOrder = db.prepare('SELECT 1 FROM return_applications WHERE order_id = ?');
-  const exchangeForOrder = db.prepare('SELECT 1 FROM exchange_applications WHERE order_id = ?');
-  const orderState = db.prepare('SELECT status, signed_at FROM demo_orders WHERE order_id = ? AND visitor_id = ?');
+  const receipt = `
+    SELECT a.application_id, a.order_id, a.item_id, i.sku_id, i.product_name, i.line_number
+    FROM demo_sessions s
+    JOIN return_authorizations w ON w.token_hash = s.token_hash AND w.visitor_id = s.visitor_id
+    JOIN return_applications a ON a.operation_id = w.operation_id AND a.visitor_id = w.visitor_id
+      AND a.order_id = w.order_id AND a.item_id = w.item_id
+    JOIN demo_order_items i ON i.order_id = a.order_id AND i.item_id = a.item_id
+    WHERE s.token_hash = ? AND s.expires_at > ?
+  `;
+  const receiptById = db.prepare(`${receipt} AND a.application_id = ?`);
+  const receiptByItem = db.prepare(`${receipt} AND a.order_id = ? AND a.item_id = ?`);
+  const latestReceipt = db.prepare(`${receipt} ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1`);
+  const currentFlow = db.prepare(`
+    SELECT f.order_id, f.item_id, f.confirmation_id, o.status, o.signed_at, i.sku_id, i.product_name, i.line_number,
+      EXISTS (SELECT 1 FROM exchange_applications e WHERE e.order_id = f.order_id AND e.item_id = f.item_id) AS has_exchange,
+      exists (SELECT 1 FROM return_authorizations w
+        WHERE w.confirmation_id = f.confirmation_id AND w.order_id = f.order_id AND w.item_id = f.item_id
+          AND w.token_hash = s.token_hash AND f.token_hash = s.token_hash
+          AND w.visitor_id = s.visitor_id AND w.revoked_at IS NULL
+          AND w.expires_at > ? AND f.step = 'confirmation' AND f.paused_handoff_id IS NULL AND f.needs_review = 0
+      ) AS pending
+    FROM demo_sessions s
+    JOIN return_flows f ON f.visitor_id = s.visitor_id
+    JOIN demo_orders o ON o.order_id = f.order_id AND o.visitor_id = f.visitor_id
+    LEFT JOIN demo_order_items i ON i.order_id = f.order_id AND i.item_id = f.item_id
+    WHERE s.token_hash = ? AND s.expires_at > ?
+  `);
+  const applicationForItem = db.prepare('SELECT 1 FROM return_applications WHERE order_id = ? AND item_id = ?');
+  const exchangeForItem = db.prepare('SELECT 1 FROM exchange_applications WHERE order_id = ? AND item_id = ?');
+  const orderState = db.prepare(`
+    SELECT o.status, o.signed_at FROM demo_orders o JOIN demo_order_items i USING (order_id)
+    WHERE o.order_id = ? AND i.item_id = ? AND o.visitor_id = ?
+  `);
   const insertApplication = db.prepare(`
-    INSERT INTO return_applications (application_id, operation_id, visitor_id, order_id, status, created_at)
-    VALUES (?, ?, ?, ?, 'submitted', ?)
+    INSERT INTO return_applications (application_id, operation_id, visitor_id, order_id, item_id, status, created_at)
+    VALUES (?, ?, ?, ?, ?, 'submitted', ?)
   `);
   const clearSummary = db.prepare(`
-    DELETE FROM return_flows WHERE visitor_id = ? AND confirmation_id = ?
+    DELETE FROM return_flows WHERE visitor_id = ? AND confirmation_id = ? AND order_id = ? AND item_id = ?
   `);
-  // 已提交换货使本订单的退货无法首次写入。只清除仍属于此次确认且未暂停的草稿。
   const clearConflictedSummary = db.prepare(`
     DELETE FROM return_flows
-    WHERE visitor_id = ? AND order_id = ? AND token_hash = ? AND confirmation_id = ?
+    WHERE visitor_id = ? AND order_id = ? AND item_id = ? AND token_hash = ? AND confirmation_id = ?
       AND paused_handoff_id IS NULL
-      AND EXISTS (SELECT 1 FROM exchange_applications WHERE order_id = return_flows.order_id)
+      AND EXISTS (
+        SELECT 1 FROM exchange_applications e WHERE e.order_id = return_flows.order_id AND e.item_id = return_flows.item_id
+      )
       AND NOT EXISTS (
         SELECT 1 FROM handoff_tickets WHERE visitor_id = return_flows.visitor_id AND state IN ('waiting', 'in_progress')
       )
@@ -116,104 +163,131 @@ export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionS
     }
   }
 
+  function eligibility(row: Row, now: number, hasExchange: boolean) {
+    return checkReturnOrder({
+      status: String(row.status),
+      signedAt: row.signed_at === null ? null : Number(row.signed_at)
+    }, now, hasExchange);
+  }
+
   return {
     findReceipt(tokenHash, now, applicationId) {
-      const row = submissionForSession.get(tokenHash, now, applicationId, applicationId, now);
-      return row ? String(row.application_id) : null;
+      return receiptFrom(receiptById.get(tokenHash, now, applicationId));
+    },
+    findReceiptForItem(tokenHash, now, target) {
+      return receiptFrom(receiptByItem.get(tokenHash, now, target.orderId, target.itemId));
     },
     recover(tokenHash, now) {
-      const row = submissionForSession.get(tokenHash, now, null, null, now);
-      if (!row) return null;
-      if (row.application_id !== null) return { status: 'submitted', applicationId: String(row.application_id) };
-      // 已写入的回执优先回读，未写入的原确认仍须满足当前订单资格。
-      const hasExchange = Boolean(row.has_exchange);
-      const denial = checkReturnOrder({
-        status: String(row.status),
-        signedAt: row.signed_at === null ? null : Number(row.signed_at)
-      }, now, hasExchange);
+      const flow = currentFlow.get(now, tokenHash, now);
+      if (!flow) {
+        const completed = receiptFrom(latestReceipt.get(tokenHash, now));
+        return completed ? { status: 'submitted', ...completed } : null;
+      }
+      if (!flow.pending) return null;
+      const orderId = String(flow.order_id);
+      const itemId = String(flow.item_id);
+      const confirmationId = String(flow.confirmation_id);
+      const hasExchange = Boolean(flow.has_exchange);
+      const denial = eligibility(flow, now, hasExchange);
       if (hasExchange) {
-        clearConflictedSummary.run(String(row.visitor_id), String(row.order_id), tokenHash, String(row.confirmation_id));
+        const visitorId = activeSession.get(tokenHash, now)?.visitor_id;
+        if (visitorId) {
+          clearConflictedSummary.run(visitorId, orderId, itemId, tokenHash, confirmationId);
+        }
       }
       return denial
         ? { status: 'ineligible', reason: denial }
-        : { status: 'pending', confirmationId: String(row.confirmation_id) };
+        : { status: 'pending', confirmationId, orderId, item: itemFrom(flow) };
     },
     authorize({ tokenHash, confirmationId, now: clock }) {
       return write(() => {
+        const unavailable = { status: 'rejected', reason: 'confirmation_unavailable' } as const;
         const now = clock();
         const session = activeSession.get(tokenHash, now);
         if (!session) return { status: 'rejected', reason: 'session_required' };
         const visitorId = String(session.visitor_id);
-        const orderId = String(session.order_id);
-        const previous = previousAuthorization.get(confirmationId, tokenHash, visitorId, orderId);
-        if (previous && applicationForOperation.get(String(previous.operation_id))) {
-          return {
-            status: 'authorized',
-            binding: { visitorId, orderId, operationId: String(previous.operation_id), fingerprint: String(previous.fingerprint) }
-          };
+        const previous = previousAuthorization.get(confirmationId, tokenHash, visitorId);
+        const binding = previous ? {
+          visitorId,
+          orderId: String(previous.order_id),
+          itemId: String(previous.item_id),
+          operationId: String(previous.operation_id),
+          fingerprint: String(previous.fingerprint)
+        } : undefined;
+        if (binding && applicationForOperation.get(
+          binding.operationId, visitorId, binding.orderId, binding.itemId
+        )) {
+          return { status: 'authorized', binding };
         }
+        if (previous && previous.revoked_at !== null) return unavailable;
         if (activeHandoff.get(visitorId)) return { status: 'rejected', reason: 'handoff_active' };
-        const summary = activeSummary.get(confirmationId, tokenHash, visitorId, orderId);
+        const summary = activeSummary.get(confirmationId, tokenHash, visitorId);
         if (summary?.paused_handoff_id) return { status: 'rejected', reason: 'handoff_active' };
-        // 已授权操作的真正期限由工具在写入时复核；有效的原操作仍用同一个 ID。
-        if (!summary || (!previous && Number(summary.expires_at) <= now)) {
-          return { status: 'rejected', reason: 'confirmation_unavailable' };
-        }
-        if (previous) {
-          return {
-            status: 'authorized',
-            binding: { visitorId, orderId, operationId: String(previous.operation_id), fingerprint: String(previous.fingerprint) }
-          };
+        if (!summary || (!previous && Number(summary.expires_at) <= now)) return unavailable;
+        const orderId = String(summary.order_id);
+        const itemId = String(summary.item_id);
+        if (binding) {
+          return binding.orderId === orderId && binding.itemId === itemId
+            ? { status: 'authorized', binding }
+            : unavailable;
         }
         const operationId = randomUUID();
         const expiresAt = Number(summary.expires_at);
-        // 固定顺序的摘要覆盖会话及申报，工具调用方无法替换已确认的商品条件。
-        const fingerprint = createHash('sha256')
-          .update(JSON.stringify([operationId, confirmationId, visitorId, orderId, tokenHash, 'no_reason', 'complete', expiresAt]))
-          .digest('hex');
-        insertAuthorization.run(operationId, confirmationId, visitorId, orderId, tokenHash, expiresAt, fingerprint);
-        return { status: 'authorized', binding: { visitorId, orderId, operationId, fingerprint } };
+        const fingerprint = authorizationFingerprint(
+          operationId, confirmationId, visitorId, orderId, tokenHash, expiresAt, itemId
+        );
+        insertAuthorization.run(
+          operationId, confirmationId, visitorId, orderId, itemId, tokenHash, expiresAt, fingerprint
+        );
+        return { status: 'authorized', binding: { visitorId, orderId, itemId, operationId, fingerprint } };
       });
     },
-    submit({ visitorId, orderId, operationId, fingerprint, expiresAt }, clock) {
+    submit(delegation, clock) {
+      const { visitorId, orderId, itemId: delegatedItem, operationId, fingerprint, expiresAt } =
+        delegation;
       return write(() => {
-        // 排队等待另一个写入方时也可能跨过会话、委托或申请的截止时间。
         const now = clock();
         if (expiresAt <= now) return { resultCode: 'invalid_delegation' };
+        const unavailable = { resultCode: 'confirmation_unavailable' } as const;
         const authorization = boundAuthorization.get(operationId, visitorId, orderId, fingerprint);
-        if (!authorization) return { resultCode: 'confirmation_unavailable' };
+        if (!authorization) return unavailable;
+        const itemId = String(authorization.item_id);
         const tokenHash = String(authorization.token_hash);
         const confirmationId = String(authorization.confirmation_id);
+        const authorizedUntil = Number(authorization.expires_at);
+        const expected = authorizationFingerprint(
+          operationId, confirmationId, visitorId, orderId, tokenHash, authorizedUntil, delegatedItem
+        );
+        // 原委托保留原指纹和回读能力。新委托必须精确匹配已授权行。
+        if (delegatedItem !== undefined && delegatedItem !== itemId) return unavailable;
+        if (delegatedItem === undefined && expected !== fingerprint) return unavailable;
         const session = activeSession.get(tokenHash, now);
-        if (!session || session.visitor_id !== visitorId || session.order_id !== orderId) {
-          return { resultCode: 'session_required' };
-        }
-
-        const existing = applicationForOperation.get(operationId);
+        if (session?.visitor_id !== visitorId) return { resultCode: 'session_required' };
+        const existing = applicationForOperation.get(operationId, visitorId, orderId, itemId);
         if (existing) return { resultCode: 'submitted', applicationId: String(existing.application_id) };
+        if (delegatedItem === undefined ||
+            authorization.revoked_at !== null || expected !== fingerprint) return unavailable;
         if (activeHandoff.get(visitorId)) return { resultCode: 'handoff_active' };
-        const summary = activeSummary.get(confirmationId, tokenHash, visitorId, orderId);
+        const summary = activeSummary.get(confirmationId, tokenHash, visitorId);
         if (summary?.paused_handoff_id) return { resultCode: 'handoff_active' };
-        if (!summary || Number(summary.expires_at) !== Number(authorization.expires_at)) {
-          return { resultCode: 'confirmation_unavailable' };
+        if (summary?.order_id !== orderId || summary.item_id !== itemId ||
+            Number(summary.expires_at) !== authorizedUntil) return unavailable;
+
+        const order = orderState.get(orderId, itemId, visitorId);
+        if (!order) return unavailable;
+        const hasExchange = Boolean(exchangeForItem.get(orderId, itemId));
+        const denial = eligibility(order, now, hasExchange);
+        if (hasExchange) {
+          clearConflictedSummary.run(visitorId, orderId, itemId, tokenHash, confirmationId);
         }
-
-        const order = orderState.get(orderId, visitorId);
-        if (!order) return { resultCode: 'confirmation_unavailable' };
-        const hasExchange = Boolean(exchangeForOrder.get(orderId));
-        const denial = checkReturnOrder({
-          status: String(order.status),
-          signedAt: order.signed_at === null ? null : Number(order.signed_at)
-        }, now, hasExchange);
-        if (hasExchange) clearConflictedSummary.run(visitorId, orderId, tokenHash, confirmationId);
         if (denial) return { resultCode: denial };
-        if (Number(authorization.expires_at) <= now) return { resultCode: 'confirmation_unavailable' };
-        if (applicationForOrder.get(orderId)) return { resultCode: 'return_exists' };
+        if (authorizedUntil <= now) return unavailable;
+        if (applicationForItem.get(orderId, itemId)) return { resultCode: 'return_exists' };
 
-        // 两个办理都在各自的写事务中看另一种申请，检查与写入之间不会插入并发事务。
+        // 两类办理在各自的 SQLite 写锁里核对同一明细，只允许一类申请成功。
         const applicationId = `RT-${randomBytes(9).toString('hex').toUpperCase()}`;
-        insertApplication.run(applicationId, operationId, visitorId, orderId, now);
-        clearSummary.run(visitorId, confirmationId);
+        insertApplication.run(applicationId, operationId, visitorId, orderId, itemId, now);
+        clearSummary.run(visitorId, confirmationId, orderId, itemId);
         return { resultCode: 'submitted', applicationId };
       });
     }

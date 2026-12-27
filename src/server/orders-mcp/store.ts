@@ -1,5 +1,6 @@
 import { orderToolOrderSchema, type OrderToolOrder } from '../../shared/order-tool.js';
 import { openDatabase } from '../db/database.js';
+import { createOrdersReadStore } from '../orders/read-store.js';
 
 /** 工具进程只需要一条只读查询，不暴露会话、换货等写能力。 */
 export interface OrderLookup {
@@ -15,24 +16,12 @@ export interface OrderLookup {
  */
 export function createOrderLookup(options: { databasePath: string }): OrderLookup {
   const db = openDatabase(options.databasePath, { readOnly: true });
-  const findOrder = db.prepare(`
-    SELECT order_id, product_name, status
-    FROM demo_orders
-    WHERE order_id = ? AND visitor_id = ?
-  `);
+  const { findOrder } = createOrdersReadStore(db);
 
   return {
     findOrder(visitorId, orderId) {
-      const row = findOrder.get(orderId, visitorId);
-      if (!row) {
-        return null;
-      }
-      // 字段映射与对外 schema 共用，避免工具返回未审查的数据库列。
-      return orderToolOrderSchema.parse({
-        orderId: String(row.order_id),
-        productName: String(row.product_name),
-        status: String(row.status)
-      });
+      const order = findOrder(visitorId, orderId);
+      return order ? orderToolOrderSchema.parse(order) : null;
     },
     close() {
       db.close();

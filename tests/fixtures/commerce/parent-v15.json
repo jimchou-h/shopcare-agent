@@ -1,0 +1,248 @@
+{
+  "parent": "6af737c",
+  "now": 1797040800000,
+  "counts": {
+    "readCalls": 3,
+    "writeCalls": 3,
+    "classifyCalls": 1,
+    "generationCalls": 0
+  },
+  "routes": {
+    "claim": {
+      "status": "claimed",
+      "order": {
+        "orderId": "SC-T5XA32YHJQ27",
+        "productName": "轻量通勤双肩包",
+        "status": "已签收"
+      }
+    },
+    "pending": {
+      "status": "order_query",
+      "outcome": "number_required",
+      "message": "请提供要查询的订单号，例如「查订单 SC-XXXXXXXXXXXX」。"
+    },
+    "bare": {
+      "status": "order_query",
+      "outcome": "found",
+      "order": {
+        "orderId": "SC-T5XA32YHJQ27",
+        "productName": "轻量通勤双肩包",
+        "status": "已签收"
+      }
+    },
+    "foreign": {
+      "status": "order_query",
+      "outcome": "not_found",
+      "message": "未找到可查询的订单。"
+    }
+  },
+  "other": {
+    "cookie": "shopcare_demo_session=anbuuyd3WHOF4P9ofaf5x9PKU7-aieltyvWG8WiQqTE",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-NA7QBSLABKPN",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    }
+  },
+  "pending": {
+    "cookie": "shopcare_demo_session=sYT1Zh34mTYANZqF31acV3vVm7qhQqFYFkbdbr-K_EI",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-3XK5GAZWCGU2",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    }
+  },
+  "expired": {
+    "cookie": "shopcare_demo_session=mYXbUSVPyCecPYVvk8RqoM_rffjMD76KjP7IfFvtD9Q",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-JB6E5EPZ8FR4",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    }
+  },
+  "unknownProduct": {
+    "cookie": "shopcare_demo_session=JkLmJe7oQk8XzTCP6zKZgPmWQ1CEuhgpOWWtbD0iMJg",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-AWA6333C9WXF",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    }
+  },
+  "exchangeFlowDraft": {
+    "cookie": "shopcare_demo_session=ZvqE4rNq2ga7ciKD6RVCa4a72NQhjF1iOce54U97Gdk",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-HRJ5E9EK5VWY",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    }
+  },
+  "exchangeFlowDeclaration": {
+    "cookie": "shopcare_demo_session=mSx2LJjYfHwtNQaY8BVnzuydby30FvSupsqnRs7kGK0",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-7FJ38J9B8XGX",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    }
+  },
+  "exchangeFlowConfirmation": {
+    "cookie": "shopcare_demo_session=-CzP31eJm4CLGYMyNz7kySumMNkw34BrE_QSL9o12Z0",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-HB6U7KDQ337A",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    },
+    "confirmationId": "wxOwRg1_Da5QKFdUqcmnkwnw"
+  },
+  "address": {
+    "cookie": "shopcare_demo_session=KSeVnnu3OtnShm8YTBGQpmS8Iza1I5i34au6V7R79O8",
+    "status": "submitted",
+    "order": {
+      "orderId": "SC-5SL772MACPD9",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    },
+    "confirmationId": "fSUOcOpcBEzy3SocXJE4ElJ9",
+    "changeId": "AD-TEZBNNCF7ECH"
+  },
+  "handoff": {
+    "cookie": "shopcare_demo_session=Bq6wZ4WNcMjB9Dl-j0fu3mCkJ6BEsQco7t7khxwXk8A",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-FGTCLTJW5RG5",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    },
+    "ticketId": "HT-1513909534801d877ca69f70",
+    "messages": "/api/handoff/HT-1513909534801d877ca69f70/messages"
+  },
+  "exchangeDone": {
+    "cookie": "shopcare_demo_session=GHrRiCr4SuXHb8q7TctAgCfex1RTsKizhtYsDe0kFvY",
+    "status": "submitted",
+    "order": {
+      "orderId": "SC-PWET7CLRC8Q3",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    },
+    "confirmationId": "euRdVy3zPYD43EGbcJ3ssXKj",
+    "applicationId": "EX-VBLQLF6N83LG"
+  },
+  "exchangeDraft": {
+    "cookie": "shopcare_demo_session=0YU5iiXuEW1Lq-nifdPT9YcsXLI1bRuvJ_IB096P2dI",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-NLD4V3U6P67M",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    },
+    "confirmationId": "b2kYlUMK5D4DPkYcWajo-RaM"
+  },
+  "returnDraft": {
+    "cookie": "shopcare_demo_session=0thY3otGFD7vmDF4eSejnuFAbb-thf2bloR2nuyGSuA",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-EZXGFH8HAXS6",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    },
+    "confirmationId": "7bd575d8-f0ab-4557-bc23-4ef8ceed37ec"
+  },
+  "returnWaitingOrder": {
+    "cookie": "shopcare_demo_session=wfHML92D36F8UA6wZJ_0VpzPyBpqnvJeSU7dpyFDIa8",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-XWPNP9WXJCY3",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    }
+  },
+  "returnWaitingReason": {
+    "cookie": "shopcare_demo_session=SPxjnC8zPk1HsPKN6t84pDEnHz_nGoVXFjbwFkJHjwo",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-EGH88XX7X3ZB",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    }
+  },
+  "returnWaitingDeclaration": {
+    "cookie": "shopcare_demo_session=fy5YVROgWv-qk3HFE-JGz9qdyS13wgwjSDodkkzQAeE",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-Q7ZD7ASMLUQQ",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    }
+  },
+  "returnAuthorized": {
+    "cookie": "shopcare_demo_session=F8HBIw0eLDXcTzRHsEWINiLnY8ZmaICNkNJNp1rHMC8",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-K7W7BMR77UMD",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    },
+    "confirmationId": "a6821942-83cb-4725-8c64-2cdabbe1ef93",
+    "operationId": "e573c3cb-6b93-406d-93d8-b06ebccc8bfd",
+    "visitorId": "visitor_5813e4b2996d9183ca0486bc",
+    "fingerprint": "5de2f1a7d7a1bb12ca6cdcb48341199e51f53c33dc049d6bd9eb6f5f79e7da10",
+    "expiresAt": 1797041400000,
+    "applicationId": null
+  },
+  "returnWritten": {
+    "cookie": "shopcare_demo_session=i8kxdt2NVajYnsjMM4hZ7qpjb7b2mlenF-6ZJ67nz0k",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-A9DACGVCZZKQ",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    },
+    "confirmationId": "180aa42b-cf23-45e7-9e34-eb45646e3358",
+    "operationId": "c0b8670a-28fb-4f6b-93bb-32f65f0e371f",
+    "visitorId": "visitor_12f652326acb4ca69ae98f0e",
+    "fingerprint": "84e3a9cc3047320b255013893c6e58500a9373c72a3b516bfe35455e8ec3449e",
+    "expiresAt": 1797041400000,
+    "applicationId": "RT-0168BD619541214C44"
+  },
+  "dual": {
+    "cookie": "shopcare_demo_session=mErdISK5HSkmJYd2KD2YZBtT4qzLsrPfpwCqjRLwSII",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-MK6ZFJ5LLMKG",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    },
+    "confirmationId": "9044487b-7d19-48c5-85c5-c62a1067b038",
+    "exchangeConfirmationId": "A_lZKplk8QsaekyPeDebRp47",
+    "exchangeApplicationId": "EX-LEGACYDUAL12",
+    "operationId": "d11dd485-e487-4d53-aeb0-8073290a6e40",
+    "visitorId": "visitor_472b0b67df65e96308f52c5c",
+    "fingerprint": "f3cd721584218e209a8470201c7b21fed6df2a820f30586571276d7878b0b449",
+    "expiresAt": 1797041400000,
+    "applicationId": "RT-7BEE0C5DF2EA98730A"
+  },
+  "paused": {
+    "cookie": "shopcare_demo_session=-0w4Nb_1LaYDdy1F0S9zkFsVoAbgOoAtfqenIrdKXFY",
+    "status": "claimed",
+    "order": {
+      "orderId": "SC-PPZGDRF4HNEE",
+      "productName": "轻量通勤双肩包",
+      "status": "已签收"
+    },
+    "confirmationId": "ac2f4902-3380-49eb-9986-8cb9da3b3047",
+    "ticketId": "HT-2a9b330034e155fbd30ee807",
+    "state": "waiting",
+    "closeReason": null,
+    "createdAt": 1797040800000,
+    "claimedAt": null,
+    "closedAt": null,
+    "flowKind": "return",
+    "flowStep": "confirmation"
+  }
+}

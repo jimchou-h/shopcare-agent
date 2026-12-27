@@ -16,11 +16,7 @@ export function createLocalOrderToolClient(repository: DemoRepository): OrderToo
       if (!order) {
         return { status: 'not_found' };
       }
-      const mapped: OrderToolOrder = orderToolOrderSchema.parse({
-        orderId: order.orderId,
-        productName: order.productName,
-        status: order.status
-      });
+      const mapped: OrderToolOrder = orderToolOrderSchema.parse(order);
       return { status: 'ok', order: mapped };
     },
     async close() {

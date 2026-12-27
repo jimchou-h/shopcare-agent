@@ -2,7 +2,7 @@
 
 一个可以同时扮演顾客和客服的中文电商售后 AI 助手。顾客在聊天页问政策、查订单、办退换货。需要人工时，你可以在另一个标签页接单、回复，结单后让 AI 继续接待。
 
-项目使用模拟订单。政策回答附带可查看的条款出处，提交售后申请前需要顾客确认。
+项目使用合成订单。领取后可查询默认订单。启用商品意图分类后，可从商品咨询找到本人近期和历史购买记录。政策回答附带可查看的条款出处，提交售后申请前需要顾客确认。
 
 ## 本地快速运行
 
@@ -24,7 +24,7 @@ pnpm dev
 | 你想体验 | 怎么操作 | 能看到什么 |
 | --- | --- | --- |
 | 政策问答 | 发送「换货期限是多久？」 | 助手回答「签收之日起 7 天内」，展开「政策依据」可核对原文 |
-| 订单售后 | 点「领取示例订单」→「查询示例订单」→「查询」，再发「我想换货」 | 按提示选择原因和商品状态，核对摘要并确认提交后拿到申请编号 |
+| 订单售后 | 点「领取示例订单」→「查询示例订单」→「查询」，再发「我想换货」 | 按提示选择原因和商品状态，核对订单明细并确认提交后拿到申请编号 |
 | 人工接待 | 领取订单后发「转人工」，在同一浏览器打开[模拟坐席页](http://127.0.0.1:5173/agent)并接单 | 两个标签页可以互发消息。坐席结束交接后，顾客可继续与 AI 对话 |
 
 ## 用 DeepSeek 体验流式回答
@@ -39,13 +39,15 @@ DEEPSEEK_API_KEY=替换为你的密钥
 
 发送「退款发起后多久到账？」观察流式回复和政策出处。只配 DeepSeek 就能生成回答。要同时体验向量召回和重排，可再配置 [`SILICONFLOW_API_KEY`](.env.example)。
 
+领取示例订单后，询问「L1 的续航多久？」并点击「查看我买过的这款」。可按单号和签收日期区分两次购买，选中近期记录后继续办理退换货。
+
 ## 继续了解
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |
 | 跟读一次请求 | [从页面到业务处理与回归测试](docs/operations.md#项目结构与导航) · [前后端工程速查](docs/shopcare-knowledge.md) |
 | 理解方案和取舍 | [Agent 设计与流程图](docs/agent-design/README.md) · [实验结果与失败案例](docs/shopcare-tradeoffs-and-evaluation.md) · [架构决策](docs/adr/) |
-| 配置和部署 | [配置参考](docs/runtime-configuration.md) · [开发端口](docs/operations.md#开发模式热更新) · [Docker 部署](docs/operations.md#docker-部署) · [政策向量预计算](docs/deployment-policy-vectors.md) · [政策向量库](docs/vector-store.md) |
+| 配置和部署 | [配置参考](docs/runtime-configuration.md) · [开发端口](docs/operations.md#开发模式热更新) · [Docker 部署](docs/operations.md#docker-部署) · [订单数据卷升级](docs/operations.md#订单明细迁移与版本边界) · [政策向量预计算](docs/deployment-policy-vectors.md) · [政策向量库](docs/vector-store.md) |
 | 复核未解决的回复 | [查看反馈与登记验证](docs/operations.md#未解决反馈) |
 | 排查回复异常 | [按 Trace ID 定位](docs/tracing.md) · [测试与构建](docs/operations.md#检查) |
 | 验证 AI 和售后流程 | [Promptfoo 快速回归](docs/operations.md#客服评测基线) · [扩展开发集与专项](docs/operations.md#公开扩展开发集) · [新增同类题](docs/operations.md#新增同类题的最小步骤与例外要求) · [语义裁判](docs/operations.md#政策语义复核) · [售后任务](docs/agent-task-baseline.md) |
@@ -111,6 +113,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [request-context.ts](src/server/chat/request-context.ts) | 请求级咨询上下文档案，避免同轮重复读取 |
 | [context-route.ts](src/server/chat/context-route.ts) | 咨询上下文句柄签发与清除的 HTTP 路由 |
 | [context-store.ts](src/server/chat/context-store.ts) | 同页咨询焦点的进程内存储与代次校验 |
+| [purchase-actions.ts](src/server/chat/purchase-actions.ts) | 绑定咨询焦点和当前访客，校验本人购买查询与明细选择动作 |
 | [handoff.ts](src/server/chat/handoff.ts) | 跨业务意图规则、多意图识别与澄清文案 |
 | [handoff-classifier.ts](src/server/chat/handoff-classifier.ts) | 单轮业务意图分类；情绪 A/B 共用安全与意图规则，分别校验输出并保留旧标签兼容 |
 | [semantic-safety.ts](src/server/chat/semantic-safety.ts) | 语义安全门：复用同次分类校验 safety 与业务标签，情绪 B 独立解析并降级为中性 |
@@ -229,11 +232,11 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 文件 | 职责 |
 | --- | --- |
 | [eligibility.ts](src/server/exchange/eligibility.ts) | 依据签收时间与申报判断换货资格 |
-| [flow.ts](src/server/exchange/flow.ts) | 换货步骤状态机与动作处理 |
+| [flow.ts](src/server/exchange/flow.ts) | 按所选明细推进换货步骤、取消和恢复 |
 | [messages.ts](src/server/exchange/messages.ts) | 换货流程回复文案 |
 | [policies.ts](src/server/exchange/policies.ts) | 换货政策约束 |
 | [route.ts](src/server/exchange/route.ts) | 换货预览与确认的 HTTP 路由 |
-| [store.ts](src/server/exchange/store.ts) | 换货申请与确认摘要持久化 |
+| [store.ts](src/server/exchange/store.ts) | 按明细保存换货摘要与申请，在写事务内核对原确认及退货冲突 |
 
 </details>
 
@@ -243,10 +246,10 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 文件 | 职责 |
 | --- | --- |
 | [eligibility.ts](src/server/returns/eligibility.ts) | 退货资格与质量问题的转人工判定 |
-| [flow.ts](src/server/returns/flow.ts) | 退货步骤状态机与恢复 |
+| [flow.ts](src/server/returns/flow.ts) | 从本人订单明细开始退货、核对资格与恢复原办理 |
 | [route.ts](src/server/returns/route.ts) | 退货提交与回执的 HTTP 路由 |
 | [store.ts](src/server/returns/store.ts) | 退货办理进度存储 |
-| [submission-store.ts](src/server/returns/submission-store.ts) | 退货提交幂等记录存储 |
+| [submission-store.ts](src/server/returns/submission-store.ts) | 退货明细授权、锁内资格和互斥核验、原操作重试及回执读取 |
 
 </details>
 
@@ -282,19 +285,20 @@ DEEPSEEK_API_KEY=替换为你的密钥
 
 | 文件 | 职责 |
 | --- | --- |
-| [repository.ts](src/server/demo-session/repository.ts) | 会话、订单、工单与办理进度仓储 |
+| [repository.ts](src/server/demo-session/repository.ts) | 演示会话及整组订单的领取、旧会话补充和过期回收 |
 | [route.ts](src/server/demo-session/route.ts) | 演示会话领取 HTTP 路由 |
 | [token.ts](src/server/demo-session/token.ts) | 会话令牌摘要与哈希 |
 
 </details>
 
 <details>
-<summary>src/server/orders · 查单</summary>
+<summary>src/server/orders · 查单与本人购买明细</summary>
 
 | 文件 | 职责 |
 | --- | --- |
 | [order-id.ts](src/server/orders/order-id.ts) | 订单号提取与格式校验 |
-| [query.ts](src/server/orders/query.ts) | 查单用例与访客归属核验 |
+| [query.ts](src/server/orders/query.ts) | 按单号经 MCP 查询本人订单并回显对应的换货申请 |
+| [read-store.ts](src/server/orders/read-store.ts) | 复用访客归属校验，按单号或 SKU 读取购买时的明细快照 |
 
 </details>
 
@@ -304,12 +308,12 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 文件 | 职责 |
 | --- | --- |
 | [client.ts](src/server/orders-mcp/client.ts) | 订单工具的 MCP 客户端 |
-| [delegation.ts](src/server/orders-mcp/delegation.ts) | 写操作委托签名 |
+| [delegation.ts](src/server/orders-mcp/delegation.ts) | 按用途签发和校验查单、退货委托，退货委托绑定原操作与明细 |
 | [index.ts](src/server/orders-mcp/index.ts) | 订单工具进程启动入口 |
 | [local-client.ts](src/server/orders-mcp/local-client.ts) | 本地直读订单客户端 |
-| [return-tool.ts](src/server/orders-mcp/return-tool.ts) | 退货提交工具 |
+| [return-tool.ts](src/server/orders-mcp/return-tool.ts) | 退货工具参数、明细委托和结果数据校验 |
 | [server.ts](src/server/orders-mcp/server.ts) | MCP 服务端工具注册 |
-| [store.ts](src/server/orders-mcp/store.ts) | 订单工具侧按访客与单号只读查单的仓储；退货申请的写入不在此处 |
+| [store.ts](src/server/orders-mcp/store.ts) | MCP 使用只读连接查询归属当前访客的单号及明细 |
 
 </details>
 
@@ -320,6 +324,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | --- | --- |
 | [database.ts](src/server/db/database.ts) | SQLite 连接打开与关闭 |
 | [migrations.ts](src/server/db/migrations.ts) | SQLite 表结构迁移 |
+| [commerce-migration.ts](src/server/db/commerce-migration.ts) | SQLite 迁移 16，将旧订单及售后关联映射到历史明细并核对完整性 |
 
 </details>
 
@@ -389,12 +394,13 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [feedback.ts](src/shared/feedback.ts) | 未解决反馈的提交、回执与短期凭据契约 |
 | [chat-stream.ts](src/shared/chat-stream.ts) | SSE 阶段、增量与终态事件契约 |
 | [context.ts](src/shared/context.ts) | 咨询上下文句柄与状态头契约 |
-| [exchange.ts](src/shared/exchange.ts) | 换货动作、摘要与回执契约 |
-| [returns.ts](src/shared/returns.ts) | 退货动作与回执契约 |
+| [exchange.ts](src/shared/exchange.ts) | 换货明细选择、摘要与回执契约 |
+| [returns.ts](src/shared/returns.ts) | 退货动作、所选明细与回执契约 |
 | [address.ts](src/shared/address.ts) | 改地址动作契约 |
 | [handoff.ts](src/shared/handoff.ts) | 人工工单与消息契约 |
-| [orders.ts](src/shared/orders.ts) | 会话领取与订单查询契约 |
+| [orders.ts](src/shared/orders.ts) | 会话领取、查单、购买候选及订单明细契约 |
 | [order-tool.ts](src/shared/order-tool.ts) | 订单工具调用契约 |
+| [purchases.ts](src/shared/purchases.ts) | 查看本人购买记录与显式选择售后明细的动作、标识和响应契约 |
 | [faq.ts](src/shared/faq.ts) | FAQ 出处与引用契约 |
 
 </details>
@@ -434,7 +440,9 @@ DEEPSEEK_API_KEY=替换为你的密钥
 
 | 文件 | 职责 |
 | --- | --- |
-| [order-message.tsx](src/web/orders/order-message.tsx) | 查单命中卡片（含单次受控短句）与未命中引导 |
+| [commerce-card.tsx](src/web/orders/commerce-card.tsx) | 统一购买记录、查单、退换货步骤和确认摘要的卡片结构，展示申请回执与编号 |
+| [order-message.tsx](src/web/orders/order-message.tsx) | 展示订单明细、售后选择和逐行换货回执 |
+| [purchase-message.tsx](src/web/orders/purchase-message.tsx) | 从商品答复查看本人购买记录，展示近期及历史候选与售后按钮 |
 
 </details>
 

@@ -29,6 +29,11 @@ export function openDatabase(
     db.exec('PRAGMA journal_mode = WAL');
   }
   // runMigrations 按版本补齐表结构，升级镜像后复用数据卷也不会重复建表。
-  runMigrations(db);
+  try {
+    runMigrations(db);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   return db;
 }

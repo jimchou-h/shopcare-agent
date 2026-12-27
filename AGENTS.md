@@ -40,7 +40,8 @@ If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is 
 src/
   web/       React 页面、交互状态和同源 HTTP 调用
     chat/    提交、取消和重试问答请求
-    exchange/ 订单卡片换货入口、预览摘要与确认提交
+    orders/  按单号查单、本人购买候选与明细选择，复用 commerce-card.tsx 展示订单与售后卡片
+    exchange/ 换货步骤、预览摘要、确认提交与回执
     handoff/ 模拟坐席、人工消息、历史和工单订阅
     returns/ 对话中的退货选择、资格摘要与提交反馈
   server/    Fastify 启动、路由装配、业务用例和外部服务接入
@@ -49,8 +50,12 @@ src/
     policy/  政策候选收集、正式生成与证据结算、兼容回答及受控回放
     policy-intent/ 政策条件核对和历史拆问计划校验
     handoff/ 人工工单、消息、订阅、历史与暂停接续
-    exchange/ 换货资格、确认提交与幂等申请
-    returns/ 退货资格、办理进度与幂等提交
+    demo-session/ 演示会话、订单成组领取与到期回收
+    orders/  查单用例及本人购买明细读取
+    orders-mcp/ 内网订单状态读取与已授权退货写入
+    exchange/ 按明细核对资格、确认提交与幂等回读
+    returns/ 按明细核对资格、办理进度与幂等提交
+    db/      SQLite 连接、结构迁移与历史售后明细映射
     faq/     政策语料、检索与引用证据
   shared/    网页和本站 API 共同使用的请求、响应类型与校验
 scripts/eval/  评测装配、历史影子判定及冻结候选选择
@@ -63,9 +68,11 @@ openspec/    进行中的 Change 和归档后的行为规格
 
 - `src/web/` 经同源 HTTP 使用服务端。`src/shared/` 收录双方实际使用的站内契约。供应商协议和凭证配置属于服务端。
 - `src/server/index.ts` 负责启动，`src/server/app.ts` 负责应用装配。复杂问答、查单、换货和转人工按业务能力就近组织，路由负责把 HTTP 请求交给对应业务入口。
-- 改问答时，从 `src/web/App.tsx` 或 `POST /api/chat` 开始，经 `src/server/chat/handle-chat-request.ts` 查分流。普通政策看 `chat/policy-response.ts` 和 `policy/answer-question.ts`，正式 C 不依赖评测侧的影子与冻结选择。回放装配单查 `src/server/app.ts` 和 `policy/replay-intent.ts`。改换货时，从 `src/web/exchange/exchange-panel.tsx` 或 `POST /api/exchange/preview` 开始，沿 `src/shared/exchange.ts` 找到 `src/server/exchange/` 的资格与幂等用例，最后对照换货测试。新增业务目录时同步更新这里的实际导航。
+- 改问答时，从 `src/web/App.tsx` 或 `POST /api/chat` 开始，经 `src/server/chat/handle-chat-request.ts` 查分流。普通政策看 `chat/policy-response.ts` 和 `policy/answer-question.ts`，正式 C 不依赖评测侧的影子与冻结选择。回放装配单查 `src/server/app.ts` 和 `policy/replay-intent.ts`。
+- 改查单或购买选择时，从 `src/web/orders/`、`src/shared/orders.ts` 和 `src/shared/purchases.ts` 开始。咨询后的购买动作在 `src/server/chat/purchase-actions.ts` 核对当前页面与焦点，再经 `src/server/orders/read-store.ts` 按本人 SKU 读取；完整单号详情由 `src/server/orders/query.ts` 经现有 MCP 读取。领取、清理及版本边界见 `src/server/demo-session/repository.ts`、`src/server/db/commerce-migration.ts` 和[操作指南](docs/operations.md#订单明细迁移与版本边界)。
+- 改换货时，从 `src/web/exchange/exchange-flow-message.tsx` 或 `POST /api/exchange/preview` 开始，沿 `src/shared/exchange.ts` 找到 `src/server/exchange/` 的明细绑定、资格与确认用例，对照 `tests/exchange.api.test.ts` 和 `tests/exchange-persistence.api.test.ts`。
 - 改未解决反馈时，从 `src/web/chat/feedback-control.tsx` 经 `src/shared/feedback.ts` 查看 `src/server/feedback/`。核对 JSON 与 SSE 的凭据签发、访客归属、重复提交和本地复核。公开回归只能使用合成样例，严禁复制反馈记录与生产诊断 ID。
-- 改退货时，从 `src/web/App.tsx` 的退货入口或 `POST /api/chat` 开始，沿 `src/shared/returns.ts` 找到 `src/server/returns/` 的办理步骤和资格判断。确认由 `POST /api/returns/confirm` 接收，按编号回读走 `GET /api/returns/receipts/:applicationId`，退货工具在 `src/server/orders-mcp/` 注册。用 `tests/return-flow.api.test.ts` 核对办理过程。
+- 改退货时，从 `src/web/returns/return-message.tsx` 或 `POST /api/chat` 开始，沿 `src/shared/returns.ts` 找到 `src/server/returns/` 的明细选择和资格判断。确认由 `POST /api/returns/confirm` 接收，按编号回读走 `GET /api/returns/receipts/:applicationId`，写入通过 `src/server/orders-mcp/` 的退货工具。用 `tests/return-flow.api.test.ts` 和 `tests/return-mcp-migration.api.test.ts` 核对办理与旧卷。
 - 改人工接待时，从 `src/web/handoff/agent-page.tsx` 或 `GET /api/handoff/conversation` 开始。沿 `src/shared/handoff.ts` 找到 `src/server/handoff/handoff-conversation-route.ts` 和工单存储；通用意图规则仍在 `src/server/chat/handoff.ts`。用 `tests/handoff-chat.api.test.ts` 验证消息和状态，用 `tests/handoff-intent.api.test.ts` 验证原办理接续。
 - 查离线向量库基准时，从 `scripts/bench/vector-store.ts` 经 `vector-plan.ts`、`vector-run.ts` 核对数据版本、实际查询组及权限边界，再用 `vector-report.ts` 复算保存在本次运行目录的分母和性能。运行及清理见[操作指南](docs/operations.md#离线向量库基准)。
 
@@ -88,6 +95,7 @@ openspec/    进行中的 Change 和归档后的行为规格
 - 政策回答携带可追溯的语料标识。证据不足时说明限制并给出下一步。把模型输出、检索内容和访客输入作为数据处理，业务资格与状态迁移以服务端规则为准。
 - 所有会话、订单、工单的读写按服务端识别的访客身份校验归属。模拟坐席权限只覆盖当前访客的演示空间。涉及状态变更的 API 在服务端校验请求来源和当前会话。
 - 换货提交校验当前资格和与本次操作绑定的明确确认。写入和幂等记录放在同一事务。重复提交返回原结果，失败时可安全恢复或转人工。
+- 退换货按会话、订单和明细核对办理对象。咨询切换、查看候选或人工接续不改绑原明细。两类首次写入都在 SQLite 写事务内核对同一明细的互斥状态，成功重试回读原确认对应的结果。
 - 部署者在服务端运行时配置 DeepSeek Key，Key 仅进入服务端发往 DeepSeek 官方 HTTPS 端点的鉴权头。客户端资源、对外响应、日志、遥测、测试快照、构建产物和仓库均排除真实凭证。公开演示与正式部署共用 C，日常测试和离线评测可使用替身或固定样例。
 - 渲染模型和访客内容时保留转义。公开 API 设定请求大小、执行超时和限流。轨迹仅记录排障所需的引用标识、状态转移、工具结果与耗时，保留脱敏和最小化原则。
 

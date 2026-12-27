@@ -8,6 +8,7 @@ import {
 } from '../../shared/chat';
 import { FEEDBACK_TOKEN_HEADER, feedbackTokenSchema } from '../../shared/feedback';
 import type { ReturnFlowAction } from '../../shared/returns';
+import { isPurchaseAction, type PurchaseAction } from '../../shared/purchases';
 import {
   CHAT_ANSWER_STREAM_HEADER,
   CHAT_STREAM_ACCEPT,
@@ -21,7 +22,11 @@ import {
 } from './stream-decoder';
 import { chatContextHeaders, noteChatContextState } from './context-client';
 
-export type ChatFlowAction = ExchangeFlowAction | AddressFlowAction | ReturnFlowAction;
+export type ChatFlowAction =
+  | ExchangeFlowAction
+  | AddressFlowAction
+  | ReturnFlowAction
+  | PurchaseAction;
 
 /** 一次请求要么是文本问题，要么是绑定当前步骤的结构化动作。 */
 export type ChatRequestPayload =
@@ -75,6 +80,8 @@ export function useChat() {
   const [editor, setEditor] = useState({ text: '', revision: 0 });
   const [status, setStatus] = useState<ChatStatus>('idle');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [purchaseCardId, setPurchaseCardId] = useState<number>();
+  const invalidatePurchaseCard = useCallback(() => setPurchaseCardId(undefined), []);
   // 并发控制：activeRequest 保存当前请求的中止器，新请求开始前先取消上一轮。
   const activeRequest = useRef<AbortController | null>(null);
   // 取消入口直接落库已到阶段，不依赖 fetch 替身是否立即拒绝 reader。
@@ -110,6 +117,8 @@ export function useChat() {
     // 已由上面的互斥保证没有在途请求，这里直接建立本轮唯一的中止器。
     const controller = new AbortController();
     activeRequest.current = controller;
+    const purchaseAction = 'action' in payload && isPurchaseAction(payload.action) ? payload.action : undefined;
+    if (!purchaseAction) invalidatePurchaseCard();
 
     // 用户消息：只有用户主动发起的轮次才追加气泡，重试沿用原问题不重复追加。
     if (options.appendUser) {
@@ -133,6 +142,15 @@ export function useChat() {
 
     function complete(response: ChatResponse, finalProcess?: TurnProcess, token?: string | null): void {
       if (controller.signal.aborted) return;
+      if ((response.status === 'answered' && response.purchaseAction) ||
+          (response.status === 'order_query' && response.outcome === 'found' && response.purchaseInteractionId) ||
+          (response.status === 'purchase_query' && response.outcome === 'matches')) {
+        setPurchaseCardId(pendingId);
+      } else if (purchaseAction?.type === 'purchase_select' &&
+          (response.status === 'return_flow' || response.status === 'exchange_flow') &&
+          ['step', 'summary', 'pending'].includes(response.outcome)) {
+        invalidatePurchaseCard();
+      }
       // 有正文流时等最后一段字显示完，其他终态随结果立即清除本轮输入。
       const waitForText = Boolean(streamedAnswer) &&
         (response.status === 'answered' || response.status === 'multi_policy');
@@ -314,6 +332,9 @@ export function useChat() {
         // 被新请求取代时不恢复状态，避免旧请求的迟到 catch 把新请求的 pending 覆盖。
         persistCancellation();
       } else {
+        if (purchaseAction && error instanceof ChatRequestError && error.status === 'invalid_request') {
+          invalidatePurchaseCard();
+        }
         if (process) {
           process.endedStatus = process.endedStatus ?? 'failed';
         }
@@ -362,6 +383,21 @@ export function useChat() {
           : item)));
   }
 
+  function purchaseFailureStale(failure: Extract<ChatMessage, { role: 'failure' }>): boolean {
+    if (!('action' in failure.payload) || !isPurchaseAction(failure.payload.action)) return false;
+    const { action } = failure.payload;
+    const card = messages.find((message) => message.id === purchaseCardId);
+    const response = card?.role === 'assistant' ? card.response : undefined;
+    if (action.type === 'purchase_lookup') {
+      return response?.status !== 'answered' || response.purchaseAction?.actionId !== action.actionId;
+    }
+    if (response?.status === 'order_query' && response.outcome === 'found') {
+      return response.purchaseInteractionId !== action.interactionId;
+    }
+    return response?.status !== 'purchase_query' || response.outcome !== 'matches' ||
+      response.interactionId !== action.interactionId;
+  }
+
   return {
     draft: editor.text,
     setDraft(text: string) {
@@ -370,6 +406,9 @@ export function useChat() {
     clearSubmittedDraft,
     status,
     messages,
+    purchaseCardId,
+    purchaseFailureStale,
+    invalidatePurchaseCard,
     updateMessageProcess,
     showResponse(response: ChatResponse) {
       nextId.current += 1;
@@ -417,7 +456,8 @@ export function useChat() {
           message.id === id && message.role === 'failure');
       // 无可重试项：找不到对应失败消息，或结果已知失效时都不产生空请求。
       // 点击时再问一次页面：渲染之后目标卡可能已被新卡替代或取消。
-      if (!failure || failure.fieldError || failure.knownInvalid || (canRetry && !canRetry(failure))) {
+      if (!failure || failure.fieldError || failure.knownInvalid || purchaseFailureStale(failure) ||
+          (canRetry && !canRetry(failure))) {
         return;
       }
       setMessages((current) => current.filter((message) => message.id !== failure.id));

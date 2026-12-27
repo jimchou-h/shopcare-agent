@@ -105,6 +105,106 @@ afterEach(() => {
 });
 
 describe('顾客页的咨询上下文句柄', () => {
+  it('从商品动作打开候选，明确点击同单第二行才办理', async () => {
+    const orderId = 'SC-ABCDEFGHIJKL';
+    const purchaseAction = { type: 'purchase_lookup' as const, actionId: 'current-product-action' };
+    const productReply: ChatResponse = { ...answered, purchaseAction };
+    const purchaseList: ChatResponse = {
+      status: 'purchase_query',
+      outcome: 'matches',
+      interactionId: 'current-purchase-selection',
+      records: [1, 2].map((lineNumber) => ({
+        orderId,
+        signedAt: Date.UTC(2026, 11, 27),
+        purchasedAt: Date.UTC(2026, 11, 27),
+        status: '已签收',
+        item: { itemId: `earbuds-${lineNumber}`, lineNumber, productName: 'L1 蓝牙耳机', skuId: 'l1' }
+      }))
+    };
+    const stream = vi.fn()
+      .mockReturnValueOnce(sseResponse(productReply, TRACE_ID))
+      .mockReturnValueOnce(sseResponse(purchaseList, TRACE_ID))
+      .mockReturnValueOnce(sseResponse({
+        status: 'return_flow', outcome: 'notice', message: '正在核对第二行'
+      }, TRACE_ID));
+    const fetchMock = stubFetch({
+      context: async () => Response.json({ contextId: 'ctx-page-1' }, { status: 201 }),
+      chat: stream
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await submit('L1 的续航多久？');
+    await user.click(await screen.findByRole('button', { name: '查看我买过的这款' }));
+    expect(await screen.findByText(/第 1 项/u)).toBeInTheDocument();
+    expect(await screen.findByText(/第 2 项/u)).toBeInTheDocument();
+    expect(stream).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole('button', { name: /退货.*第 2 项/u }));
+    await screen.findByText('正在核对第二行');
+    const bodies = fetchMock.mock.calls.filter((call) => call[0] === '/api/chat/stream')
+      .map((call) => JSON.parse(String((call[1] as RequestInit).body)));
+    expect(bodies.slice(1)).toEqual([{ action: purchaseAction }, { action: {
+      type: 'purchase_select',
+      operation: 'return',
+      interactionId: 'current-purchase-selection',
+      orderId,
+      itemId: 'earbuds-2'
+    } }]);
+  });
+
+  it('无匹配时提供按单号入口，点击后进入原补单提示', async () => {
+    const stream = vi.fn()
+      .mockReturnValueOnce(sseResponse({
+        ...answered, purchaseAction: { type: 'purchase_lookup', actionId: 'product-offer' }
+      }, TRACE_ID))
+      .mockReturnValueOnce(sseResponse({
+        status: 'purchase_query', outcome: 'no_matches', message: '没有找到你购买过这款商品的记录。'
+      }, TRACE_ID))
+      .mockReturnValueOnce(sseResponse({
+        status: 'order_query', outcome: 'number_required', message: '请提供订单号。'
+      }, TRACE_ID));
+    const fetchMock = stubFetch({
+      context: async () => Response.json({ contextId: 'ctx-page-1' }, { status: 201 }),
+      chat: stream
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await submit('L1 的续航多久？');
+    await user.click(await screen.findByRole('button', { name: '查看我买过的这款' }));
+    await user.click(await screen.findByRole('button', { name: '按单号查订单' }));
+    await screen.findByText('请提供订单号。');
+    const last = fetchMock.mock.calls.filter((call) => call[0] === '/api/chat/stream').at(-1);
+    expect(JSON.parse(String((last?.[1] as RequestInit).body))).toMatchObject({ question: '查订单' });
+  });
+
+  it.each(['failure', 'cancelled'] as const)('%s 轮不会产生新购买卡，历史卡不可继续点击', async (outcome) => {
+    const response = (actionId: string) => sseResponse({
+      ...answered, purchaseAction: { type: 'purchase_lookup', actionId }
+    }, TRACE_ID);
+    let release!: (value: Response) => void;
+    const delayed = new Promise<Response>((resolve) => { release = resolve; });
+    const second = outcome === 'failure'
+      ? Response.json({ status: 'upstream_error', message: '商品资料暂不可用。' }, { status: 502 })
+      : delayed;
+    const stream = vi.fn().mockReturnValueOnce(response('old')).mockReturnValueOnce(second);
+    stubFetch({
+      context: async () => Response.json({ contextId: 'ctx-page-1' }, { status: 201 }),
+      chat: stream
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await submit('L1 的续航多久？');
+    const oldButton = await screen.findByRole('button', { name: '查看我买过的这款' });
+    expect(oldButton).toBeEnabled();
+    await submit('那 Pro 呢？');
+    if (outcome === 'cancelled') {
+      await user.click(await screen.findByRole('button', { name: '取消' }));
+      await act(async () => release(response('late')));
+    } else {
+      await screen.findByText('商品资料暂不可用。');
+    }
+    expect(screen.queryAllByRole('button', { name: '查看我买过的这款' })).toEqual([oldButton]);
+    expect(oldButton).toBeDisabled();
+  });
   it('页面挂载时初始化一次，聊天请求带上句柄请求头', async () => {
     const fetchMock = stubFetch({
       context: async () => Response.json({ contextId: 'ctx-page-1' }, { status: 201 })

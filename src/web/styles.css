@@ -459,7 +459,6 @@ body:has(> .site-filing) .chat-page {
   border-radius: 2px;
 }
 
-.order-card.ant-card,
 .flow-card.ant-card {
   background: #ffffff;
   border: 1px solid var(--sc-line);
@@ -467,7 +466,6 @@ body:has(> .site-filing) .chat-page {
   box-shadow: 0 2px 10px rgba(21, 38, 53, 0.04);
 }
 
-.order-card .ant-card-body,
 .flow-card .ant-card-body {
   padding: 16px 18px;
 }
@@ -701,21 +699,382 @@ body:has(> .site-filing) .chat-page {
   border-left: 3px solid #b4442e;
 }
 
-.summary-card .ant-descriptions,
-.order-card .ant-descriptions {
-  margin-bottom: 0;
+.summary-card .ant-descriptions {
+  margin: 0;
+  padding: 0;
 }
 
-.flow-option.ant-btn {
+.purchase-lookup.ant-btn,
+.purchase-actions .ant-btn,
+.commerce-card .ant-btn-default {
+  height: 34px;
+  padding-inline: 12px;
+  border-radius: 8px;
+  border-color: #bed9d1;
+  background: white;
+  color: var(--sc-desk);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: none;
+}
+
+.purchase-lookup.ant-btn {
+  margin-top: 10px;
+  gap: 7px;
+  background: #eaf7f2;
+  border-color: transparent;
+  border-radius: 18px;
+}
+
+.purchase-lookup.ant-btn:not(:disabled):hover,
+.purchase-actions .ant-btn:not(:disabled):hover,
+.commerce-card .ant-btn-default:not(:disabled):hover {
+  color: var(--sc-desk-deep);
+  background: #def2ea;
+  border-color: #72b39f;
+}
+
+.purchase-lookup.ant-btn:disabled,
+.purchase-actions .ant-btn:disabled,
+.commerce-card .ant-btn:disabled {
+  color: #687a7c;
+  background: #f4f6f6;
+  border-color: #e5ebeb;
+}
+
+.commerce-card {
+  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--sc-ink);
+  border: 1px solid #d9e6e2;
+  border-radius: 12px;
+  background: white;
+}
+
+.commerce-card__header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 16px;
+  background: #f3f9f7;
+  border-radius: 12px 12px 0 0;
+  color: var(--sc-desk);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.commerce-card__extra {
+  margin-left: auto;
+  color: #58726c;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.commerce-card__body {
+  padding: 16px;
+}
+
+.purchase-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.purchase-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.purchase-list li + li {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #e4eaef;
+}
+
+.purchase-details__title,
+.purchase-details__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.purchase-details__title span,
+.commerce-status {
+  padding: 1px 7px;
+  color: #176952;
+  background: #e6f5ef;
+  border-radius: 5px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.purchase-details__meta {
+  margin-top: 5px;
+  color: #566c73;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.purchase-details__meta span:nth-child(2) {
+  font-family: var(--sc-mono);
+  user-select: all;
+}
+
+@container (max-width: 560px) {
+  .purchase-list li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .purchase-list .purchase-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .purchase-list .ant-btn {
+    width: 100%;
+    height: 38px;
+  }
+}
+
+.order-reference,
+.application-card__id,
+.commerce-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 13px;
+  color: #566c73;
+}
+
+.order-reference,
+.commerce-context {
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid #e4eaef;
+}
+
+.commerce-card strong {
+  font-weight: 600;
+  color: var(--sc-ink);
+}
+
+.commerce-card .mono {
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
+.application-card .commerce-card__body {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: #52686d;
+}
+
+.application-card__id strong {
+  font-size: 15px;
+}
+
+/* 查单时已由上方商品行提供上下文，回执横跨整行，避免第三列挤压编号。 */
+.commerce-card .application-card {
+  grid-column: 1 / -1;
+  border: 0;
+  background: #f5f9f8;
   border-radius: 8px;
 }
 
-.return-flow-option.ant-btn {
+.commerce-card .application-card .commerce-card__header {
+  padding: 10px 12px 0;
+  background: transparent;
+}
+
+.commerce-card .application-card .commerce-card__body {
+  padding: 6px 12px 10px;
+}
+
+.purchase-list + .application-card,
+.commerce-hint + .application-card {
+  margin-top: 12px;
+}
+
+.purchase-details__title small,
+.commerce-hint {
+  color: #566c73;
+  font-size: 12px;
+}
+
+.commerce-hint {
+  margin: 12px 0 0;
+}
+
+.commerce-card .commerce-question {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.commerce-question:last-child {
+  margin-bottom: 0;
+}
+
+.commerce-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.commerce-actions .ant-btn,
+.commerce-card .ant-btn-primary {
+  min-height: 36px;
   height: auto;
-  min-height: 24px;
-  max-width: 100%;
   white-space: normal;
+  padding: 7px 14px;
+  line-height: 1.55;
+  font-size: 13px;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.commerce-actions--confirm {
+  padding-top: 14px;
+  border-top: 1px solid #e4eaef;
+}
+
+.commerce-card__body > .commerce-actions--confirm {
+  margin-top: 14px;
+}
+
+.commerce-actions--confirm .ant-btn {
+  min-width: 112px;
+}
+
+.commerce-actions[data-step] .ant-btn:not(.flow-option, :disabled) {
+  color: #566c73;
+  border-color: var(--sc-line);
+}
+
+.commerce-actions:is([data-step="order"], [data-step="declaration"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+}
+
+.commerce-actions:is([data-step="order"], [data-step="declaration"]) .flow-option {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 10px 12px;
+}
+
+.return-order {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  align-items: center;
+}
+
+.return-order .mono {
+  grid-column: 1;
+  color: #566c73;
+  font-size: 12px;
+}
+
+.return-order .commerce-status {
+  grid-area: 1 / 2 / 3;
+}
+
+.commerce-card .ant-descriptions-item-label {
+  width: 7em;
+  color: #566c73;
+  font-size: 13px;
+}
+
+.commerce-card .ant-descriptions-item-content {
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.commerce-card .source-stub.ant-card {
+  border: none;
+  background: #f5f9f8;
+  border-radius: 8px;
+}
+
+.commerce-card .source-stub .ant-card-head {
+  background: transparent;
+  border-bottom: 0;
+  min-height: 0;
+}
+
+.commerce-card .source-stub .ant-card-head-title {
+  padding: 9px 0 0;
+  white-space: normal;
+}
+
+.commerce-card .source-stub .ant-card-body {
+  padding-top: 4px;
+}
+
+.commerce-card .source-stub__meta {
+  color: #566c73;
+  white-space: normal;
+}
+
+.commerce-card .notice-card--info {
+  border: 0;
+  background: #edf7f4;
+  color: var(--sc-desk);
+}
+
+@container (max-width: 560px) {
+  .commerce-card__body {
+    padding: 14px;
+  }
+
+  .commerce-actions .ant-btn {
+    min-height: 40px;
+    padding-inline: 10px;
+    flex: 1 1 100px;
+    min-width: 0;
+  }
+
+  .commerce-actions[data-step] .ant-btn:not(.flow-option) {
+    width: 100%;
+    flex-basis: 100%;
+  }
+
+  .commerce-card .edit-reason.ant-btn,
+  .reason-note .ant-btn {
+    min-height: 40px;
+    width: 100%;
+  }
+}
+
+@container (max-width: 360px) {
+  .commerce-context,
+  .commerce-card .ant-descriptions-item-container {
+    flex-direction: column;
+  }
+
+  .commerce-card .ant-descriptions-item-label {
+    width: auto;
+    font-size: 12px;
+  }
+
+  .commerce-card .ant-descriptions-item-label::after {
+    display: none;
+  }
 }
 
 .chat-composer {

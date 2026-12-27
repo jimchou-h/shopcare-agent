@@ -54,13 +54,14 @@ export function commitChatFocus(
   context: ResolvedChatContext,
   focus: ChatFocus | undefined,
   now: number
-): void {
+): boolean {
   const { snapshot } = context;
-  if (!snapshot || !deps.chatContext) return;
+  if (!snapshot || !deps.chatContext) return false;
   try {
-    deps.chatContext.commit(snapshot, { ...(focus ? { focus } : {}), now });
+    return deps.chatContext.commit(snapshot, { ...(focus ? { focus } : {}), now });
   } catch {
     // 记忆不可用不阻断业务响应：本轮照常返回结果，下一轮自然按无记忆处理。
+    return false;
   }
 }
 

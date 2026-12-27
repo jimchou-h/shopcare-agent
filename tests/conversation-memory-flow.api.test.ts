@@ -171,6 +171,120 @@ function fieldOf(body: unknown, field: string): string {
 }
 
 describe('办理与人工接管：咨询焦点不改变业务状态', () => {
+  it.each([false, true])('L1 明细经换款咨询、人工暂停及刷新后保留绑定（取消 %s）', async (cancel) => {
+    const harness = await makeHarness();
+    try {
+      const session = await harness.claim();
+      const page = await harness.issueContext(session.cookie);
+      const cookie = `${page.cookie}; ${session.cookie}`;
+      const where = { contextId: page.contextId, cookie };
+      const post = (url: string, payload: object, pageId = where.contextId) => harness.app.inject({
+        method: 'POST', url, headers: { ...SAME_ORIGIN, cookie, [CHAT_CONTEXT_HEADER]: pageId }, payload
+      });
+      const findPurchases = async (model: string, scope = where) => {
+        const answer = await harness.ask(`${model} 的续航多久？`, scope);
+        if (answer.status !== 'answered' || !answer.purchaseAction) throw new Error('商品答复缺本人购买入口');
+        const records = (await post('/api/chat', { action: answer.purchaseAction }, scope.contextId)).json<ChatResponse>();
+        if (records.status !== 'purchase_query' || records.outcome !== 'matches') throw new Error('购买查询缺少匹配');
+        const purchase = records.records[0];
+        if (!purchase) throw new Error('购买查询缺少近期记录');
+        return {
+          type: 'purchase_select',
+          operation: 'exchange',
+          interactionId: records.interactionId,
+          orderId: purchase.orderId,
+          itemId: purchase.item.itemId
+        };
+      };
+      const firstTarget = await findPurchases('L1');
+      const first = (await post('/api/chat', { action: firstTarget })).json();
+      expect(first).toMatchObject({
+        status: 'exchange_flow',
+        outcome: 'step',
+        step: 'reason',
+        orderId: firstTarget.orderId,
+        item: { itemId: firstTarget.itemId, skuId: 'l1' }
+      });
+      const declaration = await harness.action({
+        type: 'exchange_reason', interactionId: first.interactionId, value: 'other', reasonNote: '合成换货说明'
+      }, cookie);
+      expect(declaration).toMatchObject({ item: { itemId: firstTarget.itemId } });
+      const oldSummary = await harness.action({
+        type: 'exchange_declaration', interactionId: declaration.interactionId, value: 'complete'
+      }, cookie);
+      expect(oldSummary).toMatchObject({ outcome: 'summary', summary: { item: { itemId: firstTarget.itemId }, reasonNote: '合成换货说明' } });
+      const oldConfirmation = fieldOf(oldSummary, 'confirmationId');
+
+      const otherTarget = await findPurchases('L1 Pro');
+      expect(otherTarget.orderId).toBe(firstTarget.orderId);
+      expect(otherTarget.itemId).not.toBe(firstTarget.itemId);
+      expect((await post('/api/chat', { action: otherTarget })).json()).toMatchObject({
+        status: 'purchase_query', outcome: 'active_flow'
+      });
+      const refreshed = await harness.issueContext(cookie);
+      const refreshPage = { contextId: refreshed.contextId, cookie };
+      expect(await harness.ask('继续换货', refreshPage)).toMatchObject({
+        outcome: 'summary', confirmationId: oldConfirmation, summary: { item: { itemId: firstTarget.itemId } }
+      });
+      expect(await harness.ask('确认', refreshPage)).toMatchObject({ outcome: 'notice', message: expect.stringContaining('确认提交') });
+      const ticket = await harness.ask('转人工', refreshPage);
+      if (ticket.status !== 'handoff' || ticket.outcome !== 'ticket') throw new Error('缺少换货暂停工单');
+      const actions = `/api/handoff/${ticket.ticket.ticketId}/actions`;
+      const blocked = await post('/api/exchange/confirm', { confirmationId: oldConfirmation });
+      expect(blocked.statusCode).toBe(409);
+      expect(blocked.json()).toMatchObject({ status: 'handoff' });
+      expect((await post(actions, { action: 'claim' })).statusCode).toBe(200);
+      expect((await post(actions, { action: 'close' })).statusCode).toBe(200);
+      const resumed = (await post(actions, { action: 'resume' })).json();
+      expect(resumed).toMatchObject({
+        outcome: 'resumed',
+        response: { outcome: 'summary', confirmationId: oldConfirmation, summary: { item: { itemId: firstTarget.itemId } } }
+      });
+      const db = new DatabaseSync(harness.databasePath);
+      try {
+        expect(db.prepare('SELECT item_id FROM exchange_applications').all()).toEqual([]);
+        if (!cancel) {
+          const completed = await post('/api/exchange/confirm', { confirmationId: oldConfirmation });
+          expect(completed.json()).toMatchObject({
+            outcome: 'submitted', application: { orderId: firstTarget.orderId, item: { itemId: firstTarget.itemId } }
+          });
+          expect(db.prepare('SELECT order_id, item_id FROM exchange_applications').all()).toEqual([
+            { order_id: firstTarget.orderId, item_id: firstTarget.itemId }
+          ]);
+          return;
+        }
+        expect(await harness.ask('取消换货', refreshPage)).toMatchObject({ outcome: 'cancelled' });
+        const afterHandoff = await harness.issueContext(cookie);
+        const newPage = { contextId: afterHandoff.contextId, cookie };
+        const secondTarget = await findPurchases('L1 Pro', newPage);
+        const second = (await post('/api/chat', { action: secondTarget }, newPage.contextId)).json();
+        expect(second).toMatchObject({ step: 'reason', item: { itemId: secondTarget.itemId } });
+        const stale = (await post('/api/exchange/confirm', { confirmationId: oldConfirmation })).json();
+        expect(stale).toMatchObject({ outcome: 'superseded' });
+        expect(db.prepare('SELECT item_id FROM exchange_applications').all()).toEqual([]);
+        const reason = await harness.action({ type: 'exchange_reason', interactionId: second.interactionId, value: 'quality' }, cookie);
+        const summary = await harness.action({
+          type: 'exchange_declaration', interactionId: reason.interactionId, value: 'complete'
+        }, cookie);
+        expect(summary).toMatchObject({ outcome: 'summary', summary: { item: { itemId: secondTarget.itemId } } });
+        const confirmationId = fieldOf(summary, 'confirmationId');
+        const pair = await Promise.all([
+          post('/api/exchange/confirm', { confirmationId }),
+          post('/api/exchange/confirm', { confirmationId })
+        ]);
+        expect(pair[0]!.json()).toMatchObject({ outcome: 'submitted', application: { item: { itemId: secondTarget.itemId } } });
+        expect(pair[1]!.json()).toEqual(pair[0]!.json());
+        expect(db.prepare('SELECT order_id, item_id FROM exchange_applications').all()).toEqual([
+          { order_id: secondTarget.orderId, item_id: secondTarget.itemId }
+        ]);
+      } finally {
+        db.close();
+      }
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('查单进入业务分支后退出商品焦点，下一轮回指要求补充型号', async () => {
     const harness = await makeHarness();
     try {

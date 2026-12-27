@@ -6,7 +6,7 @@ import { handoffActionResponseSchema } from '../../shared/handoff';
 import { useChat, type ChatFlowAction, type ChatMessage } from './use-chat';
 import type { ExchangeNoteInteraction , ExchangeCardState, ExchangeSubmissionStatus } from '../exchange/exchange-flow-message';
 
-import { clearChatContext, startChatContext, subscribeChatContextReset } from './context-client';
+import { clearChatContext, resetChatContext, startChatContext, subscribeChatContextReset } from './context-client';
 import { ChatIcon } from './chat-icon';
 import { AssistantMessage } from './assistant-message';
 import { FailureMessage } from './failure-message';
@@ -43,7 +43,8 @@ export function CustomerChat() {
   // 会话：useChat 管理草稿、消息列表、请求状态以及提交/重试等入口。
   const {
     draft, setDraft, status, messages, submit, retry, send, sendAction,
-    clearSubmittedDraft, cancel, updateMessageProcess, showResponse
+    clearSubmittedDraft, cancel, updateMessageProcess, showResponse,
+    purchaseCardId, purchaseFailureStale, invalidatePurchaseCard
   } = useChat();
   // 原因说明草稿只放页面内存，按交互标识归属卡片；与聊天框草稿完全独立。
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
@@ -73,6 +74,9 @@ export function CustomerChat() {
   } = useHandoffConversation();
   const handoffClosed = currentTicket?.state === 'closed';
   const handoffActive = Boolean(currentTicket && !handoffClosed);
+  useEffect(() => {
+    if (handoffActive) invalidatePurchaseCard();
+  }, [handoffActive, invalidatePurchaseCard]);
   const QuestionInput = handoffClosed ? Input.TextArea : Input;
   const [handoffAnchor, setHandoffAnchor] = useState<{ ticketId: string; afterMessageId: number } | null>(null);
   const displayTicketId = currentTicket?.ticketId;
@@ -410,6 +414,16 @@ export function CustomerChat() {
   useEffect(() => {
     void startChatContext();
   }, []);
+  const claimedOrderId = claimedOrder?.orderId;
+  const lastClaimedOrder = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!claimedOrderId || lastClaimedOrder.current === claimedOrderId) return;
+    lastClaimedOrder.current = claimedOrderId;
+    // 首次领取或换领后以当前访客重建页面绑定，下一次咨询即可使用商品动作。
+    invalidatePurchaseCard();
+    resetChatContext();
+    startChatContext();
+  }, [claimedOrderId, invalidatePurchaseCard]);
 
   // 清除咨询记忆：只重置本页的商品追问，历史消息、草稿与办理进度都不受影响。
   const [clearingMemory, setClearingMemory] = useState(false);
@@ -419,9 +433,10 @@ export function CustomerChat() {
   useEffect(
     () =>
       subscribeChatContextReset(() => {
+        invalidatePurchaseCard();
         setMemoryNotice({ kind: 'expired', text: '咨询记忆已过期，如需继续咨询同一商品，请重新提供型号。' });
       }),
-    []
+    [invalidatePurchaseCard]
   );
   // 再次过期时重新计时，手动清除的结果不受旧计时器影响。
   useEffect(() => {
@@ -443,6 +458,7 @@ export function CustomerChat() {
           : '本页已重置咨询记忆；服务端未确认清除，旧记录会在 30 分钟内自然过期。'
       });
     } finally {
+      invalidatePurchaseCard();
       setClearingMemory(false);
     }
   }
@@ -661,6 +677,11 @@ export function CustomerChat() {
                               (previous && previous.messageId > message.id ? previous : { messageId: message.id, status: submissionStatus }))}
                             exchangeStepSuperseded={supersededStepIds.has(message.id)}
                             exchangeActionsLocked={handoffActive}
+                            purchaseActionsLocked={
+                              message.id !== purchaseCardId || status === 'pending' ||
+                              clearingMemory || claimPending || handoffActive ||
+                              exchangeSubmitting || returnSubmitting
+                            }
                             exchangeNote={stepInteraction(message)}
                             exchangeCardState={exchangeCardStates.get(message.id)}
                             messageId={message.id}
@@ -679,8 +700,8 @@ export function CustomerChat() {
                             // 点击时再次核对目标卡是否仍有效，防止渲染后在途期间旧动作被重放。
                             onRetry={(id) => retry(id, (failure) => !exchangeFailureStale(failure))}
                             retryable={!message.fieldError && !message.knownInvalid}
-                            retryDisabled={status === 'pending' || exchangeSubmitting || exchangeFailureStale(message)}
-                            stale={exchangeFailureStale(message)}
+                            retryDisabled={status === 'pending' || exchangeSubmitting || exchangeFailureStale(message) || purchaseFailureStale(message)}
+                            stale={exchangeFailureStale(message) || purchaseFailureStale(message)}
                           />
 
                         </>

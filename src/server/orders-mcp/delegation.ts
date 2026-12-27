@@ -23,14 +23,15 @@ function hmac(secret: string, value: UnsignedDelegation): string {
 type UnsignedReturnDelegation = Omit<ReturnDelegation, 'signature'>;
 
 function returnHmac(secret: string, value: UnsignedReturnDelegation): string {
-  return createHmac('sha256', secret)
-    .update([value.purpose, value.visitorId, value.orderId, value.operationId, value.fingerprint, value.expiresAt].join('\n'))
-    .digest('hex');
+  const { purpose, visitorId, orderId, operationId, fingerprint, expiresAt } = value;
+  const fields = [purpose, visitorId, orderId, operationId, fingerprint, expiresAt];
+  const encoded = value.itemId === undefined ? fields.join('\n') : JSON.stringify([...fields, value.itemId]);
+  return createHmac('sha256', secret).update(encoded).digest('hex');
 }
 
 /** 签发独立用途的写委托。摘要指纹绑定当前会话，原始会话令牌不跨服务。 */
 export function signReturnDelegation(
-  binding: Pick<ReturnDelegation, 'visitorId' | 'orderId' | 'operationId' | 'fingerprint'>,
+  binding: Pick<ReturnDelegation, 'visitorId' | 'orderId' | 'itemId' | 'operationId' | 'fingerprint'>,
   options: { secret: string; now: number; ttlMs?: number }
 ): ReturnDelegation {
   const unsigned: UnsignedReturnDelegation = {

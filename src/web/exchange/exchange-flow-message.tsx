@@ -1,4 +1,5 @@
-import { Alert, Button, Card, Flex, Input, Space, Typography } from 'antd';
+import { Alert, Button, Flex, Input, Typography } from 'antd';
+import { CommerceCard } from '../orders/commerce-card';
 import type { ChatResponse, ExchangeFlowAction } from '../../shared/chat';
 import { ApplicationReceipt, ExchangeSummaryCard, SourceList } from './exchange-message';
 import type { TurnProcess } from '../chat/stream-decoder';
@@ -125,18 +126,23 @@ export function ExchangeFlowMessage({
 
       return (
         <div data-testid="exchange-card" data-card-state={state}>
-          <Card
-            size="small"
-            className="flow-card"
+          <CommerceCard
+            icon="swap"
+            title="换货办理"
+            extra="本地引导"
             data-testid="exchange-step"
             data-superseded={stepSuperseded ? 'true' : undefined}
             data-current-step={note?.current ? 'true' : undefined}
           >
-            <Typography.Text type="secondary">换货办理 · 本地引导</Typography.Text>
-            <Typography.Paragraph type="secondary" style={{ margin: '4px 0 8px' }}>
-              示例订单 · <span className="mono">{step.orderId}</span>
-            </Typography.Paragraph>
-            <Typography.Paragraph strong data-testid="exchange-step-message" style={{ marginBottom: 8 }}>
+            <div className="commerce-context">
+              <span>示例订单 · <span className="mono">{step.orderId}</span></span>
+              {step.item && (
+                <strong data-testid="exchange-step-item">
+                  第 {step.item.lineNumber} 件 · {step.item.productName}
+                </strong>
+              )}
+            </div>
+            <Typography.Paragraph strong data-testid="exchange-step-message" className="commerce-question">
               {step.message}
             </Typography.Paragraph>
             {/* 已记录的原因说明随申报步骤回读，按纯文本展示。 */}
@@ -149,7 +155,7 @@ export function ExchangeFlowMessage({
               其他原因说明：{step.reasonNote}
             </Typography.Paragraph>
           )}
-            <Space wrap>
+            <div className="commerce-actions">
               {step.options.map((option) => (
                 <Button
                   key={option}
@@ -162,7 +168,7 @@ export function ExchangeFlowMessage({
                   {option}
                 </Button>
             ))}
-            </Space>
+            </div>
             {/* 其他原因：就地展开选填说明，不触发聊天框，也不发出任何请求。 */}
             {reasonStep && note?.expanded && (
             <div className="reason-note" data-testid="reason-note" style={{ marginTop: 10 }}>
@@ -232,6 +238,7 @@ export function ExchangeFlowMessage({
               <Button
                 size="small"
                 data-testid="edit-reason"
+                className="edit-reason"
                 disabled={locked}
                 onClick={() => {
                   if (locked) return;
@@ -255,7 +262,7 @@ export function ExchangeFlowMessage({
               定位到最新卡片
             </Button>
           )}
-          </Card>
+          </CommerceCard>
         </div>
       );
     }

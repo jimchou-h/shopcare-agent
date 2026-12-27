@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { Alert, Button, Card, Descriptions, Flex, Space, Typography } from 'antd';
+import { Alert, Button, Descriptions, Flex, Typography } from 'antd';
+import { ApplicationCard, CommerceCard } from '../orders/commerce-card';
 import { TRACE_HEADER } from '../../shared/chat-stream';
 import { returnConfirmResponseSchema, type ReturnConfirmResponse, type ReturnFlowResponse } from '../../shared/returns';
+import type { OrderItem } from '../../shared/orders';
 import { SourceList } from '../exchange/exchange-message';
 
 type ReturnConfirmation = Extract<ReturnFlowResponse, { outcome: 'summary' | 'pending' }>;
@@ -13,16 +15,16 @@ const RESULT_UNKNOWN = {
 } as const;
 
 /** 已提交的回执保留业务编号，审核仍由商家处理。 */
-export function ReturnReceipt({ applicationId }: { applicationId: string }) {
+export function ReturnReceipt({ applicationId, orderId, item }: {
+  applicationId: string;
+  orderId?: string;
+  item?: OrderItem;
+}) {
   return (
-    <Alert
-      className="receipt-card"
-      type="success"
-      showIcon
-      data-testid="return-receipt"
-      title={<>退货申请已提交 · <span className="mono">{applicationId}</span></>}
-      description="商家仍需审核退货申请。"
-    />
+    <ApplicationCard kind="return" applicationId={applicationId}>
+      {orderId && item && <div>{orderId} · 第 {item.lineNumber} 项 · {item.productName}</div>}
+      <div>商家仍需审核退货申请。</div>
+    </ApplicationCard>
   );
 }
 
@@ -65,7 +67,8 @@ export function ReturnConfirmationCard({
   }
 
   if (result?.status === 'submitted') {
-    return <ReturnReceipt applicationId={result.applicationId} />;
+    const { applicationId, orderId, item } = result;
+    return <ReturnReceipt applicationId={applicationId} orderId={orderId} item={item} />;
   }
 
   if (result?.status === 'rejected') {
@@ -80,6 +83,11 @@ export function ReturnConfirmationCard({
         type="warning"
         showIcon
         title={result?.message ?? restoredMessage}
+        description={response.outcome === 'pending' && response.orderId && response.item && (
+          <span>
+            {response.orderId} · 第 {response.item.lineNumber} 项 · {response.item.productName}
+          </span>
+        )}
         action={current && (
           <Button size="small" loading={submitting} disabled={busy} onClick={() => void confirm()}>
             核对提交结果
@@ -91,9 +99,9 @@ export function ReturnConfirmationCard({
 
   const { summary } = response;
   return (
-    <Card
-      size="small"
-      className="flow-card summary-card"
+    <CommerceCard
+      icon="doc"
+      className="summary-card"
       title={current ? '待确认的退货摘要' : '退货资格摘要'}
       data-testid="return-summary"
     >
@@ -103,7 +111,13 @@ export function ReturnConfirmationCard({
           column={1}
           items={[
           { key: 'order', label: '订单号', children: <span className="mono">{summary.orderId}</span> },
-          { key: 'product', label: '商品', children: summary.productName },
+          {
+            key: 'product',
+            label: '商品',
+            children: summary.item
+              ? `第 ${summary.item.lineNumber} 项 · ${summary.item.productName}`
+              : summary.productName
+          },
           { key: 'reason', label: '原因', children: summary.reasonLabel },
           { key: 'condition', label: '商品现状', children: summary.condition },
           { key: 'shipping', label: '寄回运费', children: summary.shipping }
@@ -112,7 +126,7 @@ export function ReturnConfirmationCard({
         <Typography.Text type="secondary">{summary.submissionNotice}</Typography.Text>
         <SourceList sources={summary.sources} />
         {current && (
-          <Space wrap>
+          <div className="commerce-actions commerce-actions--confirm">
             <Button
               type="primary"
               size="small"
@@ -123,9 +137,9 @@ export function ReturnConfirmationCard({
               确认提交
             </Button>
             <Button size="small" disabled={busy} onClick={() => onCancel(response.interactionId)}>取消退货</Button>
-          </Space>
+          </div>
         )}
       </Flex>
-    </Card>
+    </CommerceCard>
   );
 }

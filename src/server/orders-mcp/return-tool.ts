@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { returnSubmissionDenialSchema } from '../../shared/returns.js';
 import { orderDelegationSchema } from '../../shared/order-tool.js';
+import { orderItemSchema } from '../../shared/orders.js';
 
 export const RETURN_TOOL_NAME = 'returns_submit';
 export const RETURN_TOOL_PURPOSE = 'returns_submit:write';
@@ -11,6 +12,8 @@ export const returnDelegationSchema = z.strictObject({
   ...orderDelegationSchema.shape,
   purpose: z.literal(RETURN_TOOL_PURPOSE),
   operationId: returnToolArgumentsSchema.shape.operationId,
+  /** 升级前已签发的委托可能省略明细，工具只允许其核对原授权。 */
+  itemId: orderItemSchema.shape.itemId.optional(),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/)
 });
 export type ReturnDelegation = z.infer<typeof returnDelegationSchema>;

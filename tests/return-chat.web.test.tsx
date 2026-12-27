@@ -36,6 +36,72 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('同单两行由顾客选择，第二行贯穿退货步骤、摘要及回执', async () => {
+  const [first, second] = [
+    { itemId: 'earbuds-1', skuId: 'l1', productName: 'L1 蓝牙耳机', lineNumber: 1 },
+    { itemId: 'earbuds-2', skuId: 'l1', productName: 'L1 蓝牙耳机', lineNumber: 2 }
+  ] as const;
+  const queue: ChatResponse[] = [
+    {
+      status: 'return_flow',
+      outcome: 'step',
+      step: 'order',
+      interactionId: 'select-line',
+      message: '请选择商品明细。',
+      orders: [{ ...order, items: [first, second] }]
+    },
+    {
+      status: 'return_flow',
+      outcome: 'step',
+      step: 'declaration',
+      interactionId: 'declare-line',
+      message: '核对商品现状',
+      orderId: order.orderId,
+      item: second,
+      options: [{ value: 'complete', label: '商品齐全' }]
+    },
+    {
+      ...summaryResponse,
+      summary: { ...summaryResponse.summary, productName: second.productName, item: second }
+    }
+  ];
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => {
+    if (url === '/api/chat/stream') {
+      const next = queue.shift();
+      if (!next) throw new Error('多余的聊天请求');
+      return sseResponse(next);
+    }
+    if (url === '/api/returns/confirm') {
+      return Response.json({
+        status: 'submitted',
+        applicationId: 'RT-000000000000000002',
+        orderId: order.orderId,
+        item: second
+      });
+    }
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  render(<App />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: '发起退货' }));
+  expect(await screen.findByRole('button', { name: /第 1 项/u })).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: /第 2 项/u }));
+  const secondStep = (await screen.findAllByTestId('return-step')).at(-1);
+  expect(secondStep).toHaveTextContent('第 2 项 · L1 蓝牙耳机');
+  await user.click(screen.getByRole('button', { name: '商品齐全' }));
+  const preview = await screen.findByTestId('return-summary');
+  expect(preview).toHaveTextContent('第 2 项 · L1 蓝牙耳机');
+  await user.click(within(preview).getByRole('button', { name: '确认提交' }));
+  expect(await screen.findByTestId('return-receipt')).toHaveTextContent('第 2 项 · L1 蓝牙耳机');
+  expect(fetchMock.mock.calls.filter(([url]) => url === '/api/chat/stream')
+    .map(([, request]) => JSON.parse(String(request?.body)))[1]).toEqual({
+    action: { type: 'return_order', orderId: order.orderId, itemId: second.itemId, interactionId: 'select-line' }
+  });
+  expect(JSON.parse(String(fetchMock.mock.calls.find(([url]) => url === '/api/returns/confirm')?.[1]?.body)))
+    .toEqual({ confirmationId });
+}, 15_000);
+
 it('顾客使用结构化按钮查看和取消退货摘要', async () => {
   const queue: ChatResponse[] = [
     {

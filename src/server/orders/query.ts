@@ -162,21 +162,24 @@ export async function handleOrderQuestion(
     // 结清待补：查到订单后清掉「等待补单号」状态，避免下一轮单独输入单号被重复消费。
     deps.repository.setPending(deps.tokenHash!, false, deps.now);
 
-    // 换货回显：findExchangeApplication 查该订单已提交的申请，随订单一并返回，刷新页面后仍能看到原申请编号。
-    const application = deps.repository.findExchangeApplication(
-      session.visitorId,
-      result.order.orderId
+    // 多明细订单按行回显。旧单商品订单继续使用原回执字段。
+    const applications = deps.repository.findExchangeApplications(
+      session.visitorId, result.order.orderId
     );
-    // 命中返回：带订单三要素与可选换货申请，查单全程不进入模型。
+    const multiItem = (result.order.items?.length ?? 0) > 1;
+    // 只转发 MCP 订单投影与本人换货回执，查单全程不进入模型。
     return {
       status: 'order_query',
       outcome: 'found',
       order: {
         orderId: result.order.orderId,
         productName: result.order.productName,
-        status: result.order.status
+        status: result.order.status,
+        signedAt: result.order.signedAt,
+        items: result.order.items
       },
-      ...(application ? { exchange: application } : {})
+      ...(applications.length && multiItem ? { exchanges: applications } : {}),
+      ...(applications[0] && !multiItem ? { exchange: applications[0] } : {})
     };
   }
 

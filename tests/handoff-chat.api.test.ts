@@ -10,6 +10,7 @@ import { createSqliteDemoRepository } from '../src/server/demo-session/repositor
 import { hashSessionToken } from '../src/server/demo-session/token';
 import { DEMO_SESSION_COOKIE, readCookie } from '../src/server/http/cookies';
 import type { HandoffEvent } from '../src/shared/handoff';
+import { commerceParent, writeCommerceParentFixture } from './support/commerce-parent';
 import { removeTempDir } from './support/temp';
 
 const ORIGIN = 'http://shopcare.test';
@@ -430,24 +431,26 @@ headers: { host: HOST, origin: ORIGIN, cookie },
     const directory = mkdtempSync(join(tmpdir(), 'shopcare-handoff-v9-'));
     const databasePath = join(directory, 'shopcare.sqlite');
     const config = { chatMode: 'preset' as const, databasePath };
-    let time = Date.now();
-    let app = buildApp({ config, now: () => time });
+    let time = commerceParent.now;
+    let app!: ReturnType<typeof buildApp>;
     try {
-      const cookie = await claim(app);
-      const { ticketId } = await createTicket(app, cookie);
-      expect((await actOnTicket(app, cookie, ticketId, 'claim')).statusCode).toBe(200);
-      await app.close();
-
-      // 保留真实迁移 1–9 和工单数据，移除目前所有较新版本新增的表及迁移记录。
+      writeCommerceParentFixture(databasePath);
+      const { cookie, ticketId } = commerceParent.paused;
+      // 从父版订单结构恢复，剥离 v9 之后添加的表、列及版本记录。
       const legacy = new DatabaseSync(databasePath);
       try {
         legacy.exec(`
           ALTER TABLE handoff_tickets DROP COLUMN return_bound;
+          ALTER TABLE exchange_flows DROP COLUMN reason_note;
+          ALTER TABLE exchange_summaries DROP COLUMN reason_note;
+          ALTER TABLE exchange_applications DROP COLUMN reason_note;
           DROP TABLE return_applications;
           DROP TABLE return_authorizations;
           DROP TABLE return_flows;
           DROP TABLE handoff_events;
           DROP TABLE handoff_messages;
+          DROP TABLE production_feedback_review;
+          DROP TABLE production_feedback;
           DELETE FROM schema_migrations WHERE version > 9;
         `);
         expect(legacy.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()?.version).toBe(9);
@@ -490,7 +493,7 @@ headers: { host: HOST, origin: ORIGIN, cookie },
         volume.close();
       }
     } finally {
-      await app.close();
+      await app?.close();
       removeTempDir(directory);
     }
   });

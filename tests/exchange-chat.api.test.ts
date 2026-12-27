@@ -1242,7 +1242,7 @@ outcome: 'submitted',
 
       // 再次查单回读同一笔本人申请，说明随回执一起返回。
       const receipt = await harness.ask(`查订单 ${orderId}`, { cookie });
-      expect(receipt.json()).toEqual({
+      expect(receipt.json()).toMatchObject({
         status: 'order_query',
 outcome: 'found',
         order: { orderId, productName: SEED_PRODUCT, status: '已签收' },

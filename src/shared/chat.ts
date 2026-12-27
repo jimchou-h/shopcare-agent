@@ -11,7 +11,14 @@ import {
   exchangeSummarySchema
 } from './exchange.js';
 import { faqSourceSchema } from './faq.js';
-import { demoOrderSchema } from './orders.js';
+import { demoOrderDetailsSchema, orderItemSchema } from './orders.js';
+import {
+  isPurchaseAction,
+  purchaseActionSchema,
+  purchaseInteractionIdSchema,
+  purchaseLookupActionSchema,
+  purchaseQueryResponseSchema
+} from './purchases.js';
 import { handoffTicketSchema } from './handoff.js';
 import { returnFlowActionSchema, returnFlowResponseSchema } from './returns.js';
 
@@ -90,7 +97,12 @@ export const chatRequestSchema = z
       .trim()
       .min(1, { message: '请输入售后问题。' })
       .optional(),
-    action: z.union([exchangeFlowActionSchema, addressFlowActionSchema, returnFlowActionSchema]).optional(),
+    action: z.union([
+      exchangeFlowActionSchema,
+      addressFlowActionSchema,
+      returnFlowActionSchema,
+      purchaseActionSchema
+    ]).optional(),
     policyResponseVersion: policyResponseVersionSchema.optional()
   })
   // 至少提供一项：纯动作（换货按钮）或纯文本都合法，但两者皆空必须拒绝，
@@ -101,6 +113,9 @@ export const chatRequestSchema = z
   // v2 只描述政策文本的响应结构；动作请求带上它属于无效请求。
   .refine((value) => value.policyResponseVersion === undefined || value.action === undefined, {
     message: '办理动作不支持多诉求响应。'
+  })
+  .refine((value) => value.question === undefined || !isPurchaseAction(value.action), {
+    message: '请单独提交购买查询或商品明细操作。'
   });
 
 /** 请求无法处理、生成服务不可用或来源不受信任时返回的稳定错误码，与业务结果区分。 */
@@ -182,6 +197,7 @@ const answeredChatResponseSchema = z.object({
   source: faqSourceSchema,
   sources: z.array(faqSourceSchema).min(2).optional(),
   mode: chatModeSchema.optional(),
+  purchaseAction: purchaseLookupActionSchema.optional(),
   /** 仅服务端按当轮情绪模板选出的固定短句；缺失表示本轮无附加措辞。 */
   supportMessage: supportMessageSchema.optional()
 });
@@ -201,9 +217,11 @@ export const orderQueryResponseSchema = z.discriminatedUnion('outcome', [
   z.object({
     status: z.literal('order_query'),
     outcome: z.literal('found'),
-    order: demoOrderSchema,
+    order: demoOrderDetailsSchema,
+    purchaseInteractionId: purchaseInteractionIdSchema.optional(),
     /** 已受理的换货申请；查单时一并返回，刷新页面也能恢复回执。 */
     exchange: exchangeApplicationSchema.optional(),
+    exchanges: z.array(exchangeApplicationSchema).optional(),
     /** 仅已分类且查到本人订单时，按当轮情绪附加的固定短句。 */
     supportMessage: supportMessageSchema.optional()
   }),
@@ -237,6 +255,7 @@ const exchangeFlowStepSchema = z.object({
   outcome: z.literal('step'),
   step: z.enum(['reason', 'declaration']),
   orderId: z.string(),
+  item: orderItemSchema.optional(),
   /** 本轮步骤的交互标识；按钮提交时原样带回，服务端据此校验所属轮次。 */
   interactionId: z.string(),
   /**
@@ -426,6 +445,7 @@ export const chatResponseSchema = z.union([
   answeredChatResponseSchema,
   insufficientEvidenceResponseSchema,
   orderQueryResponseSchema,
+  purchaseQueryResponseSchema,
   exchangeFlowResponseSchema,
   addressFlowResponseSchema,
   returnFlowResponseSchema,

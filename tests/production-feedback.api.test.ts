@@ -8,6 +8,7 @@ import { createSqliteDemoRepository } from '../src/server/demo-session/repositor
 import { FEEDBACK_CLEANUP_INTERVAL_MS, FEEDBACK_RETENTION_MS } from '../src/server/feedback/store';
 import { createRecordingTracer, type TraceRecord } from '../src/server/tracing';
 import { chatStreamEventSchema } from '../src/shared/chat-stream';
+import { commerceParent, writeCommerceParentFixture } from './support/commerce-parent';
 import { removeTempDir } from './support/temp';
 
 const tokenHeader = 'x-shopcare-feedback-token';
@@ -287,21 +288,22 @@ describe('反馈保留与旧数据卷', () => {
     }
   });
 
-  it('可从 v14 升级，旧版可读业务行，重启清理到期反馈且拒绝重放有效期内的旧凭据', async () => {
+  it('可从 v14 升级，保留历史业务行，重启清理到期反馈且拒绝重放有效期内的旧凭据', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'shopcare-feedback-v14-'));
     const databasePath = join(directory, 'shopcare.sqlite');
-    let now = Date.UTC(2026, 11, 21);
+    const oldSession = commerceParent.other;
+    const orderQuery = 'SELECT * FROM demo_orders WHERE order_id = ?';
+    let { now } = commerceParent;
     const config = { chatMode: 'preset' as const, databasePath };
-    let repository = createSqliteDemoRepository({ databasePath });
-    let app = buildApp({ config, repository, now: () => now });
+    let repository: ReturnType<typeof createSqliteDemoRepository> | undefined;
+    let app: App | undefined;
     try {
-      const claimed = await claim(app, await browser(app));
-      const originalOrder = repository.database!.prepare('SELECT order_id FROM demo_orders').get();
-      await app.close();
-      repository.close();
-
+      writeCommerceParentFixture(databasePath);
       const legacy = new DatabaseSync(databasePath);
+      let originalOrder: unknown;
       try {
+        originalOrder = legacy.prepare(orderQuery).get(oldSession.order.orderId);
+        expect(originalOrder).toBeDefined();
         legacy.exec(`DROP TABLE production_feedback_review;
           DROP TABLE production_feedback;
           DELETE FROM schema_migrations WHERE version = 15`);
@@ -312,6 +314,11 @@ describe('反馈保留与旧数据卷', () => {
 
       repository = createSqliteDemoRepository({ databasePath });
       app = buildApp({ config, repository, now: () => now });
+      const migrationLedger = repository.database!.prepare(`
+        SELECT version FROM schema_migrations WHERE version >= 14 ORDER BY version
+      `).all();
+      expect(migrationLedger).toEqual([{ version: 14 }, { version: 15 }, { version: 16 }]);
+      const claimed = `${await browser(app)}; ${oldSession.cookie}`;
       const feedbackToken = (await ask(app, claimed)).headers[tokenHeader];
       expect((await submit(app, claimed, feedbackToken)).statusCode).toBe(200);
       attachReview(repository.database!);
@@ -320,7 +327,7 @@ describe('反馈保留与旧数据卷', () => {
 
       const oldReader = new DatabaseSync(databasePath, { readOnly: true });
       try {
-        expect(oldReader.prepare('SELECT order_id FROM demo_orders').get()).toEqual(originalOrder);
+        expect(oldReader.prepare(orderQuery).get(oldSession.order.orderId)).toEqual(originalOrder);
         expect(feedbackCounts(oldReader)).toEqual({ feedback: 1, reviews: 1 });
       } finally {
         oldReader.close();
@@ -338,10 +345,10 @@ describe('反馈保留与旧数据卷', () => {
       app = buildApp({ config, repository, now: () => now });
       await app.ready();
       expect(feedbackCounts(repository.database!)).toEqual({ feedback: 0, reviews: 0 });
-      expect(repository.database!.prepare('SELECT order_id FROM demo_orders').get()).toEqual(originalOrder);
+      expect(repository.database!.prepare(orderQuery).get(oldSession.order.orderId)).toEqual(originalOrder);
     } finally {
-      await app.close();
-      if (repository.database?.isOpen) repository.close();
+      await app?.close();
+      if (repository?.database?.isOpen) repository.close();
       removeTempDir(directory);
     }
   });

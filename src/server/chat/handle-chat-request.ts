@@ -1029,7 +1029,9 @@ async function runChatRequest(
         // 即使建单这一页的句柄已失效，也要按会话里的访客身份清理其它页面。
         exitChatFocus(deps, chatContext, now());
         invalidateVisitorFocus(deps, session.visitorId);
-        const stateLabel = ticket.state === 'waiting' ? '待接单' : ticket.state === 'in_progress' ? '处理中' : '已结束';
+        let stateLabel = '已结束';
+        if (ticket.state === 'waiting') stateLabel = '待接单';
+        else if (ticket.state === 'in_progress') stateLabel = '处理中';
         response = { status: 'handoff' as const, outcome: 'ticket' as const, message: `模拟人工 · ${stateLabel}`, ticket };
       } catch {
         trace.addSpan('handoff.action', { handoffAction: 'create', handoffResult: 'error' }, performance.now() - handoffStarted);
@@ -1208,14 +1210,10 @@ async function runChatRequest(
   }
 
   // 分类选中的办理入口用规范启动语句进入既有流程；参数、归属、确认仍由流程处理。
-  const flowQuestion =
-    forcedFlow === 'exchange'
-      ? '我要换货'
-      : forcedFlow === 'address'
-        ? '我要改收货地址'
-        : deferOrderToExchange
-          ? '查订单'
-          : parsed.data.question;
+  let flowQuestion: string | undefined;
+  if (forcedFlow === 'exchange') flowQuestion = '我要换货';
+  else if (forcedFlow === 'address') flowQuestion = '我要改收货地址';
+  else flowQuestion = deferOrderToExchange ? '查订单' : parsed.data.question;
 
   if (flowState === 'return_request' && flowQuestion) {
     if (hasExplicitStart(flowQuestion, 'exchange') || hasExplicitStart(flowQuestion, 'address')) {

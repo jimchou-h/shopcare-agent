@@ -33,6 +33,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.scripts.json --noEmit",
     "test": "vitest run",
     "check:structure": "node scripts/check-structure.mjs",
+    "lint": "node scripts/lint.mjs",
     "lint:src": "node scripts/lint.mjs src",
     "lint:tests": "node scripts/lint.mjs tests",
     "lint:scripts": "node scripts/lint.mjs scripts",

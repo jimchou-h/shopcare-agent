@@ -80,7 +80,15 @@ headers: { 'content-type': 'application/json' },
           {result === 'error' && <p role="status">反馈提交失败，请重试。</p>}
           <div className="feedback-action">
             <small><ChatIcon name="shield" size={16} />仅记录原因和诊断信息，不含聊天内容。30 天后不可查，运行中最迟再过 24 小时清理。</small>
-            <Button type="primary" disabled={!reason || pending} loading={pending} onClick={() => void submit()}>提交反馈</Button>
+            <Button
+              type="primary"
+              disabled={!reason || pending}
+              loading={pending}
+              onClick={() => {
+              submit();
+            }}
+            >提交反馈
+            </Button>
           </div>
         </fieldset>
       )}

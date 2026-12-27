@@ -26,6 +26,7 @@ jobs:
         with:
           version: 10.26.2
       - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
       # Promptfoo 0.120.0 在 POSIX 下从包根读取迁移，发布包却将其放在 dist/。
       # 上游修正路径后可删除此步骤。只链接已有迁移，缺少真实文件时立即失败。
       - name: Resolve Promptfoo SQLite migrations

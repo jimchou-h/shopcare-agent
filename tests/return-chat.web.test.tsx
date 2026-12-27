@@ -133,7 +133,7 @@ message: '请申报商品现状。',
     summaryResponse,
     { status: 'return_flow', outcome: 'cancelled', message: '已取消退货办理。' }
   ];
-  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => {
     if (url === '/api/demo/session') return Response.json({ status: 'claimed', order });
     if (url === '/api/chat/stream') {
       const result = queue.shift();
@@ -179,7 +179,7 @@ it('只在顾客点击当前摘要的确认按钮后发送确认标识并显示�
   ];
   let receiveConfirmation: (response: Response) => void = () => {};
   const confirmResponse = new Promise<Response>((resolve) => { receiveConfirmation = resolve; });
-  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => {
     if (url === '/api/chat/stream') {
       const result = queue.shift();
       if (!result) throw new Error('多余的聊天请求');
@@ -225,7 +225,7 @@ it('只在顾客点击当前摘要的确认按钮后发送确认标识并显示�
 }, 15_000);
 
 it('确认时订单已有换货申请，展示拒绝原因并移除原确认入口', async () => {
-  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => {
     if (url === '/api/chat/stream') return sseResponse(summaryResponse);
     if (url === '/api/returns/confirm') {
       return Response.json({
@@ -251,7 +251,7 @@ it('写入后回包丢失，刷新后继续退货可读回原回执，无须再�
     summaryResponse,
     { status: 'return_flow', outcome: 'receipt', applicationId: originalApplicationId, message: '退货申请已提交。' }
   ];
-  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => {
     if (url === '/api/chat/stream') return sseResponse(queue.shift());
     if (url === '/api/returns/confirm') throw new TypeError('response lost');
     return new Response(null, { status: 404 });
@@ -280,7 +280,7 @@ it('写入前超时，原确认待核对时不创建新摘要，刷新后仍用�
     summaryResponse, { status: 'return_flow', outcome: 'pending', confirmationId, message: pendingMessage }
   ];
   let confirms = 0;
-  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => {
     if (url === '/api/chat/stream') return sseResponse(queue.shift());
     if (url === '/api/returns/confirm') {
       confirms += 1;
@@ -355,7 +355,7 @@ flowStep: null
       }
     }
   ];
-  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => {
     if (url === '/api/chat/stream') {
       const result = queue.shift();
       if (!result) throw new Error('多余的聊天请求');
@@ -396,7 +396,7 @@ closedAt: null,
 flowKind: 'return',
 flowStep: 'confirmation'
   };
-  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => {
     if (url === '/api/handoff/conversation') return Response.json({ ticket: null, messages: [], cursor: 0 });
     if (url === '/api/chat/stream') return sseResponse(summaryResponse);
     if (url === '/api/handoff/HT-return/actions') {
@@ -508,7 +508,7 @@ closedAt: 3,
 flowKind: 'return',
 flowStep: 'confirmation'
   };
-  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => {
     if (url === '/api/handoff/conversation') return Response.json({ ticket, messages: [], cursor: 0 });
     if (url === '/api/handoff/HT-submitted-return/actions') {
       return Response.json({

@@ -112,9 +112,9 @@ function focusOf(answer: ChatResponse | undefined): 'l1-pro' | 'l1' | 'unknown' 
  * `insert` 为 undefined 表示不插入；否则按插入入口发一条空白问题。
  */
 async function slowProFocus(insert: 'json' | 'sse' | undefined): Promise<'l1-pro' | 'l1' | 'unknown'> {
-  const gate = deferred<void>();
-  const paused = deferred<void>();
-  const { app } = gatedApp(gate.promise, paused.resolve);
+  const gate = deferred<undefined>();
+  const paused = deferred<undefined>();
+  const { app } = gatedApp(gate.promise, () => paused.resolve(undefined));
   try {
     const context = await issueContext(app);
     expect(answerOf(await ask(app, 'L1 的续航多久？', context.headers), 'json')?.status).toBe('answered');
@@ -133,7 +133,7 @@ async function slowProFocus(insert: 'json' | 'sse' | undefined): Promise<'l1-pro
         expect(eventsOf(inserted).find((event) => event.type === 'error')?.error?.status).toBe('invalid_request');
       }
     }
-    gate.resolve();
+    gate.resolve(undefined);
     await slow;
 
     const follow = answerOf(await ask(app, '它的配件呢', context.headers), 'json');

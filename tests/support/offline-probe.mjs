@@ -8,7 +8,9 @@ const network = [];
 const original = globalThis.fetch.bind(globalThis);
 
 function targetOf(input) {
-  const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input?.url;
+  let raw;
+  if (typeof input === 'string') raw = input;
+  else raw = input instanceof URL ? input.href : input?.url;
   try {
     return new URL(raw).origin;
   } catch {

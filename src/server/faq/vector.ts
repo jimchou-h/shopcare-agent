@@ -124,13 +124,9 @@ export function createSiliconFlowEmbeddings(
         if (!response.ok) {
           const { status } = response;
           result = httpStatusResult(status);
-          throw new EmbeddingError(
-            status === 401 || status === 403
-              ? 'auth'
-              : status === 402 || status === 429
-                ? 'quota'
-                : 'unavailable'
-          );
+          if (status === 401 || status === 403) throw new EmbeddingError('auth');
+          if (status === 402 || status === 429) throw new EmbeddingError('quota');
+          throw new EmbeddingError('unavailable');
         }
         const body = embeddingResponseSchema.safeParse(await response.json());
         if (!body.success) {
@@ -163,11 +159,8 @@ export function createSiliconFlowEmbeddings(
         return vectors;
       } catch (error) {
         if (result === 'ok') {
-          result = error instanceof EmbeddingError
-            ? error.reason
-            : error instanceof Error && error.name === 'AbortError'
-              ? 'timeout'
-              : 'unavailable';
+          if (error instanceof EmbeddingError) result = error.reason;
+          else result = error instanceof Error && error.name === 'AbortError' ? 'timeout' : 'unavailable';
         }
         if (error instanceof EmbeddingError) {
           throw error;

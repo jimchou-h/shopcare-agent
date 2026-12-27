@@ -2,8 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/server/app';
 import type {
   DeepSeekGeneration,
-  DeepSeekGenerator,
-  EvidenceCandidate
+  DeepSeekGenerator
 } from '../src/server/deepseek/client';
 import { FAQ_CORPUS } from '../src/server/faq/corpus';
 import type { EmbeddingClient } from '../src/server/faq/vector';
@@ -44,7 +43,7 @@ const rerankClient: RerankClient = {
 
 function generatorFor(generation: DeepSeekGeneration | Error): DeepSeekGenerator {
   return {
-    generate: vi.fn(async (_input: { question: string; candidates: readonly EvidenceCandidate[] }) => {
+    generate: vi.fn<DeepSeekGenerator['generate']>(async () => {
       if (generation instanceof Error) {
         throw generation;
       }

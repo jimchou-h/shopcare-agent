@@ -29,11 +29,15 @@ it('两条答复各自绑定 JSON 凭据，旧服务不展示入口', async () =
   const { App } = await import('../src/web/App');
   const answer = { status: 'insufficient_evidence', message: '暂无依据' };
   let count = 0;
-  const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
+  type FeedbackFetch = (url: string, options?: RequestInit) => Promise<object>;
+  const fetcher = vi.fn<FeedbackFetch>(async (url) => {
     if (url === '/api/chat/context' || url === '/api/handoff/conversation') return { ok: false, status: 401 };
     if (url === '/api/chat/feedback') return Response.json({ status: 'recorded' });
     count++;
-    return { ok: true, body: null, headers: new Headers(count === 1 ? { 'x-shopcare-feedback-token': 'a'.repeat(64) } : count === 2 ? { 'x-shopcare-feedback-token': 'b'.repeat(64) } : {}), json: async () => answer };
+    const headers = new Headers();
+    if (count === 1) headers.set('x-shopcare-feedback-token', 'a'.repeat(64));
+    else if (count === 2) headers.set('x-shopcare-feedback-token', 'b'.repeat(64));
+    return { ok: true, body: null, headers, json: async () => answer };
   });
   vi.stubGlobal('fetch', fetcher);
   const user = userEvent.setup();

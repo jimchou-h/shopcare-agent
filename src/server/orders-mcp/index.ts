@@ -66,14 +66,14 @@ async function main(): Promise<void> {
     await app.close();
     process.exit(0);
   };
-  process.once('SIGTERM', () => void shutdown());
-  process.once('SIGINT', () => void shutdown());
+  process.once('SIGTERM', () => { shutdown(); });
+  process.once('SIGINT', () => { shutdown(); });
 
   await app.listen({ host, port: rawPort });
   if (managedDev) console.log('本地订单工具就绪');
 }
 
-void main().catch((error: unknown) => {
+main().catch((error: unknown) => {
   const message = error instanceof ConfigError ? error.message : '请检查 MCP_PORT、监听地址和本地数据库。';
   process.stderr.write(`订单工具服务启动失败：${message}\n`);
   process.exit(1);

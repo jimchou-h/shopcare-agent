@@ -103,7 +103,7 @@ export function AddressSummaryCard({
         title={state.message}
         action={
           state.kind === 'failed' ? (
-            <Button size="small" onClick={() => void requestConfirm()}>
+            <Button size="small" onClick={() => { requestConfirm(); }}>
               重试
             </Button>
           ) : undefined
@@ -137,7 +137,7 @@ export function AddressSummaryCard({
         block
         loading={state.kind === 'pending'}
         disabled={state.kind === 'pending'}
-        onClick={() => void requestConfirm()}
+        onClick={() => { requestConfirm(); }}
         style={{ marginTop: 12 }}
       >
         确认提交

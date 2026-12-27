@@ -59,6 +59,8 @@ function answer(route: ThreeWayRoute, sampleId: string): ThreeWayAnswer {
         mode: route === 'B' ? ('generated' as const) : ('fallback' as const)
       };
   const candidates = [evidenceId, 'faq-other-one', 'faq-other-two', 'faq-other-three', 'faq-other-four'];
+  const latency = { A: 10, B: 12, C: 14 };
+  const answeredStatus = response.status === 'answered' ? response.mode : 'error';
   return {
     response,
     observation: {
@@ -68,10 +70,10 @@ function answer(route: ThreeWayRoute, sampleId: string): ThreeWayAnswer {
       candidates,
       retrievalMs: 1
     },
-    latencyMs: route === 'A' ? 10 : route === 'B' ? 12 : 14,
+    latencyMs: latency[route],
     modelInputCandidateIds: candidates.slice(0, 3),
     protectedCandidateIds: candidates.slice(0, 5),
-    generationStatus: sampleId === 'tw-fee' ? 'refused' : response.status === 'answered' ? response.mode : 'error',
+    generationStatus: sampleId === 'tw-fee' ? 'refused' : answeredStatus,
     upstreamError: route === 'B' && sampleId === 'tw-return'
   };
 }

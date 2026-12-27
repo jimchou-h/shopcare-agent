@@ -105,7 +105,10 @@ export async function buildPolicyVectorArtifact(
     });
   }
   // 按条款 ID 升序落盘；供应商乱序只影响批次内部绑定，不影响最终行顺序。
-  rows.sort((left, right) => (left.clauseId < right.clauseId ? -1 : left.clauseId > right.clauseId ? 1 : 0));
+  rows.sort((left, right) => {
+      if (left.clauseId < right.clauseId) return -1;
+      return left.clauseId > right.clauseId ? 1 : 0;
+    });
   const elapsedMs = Math.max(0, Math.round(performance.now() - started));
   const builtAt = (options.now?.() ?? new Date()).toISOString();
   const batches = Math.ceil(entries.length / batchSize);

@@ -81,14 +81,19 @@ now
         trace.addSpan('handoff.action', { handoffAction: 'resume', handoffResult: result.outcome, ...(['resumed', 'needs_review', 'chat_only'].includes(result.outcome) ? { handoffState: 'closed' } : {}) }, performance.now() - started);
         if (result.outcome === 'not_found') return reply.code(404).send({ status: 'not_found', message: '工单不存在。' });
         if (result.outcome === 'conflict') return reply.code(409).send({ status: 'conflict', message: '工单状态已变化，请刷新状态。' });
-        const message = result.outcome === 'resumed' ? '已继续原办理，请核对并完成当前步骤。' : result.outcome === 'needs_review' ? '原办理需要重新核对或已不符合资格，请返回助手。' : '原办理已结束或不存在，可以返回助手继续咨询。';
+        let message = '原办理已结束或不存在，可以返回助手继续咨询。';
+        if (result.outcome === 'resumed') message = '已继续原办理，请核对并完成当前步骤。';
+        else if (result.outcome === 'needs_review') message = '原办理需要重新核对或已不符合资格，请返回助手。';
         return { ...result, message };
       }
       const result = deps.store.act(session.visitorId, request.params.ticketId, parsed.data.action, now);
       trace.addSpan('handoff.action', { handoffAction: parsed.data.action, handoffResult: result.outcome, ...(result.outcome === 'ok' ? { handoffState: result.ticket.state } : {}) }, performance.now() - started);
       if (result.outcome === 'not_found') return reply.code(404).send({ status: 'not_found', message: '工单不存在。' });
       if (result.outcome === 'conflict') return reply.code(409).send({ status: 'conflict', message: '工单状态已变化，请刷新状态。' });
-      return { ticket: result.ticket, message: parsed.data.action === 'claim' ? '模拟坐席已接单。' : parsed.data.action === 'withdraw' ? '已撤回模拟交接，可以继续使用助手。' : '模拟交接已结束，可以返回助手继续咨询。' };
+      let message = '模拟交接已结束，可以返回助手继续咨询。';
+      if (parsed.data.action === 'claim') message = '模拟坐席已接单。';
+      else if (parsed.data.action === 'withdraw') message = '已撤回模拟交接，可以继续使用助手。';
+      return { ticket: result.ticket, message };
     } catch {
       if (tracedAction) trace.addSpan('handoff.action', { handoffAction: tracedAction, handoffResult: 'error' }, performance.now() - started);
       return reply.code(503).send({ status: 'upstream_error', message: '交接服务暂时不可用，请稍后重试。' });

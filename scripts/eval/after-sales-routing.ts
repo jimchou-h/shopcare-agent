@@ -171,9 +171,11 @@ async function runCase(
       trace?.attributes.mode === 'direct' ||
       trace?.spans.some((span) => span.name === 'cache.lookup' && span.attributes.decision === 'hit')
     );
-    const path = reused ? 'reused'
-      : trace?.spans.some((span) => span.attributes.reason === 'audited_policy_question')
-        ? 'skip-classification' : 'standard';
+    let path: 'reused' | 'skip-classification' | 'standard' = 'standard';
+    if (reused) path = 'reused';
+    else if (trace?.spans.some((span) => span.attributes.reason === 'audited_policy_question')) {
+      path = 'skip-classification';
+    }
     return {
       id: test.id,
       capability: trace?.attributes.capability,

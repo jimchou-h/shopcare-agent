@@ -178,17 +178,17 @@ export function compareStrategies(
         continue;
       }
       executed[strategy] = true;
-      candidates[strategy] =
-        strategy === 'rule'
-          ? ruleCandidates(question, corpus, budget)
-          : strategy === 'bm25'
-            ? bm25Candidates(question, corpus, version, budget)
-            : strategy === 'vector' && options.vectorCandidates
-              ? { ids: options.vectorCandidates(question).slice(0, budget), score: null }
-              : strategy === 'rrf'
-                // 无向量适配器时 RRF 退化为单路 BM25，与问答降级行为一致。
-                ? rrfCandidates(question, corpus, version, budget, options.vectorCandidates)
-                : { ids: [], score: null };
+      if (strategy === 'rule') candidates[strategy] = ruleCandidates(question, corpus, budget);
+      else if (strategy === 'bm25') {
+        candidates[strategy] = bm25Candidates(question, corpus, version, budget);
+      } else if (strategy === 'vector' && options.vectorCandidates) {
+        const ids = options.vectorCandidates(question).slice(0, budget);
+        candidates[strategy] = { ids, score: null };
+      } else if (strategy === 'rrf') {
+        // 无向量适配器时 RRF 退化为单路 BM25，与问答降级行为一致。
+        const vector = options.vectorCandidates;
+        candidates[strategy] = rrfCandidates(question, corpus, version, budget, vector);
+      } else candidates[strategy] = { ids: [], score: null };
     }
 
     const top = candidates[strategies[0]!]?.ids[0];

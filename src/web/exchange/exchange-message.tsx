@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useSyncExternalStore, useState } from 'react';
 import { Alert, Button, Card, Descriptions, Flex } from 'antd';
 import { ApplicationCard, CommerceCard } from '../orders/commerce-card';
 import {
@@ -125,17 +125,15 @@ export function ExchangeSummaryCard({
   const [state, setState] = useState<SummaryState>({ kind: 'idle' });
   // 摘要过期后只读：服务端也会拒绝过期确认，页面提前禁用避免顾客点了才报错。
   // 有效期可能在停留页面期间跨过，所以到点主动重渲染，而不是只在初次渲染时判断。
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (expiresAt === undefined) return;
-    if (expiresAt <= Date.now()) {
-      setNow(Date.now());
-      return;
-    }
-    const timer = window.setTimeout(() => setNow(Date.now()), expiresAt - Date.now());
+  const subscribeToExpiry = useCallback((notify: () => void) => {
+    if (expiresAt === undefined || expiresAt <= Date.now()) return () => undefined;
+    const timer = window.setTimeout(notify, expiresAt - Date.now());
     return () => window.clearTimeout(timer);
   }, [expiresAt]);
-  const expired = expiresAt !== undefined && expiresAt <= now;
+  const isExpired = useCallback(() => {
+    return expiresAt !== undefined && expiresAt <= Date.now();
+  }, [expiresAt]);
+  const expired = useSyncExternalStore(subscribeToExpiry, isExpired);
   const locked = Boolean(actionsLocked) || expired || (cardState !== undefined && cardState !== 'active');
   // 状态变化只上报一次，页面按消息 id 记录，避免本卡内部状态与整页生命周期脱节。
   const report = (status: ExchangeSubmissionStatus): void => {
@@ -261,7 +259,7 @@ export function ExchangeSummaryCard({
         action={
           // 失败分支：重试复用同一 confirmationId，由服务端幂等保证不会重复受理。
           state.kind === 'failed' ? (
-            <Button size="small" disabled={locked} onClick={() => void requestConfirm()}>
+            <Button size="small" disabled={locked} onClick={() => { requestConfirm(); }}>
               重试
             </Button>
           ) : undefined
@@ -332,7 +330,7 @@ export function ExchangeSummaryCard({
           type="primary"
           loading={state.kind === 'pending'}
           disabled={state.kind === 'pending' || locked}
-          onClick={() => void requestConfirm()}
+          onClick={() => { requestConfirm(); }}
         >
           确认提交
         </Button>

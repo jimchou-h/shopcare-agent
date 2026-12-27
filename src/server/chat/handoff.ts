@@ -340,11 +340,8 @@ export function explicitStartFlow(
   if (hasMultipleBusinessIntents(question)) {
     return undefined;
   }
-  return hasExplicitStart(question, 'exchange')
-    ? 'exchange'
-    : hasExplicitStart(question, 'address')
-      ? 'address'
-      : undefined;
+  if (hasExplicitStart(question, 'exchange')) return 'exchange';
+  return hasExplicitStart(question, 'address') ? 'address' : undefined;
 }
 
 export function hasExplicitBusinessRequest(question: string): boolean {

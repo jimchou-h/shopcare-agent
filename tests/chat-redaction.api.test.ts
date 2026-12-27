@@ -4,8 +4,7 @@ import { createHandoffClassifier } from '../src/server/chat/handoff-classifier';
 import {
   DeepSeekError,
   type DeepSeekGeneration,
-  type DeepSeekGenerator,
-  type EvidenceCandidate
+  type DeepSeekGenerator
 } from '../src/server/deepseek/client';
 import { REDACTION_SAMPLES } from '../src/server/guardrails/redaction-samples';
 import { redactPii } from '../src/server/guardrails/redact';
@@ -29,8 +28,8 @@ function requireEntry(id: string) {
 const windowEntry = requireEntry('faq-exchange-window');
 
 function generatorReturning(result: DeepSeekGeneration | Error) {
-  const generate = vi.fn(
-    async (_input: { question: string; candidates: readonly EvidenceCandidate[] }): Promise<DeepSeekGeneration> => {
+  const generate = vi.fn<DeepSeekGenerator['generate']>(
+    async (): Promise<DeepSeekGeneration> => {
       if (result instanceof Error) {
         throw result;
       }

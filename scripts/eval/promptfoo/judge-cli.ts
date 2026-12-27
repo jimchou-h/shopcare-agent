@@ -101,8 +101,9 @@ export function buildJudgeExternalPlan(input: {
 
 // 静态用量假设仅用于批准前估算，不能当作供应商账单或金额上限。
 function estimate(model: string, count: number) {
-  const rates = model === 'deepseek-v4-pro' ? [1.32, 3.96] as const
-    : ['deepseek-flash', 'deepseek-v4-flash'].includes(model) ? [0.30, 1.20] as const : null;
+  let rates: readonly [number, number] | null = null;
+  if (model === 'deepseek-v4-pro') rates = [1.32, 3.96];
+  else if (['deepseek-flash', 'deepseek-v4-flash'].includes(model)) rates = [0.30, 1.20];
   return {
     pricingChecked: '2026-12-20',
     estimatedUsd: rates ? Number((count * (1500 * rates[0] + 200 * rates[1]) / 1e6).toFixed(6)) : null,

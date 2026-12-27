@@ -41,10 +41,12 @@ it('顾客查看已结束工单的只读记录，当前人工输入保持可用'
   vi.stubGlobal('fetch', fetchHistory);
   const user = userEvent.setup();
   const onReadHistory = vi.fn();
-  render(<>
-    <HandoffHistory currentTicketId="HT-current" onReadHistory={onReadHistory} />
-    <textarea aria-label="发给人工客服" />
-         </>);
+  render(
+    <>
+      <HandoffHistory currentTicketId="HT-current" onReadHistory={onReadHistory} />
+      <textarea aria-label="发给人工客服" />
+    </>
+  );
 
   await user.click(screen.getByRole('button', { name: '查看历史工单' }));
   await user.click(await screen.findByRole('button', { name: '查看工单 HT-earlier' }));
@@ -95,7 +97,8 @@ it('顾客可分页查看旧工单，并按服务端顺序回读更早的消息'
 
 it('当前工单沿用已有消息，较早页面读取失败时可重试', async () => {
   const visibleMessages = Array.from({ length: 50 }, (_, index) => message(index + 10, `最近消息 ${index + 1}`));
-  const fetchPage = vi.fn(async (_url: string) => new Response(null, { status: 503 }))
+  const failPage = async () => new Response(null, { status: 503 });
+  const fetchPage = vi.fn<(url: string) => Promise<Response>>(failPage)
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ messages: [message(2, '较早消息', 'customer')], nextCursor: null }));
   vi.stubGlobal('fetch', fetchPage);

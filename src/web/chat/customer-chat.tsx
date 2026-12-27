@@ -50,7 +50,7 @@ export function CustomerChat() {
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [expandedReasons, setExpandedReasons] = useState<Record<string, boolean>>({});
   // 已迁移的 A→B 关系只处理一次，重复渲染或同标识重问不再搬动草稿。
-  const migratedPairs = useRef(new Set<string>());
+  const [migratedPairs, setMigratedPairs] = useState(() => new Set<string>());
   // 正在提交的卡片标识：只锁这张卡，聊天草稿与其它卡仍可编辑。
   const [submittingStepId, setSubmittingStepId] = useState<string>();
   // 摘要确认状态由卡片上报到页面：确认在途时聊天与所有换货卡都必须暂停。
@@ -84,24 +84,39 @@ export function CustomerChat() {
   const lastChatMessageId = messages.at(-1)?.id ?? 0;
   useLayoutEffect(() => {
     displayedTicket.current = displayTicketId;
-    setHandoffAnchor((anchor) => {
-      // 工单暂不可见时保留边界，已进入人工接待的历史退货卡片继续只读。
-      if (!displayTicketId || anchor?.ticketId === displayTicketId) return anchor;
-      return { ticketId: displayTicketId, afterMessageId: lastChatMessageId };
-    });
-  }, [displayTicketId, lastChatMessageId]);
+  }, [displayTicketId]);
+  // 工单暂不可见时保留边界，已进入人工接待的历史退货卡片继续只读。
+  if (displayTicketId && handoffAnchor?.ticketId !== displayTicketId) {
+    setHandoffAnchor({ ticketId: displayTicketId, afterMessageId: lastChatMessageId });
+  }
   const handoffBeforeIndex = handoffAnchor ? messages.findIndex((message) => message.id > handoffAnchor.afterMessageId) : -1;
   const humanScroll = useHandoffMessageScroll(conversationRef, displayTicketId, humanMessages.at(-1)?.sequence);
-  const handoffTranscript = (<>
-    {currentTicket && <>
-      <HandoffHistory currentTicketId={currentTicket.ticketId} onSessionExpired={refreshTicket} onReadHistory={humanScroll.holdPosition} />
-      <HandoffTranscript ticketId={currentTicket.ticketId} liveMessages={humanMessages} onSessionExpired={refreshTicket} onReadHistory={humanScroll.holdPosition} />
-                      </>}
-    {closeConfirmed && <p className="handoff-end-receipt">{currentTicket?.closeReason === 'visitor_withdrew'
-      ? '已撤回模拟交接，可以继续使用助手。'
-      : '模拟交接已结束，可以返回助手继续咨询。'}
-                       </p>}
-                             </>);
+  const handoffTranscript = (
+    <>
+      {currentTicket && (
+        <>
+          <HandoffHistory
+            currentTicketId={currentTicket.ticketId}
+            onSessionExpired={refreshTicket}
+            onReadHistory={humanScroll.holdPosition}
+          />
+          <HandoffTranscript
+            ticketId={currentTicket.ticketId}
+            liveMessages={humanMessages}
+            onSessionExpired={refreshTicket}
+            onReadHistory={humanScroll.holdPosition}
+          />
+        </>
+      )}
+      {closeConfirmed && (
+        <p className="handoff-end-receipt">
+          {currentTicket?.closeReason === 'visitor_withdrew'
+            ? '已撤回模拟交接，可以继续使用助手。'
+            : '模拟交接已结束，可以返回助手继续咨询。'}
+        </p>
+      )}
+    </>
+  );
   useLayoutEffect(scrollToLatest, [messages, scrollToLatest]);
   const [pendingTicketActionId, setPendingTicketActionId] = useState<string>();
   const ticketActionPending = pendingTicketActionId !== undefined && pendingTicketActionId === displayTicketId;
@@ -112,6 +127,13 @@ export function CustomerChat() {
     // 领取可能把无效 Cookie 换成新会话，需重新订阅该访客的事件。
     if (claimedOrder) refreshTicket();
   }, [refreshTicket, claimedOrder]);
+  const carryDraft = useCallback((text: string) => {
+    setDraft(draft.trim() ? `${draft}\n\n${text}` : text);
+  }, [draft, setDraft]);
+
+  const withdrawTicket = () => { actOnTicket('withdraw'); };
+  const resumeTicket = () => { actOnTicket('resume'); };
+
   async function actOnTicket(action: 'withdraw' | 'resume') {
     if (!currentTicket || ticketActionPending) return;
     const { ticketId } = currentTicket;
@@ -291,38 +313,34 @@ export function CustomerChat() {
 
   // 草稿迁移：只在同页、同订单、同一步且服务端明确给出替换关系时，从 A 移交 B 一次。
   // 取消重开、换单、换访客和刷新都不带 replacesInteractionId，自然不会迁移。
-  useEffect(() => {
-    const moves: Array<{ from: string; to: string }> = [];
-    for (const card of stepCards) {
-      if (!card.replaces || card.step !== 'reason') continue;
-      const previous = stepCards.find((item) =>
-        item.interactionId === card.replaces && item.step === card.step && item.orderId === card.orderId);
-      if (!previous) continue;
-      const key = `${card.replaces}->${card.interactionId}`;
-      if (migratedPairs.current.has(key)) continue;
-      migratedPairs.current.add(key);
-      if (noteDrafts[card.replaces] !== undefined || expandedReasons[card.replaces]) {
-        moves.push({ from: card.replaces, to: card.interactionId });
-      }
+  const nextPairs = new Set(migratedPairs);
+  const moves: Array<{ from: string; to: string }> = [];
+  for (const card of stepCards) {
+    if (!card.replaces || card.step !== 'reason') continue;
+    const previous = stepCards.find((item) =>
+      item.interactionId === card.replaces &&
+      item.step === card.step && item.orderId === card.orderId);
+    if (!previous) continue;
+    const key = `${card.replaces}->${card.interactionId}`;
+    if (nextPairs.has(key)) continue;
+    nextPairs.add(key);
+    if (noteDrafts[card.replaces] !== undefined || expandedReasons[card.replaces]) {
+      moves.push({ from: card.replaces, to: card.interactionId });
     }
-    if (moves.length === 0) return;
-    setNoteDrafts((current) => {
-      const next = { ...current };
-      for (const { from, to } of moves) {
-        if (next[to] === undefined) next[to] = next[from] ?? '';
-        delete next[from];
-      }
-      return next;
-    });
-    setExpandedReasons((current) => {
-      const next = { ...current };
-      for (const { from, to } of moves) {
-        // 保留旧卡的展开态：它仍渲染只读说明框，便于顾客看出草稿已迁走。
-        if (current[from]) next[to] = true;
-      }
-      return next;
-    });
-  }, [stepCards, noteDrafts, expandedReasons]);
+  }
+  if (nextPairs.size !== migratedPairs.size) setMigratedPairs(nextPairs);
+  if (moves.length) {
+    const drafts = { ...noteDrafts };
+    const expanded = { ...expandedReasons };
+    for (const { from, to } of moves) {
+      if (drafts[to] === undefined) drafts[to] = drafts[from] ?? '';
+      delete drafts[from];
+      // 保留旧卡的展开态，便于顾客看出草稿已迁走。
+      if (expandedReasons[from]) expanded[to] = true;
+    }
+    setNoteDrafts(drafts);
+    setExpandedReasons(expanded);
+  }
 
   // 明确取消办理：清除本页未提交的全部说明草稿与展开态，重开时不携带旧值。
   const lastClearedCancelId = useRef(0);
@@ -412,7 +430,7 @@ export function CustomerChat() {
   // 咨询上下文：顾客页挂载时申请一次同页句柄，供后续连续咨询复用。
   // 失败只是没有记忆，不阻塞任何提问，useChat 会按无记忆继续。
   useEffect(() => {
-    void startChatContext();
+    startChatContext();
   }, []);
   const claimedOrderId = claimedOrder?.orderId;
   const lastClaimedOrder = useRef<string | undefined>(undefined);
@@ -472,13 +490,10 @@ export function CustomerChat() {
   }
 
   // 按钮文案：按领取状态显示领取中、重试领取、再次领取或默认文案。
-  const claimLabel = claimPending
-    ? '领取中…'
-    : demoSession.state.kind === 'failed'
-      ? '重试领取'
-      : demoSession.state.kind === 'claimed'
-        ? '再次领取'
-        : '领取示例订单';
+  let claimLabel = '领取示例订单';
+  if (claimPending) claimLabel = '领取中…';
+  else if (demoSession.state.kind === 'failed') claimLabel = '重试领取';
+  else if (demoSession.state.kind === 'claimed') claimLabel = '再次领取';
 
   // 宽屏只把最新一轮放在右栏，历史轮次保留就近查看入口。
   const latest = messages.at(-1);
@@ -581,7 +596,7 @@ export function CustomerChat() {
                 title="清除本页记住的商品，只影响后续追问"
                 loading={clearingMemory}
                 disabled={clearingMemory}
-                onClick={() => void clearMemory()}
+                onClick={() => { clearMemory(); }}
               >
                 清除咨询记忆
               </Button>
@@ -605,8 +620,12 @@ export function CustomerChat() {
             {ticketError && <p>工单状态暂时无法读取，请重试。</p>}
           </div>
           <div className="handoff-current__actions">
-            {currentTicket && currentTicket.state !== 'closed' && <Button size="small" loading={ticketActionPending} onClick={() => void actOnTicket('withdraw')}>撤回交接</Button>}
-            {currentTicket?.state === 'closed' && <Button size="small" loading={ticketActionPending} onClick={() => void actOnTicket('resume')}>继续原办理</Button>}
+            {currentTicket && currentTicket.state !== 'closed' && (
+              <Button size="small" loading={ticketActionPending} onClick={withdrawTicket}>撤回交接</Button>
+            )}
+            {currentTicket?.state === 'closed' && (
+              <Button size="small" loading={ticketActionPending} onClick={resumeTicket}>继续原办理</Button>
+            )}
             <Button size="small" disabled={ticketActionPending} onClick={refreshTicket}>刷新状态</Button>
           </div>
         </section>
@@ -738,67 +757,70 @@ export function CustomerChat() {
                 state={currentTicket.state}
                 onSent={acceptMessage}
                 onTicketChanged={refreshTicket}
-                onCarryDraft={(text) => setDraft(draft.trim() ? `${draft}\n\n${text}` : text)}
+                onCarryDraft={carryDraft}
               />
                 )}
-              {!handoffActive && <form onSubmit={handleSubmit} aria-label="售后问题表单">
+              {!handoffActive && (
+                <form onSubmit={handleSubmit} aria-label="售后问题表单">
                   {handoffClosed && <label className="handoff-composer__label" htmlFor="question">发给 AI</label>}
-                <div className="composer-hints">
-                  {/* 快捷示例：点击把示例问题填入草稿，用户可修改后再提交。 */}
-                  {EXAMPLE_QUESTIONS.map((example) => (
+                  <div className="composer-hints">
+                    {/* 快捷示例：点击把示例问题填入草稿，用户可修改后再提交。 */}
+                    {EXAMPLE_QUESTIONS.map((example) => (
+                      <Button
+                        key={example}
+                        size="small"
+                        className="prompt-chip"
+                        onClick={() => setDraft(example)}
+                      >
+                        {example}
+                      </Button>
+                    ))}
                     <Button
-                      key={example}
                       size="small"
                       className="prompt-chip"
-                      onClick={() => setDraft(example)}
+                      disabled={status === 'pending' || exchangeSubmitting || returnStartLocked}
+                      onClick={() => sendAction({ type: 'return_start' }, '发起退货')}
                     >
-                      {example}
+                      <ChatIcon name="back" size={16} />发起退货
                     </Button>
-                    ))}
-                  <Button
-                    size="small"
-                    className="prompt-chip"
-                    disabled={status === 'pending' || exchangeSubmitting || returnStartLocked}
-                    onClick={() => sendAction({ type: 'return_start' }, '发起退货')}
-                  >
-                    <ChatIcon name="back" size={16} />发起退货
-                  </Button>
-                  <Button
-                    size="small"
-                    className="prompt-chip"
-                    disabled={status === 'pending' || exchangeSubmitting || returnSubmitting}
-                    onClick={() => sendAction({ type: 'return_resume' }, '继续退货')}
-                  >
-                    继续退货
-                  </Button>
-                </div>
-                <div className="composer-row">
-                  {/* 校验：status 为 invalid 时输入框标红并关联下方错误提示。 */}
-                  <QuestionInput
-                    id="question"
-                    name="question"
-                    aria-label={handoffClosed ? undefined : '你的问题'}
-                    value={draft}
-                    onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(event.target.value)}
-                    placeholder="输入你想咨询的售后问题…"
-                    autoComplete="off"
-                    className={handoffClosed ? 'composer-input handoff-ai-input' : 'composer-input'}
-                    status={status === 'invalid' ? 'error' : undefined}
-                    aria-describedby={status === 'invalid' ? 'question-error' : undefined}
-                  />
-                  {!handoffClosed && <small>Enter 发送</small>}
-                  <Button
-                    type="primary"
-                    htmlType="submit"
-                    className="composer-submit"
-                    aria-label={handoffClosed ? '发送' : '查询'}
-                    title="发送"
-                    loading={status === 'pending' || exchangeSubmitting}
-                    disabled={status === 'pending' || exchangeSubmitting}
-                  >
-                    <ChatIcon name="send" size={21} />
-                  </Button>
-                </div>
+                    <Button
+                      size="small"
+                      className="prompt-chip"
+                      disabled={status === 'pending' || exchangeSubmitting || returnSubmitting}
+                      onClick={() => sendAction({ type: 'return_resume' }, '继续退货')}
+                    >
+                      继续退货
+                    </Button>
+                  </div>
+                  <div className="composer-row">
+                    {/* 校验：status 为 invalid 时输入框标红并关联下方错误提示。 */}
+                    <QuestionInput
+                      id="question"
+                      name="question"
+                      aria-label={handoffClosed ? undefined : '你的问题'}
+                      value={draft}
+                      onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+                        setDraft(event.target.value);
+                      }}
+                      placeholder="输入你想咨询的售后问题…"
+                      autoComplete="off"
+                      className={handoffClosed ? 'composer-input handoff-ai-input' : 'composer-input'}
+                      status={status === 'invalid' ? 'error' : undefined}
+                      aria-describedby={status === 'invalid' ? 'question-error' : undefined}
+                    />
+                    {!handoffClosed && <small>Enter 发送</small>}
+                    <Button
+                      type="primary"
+                      htmlType="submit"
+                      className="composer-submit"
+                      aria-label={handoffClosed ? '发送' : '查询'}
+                      title="发送"
+                      loading={status === 'pending' || exchangeSubmitting}
+                      disabled={status === 'pending' || exchangeSubmitting}
+                    >
+                      <ChatIcon name="send" size={21} />
+                    </Button>
+                  </div>
                   {/* 校验提示：status 为 invalid 时提示用户输入售后问题。 */}
                   {status === 'invalid' && (
                     <Alert
@@ -809,8 +831,9 @@ export function CustomerChat() {
                       title="请输入售后问题。"
                     />
                   )}
-                <small className="composer-note">AI 生成的内容仅供参考，请以政策原文为准</small>
-              </form>}
+                  <small className="composer-note">AI 生成的内容仅供参考，请以政策原文为准</small>
+                </form>
+              )}
             </div>
           </div>
         </div>

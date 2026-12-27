@@ -40,7 +40,7 @@ afterEach(() => {
 
 it('结束后仅主动带入人工草稿，保留原 AI 草稿，且再次发送才提交', async () => {
   const events = mockHandoffEventSources();
-  const ask = vi.fn((_options?: RequestInit) => sseResponse({
+  const ask = vi.fn<(_options?: RequestInit) => Response>(() => sseResponse({
     status: 'answered',
 answer: 'AI 已收到新问题。',
     source: { id: 'faq-exchange-window', title: '换货申请期限', excerpt: '签收后 7 天内。', version: '1' }
@@ -116,7 +116,7 @@ it.each([true, false])('结束后核对不确定的发送结果（已保存=%s�
   let failOriginal: (error: Error) => void = () => undefined;
   const firstRequest = new Promise<Response>((_resolve, reject) => { failOriginal = reject; });
   let attempts = 0;
-  const send = vi.fn(async (_options?: RequestInit) => {
+  const send = vi.fn<(_options?: RequestInit) => Promise<Response>>(async () => {
     attempts += 1;
     if (attempts === 1) return firstRequest;
     return accepted ? Response.json({ message: savedMessage })

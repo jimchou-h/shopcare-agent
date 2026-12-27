@@ -76,14 +76,15 @@ function extractFeeAssignments(text: string): FeeAssignment[] {
     // 只在句号/分号处切分，避免把「非质量原因」和「由商家承担」拆到两个分句。
     .split(/[。；;\n]/u)
     .filter((clause) => clause.includes('承担'))
-    .map((clause) => ({
-      condition: clause.includes('非质量')
-        ? '非质量'
-        : clause.includes('质量')
-          ? '质量'
-          : '',
-      actor: clause.includes('商家') ? '商家' : clause.includes('顾客') ? '顾客' : ''
-    }));
+    .map((clause) => {
+      let condition: '非质量' | '质量' | '' = '';
+      if (clause.includes('非质量')) condition = '非质量';
+      else if (clause.includes('质量')) condition = '质量';
+      let actor: '商家' | '顾客' | '' = '';
+      if (clause.includes('商家')) actor = '商家';
+      else if (clause.includes('顾客')) actor = '顾客';
+      return { condition, actor };
+    });
 }
 
 /** 复验模型正文中的数字、起算点和费用归属是否与同一证据原文一致。 */

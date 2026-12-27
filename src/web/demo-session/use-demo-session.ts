@@ -97,7 +97,7 @@ export function useDemoSession() {
     state,
     // 领取：对外入口，触发一次领取流程，结果通过 state 暴露给界面。
     claim() {
-      void claimOrder();
+      claimOrder();
     }
   };
 }

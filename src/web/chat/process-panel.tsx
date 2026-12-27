@@ -75,7 +75,7 @@ export function ProcessPanel({ process, rail = false }: { process: TurnProcess; 
               className="process-panel__copy"
               aria-label="复制 Trace ID"
               title="复制 Trace ID"
-              onClick={() => void navigator.clipboard?.writeText(process.traceId)}
+              onClick={() => { navigator.clipboard?.writeText(process.traceId); }}
             >
               <ChatIcon name="copy" size={16} />
             </button>

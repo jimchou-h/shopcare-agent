@@ -61,14 +61,14 @@ async function main(): Promise<void> {
   const handleSignal = () => {
     if (closing) return;
     closing = true;
-    void app.close().finally(() => process.exit(0));
+    app.close().finally(() => process.exit(0));
   };
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.once(signal, handleSignal);
   }
 }
 
-void main().catch((error: unknown) => {
+main().catch((error: unknown) => {
   const message = error instanceof ConfigError ? error.message : '请检查 PORT、监听地址和本地数据库。';
   console.error(`服务启动失败：${message}`);
   process.exit(1);

@@ -148,8 +148,10 @@ describe('通用客服流程运行器', () => {
   it('恢复或取消但没有进行中的办理时给出统一提示', () => {
     const currentStore = makeStore(null);
     const definition = makeDefinition({
-      detectIntent: (question) =>
-        (question === '恢复' ? 'resume' : question === '取消' ? 'cancel' : null)
+      detectIntent: (question) => {
+        if (question === '恢复') return 'resume';
+        return question === '取消' ? 'cancel' : null;
+      }
     });
 
     expect(runFlow({ question: '恢复' }, makeDeps(currentStore), definition)).toMatchObject({

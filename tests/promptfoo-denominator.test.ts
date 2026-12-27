@@ -32,7 +32,12 @@ describe('5.3 冻结分母', () => {
         context: { vars?: unknown }
       ) => Promise<unknown>;
       const tests = suite.tests as Array<{ vars?: { sampleId?: string } }>;
-      for (const test of mutation === 'missing' ? tests.slice(1) : mutation === 'diagnosis' ? tests.filter((candidate) => candidate.vars?.sampleId !== 'policy-ambiguous-01') : tests) {
+      let selected = tests;
+      if (mutation === 'missing') selected = tests.slice(1);
+      else if (mutation === 'diagnosis') {
+        selected = tests.filter((candidate) => candidate.vars?.sampleId !== 'policy-ambiguous-01');
+      }
+      for (const test of selected) {
         results.push({ vars: test.vars, response: await provider('', { vars: test.vars }) });
       }
       if (mutation === 'reverse') results.reverse();

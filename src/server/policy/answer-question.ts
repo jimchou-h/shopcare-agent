@@ -102,12 +102,10 @@ export async function answerChatQuestion(
     if (strategy === 'rule') {
       // 规则基线也记录候选名次，评测才能与其它策略按同一口径计算排名指标。
       const retrieval = retrieveFaq(question, corpus);
-      routeState.candidates =
-        retrieval.status === 'matched'
-          ? [retrieval.entry.id]
-          : retrieval.status === 'ambiguous'
-            ? corpus.map((entry) => entry.id)
-            : [];
+      if (retrieval.status === 'matched') routeState.candidates = [retrieval.entry.id];
+      else if (retrieval.status === 'ambiguous') {
+        routeState.candidates = corpus.map((entry) => entry.id);
+      }
       // 规则基线不走语义门禁，澄清原因直接来自检索结果。
       if (retrieval.status === 'ambiguous') {
         routeState.evidenceReason = 'ambiguous_request';
@@ -119,14 +117,13 @@ export async function answerChatQuestion(
       routeState.retrievalEndedAt = Date.now();
       routeState.evidenceMs = routeState.retrievalMs;
     }
-    const answer =
-      strategy === 'bm25'
-        ? answerFromBm25(question, corpus, routeState)
-        : strategy === 'vector'
-          ? await answerFromVector(question, corpus, deps.embeddingClient, routeState, deps)
-          : strategy === 'rrf' || strategy === 'rrf-rerank'
-          ? await answerFromHybrid(question, corpus, deps, routeState, strategy === 'rrf-rerank')
-          : answerFromFaq(question, corpus);
+    let answer;
+    if (strategy === 'bm25') answer = answerFromBm25(question, corpus, routeState);
+    else if (strategy === 'vector') {
+      answer = await answerFromVector(question, corpus, deps.embeddingClient, routeState, deps);
+    } else if (strategy === 'rrf' || strategy === 'rrf-rerank') {
+      answer = await answerFromHybrid(question, corpus, deps, routeState, strategy === 'rrf-rerank');
+    } else answer = answerFromFaq(question, corpus);
     reportRoute(deps, strategy, routeState);
     await deps.observePolicyCandidates?.({
       question: redactPolicyText(question),

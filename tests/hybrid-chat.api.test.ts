@@ -28,12 +28,10 @@ const embedding: EmbeddingClient = {
   model: 'fake',
   dimensions: 4,
   embed: async (inputs) =>
-    inputs.map((text) =>
-      (text.includes('换货') && (text.includes('期限') || text.includes('几天'))
-        ? [1, 0, 0, 0]
-        : text.includes('换货')
-          ? [0, 1, 0, 0]
-          : [0, 0, 1, 0]))
+    inputs.map((text) => {
+      if (!text.includes('换货')) return [0, 0, 1, 0];
+      return text.includes('期限') || text.includes('几天') ? [1, 0, 0, 0] : [0, 1, 0, 0];
+    })
 };
 
 const rerank: RerankClient = {
@@ -60,10 +58,10 @@ describe('混合策略问答入口', () => {
       },
       rerankClient: {
         model: 'return-policy-fixture',
-        rank: async (_query, documents) => documents.map((document, index) => ({
-          index,
-          relevance: document === refund.excerpt ? 1 : document === deadline.excerpt ? 0.9 : 0.1
-        }))
+        rank: async (_query, documents) => documents.map((document, index) => {
+          if (document === refund.excerpt) return { index, relevance: 1 };
+          return { index, relevance: document === deadline.excerpt ? 0.9 : 0.1 };
+        })
       },
       observeRoute: (observation) => observations.push(observation)
     });

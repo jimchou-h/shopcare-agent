@@ -128,7 +128,7 @@ export function createTracing(options: TracingOptions = {}): Tracing {
   });
 
   // 仅显式配置的 Langfuse 出口才异步核对凭证，诊断失败不阻塞就绪。
-  void verifyLangfuseCredentials({
+  verifyLangfuseCredentials({
     publicKey,
     secretKey,
     ...(options.langfuse?.baseUrl ? { baseUrl: options.langfuse.baseUrl } : {})

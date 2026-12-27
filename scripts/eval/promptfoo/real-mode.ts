@@ -209,7 +209,8 @@ export function createGuardedFetch(
     } catch (error) {
       // 超时与主动中止在传输层都表现为 AbortError，用 signal 状态区分失败阶段。
       const aborted = error instanceof DOMException && error.name === 'AbortError';
-      record(aborted && init?.signal?.aborted ? 'generation_timeout' : aborted ? 'aborted' : 'upstream_error');
+      if (!aborted) record('upstream_error');
+      else record(init?.signal?.aborted ? 'generation_timeout' : 'aborted');
       throw error;
     }
   };

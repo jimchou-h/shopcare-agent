@@ -87,11 +87,9 @@ outcome: 'manual',
 }
 
 function ineligible(reason: ReturnIneligibleReason): ReturnFlowResponse {
-  const policy = reason === 'condition_not_met'
-    ? CONDITION_POLICY
-    : reason === 'not_signed' || reason === 'overdue'
-      ? WINDOW_POLICY
-      : null;
+  let policy: typeof CONDITION_POLICY | typeof WINDOW_POLICY | null = null;
+  if (reason === 'condition_not_met') policy = CONDITION_POLICY;
+  else if (reason === 'not_signed' || reason === 'overdue') policy = WINDOW_POLICY;
   return {
     status: 'return_flow',
 outcome: 'ineligible',
@@ -349,8 +347,11 @@ export function handleReturnFlow(
   input: { action?: ReturnFlowAction; command?: 'start' | 'resume'; question?: string; target?: PurchaseTarget },
   deps: ReturnFlowDeps
 ): ReturnFlowResponse | null {
-  const intent = input.command ??
-    (input.action?.type === 'return_start' ? 'start' : input.action?.type === 'return_resume' ? 'resume' : undefined);
+  let intent = input.command;
+  if (intent === undefined) {
+    if (input.action?.type === 'return_start') intent = 'start';
+    else if (input.action?.type === 'return_resume') intent = 'resume';
+  }
   const session = deps.tokenHash ? deps.repository.findSession(deps.tokenHash, deps.now) : null;
   const existing = session ? deps.store.find(session.visitorId) : null;
   if (existing?.paused) return notice(HANDOFF_RESUME_HINT);

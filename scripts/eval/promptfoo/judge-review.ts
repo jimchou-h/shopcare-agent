@@ -82,7 +82,7 @@ export async function scoreReview(plan: ReturnType<typeof planReview>, judge: (i
     const before = performance.now();
     const decision = await judge(input);
     const { pass, reason, calls, inputTokens, outputTokens } = decision;
-    const automaticPass = automatic === 'failed' ? false : automatic === 'passed' ? true : null;
+    const automaticPass = automatic === 'failed' || automatic === 'passed' ? automatic === 'passed' : null;
     rows.push({ sampleId,
 automatic,
 human,

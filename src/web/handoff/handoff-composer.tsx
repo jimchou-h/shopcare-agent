@@ -19,24 +19,29 @@ export function HandoffComposer({ sender, ticketId, state, onSent, onTicketChang
   const [delivery, setDelivery] = useState<'idle' | 'sending' | 'uncertain'>('idle');
   const [error, setError] = useState('');
   const lastAttempt = useRef<HandoffSendMessage | null>(null);
+  const [attempt, setAttempt] = useState<HandoffSendMessage | null>(null);
+  function rememberAttempt(value: HandoffSendMessage | null) {
+    lastAttempt.current = value;
+    setAttempt(value);
+  }
   const recipient = sender === 'customer' ? '发给人工客服' : '发给顾客';
   const waiting = state === 'waiting';
   const pending = delivery === 'sending';
 
   async function submitAttempt(input: HandoffSendMessage) {
     if (pending) return;
-    lastAttempt.current = input;
+    rememberAttempt(input);
     setDelivery('sending');
     setError('');
     try {
       const result = await submitHandoffMessage(sender, ticketId, input);
       setDelivery('idle');
       if (result.kind === 'sent') {
-        lastAttempt.current = null;
+        rememberAttempt(null);
         onSent(result.message);
         setDraft((current) => (current.trim() === input.text ? '' : current));
       } else if (result.kind === 'client_message_conflict') {
-        lastAttempt.current = null;
+        rememberAttempt(null);
         setError('消息标识已使用，请重新发送。');
       } else {
         onTicketChanged();
@@ -62,12 +67,12 @@ export function HandoffComposer({ sender, ticketId, state, onSent, onTicketChang
       setError(`请输入 ${HANDOFF_MESSAGE_TEXT_LIMIT} 字以内的消息。`);
       return;
     }
-    void submitAttempt(parsed.data);
+    submitAttempt(parsed.data);
   }
 
   if (state === 'closed') {
     if (!draft.trim()) return null;
-    const uncertainAttempt = delivery !== 'idle' && lastAttempt.current?.text === draft.trim() ? lastAttempt.current : null;
+    const uncertainAttempt = delivery !== 'idle' && attempt?.text === draft.trim() ? attempt : null;
     return (
       <section className="handoff-draft" aria-label="未发送的人工草稿">
         <strong>人工草稿</strong>
@@ -75,7 +80,15 @@ export function HandoffComposer({ sender, ticketId, state, onSent, onTicketChang
           <>
             <p role="status">{pending ? '正在核对人工消息是否已保存…' : '尚未确认上一条人工消息是否已保存。'}</p>
             {/* 工单已结束，沿用旧标识只会回读原记录或收到状态冲突。 */}
-            {!pending && <Button size="small" onClick={() => void submitAttempt(uncertainAttempt)}>核对发送结果</Button>}
+            {!pending && (
+              <Button
+                size="small"
+                onClick={() => {
+              submitAttempt(uncertainAttempt);
+            }}
+              >核对发送结果
+              </Button>
+            )}
           </>
         ) : (
           <>

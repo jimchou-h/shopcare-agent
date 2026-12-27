@@ -354,21 +354,24 @@ pnpm verify:local   # 7 项检查，全 PASS 即链路正常
 
 ### 编码规范检查
 
-在根目录使用 Node 24 和 pnpm 10。先执行 `pnpm install --frozen-lockfile`，再按改动范围选择命令。三条命令相互独立，分别输出一份 JSON。全检时逐条运行，避免前一项发现违规后跳过后续目录。
+在根目录使用 Node 24 和 pnpm 10。先执行 `pnpm install --frozen-lockfile`，再从下表选择入口。CI 在 PR 和 main 推送时执行统一检查。
 
 | 命令 | 范围 |
 | --- | --- |
+| `pnpm lint` | 依次检查 src、tests、scripts，逐组保留结果 |
 | `pnpm --silent lint:src` | 前后端、共享模块和 CSS |
-| `pnpm --silent lint:tests` | 测试及其辅助代码 |
+| `pnpm --silent lint:tests` | 测试及辅助代码 |
 | `pnpm --silent lint:scripts` | Node 脚本和评测工具 |
 
-检查使用本地 code-lint-fs 3.0.0 和 2.x 共享规则，无需全局安装、初始化或密钥。命令不会安装依赖或修复文件。根配置、文档、语料和产物不在这三个入口的检查范围内。[项目入口](../scripts/lint.mjs)显式选择源码交给脚手架，避免默认 CLI 跳过 `lib` 下的 CSS。请用上表命令取证，个人工具可读取其 JSON 报告。
+使用 `pnpm --silent lint` 获取单一 JSON。三组在 `scopes` 中按名称查找，单项仍直接输出报告。报告保留诊断文件、规则、行列和严重程度，`engines` 也记录没有诊断的实际文件。脚本调用锁定的 ESLint 和 Stylelint 公共接口，沿用仓库配置。检查只读取文件，无需个人快照或凭证。
 
-- **0** 表示检查完成且没有错误，仍可能有警告。
-- **1** 表示发现违规。按 `results[].filePath` 和 `messages[].rule`、`line` 复核。对照同规则下的基准提交与实际改动，一条旧问题消失可能抵消一条新增问题。存量违规不单独阻断合入，已有 CI 条件保持不变。
-- **2** 表示执行异常或没有有效检查文件。先查 `runErrors` 和 `engines`。缺少有效 JSON、意外漏扫和解析失败也要单列，不能按通过处理。只有 JS 的目录没有 CSS 属于正常情况。
+- **0** 表示检查完整且没有错误，历史警告仍可见。
+- **1** 表示检查完整且存在错误。根据 `results[].filePath` 和 `messages[]` 定位。任一目录出现错误都会使 CI 失败。
+- **2** 表示故障。先查组内 `runErrors` 或 `failure`。检查失效、解析错误、报告矛盾、静默忽略和空代码范围均属于故障。每组必须有受检 JS 或 TS，只有 CSS 时仍报故障。没有 CSS 时 Stylelint 可为空。任一组故障时仍尝试其他组，汇总优先返回 2。
 
-需要对照时，在各自工作区用相同锁文件、配置和命令复跑。记录提交、工作区差异、各引擎文件数和规则分布。新口径另存，原始诊断只在本地临时处理。配置变化造成的告警减少不能计作修复。下方首次适配数据仅供定位，后续新增文件应相应增加检查范围。
+应检范围包括三目录下的 JS、JSX、MJS、CJS、TS、TSX、MTS、CTS 和 CSS，保留嵌套 `lib`，排除 `node_modules`、`dist`、`coverage` 和 `build`。正常情况下，根配置与文档、语料不在扫描范围。
+
+按差异复核警告时，用相同锁文件、规则和命令在各自工作区复现。逐条对照引擎、文件、规则、消息和源码锚点，记录继承、消失、新增与未决。报告只有总数时无法确定归属。配置或覆盖变化另取证。
 
 首次适配记录（2026-12-21）。以 `c54baa2` 的三个代码目录为固定输入，Node 24.9.0、pnpm 10.28.2，均使用本次锁文件。每阶段 ESLint 报告 431 个文件、Stylelint 报告 2 个文件。第一行有一个脚本解析失败。
 
@@ -386,7 +389,7 @@ pnpm verify:local   # 7 项检查，全 PASS 即链路正常
 | lint:tests | 198 | 无 CSS | 991 | 527 |
 | lint:scripts | 78 | 无 CSS | 383 | 365 |
 
-现存 2,948 条诊断没有逐行历史归属。复核示例包括 [重排结果回写](../src/server/policy/collect-candidates.ts) 的异步状态、[人工草稿](../src/web/handoff/handoff-composer.tsx) 的渲染期 ref 读取和 [MCP 客户端](../src/server/orders-mcp/client.ts) 的包导出解析。处理时分别检查同一请求是否有并发写入、重试视图是否及时刷新、类型与运行时能否解析同一入口，勿直接自动修复。
+首次适配期间的 2,948 条诊断没有逐行历史归属。复核示例包括 [重排结果回写](../src/server/policy/collect-candidates.ts) 的异步状态、[人工草稿](../src/web/handoff/handoff-composer.tsx) 的渲染期 ref 读取和 [MCP 客户端](../src/server/orders-mcp/client.ts) 的包导出解析。处理时分别检查同一请求是否有并发写入、重试视图是否及时刷新、类型与运行时能否解析同一入口，勿直接自动修复。
 
 [ESLint 配置](../eslint.config.cjs)区分浏览器、Node ESM、共享模块和测试，允许多行结构保留或省略尾逗号。[顶层脚本检查](../tsconfig.scripts.json)仅在不输出文件时允许直接导入 TS，服务端构建配置保持独立。[CSS 配置](../.stylelintrc.cjs)沿用共享规则。[回归样例](../tests/quality-cli.test.ts)验证诊断位置与异常处理。升级 React Hooks 插件时，复验它对 `zod-validation-error/v4` 的加载，再决定是否移除当前仅作用于 7.1.1 的依赖覆盖。
 

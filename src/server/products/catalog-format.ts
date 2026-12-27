@@ -76,7 +76,8 @@ export function normalizeCatalogKey(text: string): string {
  * 会让同一份库在导入端与运行端算出不同指纹，整库被误判为不可用。
  */
 export function compareCatalogText(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
 }
 
 /**

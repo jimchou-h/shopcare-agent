@@ -21,19 +21,16 @@ export function HandoffTranscript(props: HandoffTranscriptProps) {
 function TranscriptPages({ ticketId, liveMessages, onSessionExpired, onReadHistory }: HandoffTranscriptProps) {
   const [page, setPage] = useState<HandoffMessageHistory | null>(null);
   const [failed, setFailed] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(liveMessages === undefined);
   const [expired, setExpired] = useState(false);
   const requestRef = useRef<AbortController | null>(null);
   const isLive = liveMessages !== undefined;
 
-  const load = useCallback(async (before?: number) => {
+  const fetchPage = useCallback((before?: number) => {
     requestRef.current?.abort();
     const controller = new AbortController();
     requestRef.current = controller;
-    setLoading(true);
-    setFailed(false);
-    try {
-      const result = await readHandoffMessageHistory(ticketId, controller.signal, before);
+    readHandoffMessageHistory(ticketId, controller.signal, before).then((result) => {
       if (controller.signal.aborted) return;
       if (result.kind === 'session_required') {
         setPage(null);
@@ -45,28 +42,46 @@ function TranscriptPages({ ticketId, liveMessages, onSessionExpired, onReadHisto
         messages: [...result.page.messages, ...previous.messages],
         nextCursor: result.page.nextCursor
       }));
-    } catch {
+    }).catch(() => {
       if (!controller.signal.aborted) setFailed(true);
-    } finally {
+    }).finally(() => {
       if (!controller.signal.aborted) setLoading(false);
-    }
+    });
   }, [onSessionExpired, ticketId]);
 
+  function load(before?: number) {
+    setLoading(true);
+    setFailed(false);
+    fetchPage(before);
+  }
+
+  const [initial, setInitial] = useState({ isLive, onSessionExpired });
+  if (initial.isLive !== isLive || initial.onSessionExpired !== onSessionExpired) {
+    setInitial({ isLive, onSessionExpired });
+    if (!isLive) {
+      setLoading(true);
+      setFailed(false);
+    }
+  }
   useEffect(() => {
-    if (!isLive) void load();
+    if (!isLive) fetchPage();
     return () => requestRef.current?.abort();
-  }, [isLive, load]);
+  }, [isLive, fetchPage]);
 
   if (expired) return <p role="status">演示会话已失效。</p>;
   if (!isLive && !page) { return failed ? (
-    <div role="alert">暂时无法读取人工消息。 <Button size="small" onClick={() => void load()}>重试</Button></div>
+    <div role="alert">暂时无法读取人工消息。 <Button size="small" onClick={() => { load(); }}>重试</Button></div>
   ) : <p role="status">正在读取人工消息…</p>; }
 
-  const messagesById = new Map((page?.messages ?? []).map((message) => [message.messageId, message]));
+  const storedMessages = page?.messages ?? [];
+  const messagesById = new Map(storedMessages.map((message) => [message.messageId, message]));
   for (const message of liveMessages ?? []) messagesById.set(message.messageId, message);
   const messages = [...messagesById.values()].sort((left, right) => left.sequence - right.sequence);
-  const before = page ? page.nextCursor : (liveMessages?.length ?? 0) >= SNAPSHOT_MESSAGE_LIMIT
-    ? (liveMessages?.[0]?.sequence ?? null) : null;
+  let before: number | null = null;
+  if (page) before = page.nextCursor;
+  else if (liveMessages && liveMessages.length >= SNAPSHOT_MESSAGE_LIMIT) {
+    before = liveMessages[0]?.sequence ?? null;
+  }
 
   return (
     <>
@@ -77,7 +92,7 @@ function TranscriptPages({ ticketId, liveMessages, onSessionExpired, onReadHisto
           loading={loading}
           onClick={() => {
           onReadHistory?.();
-          void load(before);
+          load(before);
         }}
         >
           更早的人工消息

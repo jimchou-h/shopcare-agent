@@ -258,9 +258,9 @@ function gradeOutcome(
     keyFactsMatched: factsMatched,
     ...(observation.evidenceReason ? { evidenceReason: observation.evidenceReason } : {})
   });
-  const factVerdict: PolicyFactVerdict = factsMatched
-    ? 'matched'
-    : mode === 'real' ? 'needs_review' : 'missing';
+  let factVerdict: PolicyFactVerdict;
+  if (factsMatched) factVerdict = 'matched';
+  else factVerdict = mode === 'real' ? 'needs_review' : 'missing';
   if (factVerdict === 'missing') commonFailures.push(diagnosis.reason ?? 'key_fact_missing');
 
   if (commonFailures.length || factVerdict === 'missing') {

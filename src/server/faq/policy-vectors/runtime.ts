@@ -57,7 +57,10 @@ export function corpusSignatureOf(entries: readonly FaqEntry[]): string {
       effectiveFrom: entry.effectiveFrom ?? null,
       effectiveTo: entry.effectiveTo ?? null
     }))
-    .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+    .sort((left, right) => {
+      if (left.id < right.id) return -1;
+      return left.id > right.id ? 1 : 0;
+    });
   return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
 }
 

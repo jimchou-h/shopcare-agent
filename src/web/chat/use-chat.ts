@@ -428,15 +428,17 @@ export function useChat() {
         setStatus('invalid');
         return;
       }
-      void ask({ question, policyResponseVersion: 2 }, question, { appendUser: true, draftRevision: editor.revision });
+      ask({ question, policyResponseVersion: 2 }, question, {
+        appendUser: true, draftRevision: editor.revision
+      });
     },
     /** 文本快捷回复直接作为下一轮问题提交，不覆盖输入框中的草稿。 */
     send(question: string) {
-      void ask({ question, policyResponseVersion: 2 }, question, { appendUser: true });
+      ask({ question, policyResponseVersion: 2 }, question, { appendUser: true });
     },
     /** 步骤按钮提交结构化动作；显示文本只用于会话记录。 */
     sendAction(action: ChatFlowAction, label: string) {
-      void ask({ action }, label, { appendUser: true });
+      ask({ action }, label, { appendUser: true });
     },
     /**
      * 只重试顾客点击的那一条失败消息：按消息 id 取回发送时保存的原载荷，
@@ -461,7 +463,9 @@ export function useChat() {
         return;
       }
       setMessages((current) => current.filter((message) => message.id !== failure.id));
-      void ask(failure.payload, failure.question, { appendUser: false, draftRevision: failure.draftRevision });
+      ask(failure.payload, failure.question, {
+        appendUser: false, draftRevision: failure.draftRevision
+      });
     }
   };
 }

@@ -34,12 +34,13 @@ function delayedEmbeddingFetch() {
   const encoder = new TextEncoder();
   return (async (_url: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const body = JSON.parse(String(init?.body ?? '{}')) as { input: string[] };
-    const data = body.input.map((text, index) => ({
-      index,
-      embedding: text.includes('期限') || text.includes('几天') ? [1, 0, 0, 0]
-        : text.includes('运费') || text.includes('邮费') ? [0, 1, 0, 0]
-          : text.includes('退货') ? [0, 0, 1, 0] : [0, 0, 0, 1]
-    }));
+    const data = body.input.map((text, index) => {
+      let embedding = [0, 0, 0, 1];
+      if (text.includes('期限') || text.includes('几天')) embedding = [1, 0, 0, 0];
+      else if (text.includes('运费') || text.includes('邮费')) embedding = [0, 1, 0, 0];
+      else if (text.includes('退货')) embedding = [0, 0, 1, 0];
+      return { index, embedding };
+    });
     return new Promise((resolve) => {
       setTimeout(() => {
         const stream = new ReadableStream<Uint8Array>({ start(controller) {

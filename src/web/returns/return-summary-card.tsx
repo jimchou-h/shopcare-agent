@@ -89,7 +89,7 @@ export function ReturnConfirmationCard({
           </span>
         )}
         action={current && (
-          <Button size="small" loading={submitting} disabled={busy} onClick={() => void confirm()}>
+          <Button size="small" loading={submitting} disabled={busy} onClick={() => { confirm(); }}>
             核对提交结果
           </Button>
         )}
@@ -132,7 +132,7 @@ export function ReturnConfirmationCard({
               size="small"
               loading={submitting}
               disabled={busy}
-              onClick={() => void confirm()}
+              onClick={() => { confirm(); }}
             >
               确认提交
             </Button>

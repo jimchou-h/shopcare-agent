@@ -513,7 +513,8 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [smoke.mjs](scripts/smoke.mjs) | 容器就绪与问答冒烟检查 |
 | [verify-local.mjs](scripts/verify-local.mjs) | 本机 MCP 链路端到端检查 |
 | [check-structure.mjs](scripts/check-structure.mjs) | 只读核对 README 文件索引与工作树是否一致 |
-| [lint.mjs](scripts/lint.mjs) | 按目录选择源码并输出规则检查报告，保留 lib 下的样式文件 |
+| [lint.mjs](scripts/lint.mjs) | 提供 pnpm lint 与三个单项入口，汇总检查状态和退出码 |
+| [lint-scan.mjs](scripts/lint-scan.mjs) | 用 ESLint 和 Stylelint 实查文件并验证覆盖、诊断和报告协议 |
 | [vector.ts](scripts/vector.ts) | 隔离政策向量栈与发布维护命令行入口：启动、初始化、诊断、发布、回滚、清理、保留数据停止与真实集成入口 |
 | [vector-integration.ts](scripts/vector-integration.ts) | 真实本机 Milvus 集成：V1–V3 全量发布、索引兼容回滚与受保护清理、错行/半写/受限/权限撤销、PID 证明恢复、重启回读、在线绑定与严格评测，仅操作专用集成命名空间并自动清理 |
 

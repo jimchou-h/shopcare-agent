@@ -569,15 +569,13 @@ describe('1.1 换货中聊天框表达新诉求（HTTP 与 SSE 对照）', () =>
   }
 
   function nextStepQuestion(stage: Stage): string {
-    return stage === 'reason' ? '质量问题' : stage === 'declaration' ? '齐全' : '确认';
+    if (stage === 'reason') return '质量问题';
+    return stage === 'declaration' ? '齐全' : '确认';
   }
 
   function nextStepExpectation(stage: Stage): Record<string, unknown> {
-    return stage === 'reason'
-      ? { status: 'exchange_flow', step: 'declaration', reason: 'quality' }
-      : stage === 'declaration'
-        ? { status: 'exchange_flow', outcome: 'summary' }
-        : { status: 'exchange_flow', outcome: 'notice' };
+    if (stage === 'reason') return { status: 'exchange_flow', step: 'declaration', reason: 'quality' };
+    return { status: 'exchange_flow', outcome: stage === 'declaration' ? 'summary' : 'notice' };
   }
 
   it.each(['http', 'sse'] as const)(
@@ -614,11 +612,12 @@ describe('1.1 换货中聊天框表达新诉求（HTTP 与 SSE 对照）', () =>
         await withHarness({ classifier, generate: generatorReturning() }, async (harness) => {
           const { cookie } = await harness.claim();
           await reach(transport, harness, cookie, stage);
-          const question = stage === 'reason'
-            ? '质量问题换货谁付运费？'
-            : stage === 'declaration'
-              ? '配件不齐全还能退吗？'
-              : '寄回的运费怎么算？';
+          const questions = {
+            reason: '质量问题换货谁付运费？',
+            declaration: '配件不齐全还能退吗？',
+            confirmation: '寄回的运费怎么算？'
+          };
+          const question = questions[stage];
           const body = await send(transport, harness, question, cookie);
           // 政策链按证据决定直答还是澄清；本用例只要求让路给政策，不再被步骤吞掉。
           expect(['answered', 'insufficient_evidence']).toContain(body.status);

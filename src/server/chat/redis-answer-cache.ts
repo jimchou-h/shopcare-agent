@@ -16,7 +16,7 @@ export function createRedisAnswerCacheStore(url: string): AnswerCacheStore & {
     // 连接错误已经映射到读写失败，日志不记录地址或问句。
   });
   // 后台连接；失败时 node-redis 自身按默认策略重试，请求路径只检查就绪状态。
-  void client.connect().catch(() => undefined);
+  client.connect().catch(() => undefined);
 
   return {
     /** 供读路径区分「未连接」与「真正未命中」。 */

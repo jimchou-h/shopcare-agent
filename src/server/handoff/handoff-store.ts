@@ -219,7 +219,9 @@ export function createHandoffStore(db: DatabaseSync) {
         const state = String(row.state);
         const repeat = action === 'claim' ? state === 'in_progress' : state === 'closed' && row.close_reason === (action === 'close' ? 'demo_completed' : 'visitor_withdrew');
         if (!repeat) {
-          const allowed = action === 'claim' ? state === 'waiting' : action === 'close' ? state === 'in_progress' : state === 'waiting' || state === 'in_progress';
+          const waiting = state === 'waiting';
+          const inProgress = state === 'in_progress';
+          const allowed = (action !== 'close' && waiting) || (action !== 'claim' && inProgress);
           if (!allowed) {
             db.exec('COMMIT');
             return { outcome: 'conflict' as const };
@@ -257,7 +259,10 @@ export function createHandoffStore(db: DatabaseSync) {
         const returnDraft = exchange || address ? undefined : returnFlow.get(visitorId);
         const returned = returnDraft;
         const flow = exchange ?? address ?? returned;
-        const kind = exchange ? 'exchange' : address ? 'address' : returned ? 'return' : null;
+        let kind: 'exchange' | 'address' | 'return' | null = null;
+        if (exchange) kind = 'exchange';
+        else if (address) kind = 'address';
+        else if (returned) kind = 'return';
         const binding = flow && kind ? flowBinding(visitorId, kind, flow) : null;
         const id = `HT-${randomBytes(12).toString('hex')}`;
         // 先冻结草稿再写入待接单工单，整笔写入和 MCP 首次提交按锁顺序生效。

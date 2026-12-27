@@ -41,6 +41,15 @@ module.exports = defineConfig(
     }
   },
   {
+    // 这些 ESM 入口使用包导出中的 import 分支，按实际 Node 条件解析。
+    files: [
+      'src/server/orders-mcp/{client,server}.ts',
+      'tests/{order-mcp-isolation,return-confirm.api}.test.ts',
+      'scripts/{dev,lint-scan}.mjs'
+    ],
+    settings: { 'import/resolver': { typescript: { conditionNames: ['import', 'node', 'default'] } } }
+  },
+  {
     files: ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'],
     rules: {
       // 本仓库的多行导入、对象和调用通常不写尾逗号，允许保留两种多行写法。

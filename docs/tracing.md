@@ -103,7 +103,7 @@ grep '<trace-id>' trace.log | jq .
 | Milvus 故障后在线 BM25 | `actualRoute=*-fallback-bm25`、`degraded=true`、`indexSource=unavailable`、`vectorActualBackend=bm25`、`vectorResult=degraded` 与稳定 `vectorFailure`；未取得绑定时 `vectorEncodeCalls`、`vectorSearchCalls` 为零 |
 | 暖缓存 / 直答 / 仅规则或 BM25 | 不出现 `retrieval.candidates` 或 `indexSource=unused`、`vectorResult=skipped`、`vectorActualBackend=none`，编码与搜索次数均为零 |
 
-`vectorActualBackend` 只取 `memory`、`milvus`、`bm25` 或 `none`，`vectorFailure` 与 `vectorResult` 只接受 `src/server/tracing/attributes.ts` 登记的安全枚举。合法空候选记 `vectorResult=ok` 且 `vectorCandidateCount=0`，与搜索失败和精排降级分开；地址、凭证、向量、问句、正文与 SDK 原始异常都不进入轨迹或导出。真实 Milvus 四路径（Memory、有效 Milvus、停 Alias 降级、暖缓存）已用固定向量与生成替身实测，脱敏原始 Trace 与敏感值缺席证据保存在 `node_modules/.cache/uw-vector-evidence/d-review.json` 的 `d1Trace` 字段；严格评测入口与分组口径见[政策向量库](vector-store.md#严格评测)和[操作指南](operations.md#客服评测基线)。
+`vectorActualBackend` 只取 `memory`、`milvus`、`bm25` 或 `none`，`vectorFailure` 与 `vectorResult` 只接受 `src/server/tracing/attributes.ts` 登记的安全枚举。合法空候选记 `vectorResult=ok` 且 `vectorCandidateCount=0`，与搜索失败和精排降级分开；地址、凭证、向量、问句、正文与 SDK 原始异常都不进入轨迹或导出。真实 Milvus 四路径（Memory、有效 Milvus、停 Alias 降级、暖缓存）已用固定向量与生成替身实测，脱敏原始 Trace 与敏感值缺席证据保存在 `node_modules/.cache/uw-vector-evidence/d-review.json` 的 `d1Trace` 字段；严格评测入口与分组口径见[政策向量库](vector-store.md#严格评测)和[操作指南](evaluation.md#客服评测基线)。
 
 ## 案例一：重排把期限条款挤下去
 
@@ -137,18 +137,9 @@ grep '"flowId":"flow_' trace.log | jq -c '{traceId, spans: [.spans[].name]}'
 
 ## 评测报告回查
 
-`pnpm eval` 默认离线运行，不写模型凭证、不需要外部 Trace：
+先按[客服评测报告查看步骤](evaluation.md#查看本次报告)打开对应运行，在逐题文件中按 `vars.sampleId` 定位样本，再用该题的 `traceId` 到对应环境的 Langfuse 查询。公开离线替身没有外部 Trace 时显示「未采集」。
 
-- 原生 SQLite 运行历史写在共用的 `reports/eval/promptfoo` 项目库，查看器用同一路径读回多次运行，可按 evalId 打开详情并按样本 ID 对照；
-- `reports/eval/promptfoo/<run-id>/<suite>/promptfoo-results.json` 是唯一原生逐题导出，按 `vars.sampleId` 定位样本；同目录 `report.json` 只投影冻结分母下的分组、指标、代码版本与结果引用，不再重复逐题明细；`summary.json` 只留运行引用；
-- 需要排障时按 `traceId` 到对应环境的 Langfuse 回查；本地公开替身没有外部 Trace 时显示「未采集」，不影响评测。
-
-```bash
-pnpm eval --run-id=trace-check --out=reports/eval/promptfoo
-pnpm eval:view reports/eval/promptfoo
-```
-
-旧 `results.json` / `traces.json` / `summary.md` 只存在于切换前 Git 历史与已保存产物，默认评测不再产出或读取这类报告。
+旧 `results.json`、`traces.json` 和 `summary.md` 保留于切换前的 Git 历史和已有产物。当前评测使用新的原生结果结构。
 
 ## 在 Langfuse 查看
 
@@ -183,6 +174,12 @@ Span 状态按实际结果设置，不是一律 `OK`：
 4. 记录模型名、token 数与是否符合预期。真实用量随供应商响应变化，费用显示不是通过条件。
 
 受控实例已回查过一条真机轨迹：5 个子 Span 均落在根 Span 区间内，导出未含问答正文；该次 DeepSeek 回传模型 `deepseek-flash`、输入 257 / 输出 74 token，Generation 类型与用量字段都正确，仅原生模型名为空——根因是该模型名未登记进白名单，已纳入 `deepseek-flash` 并用同形状固定响应复验。供应商新增回传名时按同样方式登记，避免只靠本地替身发现不了真机差异。
+
+## 开发模式中的流式追踪
+
+`pnpm dev` 默认使用 `TRACE_MODE=local`，显式选择 Langfuse 时仅开发 API 进程接收外部追踪凭证，开发工具进程保留本地追踪；三个进程各自输出带前缀的日志，聊天服务和工具服务用同一个 Trace ID。单独用 `pnpm dev:server` / `pnpm dev:mcp` 时需要自行提供 `ORDER_MCP_URL` 与双密钥。
+
+页面通过同源 `POST /api/chat/stream` 接收 SSE。阶段事件随处理进度到达。页面以 `x-shopcare-answer-stream: 1` 协商流式正文，DeepSeek 生成的完整句子经过服务端引文核验和脱敏后，随 `answer_delta` 追加到同一条助手回复。`final` 提供出处与最终结果，直答或缓存命中时可直接显示。默认 `POST /api/chat` 继续返回 JSON。用页面每轮流程里的 Trace ID 可在本地轨迹或 Langfuse 回查同一轮阶段。取消会终止本轮浏览器连接和在途生成，重试建立新请求并独立记录流程。
 
 ## 数据边界
 

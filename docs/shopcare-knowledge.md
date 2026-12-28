@@ -1,6 +1,6 @@
 # ShopCare 前后端工程速查
 
-[前端工程](#frontend) · [后端工程](#backend) · [Agent 设计入口](#agent) · [运行与源码导航](operations.md#项目结构与导航)
+[前端工程](#frontend) · [后端工程](#backend) · [Agent 设计入口](#agent) · [运行与源码导航](development.md#项目结构与导航)
 
 **最近更新 · 2026-12-21**　保留前后端例子与固定锚点。AI 机制、评测和排障分别指向维护它们的页面。
 
@@ -70,7 +70,7 @@
 
 **项目里**　顾客点退货确认，页面在提交中禁用按钮。收到回执就显示申请编号，明确被拒就解释原因。如果网络中断，页面提供“核对提交结果”，因为服务端可能已经写入。防止重复建单还依赖[后端幂等](#idempotency)。
 
-[退货确认卡片](../src/web/returns/return-summary-card.tsx#L39-L79) · [写入前后两种超时](../tests/return-chat.web.test.tsx#L162-L237)
+[退货确认卡片](../src/web/returns/return-summary-card.tsx#L39-L79) · [写入前后两种超时](../tests/return-chat.web.test.tsx#L248-L323)
 
 <a id="handoff"></a>
 
@@ -134,17 +134,17 @@
 
 <a id="idempotency"></a>
 
-### 事务、并发与幂等 · 更新于 2026-12-20
+### 事务、并发与幂等 · 更新于 2026-12-28
 
 **等锁期间过期怎么办？**　例如换货确认发出时还剩 1 毫秒，拿到数据库写锁时已过期。服务端拿锁后再读时钟，复核会话、摘要和换货期限，首次确认过期就不写入。改址遵循相同的会话和摘要规则。已经办成的操作，即使摘要到期，有效本人会话仍能查回原回执。见[换货仓储](../src/server/exchange/store.ts)、[改址仓储](../src/server/address/store.ts)和[时间边界测试](../tests/task-confirm-clock.test.ts)。
 
 **概念**　事务让一组数据库修改一起提交或回滚。并发指多次操作在时间上重叠。幂等要求同一次业务请求重试时，不额外产生一笔业务结果。
 
-**项目里**　顾客确认一份退货摘要后，应用用一个事务建立或复用操作编号。退货工具在另一个事务里核验授权和会话，先查旧结果，首次写入才复核资格。申请表对操作编号和订单号分别设置唯一约束。
+**项目里**　顾客确认一份退货摘要后，应用用一个事务建立或复用操作编号。退货工具在另一个事务里核验授权和会话，先查旧结果，首次写入才复核资格。申请表按操作编号唯一，也按订单与商品明细的组合唯一。同一订单的两条合格明细可以分别办理。同一明细上的退货与换货互斥，首次写入在事务内再次核对。重试已办操作返回原申请编号。完整规则见[退货提交规格](../openspec/specs/visitor-return-request/spec.md#requirement-顾客明确确认后通过-mcp-提交一次退货)。
 
 **用两个第八天记住区别**　若第七天已成功写入，只是回包丢了，第八天仍可在有效会话内找回原回执。若第七天根本没写入，第八天首次提交时已超过演示期限，应当拒绝。
 
-[事务与回读](../src/server/returns/submission-store.ts#L107-L217) · [已写入后丢包](../tests/return-recovery-fault.api.test.ts#L16) · [未写入就超时](../tests/return-confirm.api.test.ts#L235) · [并发退换](../tests/return-confirm.api.test.ts#L403)
+[提交事务的 `submit`](../src/server/returns/submission-store.ts) · [联合唯一约束](../src/server/db/commerce-migration.ts) · [同单 N1 / N2 和重复确认](../tests/return-confirm.api.test.ts) · [已写入后丢包](../tests/return-recovery-fault.api.test.ts)
 
 <a id="redis"></a>
 
@@ -160,13 +160,13 @@
 
 <a id="deploy"></a>
 
-### Docker 与服务部署 · 更新于 2026-12-17
+### Docker 与服务部署 · 更新于 2026-12-28
 
 **概念**　镜像打包程序和运行环境，容器是运行中的实例。Compose 描述多个服务如何连接，数据卷保存需要跨容器重建保留的数据。
 
 **项目里**　应用服务提供页面和 HTTP 接口，订单工具服务在容器内网提供 MCP。两者挂载同一数据卷访问 SQLite，Redis 可选。上线排查“所有文字一起出现”时，除了查前端读流，也要检查反向代理是否缓冲了 SSE 响应。
 
-[Compose 服务与挂载](../docker-compose.yml#L11-L97) · [反向代理配置说明](../README.md#L83)
+[Compose 服务与挂载](../docker-compose.yml#L11-L97) · [反向代理配置说明](operations.md#开放-https-入口)
 
 <a id="agent"></a>
 
@@ -212,7 +212,7 @@
 | `operationId` | 重试是否属于同一次已授权操作 |
 | `applicationId` | 申请是否已创建，应当读回哪笔结果 |
 
-从[退货步骤](../src/server/returns/flow.ts)查摘要，沿[工具委托](../src/server/orders-mcp/delegation.ts)看用途与会话绑定，再看[提交事务](../src/server/returns/submission-store.ts)。用[回执恢复测试](../tests/return-recovery-fault.api.test.ts)核对接到重复请求后实际申请数，完整任务口径见[售后任务基线](agent-task-baseline.md)。
+从[退货步骤](../src/server/returns/flow.ts)查摘要，沿[工具委托](../src/server/orders-mcp/delegation.ts)看用途与会话绑定，再看[提交事务](../src/server/returns/submission-store.ts)的 `submit`。在[同单 N1、N2 回归](../tests/return-confirm.api.test.ts)中，第二条明细另获一个申请编号，再次提交第一条明细的原确认仍返回第一笔结果。用[回执恢复测试](../tests/return-recovery-fault.api.test.ts)核对接到重复请求后实际申请数，完整任务口径见[售后任务基线](agent-task-baseline.md)。
 
 ## 容易混淆的技术选项
 

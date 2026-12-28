@@ -1,5 +1,7 @@
 # 运行时配置对照
 
+[本地预置模式与端口](development.md#开发模式热更新) · [HTTPS 代理设置](operations.md#开放-https-入口)
+
 本地将 `.env.example` 复制为 `.env`；空模板使用预置答复，仅填写 DeepSeek Key 会启用真实模型，可能产生费用。进程环境优先于文件；显式 `CHAT_MODE=preset` 可切回预置。已有 `.env` 不会被改写。硅基流动 Key 单独存在不会启用真实模式；Redis 按 URL 启用。追踪凭证本身不会启用导出，需显式设置 `TRACE_MODE=langfuse`。如需完全离线，也要关闭外部缓存和追踪。
 
 部署时复制 `.env.production.example` 到仓库外的受保护位置，填入服务端 Key 和两个不同的、各至少 32 字符的随机工具凭证。受限验收使用 SSH 隧道；公开访问先配置 HTTPS、正确源地址与最后一跳代理 IP。运行 `docker compose --env-file <受保护文件> up -d`；使用内置 Redis 时，在 up 前加 `--profile cache` 并设置 `REDIS_URL=redis://answer-cache:6379/0`。非容器部署先执行 `pnpm build`。为两个进程注入相同的持久化路径和工具凭证，先运行订单工具 `node dist/server/orders-mcp/index.js`（预置模式），再为应用设置 `ORDER_MCP_URL` 和模型凭证并执行 `pnpm start`。模板不自动注入进程。Compose 固定应用及工具容器的端口、数据库路径和内网工具地址；只传递 compose 文件中列出的变量，其他配置通过直接运行服务或显式修改部署编排注入。不要输出渲染后的完整配置。

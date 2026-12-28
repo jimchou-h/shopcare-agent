@@ -14,7 +14,7 @@
 
 ## 项目当前实现
 
-[向量适配器](../../../src/server/faq/vector.ts#L194)把标题、主题、原文、结论和问法拼成文档。默认模型 `BAAI/bge-large-zh-v1.5`，默认 1024 维。[构建入口](../../../src/server/faq/policy-vectors/cli.ts)对应 `pnpm build:policy-vectors`，构建涉及模型调用。
+[向量索引 vectorIndex](../../../src/server/faq/vector.ts)把标题、主题、原文、结论和问法拼成文档。默认模型 `BAAI/bge-large-zh-v1.5`，默认 1024 维。[构建入口](../../../src/server/faq/policy-vectors/cli.ts)对应 `pnpm build:policy-vectors`，构建涉及模型调用。
 
 [启动加载](../../../src/server/faq/policy-vectors/runtime.ts)读取 `POLICY_VECTOR_INDEX_PATH` 指向的产物。[索引选择](../../../src/server/policy/collect-candidates.ts)区分未配置、有效、不可用三种情况。
 

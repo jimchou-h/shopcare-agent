@@ -23,7 +23,7 @@ If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is 
 - 分级、方案确认和验收轮次遵循 `unified-dev-workflow`。混合范围取最高风险。L1 局部易回退、可直接验证且业务契约、语义、权限和共享状态不变时，在当前会话复现并做最小修复，改已有规格仍校验 change，到此结束。L2 其余普通功能、可逆变化、行为保持的重构和 AI 语义或性能优化，默认按任务无票，一轮独立规格验收。L3 涉及访客隔离、敏感数据流、工具授权、关键写入或确认语义、不可逆迁移、核心状态或并发语义时按票执行，成对验证正常与越权拒绝，覆盖旧确认失效、重复提交及竞态，由两名独立验收者依次做规格与对抗验收。按实际风险选择，保留已确认的必验条件。
 - 进行中的规格、设计和任务进度以 `openspec/changes/<change-name>/` 为准，归档后查阅 `openspec/specs/`。方案一次列明任务、依赖、验收、拟用工单及需授权的操作，已有决定直接沿用。按已确认的 Change 顺序推进，独立任务可并行，涉及同一契约或文件的修改串行整合。
 - 先检查工作区状态，保留其他人的改动。限定 diff 在已确认的任务范围内。行为、依赖、API 或数据结构改变时，同步受影响的契约、测试和使用说明。
-- 同一行为的完整说明只在对应位置维护。[操作指南](docs/operations.md)负责命令和源码阅读路径，[配置参考](docs/runtime-configuration.md)负责配置含义与默认值，[排障指南](docs/tracing.md)负责追踪诊断，[工程速查](docs/shopcare-knowledge.md)保留前后端概念与案例。其他入口用简短示例和相对链接，变更时只更新受影响的小节和核对日期。
+- 同一行为的完整说明只在对应位置维护。[开发指南](docs/development.md)负责开发、测试和源码阅读路径，[操作指南](docs/operations.md)负责部署和反馈，[客服评测](docs/evaluation.md)和[向量库基准](docs/vector-benchmark.md)负责各自的运行与取证，[配置参考](docs/runtime-configuration.md)负责配置含义与默认值，[排障指南](docs/tracing.md)负责追踪诊断，[工程速查](docs/shopcare-knowledge.md)保留前后端概念与案例。其他入口用简短示例和相对链接，变更时只更新受影响的小节和核对日期。
 - 修改[Agent 设计笔记](docs/agent-design/README.md)已覆盖的分支顺序、失败处理或权限边界时，同步对应主题的例子、取舍、源码和验证入口。新增主题可沿用[主题模板](docs/agent-design/主题模板.md)，同步索引和导图。[历史实验](docs/shopcare-tradeoffs-and-evaluation.md)保留样本分母、版本条件、退化与归档依据，和当前行为、后续设想分开。
 - 合并或移除文档前，先迁移独有信息、入链、图表引用和维护指令。用拟交付文件检查链接、锚点、路径大小写和图片，不能依赖本机未交付材料。面试讲稿、岗位自检、简历和个人练习仅在本机忽略目录集中维护，不加入 Git 或 Docker 构建上下文。检查时同时核对忽略规则与已跟踪清单。
 - 允许批量交付，按任务关联验收证据和实际交付版本。无票时直接在 `tasks.md` 跟踪。有票时 GitHub Issues 是任务的执行视图，按[跟踪约定](docs/agents/issue-tracker.md)核对提交、远端交付与验收结果后同步任务和原票。勾选进度、人工签收、归档与上线分别记录。归档须核对当前候选的人工签收及归档授权。
@@ -35,6 +35,8 @@ If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is 
 - 优先复用现有模块和测试入口。依赖变动同时更新 pnpm 锁文件。SQLite 结构变更用可跟踪的迁移，兼容已有演示数据。
 
 ## 项目目录与依赖方向
+
+涉及跨模块依赖、共享决策、状态转移或新增扩展点时，按需查阅[项目架构](ARCHITECTURE.md)的相关章节。职责、依赖方向或不变量发生变化时同步更新。
 
 ```text
 src/
@@ -68,15 +70,11 @@ openspec/    进行中的 Change 和归档后的行为规格
 
 - `src/web/` 经同源 HTTP 使用服务端。`src/shared/` 收录双方实际使用的站内契约。供应商协议和凭证配置属于服务端。
 - `src/server/index.ts` 负责启动，`src/server/app.ts` 负责应用装配。复杂问答、查单、换货和转人工按业务能力就近组织，路由负责把 HTTP 请求交给对应业务入口。
-- 改问答时，从 `src/web/App.tsx` 或 `POST /api/chat` 开始，经 `src/server/chat/handle-chat-request.ts` 查分流。普通政策看 `chat/policy-response.ts` 和 `policy/answer-question.ts`，正式 C 不依赖评测侧的影子与冻结选择。回放装配单查 `src/server/app.ts` 和 `policy/replay-intent.ts`。
-- 改查单或购买选择时，从 `src/web/orders/`、`src/shared/orders.ts` 和 `src/shared/purchases.ts` 开始。咨询后的购买动作在 `src/server/chat/purchase-actions.ts` 核对当前页面与焦点，再经 `src/server/orders/read-store.ts` 按本人 SKU 读取；完整单号详情由 `src/server/orders/query.ts` 经现有 MCP 读取。领取、清理及版本边界见 `src/server/demo-session/repository.ts`、`src/server/db/commerce-migration.ts` 和[操作指南](docs/operations.md#订单明细迁移与版本边界)。
-- 改换货时，从 `src/web/exchange/exchange-flow-message.tsx` 或 `POST /api/exchange/preview` 开始，沿 `src/shared/exchange.ts` 找到 `src/server/exchange/` 的明细绑定、资格与确认用例，对照 `tests/exchange.api.test.ts` 和 `tests/exchange-persistence.api.test.ts`。
-- 改未解决反馈时，从 `src/web/chat/feedback-control.tsx` 经 `src/shared/feedback.ts` 查看 `src/server/feedback/`。核对 JSON 与 SSE 的凭据签发、访客归属、重复提交和本地复核。公开回归只能使用合成样例，严禁复制反馈记录与生产诊断 ID。
-- 改退货时，从 `src/web/returns/return-message.tsx` 或 `POST /api/chat` 开始，沿 `src/shared/returns.ts` 找到 `src/server/returns/` 的明细选择和资格判断。确认由 `POST /api/returns/confirm` 接收，按编号回读走 `GET /api/returns/receipts/:applicationId`，写入通过 `src/server/orders-mcp/` 的退货工具。用 `tests/return-flow.api.test.ts` 和 `tests/return-mcp-migration.api.test.ts` 核对办理与旧卷。
-- 改人工接待时，从 `src/web/handoff/agent-page.tsx` 或 `GET /api/handoff/conversation` 开始。沿 `src/shared/handoff.ts` 找到 `src/server/handoff/handoff-conversation-route.ts` 和工单存储；通用意图规则仍在 `src/server/chat/handoff.ts`。用 `tests/handoff-chat.api.test.ts` 验证消息和状态，用 `tests/handoff-intent.api.test.ts` 验证原办理接续。
-- 查离线向量库基准时，从 `scripts/bench/vector-store.ts` 经 `vector-plan.ts`、`vector-run.ts` 核对数据版本、实际查询组及权限边界，再用 `vector-report.ts` 复算保存在本次运行目录的分母和性能。运行及清理见[操作指南](docs/operations.md#离线向量库基准)。
+- 修改业务前按[业务阅读路径](docs/development.md#业务阅读路径)定位对应入口、业务用例和回归。改追踪、反馈归属或提交授权时，仍须核对下方 Agent 与公开演示边界。
 
 ## 文件导航维护
+
+- `scripts/check-docs.mjs` 与结构检查共用 `scripts/repository-paths.mjs`。移动说明时使用本地与 CI 共用的 `pnpm check:docs`，再走读变动的业务落点。命令与检查边界见[开发指南](docs/development.md#检查)。
 
 - README 的「文件职责索引」是逐文件职责与路径的来源，`src/`、`scripts/` 和根配置每个文件都要有且仅有一个主条目。新增、移动、重命名或删除这些文件时，在同一提交内同步更新对应条目、业务阅读路径链接与本文件的实际目录导航，职责写明当前实现而非机械套用文件名。
 - 本地与 CI 以同一条 `pnpm check:structure` 核对索引与工作树：只读、无需凭证，正常返回零，漏登、失效路径、重复、空职责或大小写错误返回非零并指出路径。检查只证明覆盖与路径合法，职责准确性仍需人工走查；测试、语料、文档与规格按目录导航即可，不逐文件登记。
@@ -101,11 +99,11 @@ openspec/    进行中的 Change 和归档后的行为规格
 
 ## 验证
 
-- 日常检查可按改动目录运行，变更引入的警告按同口径证据复核。整合及 CI 使用 `pnpm lint`，三个目录的错误和检查故障均阻断。专项取证和单项命令见[编码规范检查](docs/operations.md#编码规范检查)。
+- 日常检查可按改动目录运行，变更引入的警告按同口径证据复核。整合及 CI 使用 `pnpm lint`，三个目录的错误和检查故障均阻断。专项取证和单项命令见[编码规范检查](docs/development.md#编码规范检查)。
 - 新行为和缺陷修复先从实际入口复现失败，再实现并验证。等价重构先固定可通过的旧行为，迁移前后用相同输入和断言。涉及权限、状态和写操作时，覆盖越界读取、拒绝、取消、重试或并发等与该变更相关的失败路径。
 - 日常验证使用固定样例和可控的模型替身。真实模型评测另行记录数据集、模型和运行配置，报告任务结果、引用命中、写操作结果和失败轨迹。
-- 评测入口与新增题维护看[客服评测基线](docs/operations.md#客服评测基线)与[新增同类题的最小步骤](docs/operations.md#新增同类题的最小步骤与例外要求)。默认 `pnpm eval` 只跑公开 intent/policy 快速集；安全、对话、双问与任务专项只由显式 `--suite` 触发；同结构追加只改数据和版本清单，新增分组、判据或条件须先扩展适配器并另起版本，冻结版本与历史报告只读。
-- 新增评测套件或调整能力时，按[评测扩展原则](docs/operations.md#新增评测套件的扩展原则)复用现有设施。同一能力与授权限制共用决策来源，用行为测试核对入口一致性。已知重复见 [D-3](docs/technical-debt.md#d-3-评测套件能力重复定义)。
+- 评测入口与新增题维护看[客服评测基线](docs/evaluation.md#客服评测基线)与[新增同类题的最小步骤](docs/evaluation.md#新增同类题的最小步骤与例外要求)。默认 `pnpm eval` 只跑公开 intent/policy 快速集；安全、对话、双问与任务专项只由显式 `--suite` 触发；同结构追加只改数据和版本清单，新增分组、判据或条件须先扩展适配器并另起版本，冻结版本与历史报告只读。
+- 新增评测套件或调整能力时，按[评测扩展原则](docs/evaluation.md#新增评测套件的扩展原则)复用现有设施。同一能力与授权限制共用决策来源，用行为测试核对入口一致性。已知重复见 [D-3](docs/technical-debt.md#d-3-评测套件能力重复定义)。
 - 按[产品验收基线](openspec/product-scope.md#按影响选择验证范围)选择开发集、独立留出集和发布回归。独立评测方保管盲题，开发会话只接收版本、聚合结果和失败类别。独立代码验收与留出评测分别取证。
 - 开发期间按任务跑定向检查。L2、L3 在整合候选集中核对 `package.json`、README 与 CI 要求的类型检查、全量测试和构建，复用同版本同条件的有效证据。规格变更运行 `openspec validate <change-name> --strict`。交付时说明实测结果和未验范围。
 - 依工作流判级，P0/P1 阻塞，P2/P3 默认记录跟进。必达条件失败或缺证时不能签作通过。复验聚焦缺陷和受影响的原验收条件，验证前提改变时补齐失效证据。

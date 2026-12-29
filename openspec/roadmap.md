@@ -62,7 +62,7 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 | 2d | [benchmark-vector-store](changes/archive/2026-12-27-benchmark-vector-store/proposal.md) | 已归档。用 1 万和 10 万条合成向量比较 Memory、FLAT 与 HNSW | [实测报告](changes/archive/2026-12-27-benchmark-vector-store/records/benchmark-results.md)记录召回、性能与资源取舍，生产默认继续使用 Memory |
 | 3 | [expand-commerce-domain](changes/archive/2026-12-28-expand-commerce-domain/proposal.md) | 让访客拥有多笔合成订单，明细关联 SKU 和售后记录，可从咨询找到本人购买的商品 | 无匹配、一笔、多笔、历史订单、跨访客隔离。换咨询型号不换办理对象 |
 | 3 后专项 | [eliminate-lint-errors-and-enforce-gate](changes/archive/2026-12-28-eliminate-lint-errors-and-enforce-gate/workflow.md#交付与归档) | 已交付归档。统一 `pnpm lint` 检查源码、测试和脚本，作为本地与 CI 门禁 | 三组零错误，检查故障阻断，保留历史警告及覆盖证据 |
-| 文档专项 | [reorganize-project-documentation](changes/archive/2026-12-28-reorganize-project-documentation/verification.md#交付与归档) | 已交付归档。首页按任务引路，保留旧书签，开发、客服评测与离线向量基准各有操作说明 | 导航、同单多明细示例、单处维护演练和只读引用检查按 AC1–AC6 验收 |
+| 文档专项 | [reorganize-project-documentation](changes/archive/2026-12-29-reorganize-project-documentation/verification.md#8-交付与归档) · [前轮归档](changes/archive/2026-12-28-reorganize-project-documentation/verification.md#交付与归档) | 已签收归档。首页按任务引路，文档按用途分组，根指令精简，保留旧书签 | AC1–AC14 覆盖导航、内容保全、只读引用检查和[更新日志](../CHANGELOG.md)的升级与发布归属 |
 | 3a | [switch-active-after-sales-flow](changes/archive/2026-12-29-switch-active-after-sales-flow/workflow.md#交付与归档) | 已签收归档。同一明细可在退货和换货间切换，同类办理可另选本人明细，顾客确认后生效 | 已核对原进度保留、旧确认失效、跨访客拒绝、重复与并发、未决授权和人工暂停保护 |
 | 4 | `expand-order-mcp-tools` | 根据已授权订单明细查状态、售后记录和适用资格 | 对照服务端业务规则，工具只返回必要数据。超时或无权限时不推断资格 |
 | 5 | `add-agent-tool-planning` | 为「看一下上周买的耳机还能不能退」组合只读查询 | 先有可复现的固定步骤基线，再比较工具选择、参数、调用数和任务完成率。限制步数与耗时，写操作保留明确确认 |

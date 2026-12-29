@@ -778,6 +778,29 @@ body:has(> .site-filing) .chat-page {
   padding: 16px;
 }
 
+.after-sales-switch-controls {
+  margin-block-start: 10px;
+}
+
+.after-sales-switch-proposal > .commerce-card__body {
+  display: grid;
+  gap: 12px;
+}
+
+.after-sales-switch-details {
+  display: grid;
+  gap: 4px;
+}
+
+.after-sales-switch-details + .after-sales-switch-details {
+  padding-block-start: 10px;
+  border-block-start: 1px solid #e4eaef;
+}
+
+.after-sales-switch-notice {
+  margin: 0;
+}
+
 .purchase-list {
   list-style: none;
   margin: 0;

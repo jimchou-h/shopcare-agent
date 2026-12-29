@@ -1539,3 +1539,80 @@ describe('失效历史失败消息不可重放（复验）', () => {
     expect(screen.getAllByTestId('exchange-receipt')).toHaveLength(1);
   }, 10_000);
 });
+
+it('重放已显示的切换结果保留新草稿和较新的提议', async () => {
+  const item = { itemId: 'backpack-1', skuId: 'commuter-backpack', productName: demoOrder.productName, lineNumber: 1 };
+  const target = { orderId: demoOrder.orderId, purchasedAt: Date.now(), item };
+  const fromReturn = { ...target, operation: 'return' as const };
+  const fromExchange = { ...target, operation: 'exchange' as const };
+  const proposal: Extract<ChatResponse, { status: 'after_sales_switch'; outcome: 'proposal' }> = {
+    status: 'after_sales_switch',
+    outcome: 'proposal',
+    proposalId: 'switch-first',
+    expiresAt: Date.now() + 300_000,
+    sourceFlow: { ...fromReturn, step: 'reason' },
+    targetFlow: fromExchange,
+    message: '切换会放弃原草稿。'
+  };
+  const result: ChatResponse = {
+    status: 'after_sales_switch',
+    outcome: 'switched',
+    proposalId: proposal.proposalId,
+    firstWrite: false,
+    message: '已取消原办理并完成切换。',
+    current: { operation: 'exchange', step: 'reason' },
+    progress: { ...reasonStep, item }
+  };
+  const queue: Array<ChatResponse | 'dropped'> = [
+    {
+      status: 'return_flow',
+      outcome: 'step',
+      step: 'reason',
+      interactionId: 'return-reason',
+      orderId: demoOrder.orderId,
+      item,
+      message: '请选择退货原因。',
+      options: [{ value: 'no_reason', label: '无理由退货' }]
+    },
+    proposal,
+    'dropped',
+    result,
+    {
+      ...proposal,
+      proposalId: 'switch-second',
+      sourceFlow: { ...fromExchange, step: 'reason' },
+      targetFlow: fromReturn
+    },
+    result
+  ];
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url !== '/api/chat/stream') return new Response(null, { status: 404 });
+    const next = queue.shift();
+    if (next === 'dropped') throw new Error('模拟成功响应丢失');
+    if (!next) throw new Error('多余的聊天请求');
+    return sseResponse(next);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  render(<App />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: '继续退货' }));
+  await user.click(await screen.findByRole('button', { name: '改办换货' }));
+  const firstOffer = await screen.findByTestId('after-sales-switch-proposal');
+  const confirm = within(firstOffer).getByRole('button', { name: '取消原办理并切换' });
+  await user.click(confirm);
+  const retry = await screen.findByRole('button', { name: '重试' });
+  await user.click(confirm);
+
+  await user.click(await screen.findByRole('button', { name: '其他原因' }));
+  const note = await screen.findByTestId('reason-note-input');
+  await user.type(note, '新草稿');
+  await user.click(screen.getByRole('button', { name: '改办退货' }));
+  const [, secondOffer] = await screen.findAllByTestId('after-sales-switch-proposal');
+  const keep = within(secondOffer!).getByRole('button', { name: '保留当前办理' });
+  expect(keep).toBeEnabled();
+  await user.click(retry);
+  await waitFor(() => expect(screen.getAllByText('已取消原办理并完成切换。')).toHaveLength(2));
+  expect(screen.getByTestId('reason-note-input')).toHaveValue('新草稿');
+  expect(activeExchangeCardCount()).toBe(1);
+  expect(keep).toBeEnabled();
+}, 20_000);

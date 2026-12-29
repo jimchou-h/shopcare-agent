@@ -554,13 +554,24 @@ describe('商品咨询后的本人购买查询', () => {
       const anotherList = purchaseMatches(anotherReply.json<ChatResponse>());
       const [differentItem] = anotherList.records;
       assert.ok(differentItem);
-      expect((await purchaseAction(app, page, {
-        type: 'purchase_select',
-        operation: 'exchange',
+      const differentTarget = {
+        type: 'purchase_select' as const,
         interactionId: anotherList.interactionId,
         orderId: differentItem.orderId,
         itemId: differentItem.item.itemId
-      })).json()).toMatchObject({ status: 'purchase_query', outcome: 'active_flow' });
+      };
+      const unsupported = (await purchaseAction(app, page, { ...differentTarget, operation: 'exchange' })).json();
+      expect(unsupported).toMatchObject({ status: 'after_sales_switch', outcome: 'choose_item' });
+      expect(unsupported).not.toHaveProperty('proposalId');
+      expect(purchaseSideEffects(repository, page.session, now)).toEqual(bound);
+
+      const proposal = (await purchaseAction(app, page, { ...differentTarget, operation: 'return' })).json();
+      expect(proposal).toMatchObject({
+        status: 'after_sales_switch',
+        outcome: 'proposal',
+        sourceFlow: { operation: 'return', orderId: recent.orderId, item: recent.item },
+        targetFlow: { operation: 'return', orderId: differentItem.orderId, item: differentItem.item }
+      });
       expect(purchaseSideEffects(repository, page.session, now)).toEqual(bound);
       expect(generate).not.toHaveBeenCalled();
     } finally {

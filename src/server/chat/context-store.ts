@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import type { PurchaseTarget } from '../../shared/purchases.js';
+import type { AfterSalesOperation, PurchaseTarget } from '../../shared/purchases.js';
+import type { SwitchSnapshot } from '../flows/after-sales-switch.js';
 
 /**
  * 单实例、服务端有界内存的咨询上下文存储。
@@ -72,10 +73,12 @@ export interface ReadChatContextInput {
 interface PurchaseChoice {
   interactionId: string;
   targets: readonly PurchaseTarget[];
+  switchSnapshot?: SwitchSnapshot;
+  operation?: AfterSalesOperation;
 }
 
 /** 每页至多保留一次购买查询及其最新候选，或一次 MCP 查单的明细选择。 */
-export type ChatPurchaseState = { sessionDigest: string } & (
+export type ChatPurchaseState = { sessionDigest: string; switchSnapshot?: SwitchSnapshot } & (
   | {
       lookup: { actionId: string; skuId: string; catalogFingerprint: string };
       choice?: PurchaseChoice;

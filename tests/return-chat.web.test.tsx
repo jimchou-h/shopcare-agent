@@ -321,7 +321,8 @@ it('写入前超时，原确认待核对时不创建新摘要，刷新后仍用�
   ]);
 }, 15_000);
 
-it('刷新后可继续退货，质量问题由顾客选择转人工', async () => {
+it('恢复已绑定商品的退货时，质量原因卡可切换或由顾客发起人工', async () => {
+  const item = { itemId: 'backpack-1', skuId: 'commuter-backpack', productName: order.productName, lineNumber: 1 };
   const queue: ChatResponse[] = [
     {
       status: 'return_flow',
@@ -336,6 +337,8 @@ message: '请选择退货原因。',
       status: 'return_flow',
 outcome: 'manual',
 interactionId: 'restored',
+      orderId: order.orderId,
+      item,
       message: '质量问题可选择转人工处理。',
 sources: [sources[1]!]
     },
@@ -373,6 +376,8 @@ flowStep: null
   await user.click(screen.getByRole('button', { name: '继续退货' }));
   await user.click(await screen.findByRole('button', { name: '质量问题' }));
   expect(await screen.findByText('质量问题可选择转人工处理。')).toBeVisible();
+  expect(screen.getByRole('button', { name: '改办换货' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '换一件商品' })).toBeEnabled();
   expect(screen.queryByTestId('return-summary')).not.toBeInTheDocument();
   expect(requests()).toEqual([
     { action: { type: 'return_resume' } },

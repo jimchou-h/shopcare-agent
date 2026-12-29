@@ -135,6 +135,12 @@ grep '"flowId":"flow_' trace.log | jq -c '{traceId, spans: [.spans[].name]}'
 
 确认失败时同样保留原办理标识：`expired`、`superseded`、`ineligible` 与 `not_found` 的 `business.exchange_confirm.flowId` 指向该摘要所属的那次办理，`invalid_confirmation` 不带，避免借用他人的标识。同一访客重复或并发发起时，后一次会覆盖进度并生成新 `flowId`，先返回的轨迹指向已被替换的办理——这也正是需要用失败确认上的 `flowId` 回查旧办理的原因。
 
+### 退换货切换
+
+先按本轮 Trace ID 查看 `chat.route`。切换前后的办理是两个流程实例，应沿各自流程查看。核对当前办理要从有效页面恢复服务端步骤，历史消息只用来定位当时显示的提示。
+
+点保留后沿原办理验证。切换成功后应看到新原因步骤，只有新摘要经明确确认并提交后才应出现申请。原退货待核实则沿原确认或回执入口排查，不能用授权到期推断本次提交失败。记录日志和故障样例时只保留状态枚举、耗时和已脱敏的 Trace ID。
+
 ## 评测报告回查
 
 先按[客服评测报告查看步骤](evaluation.md#查看本次报告)打开对应运行，在逐题文件中按 `vars.sampleId` 定位样本，再用该题的 `traceId` 到对应环境的 Langfuse 查询。公开离线替身没有外部 Trace 时显示「未采集」。

@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   chatRequestSchema,
   GUARDRAIL_BLOCKED_MESSAGE,
+  type AfterSalesSwitchResponse,
   type ChatBlockedResponse,
   type ChatResponse,
   type ChatErrorResponse,
@@ -9,7 +10,7 @@ import {
   type SupportMessage
 } from '../../shared/chat.js';
 import { isReturnFlowAction, type ReturnFlowResponse } from '../../shared/returns.js';
-import { hasPurchaseActionType, isPurchaseAction } from '../../shared/purchases.js';
+import { afterSalesSwitchActionSchema, hasAfterSalesSwitchActionType, hasPurchaseActionType, isPurchaseAction, type PurchaseQueryResponse } from '../../shared/purchases.js';
 import {
   CHAT_CONTEXT_STATE_HEADER,
   CHAT_CONTEXT_STATE_RESET
@@ -83,10 +84,12 @@ import { currentHandoff, handoffPausedResponse, isHandoffBlocked } from '../hand
 import { answerProductQuestion } from '../products/answer.js';
 import { answerProductPolicyQuestion } from '../products/joint-answer.js';
 import { productCatalog } from '../products/corpus.js';
-import type { ChatContextStore } from './context-store.js';
+import { hashContextToken, type ChatContextStore } from './context-store.js';
+import { SWITCH_UNAVAILABLE, type AfterSalesSwitch } from '../flows/after-sales-switch.js';
+import { resolveProductModel } from '../products/catalog.js';
 import { resolveRequestContext } from './request-context.js';
 import {
-  attachOrderSelection, attachPurchaseLookup, PURCHASE_ACTION_UNAVAILABLE, resolvePurchaseAction
+  attachOrderSelection, attachPurchaseLookup, attachSwitchCandidates, PURCHASE_ACTION_UNAVAILABLE, resolvePurchaseAction
 } from './purchase-actions.js';
 import type { ReplayResolver } from '../policy/replay-intent.js';
 import type { PolicyReplyOutput } from '../policy/policy-reply-stream.js';
@@ -143,6 +146,7 @@ export interface ChatRouteDeps {
   /** 改地址持久化；未提供时不启用改地址流程。 */
   addressStore?: AddressStore;
   returnStore?: ReturnStore;
+  afterSalesSwitch?: AfterSalesSwitch;
   returnSubmissionStore?: Pick<ReturnSubmissionStore, 'recover' | 'findReceiptForItem'>;
   addressDemoOnly?: boolean;
   now?: () => number;
@@ -351,19 +355,22 @@ async function runChatRequest(
   // safeParse 不抛异常，结构不合法时走统一的错误响应，不进入后续分发。
   const rawAction = (request.body as { action?: unknown } | null)?.action;
   const parsed = chatRequestSchema.safeParse(request.body);
-  if (!parsed.success) {
+  const invalidSwitchEnvelope = hasAfterSalesSwitchActionType(rawAction) &&
+    Object.keys(request.body as Record<string, unknown>).some((key) => key !== 'action');
+  if (!parsed.success || invalidSwitchEnvelope) {
     startRoute('invalid');
     routed('invalid');
     const error: ChatErrorResponse = {
       status: 'invalid_request',
       message: hasPurchaseActionType(rawAction)
         ? PURCHASE_ACTION_UNAVAILABLE
-        : parsed.error.issues[0]?.message ?? '请求格式不正确，请提供 question 字段。'
+        : parsed.error?.issues[0]?.message ?? '请单独提交售后切换操作。'
     };
     onResult?.(400, error);
     return reply.code(400).send(error);
   }
   const purchaseAction = isPurchaseAction(parsed.data.action) ? parsed.data.action : undefined;
+  const switchAction = afterSalesSwitchActionSchema.safeParse(parsed.data.action);
 
   // 换货说明的语义校验在任何状态写入与模型调用之前完成，违规原文不入库、不进日志。
   const rawNotePresent =
@@ -438,6 +445,33 @@ async function runChatRequest(
   const currentTime = now();
 
   const session = tokenHash ? deps.repository.findSession(tokenHash, currentTime) : null;
+  const switching = deps.afterSalesSwitch;
+  const snapshot = chatContext.snapshot;
+  const page = session && tokenHash && snapshot?.binding.visitorId === session.visitorId ? {
+    visitorId: session.visitorId,
+    tokenHash,
+    pageHash: hashContextToken(snapshot.contextId),
+    validAt: (at: number) => Boolean(deps.chatContext?.read({
+      contextId: snapshot.contextId, ...snapshot.binding, readOnly: true, now: at
+    }))
+  } : undefined;
+  const switchBefore = session ? switching?.snapshot(session.visitorId) : undefined;
+  function respondSwitch(action: () => AfterSalesSwitchResponse | PurchaseQueryResponse, started = false) {
+    reply.header('cache-control', 'no-store');
+    if (!started) startRoute('purchase_query');
+    let response: AfterSalesSwitchResponse | PurchaseQueryResponse;
+    try {
+      response = action();
+    } catch {
+      routed('purchase_query', { outcome: 'unavailable' });
+      const error: ChatErrorResponse = { status: 'upstream_error', message: '售后切换暂时无法处理，请稍后重试。' };
+      onResult?.(503, error);
+      return reply.code(503).send(error);
+    }
+    routed('purchase_query', { outcome: response.outcome });
+    onResult?.(200, response);
+    return response;
+  }
   const purchasePage = (at: number) => {
     // 商品分类与 MCP 等待期间会话可能失效；仅在已绑定页面重读当前会话。
     const currentSession = tokenHash && chatContext.snapshot?.binding.visitorId
@@ -448,6 +482,7 @@ async function runChatRequest(
       store: deps.chatContext,
       session: currentSession,
       sessionDigest: tokenHash,
+      switchSnapshot: switchBefore,
       now: at
     };
   };
@@ -464,6 +499,22 @@ async function runChatRequest(
     const response = handoffPausedResponse(activeTicket);
     onResult?.(200, response);
     return response;
+  }
+  if (switchAction.success) {
+    const action = switchAction.data;
+    return respondSwitch(() => {
+      if (!page || !switching) return SWITCH_UNAVAILABLE;
+      if (action.type === 'after_sales_switch_confirm' || action.type === 'after_sales_switch_keep') {
+        return switching.decide(page, action.proposalId, action.type === 'after_sales_switch_keep');
+      }
+      if (action.type === 'after_sales_switch_request') {
+        return switching.propose(page, switchBefore, { sourceActionId: action.sourceActionId });
+      }
+      const operation = switching.selectionOperation(page, action.sourceActionId);
+      return typeof operation === 'string'
+        ? attachSwitchCandidates(purchasePage(now()), operation, deps.repository) ?? SWITCH_UNAVAILABLE
+        : operation;
+    });
   }
   if (deferredOffTopic) {
     trace.addSpan('chat.guardrail', { decision: 'blocked', guardrailReason: 'off_topic' }, guardrailDuration);
@@ -621,6 +672,9 @@ async function runChatRequest(
   }
 
   let flowState = readActiveFlow();
+  const originalFlow = flowState;
+  let offerReverseSwitch = false;
+  let needsSwitchSelection = false;
   let forcedFlow: BusinessFlow | undefined;
   let routedSource: 'rule' | 'model' | undefined;
   let forcedPolicy = false;
@@ -705,6 +759,12 @@ async function runChatRequest(
       onResult?.(200, response);
       return response;
     }
+    if (result.switchSnapshot && switching && page) {
+      // 已绑定原办理的选择只允许预检，原办理已变化时不能另行启动。
+      return respondSwitch(() => switching.propose(page, result.switchSnapshot, {
+        target: { ...result.target, operation: result.operation }
+      }), true);
+    }
     if (readActiveFlow() !== 'none') {
       routed('purchase_query', { outcome: 'active_flow' });
       const response = {
@@ -747,6 +807,9 @@ async function runChatRequest(
     return reply.code(503).send(error);
   }
   if (parsed.data.action && isReturnFlowAction(parsed.data.action)) {
+    if (parsed.data.action.type === 'return_start' && flowState === 'exchange' && page && switching) {
+      return respondSwitch(() => switching.propose(page, switchBefore));
+    }
     const response = runReturn({ action: parsed.data.action }, flowState);
     if (response) return response;
   }
@@ -1184,6 +1247,14 @@ async function runChatRequest(
       trace.setAttribute('intent', 'policy');
       forcedPolicy = true;
     }
+    offerReverseSwitch = (originalFlow === 'exchange' && decision.intent === 'return_request') ||
+      (originalFlow === 'return_request' && decision.intent === 'exchange');
+    if (offerReverseSwitch && page) {
+      // 型号或单号只说明目标需要进一步选择，不能依赖单标签猜测是哪一行。
+      const question = parsed.data.question;
+      needsSwitchSelection = containsOrderToken(question) ||
+        resolveProductModel(question, deps.productCatalog ?? productCatalog()).status !== 'unresolved';
+    }
     // 分类选中当前正在办理的流程时不重启，保留原步骤与已收集信息。
     if (decision.forcedFlow && decision.forcedFlow !== flowState) {
       forcedFlow = decision.forcedFlow;
@@ -1204,6 +1275,12 @@ async function runChatRequest(
     return await runPolicy();
   }
 
+  if (offerReverseSwitch && switching && page) {
+    return respondSwitch(() => {
+      if (clientGone()) return SWITCH_UNAVAILABLE;
+      return switching.propose(page, switchBefore, { needsSelection: needsSwitchSelection });
+    });
+  }
   if (forcedFlow === 'return_request') {
     const response = runReturn({ command: 'start' }, flowState);
     if (response) return response;

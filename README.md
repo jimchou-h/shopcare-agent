@@ -383,6 +383,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 文件 | 职责 |
 | --- | --- |
 | [runner.ts](src/server/flows/runner.ts) | 通用办理流程运行器 |
+| [after-sales-switch.ts](src/server/flows/after-sales-switch.ts) | 核对当前办理与页面来源的切换提议并原子替换退换货草稿 |
 
 </details>
 
@@ -424,6 +425,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 文件 | 职责 |
 | --- | --- |
 | [customer-chat.tsx](src/web/chat/customer-chat.tsx) | 顾客对话页面：输入、滚动、草稿与人工订阅 |
+| [after-sales-switch-message.tsx](src/web/chat/after-sales-switch-message.tsx) | 展示售后切换、保留动作及订单明细对照 |
 | [assistant-message.tsx](src/web/chat/assistant-message.tsx) | 助手消息按响应状态分发渲染 |
 | [failure-message.tsx](src/web/chat/failure-message.tsx) | 失败消息与单轮重试入口 |
 | [chat-icon.tsx](src/web/chat/chat-icon.tsx) | 顾客页服务、消息操作和处理阶段图标 |

@@ -19,6 +19,7 @@ export interface FlowProgress {
   interactionId: string | null;
   confirmationId: string | null;
   expiresAt: number | null;
+  revision?: string;
 }
 
 /** 办理进度的持久化能力；由业务仓储适配，运行器不接触具体表结构。 */
@@ -28,11 +29,11 @@ export interface FlowProgressStore {
   /** 读取当前访客的进度；不存在时返回 null。 */
   find: (visitorId: string) => FlowProgress | null;
   /** 轮换当前步骤的交互标识；没有进度时返回 null。 */
-  rotateInteraction: (visitorId: string, now: number) => string | null;
+  rotateInteraction: (visitorId: string, now: number, progress: FlowProgress) => string | null;
   /** 只删除办理进度，不影响业务摘要或申请。 */
-  clear: (visitorId: string) => void;
+  clear: (visitorId: string, expected?: FlowProgress) => void;
   /** 撤销未提交的摘要并删除进度，返回是否存在可取消的办理。 */
-  cancel: (visitorId: string, now: number) => boolean;
+  cancel: (visitorId: string, now: number, progress: FlowProgress) => boolean;
 }
 
 /** 运行器识别的整句命令；confirm 交给业务用例按当前步骤处理。 */
@@ -170,22 +171,22 @@ export function runFlow(
     }
 
     // 已完成：有业务回执时清掉遗留进度并直接返回回执，不重复办理。
+    const observed = deps.store.find(session.visitorId);
     const completed = definition.findCompleted(session, null);
     if (completed) {
-      deps.store.clear(session.visitorId);
+      deps.store.clear(session.visitorId, observed ?? undefined);
       return completed;
     }
 
     // 读进度：按访客取出当前步骤；没有进度说明按钮来路不明。
-    const progress = deps.store.find(session.visitorId);
-    if (!progress) {
+    if (!observed) {
       return definition.messages.noActiveFlow();
     }
 
-    const ctx = context(session, progress, deps, null);
+    const ctx = context(session, observed, deps, null);
     // 挂起步骤只展示可恢复的结果；业务显式允许的撤销动作可以重新核对并退回。
     if (
-      definition.isSuspended(progress.step) &&
+      definition.isSuspended(observed.step) &&
       !definition.allowsActionWhileSuspended?.(ref.type)
     ) {
       return definition.resumeResponse(ctx) ?? definition.messages.confirmHint();
@@ -194,8 +195,8 @@ export function runFlow(
     // 动作匹配：类型必须允许在当前步骤出现，默认用交互标识校验本轮按钮。
     // 不匹配就只重问当前步骤，不推进、不写入，防止旧按钮或乱序点击改错数据。
     const allowedSteps = definition.actionSteps[ref.type] ?? [];
-    const matches = definition.matchesAction?.(ref, progress) ?? (
-      allowedSteps.includes(progress.step) && progress.interactionId === ref.interactionId
+    const matches = definition.matchesAction?.(ref, observed) ?? (
+      allowedSteps.includes(observed.step) && observed.interactionId === ref.interactionId
     );
     if (!matches) {
       return definition.reprompt(ctx);
@@ -220,7 +221,6 @@ export function runFlow(
     }
     const completed = definition.findCompleted(session, intent);
     if (completed) {
-      deps.store.clear(session.visitorId);
       return completed;
     }
 
@@ -230,6 +230,7 @@ export function runFlow(
       orderId: session.orderId,
       now: deps.now
     });
+    if (!interactionId) return definition.messages.conflict();
     const fresh: FlowProgress = {
       visitorId: session.visitorId,
       orderId: session.orderId,
@@ -247,13 +248,13 @@ export function runFlow(
     if (!session) {
       return definition.messages.sessionRequired();
     }
+    const progress = deps.store.find(session.visitorId);
     const completed = definition.findCompleted(session, intent);
     if (completed) {
-      deps.store.clear(session.visitorId);
+      deps.store.clear(session.visitorId, progress ?? undefined);
       return completed;
     }
 
-    const progress = deps.store.find(session.visitorId);
     if (!progress) {
       return definition.messages.noActiveFlow();
     }
@@ -261,8 +262,9 @@ export function runFlow(
     const ctx = context(session, progress, deps, intent);
     // 取消：store.cancel 撤销未提交的摘要并删除进度，业务只负责回执文案。
     if (intent === 'cancel') {
-      deps.store.cancel(session.visitorId, deps.now);
-      return definition.onCancel(ctx);
+      if (deps.store.cancel(session.visitorId, deps.now, progress)) return definition.onCancel(ctx);
+      const current = deps.store.find(session.visitorId);
+      return current ? definition.reprompt(context(session, current, deps, intent)) : definition.messages.noActiveFlow();
     }
 
     // 恢复：能重新展示的结果（如摘要）优先展示，不再重复问当前步骤。
@@ -271,15 +273,9 @@ export function runFlow(
       return resumed;
     }
     // 恢复步骤时轮换交互标识，刷新前留在页面上的旧按钮随之失效。
-    const rotated = deps.store.rotateInteraction(session.visitorId, deps.now);
-    return definition.reprompt(
-      context(
-        session,
-        { ...progress, interactionId: rotated ?? progress.interactionId },
-        deps,
-        intent
-      )
-    );
+    const rotated = deps.store.rotateInteraction(session.visitorId, deps.now, progress);
+    const current = rotated ? { ...progress, interactionId: rotated } : deps.store.find(session.visitorId);
+    return current ? definition.reprompt(context(session, current, deps, intent)) : definition.messages.noActiveFlow();
   }
 
   // 普通文本没有会话：只有确认命令需要提示领取，其它交回路由（可能是政策问题）。

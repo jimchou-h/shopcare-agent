@@ -71,6 +71,7 @@ import { DEFAULT_RATE_LIMIT, createRateLimiter } from './http/rate-limit.js';
 import { createOrderToolClient, createReturnToolClient, type OrderToolClient, type ReturnToolClient } from './orders-mcp/client.js';
 import { createLocalOrderToolClient } from './orders-mcp/local-client.js';
 import { createTracing, withUpstreamTiming, type SupportTracer } from './tracing/index.js';
+import { createAfterSalesSwitch } from './flows/after-sales-switch.js';
 import { createReturnStore } from './returns/store.js';
 import { createReturnSubmissionStore } from './returns/submission-store.js';
 import { registerReturnRoute } from './returns/route.js';
@@ -582,6 +583,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     addressStore,
     returnStore,
     returnSubmissionStore,
+    afterSalesSwitch: createAfterSalesSwitch(returnDb, repository, returnStore, options.now ?? Date.now),
     addressDemoOnly: serverDemo,
     now: options.now
   };

@@ -70,6 +70,14 @@ function authorizationFingerprint(
     .digest('hex');
 }
 
+/** 待核实的授权只在持久终态出现后才解除，截止时间只控制首次写入权限。 */
+export const liveReturnAuthorization = `EXISTS (
+  SELECT 1 FROM return_authorizations w
+  WHERE w.confirmation_id = f.confirmation_id AND w.visitor_id = f.visitor_id
+    AND w.order_id = f.order_id AND w.item_id = f.item_id AND w.token_hash = f.token_hash
+    AND w.revoked_at IS NULL
+)`;
+
 export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionStore {
   const activeSession = db.prepare('SELECT visitor_id FROM demo_sessions WHERE token_hash = ? AND expires_at > ?');
   const activeHandoff = db.prepare(`
@@ -112,14 +120,9 @@ export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionS
   const receiptByItem = db.prepare(`${receipt} AND a.order_id = ? AND a.item_id = ?`);
   const latestReceipt = db.prepare(`${receipt} ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1`);
   const currentFlow = db.prepare(`
-    SELECT f.order_id, f.item_id, f.confirmation_id, o.status, o.signed_at, i.sku_id, i.product_name, i.line_number,
+    SELECT f.order_id, f.item_id, f.confirmation_id, f.expires_at, o.status, o.signed_at, i.sku_id, i.product_name, i.line_number,
       EXISTS (SELECT 1 FROM exchange_applications e WHERE e.order_id = f.order_id AND e.item_id = f.item_id) AS has_exchange,
-      exists (SELECT 1 FROM return_authorizations w
-        WHERE w.confirmation_id = f.confirmation_id AND w.order_id = f.order_id AND w.item_id = f.item_id
-          AND w.token_hash = s.token_hash AND f.token_hash = s.token_hash
-          AND w.visitor_id = s.visitor_id AND w.revoked_at IS NULL
-          AND w.expires_at > ? AND f.step = 'confirmation' AND f.paused_handoff_id IS NULL AND f.needs_review = 0
-      ) AS pending
+      (${liveReturnAuthorization} AND f.token_hash = s.token_hash AND f.step = 'confirmation' AND f.paused_handoff_id IS NULL) AS pending
     FROM demo_sessions s
     JOIN return_flows f ON f.visitor_id = s.visitor_id
     JOIN demo_orders o ON o.order_id = f.order_id AND o.visitor_id = f.visitor_id
@@ -178,7 +181,7 @@ export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionS
       return receiptFrom(receiptByItem.get(tokenHash, now, target.orderId, target.itemId));
     },
     recover(tokenHash, now) {
-      const flow = currentFlow.get(now, tokenHash, now);
+      const flow = currentFlow.get(tokenHash, now);
       if (!flow) {
         const completed = receiptFrom(latestReceipt.get(tokenHash, now));
         return completed ? { status: 'submitted', ...completed } : null;
@@ -187,6 +190,8 @@ export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionS
       const orderId = String(flow.order_id);
       const itemId = String(flow.item_id);
       const confirmationId = String(flow.confirmation_id);
+      const completed = receiptFrom(receiptByItem.get(tokenHash, now, orderId, itemId));
+      if (completed) return { status: 'submitted', ...completed };
       const hasExchange = Boolean(flow.has_exchange);
       const denial = eligibility(flow, now, hasExchange);
       if (hasExchange) {
@@ -195,7 +200,7 @@ export function createReturnSubmissionStore(db: DatabaseSync): ReturnSubmissionS
           clearConflictedSummary.run(visitorId, orderId, itemId, tokenHash, confirmationId);
         }
       }
-      return denial
+      return denial && (hasExchange || Number(flow.expires_at) > now)
         ? { status: 'ineligible', reason: denial }
         : { status: 'pending', confirmationId, orderId, item: itemFrom(flow) };
     },

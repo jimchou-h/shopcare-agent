@@ -384,6 +384,14 @@ export function createAddressStore(db: DatabaseSync, demoOnly = false): AddressS
       const interactionId = createInteractionId();
       db.exec('BEGIN IMMEDIATE');
       try {
+        const otherFlow = db.prepare(`
+          SELECT 1 FROM exchange_flows WHERE visitor_id = $visitorId
+          UNION ALL SELECT 1 FROM return_flows WHERE visitor_id = $visitorId
+        `).get({ visitorId: input.visitorId });
+        if (otherFlow) {
+          db.exec('COMMIT');
+          return '';
+        }
         db.prepare(
           "UPDATE address_summaries SET superseded_at = ?, address = '{}' WHERE visitor_id = ? AND superseded_at IS NULL AND consumed_at IS NULL"
         ).run(input.now, input.visitorId);

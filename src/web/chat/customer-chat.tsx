@@ -149,8 +149,12 @@ export function CustomerChat() {
         if (action === 'resume') {
           const result = handoffResumeResponseSchema.parse(await response.json());
           if (!isCurrentTicket()) return;
-          if (result.outcome === 'resumed') showResponse(result.response);
-          else setInvalidSummaryThrough(Math.max(0, ...messages.map((message) => message.id)));
+          if (result.outcome === 'resumed') {
+            // 接管时作废的页面句柄不能再为恢复卡签发切换提议。
+            resetChatContext();
+            startChatContext();
+            showResponse(result.response);
+          } else setInvalidSummaryThrough(Math.max(0, ...messages.map((message) => message.id)));
           setTicketActionFeedback({ ticketId, message: result.message });
         } else {
           const result = handoffActionResponseSchema.parse(await response.json());
@@ -171,8 +175,26 @@ export function CustomerChat() {
   // 领取中：pending 状态让领取按钮显示加载并禁止重复点击。
   const claimPending = demoSession.state.kind === 'pending';
   // 插问政策和普通提示保留退货步骤，新步骤与终态替换历史消息中的办理按钮。
+  const lastSwitchId = [...messages].reverse().find((message) => message.role === 'assistant' &&
+    message.switchTransition)?.id ?? 0;
   const currentReturnMessage = [...messages].reverse().find((message) =>
-    message.role === 'assistant' && message.response?.status === 'return_flow' && message.response.outcome !== 'notice');
+    message.id > lastSwitchId && message.role === 'assistant' &&
+    message.response?.status === 'return_flow' && message.response.outcome !== 'notice');
+  let currentSwitchProposal: { messageId: number; proposalId: string } | undefined;
+  for (const message of messages) {
+    if (message.role !== 'assistant' || !message.response) continue;
+    const { response } = message;
+    if (response.status === 'after_sales_switch') {
+      if (response.outcome === 'proposal') {
+        currentSwitchProposal = { messageId: message.id, proposalId: response.proposalId };
+      } else if (response.outcome === 'pending' || currentSwitchProposal?.proposalId === message.decidedProposalId) {
+        currentSwitchProposal = undefined;
+      }
+    } else if (response.status === 'handoff' ||
+        ((response.status === 'return_flow' || response.status === 'exchange_flow') && response.outcome !== 'notice')) {
+      currentSwitchProposal = undefined;
+    }
+  }
   const currentSubmissionStatus = returnSubmission?.messageId === currentReturnMessage?.id
     ? returnSubmission?.status
     : undefined;
@@ -232,7 +254,7 @@ export function CustomerChat() {
       supersededStepIds.add(card.id);
     }
   });
-  const currentStep = [...stepCards].reverse().find((card) => !supersededStepIds.has(card.id));
+  const currentStep = [...stepCards].reverse().find((card) => card.id > lastSwitchId && !supersededStepIds.has(card.id));
 
   // 整页生命周期：按完整消息时间顺序聚合全部换货卡，而不是只看 outcome=step。
   // 插问等非换货消息不顶替当前卡；新步骤/摘要、终态提示和本地确认结果共同决定唯一入口。
@@ -246,6 +268,7 @@ export function CustomerChat() {
     for (const message of messages) {
       if (message.role !== 'assistant') continue;
       const { response } = message;
+      if (message.switchTransition) endLifetime('superseded');
       if (!response || response.status !== 'exchange_flow') continue;
       if (response.outcome === 'step' || response.outcome === 'summary') {
         // 同一办理中的新卡替代上一张；重复摘要即使确认标识相同也只保留最新一张。
@@ -347,7 +370,8 @@ export function CustomerChat() {
   useEffect(() => {
     const cancelled = messages.find((message) =>
       message.id > lastClearedCancelId.current && message.role === 'assistant' &&
-      message.response?.status === 'exchange_flow' && message.response.outcome === 'cancelled');
+      ((message.response?.status === 'exchange_flow' && message.response.outcome === 'cancelled') ||
+        message.switchTransition));
     if (cancelled) {
       lastClearedCancelId.current = cancelled.id;
       setNoteDrafts({});
@@ -701,6 +725,11 @@ export function CustomerChat() {
                               clearingMemory || claimPending || handoffActive ||
                               exchangeSubmitting || returnSubmitting
                             }
+                            switchProposalCurrent={message.id === currentSwitchProposal?.messageId}
+                            switchSourceLocked={message.id <= (handoffAnchor?.afterMessageId ?? 0) ||
+                              exchangeSubmissions[message.id] !== undefined ||
+                              (returnSubmission?.messageId === message.id && currentSubmissionStatus !== undefined)}
+                            switchActionsLocked={status === 'pending' || handoffActive || exchangeSubmitting || returnSubmitting}
                             exchangeNote={stepInteraction(message)}
                             exchangeCardState={exchangeCardStates.get(message.id)}
                             messageId={message.id}

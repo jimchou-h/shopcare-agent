@@ -2,7 +2,7 @@
 
 ## 待发布
 
-暂无登记条目。
+- **订单明细售后查询**　可信服务可查询指定本人明细的已提交售后记录，并初筛退换货资格。初筛不能替代最终确认。复用原配置和数据卷，旧版订单工具服务对新增读取返回 `unavailable`。[调用与兼容性](docs/guides/operations.md#内网订单明细售后读取) · [行为规格](openspec/specs/visitor-order-item-after-sales-query/spec.md)
 
 ## 历史演进
 

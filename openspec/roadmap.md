@@ -64,7 +64,7 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 | 3 后专项 | [eliminate-lint-errors-and-enforce-gate](changes/archive/2026-12-28-eliminate-lint-errors-and-enforce-gate/workflow.md#交付与归档) | 已交付归档。统一 `pnpm lint` 检查源码、测试和脚本，作为本地与 CI 门禁 | 三组零错误，检查故障阻断，保留历史警告及覆盖证据 |
 | 文档专项 | [reorganize-project-documentation](changes/archive/2026-12-29-reorganize-project-documentation/verification.md#8-交付与归档) · [前轮归档](changes/archive/2026-12-28-reorganize-project-documentation/verification.md#交付与归档) | 已签收归档。首页按任务引路，文档按用途分组，根指令精简，保留旧书签 | AC1–AC14 覆盖导航、内容保全、只读引用检查和[更新日志](../CHANGELOG.md)的升级与发布归属 |
 | 3a | [switch-active-after-sales-flow](changes/archive/2026-12-29-switch-active-after-sales-flow/workflow.md#交付与归档) | 已签收归档。同一明细可在退货和换货间切换，同类办理可另选本人明细，顾客确认后生效 | 已核对原进度保留、旧确认失效、跨访客拒绝、重复与并发、未决授权和人工暂停保护 |
-| 4 | `expand-order-mcp-tools` | 根据已授权订单明细查状态、售后记录和适用资格 | 对照服务端业务规则，工具只返回必要数据。超时或无权限时不推断资格 |
+| 4 | [expand-order-mcp-tools](changes/archive/2026-12-29-expand-order-mcp-tools/workflow.md#交付与归档) | 已交付归档。可信服务可读取获授权明细的售后状态并初筛退换货资格 | 核验归属、时限与只读快照。超时或无权限时不推断资格，提交由原流程独立复核 |
 | 5 | `add-agent-tool-planning` | 为「看一下上周买的耳机还能不能退」组合只读查询 | 先有可复现的固定步骤基线，再比较工具选择、参数、调用数和任务完成率。限制步数与耗时，写操作保留明确确认 |
 | 6 | `refine-business-execution` | 选定明细后继续原办理，支持插问、转人工、恢复与重试 | 核对摘要、订单明细、资格变化、重复确认与回执。复用现有 Flow，仅补实测缺口 |
 

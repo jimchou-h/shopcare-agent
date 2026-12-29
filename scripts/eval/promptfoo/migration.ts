@@ -50,7 +50,7 @@ export const COVERAGE_CLI = {
   consumers: [
     '.github/workflows/ci.yml',
     'README.md',
-    'docs/tracing.md',
+    'docs/guides/troubleshooting.md',
     'docs/notes/qa-and-guardrail-study-notes.md',
     'docs/ai-agent/README.md'
   ]

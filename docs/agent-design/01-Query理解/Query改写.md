@@ -57,7 +57,7 @@ flowchart TD
 
 ## 局限与演进方向
 
-后续仅在引入模型改写或有更大独立样本时，复评双查询对原问证据的保护。见[采用决定](../../../openspec/product-scope.md#决策记录)和[历史结果](../../shopcare-tradeoffs-and-evaluation.md#case10)。
+后续仅在引入模型改写或有更大独立样本时，复评双查询对原问证据的保护。见[采用决定](../../../openspec/product-scope.md#决策记录)和[历史结果](../../evaluation/experiments.md#case10)。
 
 ## 验证要点
 

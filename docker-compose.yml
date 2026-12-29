@@ -90,7 +90,7 @@ services:
       # 命名卷保存演示会话、订单和待补状态；重建容器不会丢失。
       - shopcare-data:/app/data
       # 预计算政策向量：发布时取消下一行注释，把仓库外独立制品目录只读挂到容器固定路径。
-      # 步骤、校验与回滚见 docs/deployment-policy-vectors.md；不要写 Web 目录、订单卷或镜像层。
+      # 步骤、校验与回滚见 docs/architecture/policy-vectors.md；不要写 Web 目录、订单卷或镜像层。
       # - "../shopcare-policy-vectors:/app/policy-vectors:ro"
     depends_on:
       orders-mcp:

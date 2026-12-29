@@ -138,7 +138,7 @@
 | 编码与检索 | [vector.ts](../../../src/server/faq/vector.ts) · [向量测试](../../../tests/vector-retrieve.test.ts) | 文档向量从哪里来？非正分在哪一步被丢弃？ |
 | 版本一致性 | [runtime.ts](../../../src/server/faq/policy-vectors/runtime.ts) · [预计算测试](../../../tests/policy-vector-runtime.test.ts) | 索引过期后还会调用编码服务吗？ |
 | 融合与精排 | [collect-candidates.ts](../../../src/server/policy/collect-candidates.ts) · [融合测试](../../../tests/hybrid-rerank.test.ts) | A 是两路都没找到，还是融合后被截断？ |
-| 生成与引用 | [多证据回答与引用校验](../03-LLM生成/多证据回答与引用校验.md) · [排障指南](../../tracing.md) | A 已经入模，最终回答是否解释了计时条件？ |
+| 生成与引用 | [多证据回答与引用校验](../03-LLM生成/多证据回答与引用校验.md) · [排障指南](../../guides/troubleshooting.md) | A 已经入模，最终回答是否解释了计时条件？ |
 
 依赖已安装时，可在仓库根目录运行现有定向测试，观察当前行为。这组测试不覆盖未来的 Milvus 服务。
 

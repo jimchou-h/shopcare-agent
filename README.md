@@ -8,7 +8,7 @@
 
 准备好 **Node.js 24** 和 **pnpm 10**。首次体验无需 API Key、Docker 或 Redis。
 
-> **升级提醒**　未指定模式且本机已有 DeepSeek Key，`pnpm dev` 会自动启用真实模型，提问可能产生费用。只想用预置回答时，请先[指定预置模式](docs/development.md#开发模式热更新)。
+> **升级提醒**　未指定模式且本机已有 DeepSeek Key，`pnpm dev` 会自动启用真实模型，提问可能产生费用。只想用预置回答时，请先[指定预置模式](docs/guides/development.md#开发模式热更新)。
 
 ```sh
 git clone https://github.com/jimchou-h/shopcare-agent.git
@@ -35,7 +35,7 @@ pnpm dev
 DEEPSEEK_API_KEY=替换为你的密钥
 ```
 
-启动时看终端的问答模式。没有 Key 时为 `preset`，填写后为 `deepseek`。如果以前手动设置过 `CHAT_MODE`，请先[清除覆盖](docs/development.md#开发模式热更新)。
+启动时看终端的问答模式。没有 Key 时为 `preset`，填写后为 `deepseek`。如果以前手动设置过 `CHAT_MODE`，请先[清除覆盖](docs/guides/development.md#开发模式热更新)。
 
 发送「退款发起后多久到账？」观察流式回复和政策出处。只配 DeepSeek 就能生成回答。要同时体验向量召回和重排，可再配置 [`SILICONFLOW_API_KEY`](.env.example)。
 
@@ -45,14 +45,16 @@ DEEPSEEK_API_KEY=替换为你的密钥
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |
-| 体验售后 | [用预置回答启动](docs/development.md#开发模式热更新) · [试试三个售后场景](#试试这三个场景) |
-| 开发与测试 | [运行类型检查、测试和构建](docs/development.md#检查) · [跟读一次请求](docs/development.md#业务阅读路径) · [运行配置](docs/runtime-configuration.md) |
-| 部署与排障 | [Docker 部署](docs/operations.md#docker-部署) · [HTTPS 回复整段出现时检查代理缓冲](docs/operations.md#开放-https-入口) · [按 Trace ID 查一轮请求](docs/tracing.md#本地按-trace-id-回读) · [复核未解决反馈](docs/operations.md#未解决反馈) |
-| 理解架构与案例 | [项目架构](ARCHITECTURE.md) · [前后端工程速查](docs/shopcare-knowledge.md) · [Agent 设计与流程图](docs/agent-design/README.md) · [历史实验与反例](docs/shopcare-tradeoffs-and-evaluation.md) |
-| 运行评测 | [跑离线快速集并查看报告](docs/evaluation.md#客服评测基线) · [新增同类题](docs/evaluation.md#新增同类题的最小步骤与例外要求) · [比较向量库](docs/vector-benchmark.md#离线向量库基准) |
-| 查规则与交付状态 | [产品与验收基线](openspec/product-scope.md) · [生效规格](openspec/specs/) · [路线图](openspec/roadmap.md) · [活动变更](openspec/changes/) · [历史记录](openspec/changes/archive/) |
+| 体验售后 | [用预置回答启动](docs/guides/development.md#开发模式热更新) · [试试三个售后场景](#试试这三个场景) |
+| 开发与测试 | [运行类型检查、测试和构建](docs/guides/development.md#检查) · [跟读一次请求](docs/guides/development.md#业务阅读路径) · [运行配置](docs/guides/configuration.md) |
+| 部署与排障 | [Docker 部署](docs/guides/operations.md#docker-部署) · [HTTPS 回复整段出现时检查代理缓冲](docs/guides/operations.md#开放-https-入口) · [按 Trace ID 查一轮请求](docs/guides/troubleshooting.md#本地按-trace-id-回读) · [复核未解决反馈](docs/guides/operations.md#未解决反馈) |
+| 理解架构与案例 | [项目架构](ARCHITECTURE.md) · [前后端工程速查](docs/guides/engineering-reference.md) · [Agent 设计与流程图](docs/agent-design/README.md) · [历史实验与反例](docs/evaluation/experiments.md) |
+| 运行评测 | [跑离线快速集并查看报告](docs/evaluation/evaluation.md#客服评测基线) · [售后任务如何计量](docs/evaluation/task-baseline.md#结果怎么看) · [复算向量库基准](docs/evaluation/vector-benchmark.md#按运行目录复算报告) |
+| 维护向量服务 | [排查 Milvus 在线降级](docs/architecture/vector-store.md#在线绑定降级与恢复) · [回滚预计算制品](docs/architecture/policy-vectors.md#6-回滚) |
+| 查看升级与交付记录 | [更新日志与升级注意事项](CHANGELOG.md) · [活动变更](openspec/changes/) · [变更归档](openspec/changes/archive/) |
+| 查产品规则与计划 | [产品与验收基线](openspec/product-scope.md) · [生效规格](openspec/specs/) · [路线图](openspec/roadmap.md) |
 
-整合检查使用 `pnpm lint`。维护链接与索引时运行 `pnpm check:docs` 和 `pnpm check:structure`，见[检查说明](docs/development.md#检查)。
+整合检查使用 `pnpm lint`。维护链接与索引时运行 `pnpm check:docs` 和 `pnpm check:structure`，见[检查说明](docs/guides/development.md#检查)。
 
 ## 文件职责索引
 
@@ -65,14 +67,15 @@ DEEPSEEK_API_KEY=替换为你的密钥
 
 | 文件 | 职责 |
 | --- | --- |
-| [AGENTS.md](AGENTS.md) | 仓库协作约定：分级流程、代码边界与验证要求 |
+| [AGENTS.md](AGENTS.md) | 项目导航、代码边界、验证要求与文档维护约定 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 架构原则、模块职责、依赖方向与跨模块不变量 |
+| [CHANGELOG.md](CHANGELOG.md) | 重要功能变化、升级提醒与发布记录 |
 | [CONTEXT.md](CONTEXT.md) | 领域术语表：顾客咨询、咨询焦点与办理对象的口径 |
 | [Dockerfile](Dockerfile) | 应用镜像构建步骤与运行入口 |
 | [docker-compose.yml](docker-compose.yml) | app、orders-mcp 与可选 redis 的服务编排 |
 | [compose.vector.yaml](compose.vector.yaml) | 独立本机 Milvus、etcd、MinIO 与可选 Attu 的隔离编排，固定镜像且不共用业务卷 |
 | [package.json](package.json) | 包命令、依赖与引擎版本清单 |
-| [eslint.config.cjs](eslint.config.cjs) | 按执行环境配置 JS、TS 和 React 检查，见[检查说明](docs/development.md#检查) |
+| [eslint.config.cjs](eslint.config.cjs) | 按执行环境配置 JS、TS 和 React 检查，见[检查说明](docs/guides/development.md#检查) |
 | [.stylelintrc.cjs](.stylelintrc.cjs) | 接入共享 CSS 规则并保留非法色值检查 |
 | [pnpm-lock.yaml](pnpm-lock.yaml) | pnpm 依赖锁定文件 |
 | [tsconfig.base.json](tsconfig.base.json) | TypeScript 严格编译公共配置 |

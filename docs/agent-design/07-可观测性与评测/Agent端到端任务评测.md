@@ -55,7 +55,7 @@ flowchart TD
 
 ### Token、成本与速度各看什么？
 
-把模型 Token 摊到全部任务，可估算这个场景组合的平均工作量。摊到实际调用模型的任务，可用于比较模型链路。缺少精排用量或费率时，完整成本留空。见[端到端任务基线复盘](../../shopcare-tradeoffs-and-evaluation.md#case9)。
+把模型 Token 摊到全部任务，可估算这个场景组合的平均工作量。摊到实际调用模型的任务，可用于比较模型链路。缺少精排用量或费率时，完整成本留空。见[端到端任务基线复盘](../../evaluation/experiments.md#case9)。
 
 统一入口 `pnpm eval --suite=tasks` 只在显式指定时运行，离线计划为 12 个任务（10 个常规任务和 2 个受控任务各一轮），逐任务核对判定、实际写入、预期写入与 MCP 调用；整段任务失败会让运行非零退出（`outcome.qualityPassed=false` 并列出 `task_failed`）。新旧入口共用 `runner.ts` 与同一任务定义，旧 `pnpm eval:tasks` 保留原参数、真机模式与历史输出格式，真机任务仍使用 `pnpm eval:tasks --real`。
 
@@ -85,6 +85,6 @@ pnpm eval --suite=tasks
 pnpm eval:tasks
 ```
 
-统一入口写入 Promptfoo 运行目录（默认 `reports/eval/promptfoo/<运行ID>/tasks/`），逐题明细在 `promptfoo-results.json`，`report.json` 保留冻结分母、分组与 `outcome`。旧入口仍写入 `reports/eval/tasks/`，按[基线说明](../../agent-task-baseline.md)先看 `manifest.json` 确认运行对象，再从 `attempts.jsonl` 定位具体任务，核对 `promptfoo-results.json` 和 `summary.json`；没有汇总时先查运行是否中止。真实模式另需费用授权及统一外呼确认（`--max-calls`、`--confirm-budget`、`--confirm-digest`）。
+统一入口写入 Promptfoo 运行目录（默认 `reports/eval/promptfoo/<运行ID>/tasks/`），逐题明细在 `promptfoo-results.json`，`report.json` 保留冻结分母、分组与 `outcome`。旧入口仍写入 `reports/eval/tasks/`，按[基线说明](../../evaluation/task-baseline.md)先看 `manifest.json` 确认运行对象，再从 `attempts.jsonl` 定位具体任务，核对 `promptfoo-results.json` 和 `summary.json`；没有汇总时先查运行是否中止。真实模式另需费用授权及统一外呼确认（`--max-calls`、`--confirm-budget`、`--confirm-digest`）。
 
 已知场景的重复运行验证原任务成功判据。陌生问法、故障时的写入安全和网页交互分别需要相应证据。

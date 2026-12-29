@@ -319,7 +319,7 @@ describe('Compose 与部署说明的发布契约', () => {
     expect(example).toMatch(/#\s*POLICY_VECTOR_INDEX_PATH=/u);
     expect(example).not.toMatch(/^POLICY_VECTOR_INDEX_PATH=/mu);
 
-    const doc = read('docs/deployment-policy-vectors.md');
+    const doc = read('docs/architecture/policy-vectors.md');
     for (const keyword of ['离线校验', '只读', '回滚', '撤销', '不操作线上', '不进镜像']) {
       expect(doc).toContain(keyword);
     }

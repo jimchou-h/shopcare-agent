@@ -61,7 +61,7 @@ flowchart TD
 
 **Langfuse 能代替评测吗？** 它能还原一次请求做了什么。判断“本来应该答什么”还需要标注和相同条件下的对照。看[导出边界测试](../../../tests/support-tracing-export.test.ts)。
 
-**有入模 ID，但没有最终答复，怎么判断？** 在[生成轨迹用例](../../../tests/generation-trace-candidates.test.ts)里，上游异常仍可留下已发出的名单。继续查请求结果、拒绝原因与 SSE 终态。历史[任务基线](../../agent-task-baseline.md)只导到内存，不能指望在远程界面找到那次记录。
+**有入模 ID，但没有最终答复，怎么判断？** 在[生成轨迹用例](../../../tests/generation-trace-candidates.test.ts)里，上游异常仍可留下已发出的名单。继续查请求结果、拒绝原因与 SSE 终态。历史[任务基线](../../evaluation/task-baseline.md)只导到内存，不能指望在远程界面找到那次记录。
 
 [设计边界](../../../openspec/specs/support-tracing/spec.md) · [返回专题目录](../README.md#模块目录)
 

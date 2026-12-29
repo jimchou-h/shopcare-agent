@@ -22,6 +22,12 @@ export function isWithinExchangeWindow(signedAt: number, now: number): boolean {
   return shanghaiDay(now) - shanghaiDay(signedAt) <= EXCHANGE_WINDOW_DAYS - 1;
 }
 
+/** 复用换货的签收及期限判断，适用于尚未取得顾客申报的只读初筛。 */
+export function checkExchangeWindow(signedAt: number | null, now: number): 'not_signed' | 'overdue' | null {
+  if (signedAt === null) return 'not_signed';
+  return isWithinExchangeWindow(signedAt, now) ? null : 'overdue';
+}
+
 /**
  * 按服务端数据与顾客申报判断换货资格。
  *
@@ -33,15 +39,8 @@ export function evaluateExchangeEligibility(input: {
   now: number;
   declaration: ExchangeDeclaration;
 }): ExchangeEligibility {
-  // 未签收的订单连期限都无法起算，直接给出最基础的阻塞原因。
-  if (input.signedAt === null) {
-    return { eligible: false, reason: 'not_signed' };
-  }
-
-  // 按东八区自然日判断是否还在签收后 7 天内，超期就不再看商品条件。
-  if (!isWithinExchangeWindow(input.signedAt, input.now)) {
-    return { eligible: false, reason: 'overdue' };
-  }
+  const reason = checkExchangeWindow(input.signedAt, input.now);
+  if (reason) return { eligible: false, reason };
 
   // 商品、配件、原包装任一项不齐即不满足换货条件；赠品不参与判断。
   const { itemIntact, accessoriesComplete, originalPackaging } = input.declaration;

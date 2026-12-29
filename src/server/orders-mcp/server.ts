@@ -1,5 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import type { ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   MCP_TOKEN_HEADER,
@@ -12,7 +14,22 @@ import {
 import { NOOP_REQUEST_TRACE, TRACE_HEADER, type SupportTracer } from '../tracing/index.js';
 import { openDatabase } from '../db/database.js';
 import { createReturnSubmissionStore } from '../returns/submission-store.js';
-import { verifyDelegation, verifyReturnDelegation, verifyServiceToken } from './delegation.js';
+import { verifyDelegation, verifyItemReadDelegation, verifyReturnDelegation, verifyServiceToken } from './delegation.js';
+import {
+  ITEM_AFTER_SALES_TOOL_NAME,
+  ITEM_ELIGIBILITY_TOOL_NAME,
+  itemAfterSalesArgumentsSchema,
+  itemAfterSalesOutputSchema,
+  itemAfterSalesResultSchema,
+  itemEligibilityArgumentsSchema,
+  itemEligibilityOutputSchema,
+  itemEligibilityResultSchema,
+  screenItemEligibility,
+  type ItemAfterSalesResult,
+  type ItemEligibilityResult,
+  type ItemReadScope,
+  type OrderItemTarget
+} from './item-read-tool.js';
 import { RETURN_TOOL_NAME, returnToolArgumentsSchema, returnToolOutputSchema, type ReturnToolResult } from './return-tool.js';
 import { createOrderLookup } from './store.js';
 
@@ -41,7 +58,7 @@ export interface OrdersMcpServerOptions {
 }
 
 /**
- * 构造提供只读查单和受委托退货提交的 MCP 服务。
+ * 构造提供只读查单、明细售后查询和受委托退货提交的 MCP 服务。
  *
  * 传输使用无状态 Streamable HTTP：每次请求新建协议连接，Web 会话状态始终留在
  * SQLite，工具进程每次独立校验委托和授权。
@@ -52,6 +69,57 @@ export function buildOrdersMcpApp(options: OrdersMcpServerOptions): FastifyInsta
   const lookup = createOrderLookup({ databasePath: options.databasePath });
   const submission = createReturnSubmissionStore(submissionDb);
   const now = options.now ?? Date.now;
+
+  function readItem(
+    target: OrderItemTarget,
+    scope: ItemReadScope,
+    extra: RequestHandlerExtra<ServerRequest, ServerNotification>
+  ) {
+    const started = performance.now();
+    const headers = extra.requestInfo?.headers;
+    const trace = options.tracer?.start({ route: 'mcp_tool', traceId: readHeader(headers, TRACE_HEADER) })
+      ?? NOOP_REQUEST_TRACE;
+    const resultSchema = scope.name === ITEM_ELIGIBILITY_TOOL_NAME
+      ? itemEligibilityResultSchema
+      : itemAfterSalesResultSchema;
+    const finish = (candidate: ItemAfterSalesResult | ItemEligibilityResult) => {
+      const parsed = resultSchema.safeParse(candidate);
+      // 协议载荷只发通过本工具严格分支校验的数据，异常投影统一降级为不可用。
+      const result = parsed.success ? parsed.data : { resultCode: 'unavailable' };
+      trace.addSpan(`tool.${scope.name}`, { toolName: scope.name, resultCode: result.resultCode }, performance.now() - started);
+      trace.end();
+      return {
+        content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+        structuredContent: result
+      };
+    };
+    if (!verifyServiceToken(readHeader(headers, MCP_TOKEN_HEADER), options.internalToken)) {
+      return finish({ resultCode: 'forbidden' });
+    }
+    const currentTime = now();
+    const delegation = verifyItemReadDelegation(extra._meta?.[ORDER_DELEGATION_META_KEY], target, {
+      secret: options.delegationSecret, now: currentTime
+    }, scope);
+    if (!delegation) return finish({ resultCode: 'invalid_delegation' });
+    try {
+      const snapshot = lookup.readItemSnapshot(delegation, currentTime);
+      if ('resultCode' in snapshot) return finish(snapshot);
+      const { orderId, itemId } = target;
+      if (scope.name === ITEM_ELIGIBILITY_TOOL_NAME) {
+        const selected = { orderId, itemId, operation: scope.operation };
+        return finish(screenItemEligibility(selected, snapshot, currentTime));
+      }
+      return finish({
+        resultCode: 'ok',
+        orderId,
+        itemId,
+        status: snapshot.status,
+        afterSales: snapshot.submittedOperation ? { operation: snapshot.submittedOperation, status: 'submitted' } : null
+      });
+    } catch {
+      return finish({ resultCode: 'unavailable' });
+    }
+  }
 
   app.addHook('onClose', async () => {
     lookup.close();
@@ -172,6 +240,31 @@ export function buildOrdersMcpApp(options: OrdersMcpServerOptions): FastifyInsta
           } catch {
             return finish({ resultCode: 'unavailable' });
           }
+        }
+      );
+
+      server.registerTool(
+        ITEM_AFTER_SALES_TOOL_NAME,
+        {
+          title: '查询订单明细的售后状态',
+          description: '读取当前访客所选明细的订单状态与已提交售后记录',
+          inputSchema: itemAfterSalesArgumentsSchema,
+          outputSchema: itemAfterSalesOutputSchema
+        },
+        (args, extra) => readItem(args, { name: ITEM_AFTER_SALES_TOOL_NAME }, extra)
+      );
+
+      server.registerTool(
+        ITEM_ELIGIBILITY_TOOL_NAME,
+        {
+          title: '初筛订单明细的售后资格',
+          description: '读取当前访客所选明细在指定办理类型下的已知阻塞',
+          inputSchema: itemEligibilityArgumentsSchema,
+          outputSchema: itemEligibilityOutputSchema
+        },
+        (args, extra) => {
+          const scope = { name: ITEM_ELIGIBILITY_TOOL_NAME, operation: args.operation } as const;
+          return readItem(args, scope, extra);
         }
       );
 

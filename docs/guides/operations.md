@@ -31,7 +31,7 @@ docker compose up --build -d
 - 问答页面：<http://localhost:3000>
 - 就绪端点：<http://localhost:3000/healthz>，语料有效时返回 `{"status":"ok","faq":{...}}`
 
-Compose 会同时启动 `app`（页面与 HTTP API，映射到宿主机 3000）和 `orders-mcp`（订单查询与退货提交工具，仅容器内 3100）。聊天服务经内网 MCP 调用工具，并通过 `depends_on: service_healthy` 等待工具就绪。两个服务共享数据卷 `shopcare-data`。工具进程使用 SQLite 只读连接查询订单，并使用独立写委托与退货仓储提交申请。
+Compose 会同时启动 `app`（页面与 HTTP API，映射到宿主机 3000）和 `orders-mcp`（订单及明细售后查询与退货提交工具，仅容器内 3100）。聊天服务经内网 MCP 调用工具，并通过 `depends_on: service_healthy` 等待工具就绪。两个服务共享数据卷 `shopcare-data`。工具进程使用 SQLite 只读连接查询订单，并使用独立写委托与退货仓储提交申请。
 
 查单演示：
 
@@ -102,6 +102,23 @@ SQLite 迁移 16 将旧订单映射到唯一的历史明细。会话保留默认
 发布前停止顾客写入，停止应用与内网 MCP，并制作经过验证的 SQLite 一致性备份。在隔离卷中先用同版应用与 MCP 演练启动、读取旧回执、重领和办理新明细。首个写连接完成迁移后，再核对两项服务的健康状态和正式卷的迁移版本。迁移报旧记录关联异常时，保留原卷和诊断，修复关联后重新演练。
 
 只有迁移后尚未发生新的业务写入，才可用升级前的备份和对应的成对镜像恢复。已有新写入时保留数据库并前滚修复，数据恢复另行授权。旧镜像须使用与它对应的备份卷。迁移实测入口见 [数据卷回归](../../tests/order-persistence.api.test.ts) 和 [旧版 MCP 迁移](../../tests/return-mcp-migration.api.test.ts)。
+
+### 内网订单明细售后读取
+
+在可信服务中用 [createOrderItemToolClient](../../src/server/orders-mcp/client.ts) 连接原 MCP 端点。传入从服务端会话仓储核验的 `session`、已明确选定的 `orderId` 与 `itemId`。委托最长 60 秒，且不超过会话剩余时间。工具服务在同一次读取中检查会话与明细归属。调用方可传入已有的 Trace 句柄，关联两端的工具名、结果码与耗时。
+
+| 受控调用 | 有效对象的结果 |
+| --- | --- |
+| `getItemAfterSales({ session, orderId, itemId })` | `ok` 携带订单状态及本明细已提交的办理类型与状态，无申请时 `afterSales: null`。 |
+| `checkItemEligibility({ session, orderId, itemId, operation: 'return' })` | `blocked` 携带已知阻塞原因，或 `needs_review` 表示还需顾客申报及业务核验。换货用 `operation: 'exchange'`。 |
+
+`not_found` 统一表示目标不存在或归属无法核实。服务身份拒绝为 `forbidden`，委托或会话失效为 `invalid_delegation`。断连、超时、工具执行错误、缺工具或结果无法核验统一为 `unavailable`。每次明细读取的连接、初始化通知和调用共用一次超时预算，预算耗尽即取消传输并丢弃迟到响应。可重新用当前有效会话查询。待确认摘要、顾客申报及最终提交仍在原办理入口处理。
+
+本次扩展复用现有配置和数据卷。旧版工具服务继续处理原整单查单和退货提交，其新增明细读取返回 `unavailable`。用 [回环 MCP 回归](../../tests/order-item-mcp.api.test.ts) 检查授权、故障恢复、初筛时限及原确认。
+
+```sh
+pnpm test tests/order-item-mcp.api.test.ts
+```
 
 ### 服务器受限验收
 

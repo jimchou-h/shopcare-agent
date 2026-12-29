@@ -312,12 +312,13 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 文件 | 职责 |
 | --- | --- |
 | [client.ts](src/server/orders-mcp/client.ts) | 订单工具的 MCP 客户端 |
-| [delegation.ts](src/server/orders-mcp/delegation.ts) | 按用途签发和校验查单、退货委托，退货委托绑定原操作与明细 |
+| [delegation.ts](src/server/orders-mcp/delegation.ts) | 签发和校验按用途绑定的整单读取、明细读取和退货写入委托 |
 | [index.ts](src/server/orders-mcp/index.ts) | 订单工具进程启动入口 |
+| [item-read-tool.ts](src/server/orders-mcp/item-read-tool.ts) | 明细售后状态及资格初筛的工具契约与只读结果 |
 | [local-client.ts](src/server/orders-mcp/local-client.ts) | 本地直读订单客户端 |
 | [return-tool.ts](src/server/orders-mcp/return-tool.ts) | 退货工具参数、明细委托和结果数据校验 |
 | [server.ts](src/server/orders-mcp/server.ts) | MCP 服务端工具注册 |
-| [store.ts](src/server/orders-mcp/store.ts) | MCP 使用只读连接查询归属当前访客的单号及明细 |
+| [store.ts](src/server/orders-mcp/store.ts) | MCP 只读连接按访客查单，并在单一快照核对会话、所选明细和已提交申请 |
 
 </details>
 

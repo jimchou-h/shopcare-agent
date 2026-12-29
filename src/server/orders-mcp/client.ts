@@ -1,5 +1,6 @@
+import type { ZodType } from 'zod';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
   DEFAULT_ORDER_TOOL_TIMEOUT_MS,
   MCP_TOKEN_HEADER,
@@ -8,9 +9,22 @@ import {
   orderToolResultSchema,
   type OrderToolOrder
 } from '../../shared/order-tool.js';
-import { TRACE_HEADER } from '../tracing/index.js';
+import { TRACE_HEADER, type RequestTrace } from '../tracing/index.js';
+import type { DemoSessionRecord } from '../demo-session/repository.js';
 import type { ReturnOperationBinding } from '../returns/submission-store.js';
-import { signDelegation, signReturnDelegation } from './delegation.js';
+import { signDelegation, signItemReadDelegation, signReturnDelegation } from './delegation.js';
+import {
+  ITEM_AFTER_SALES_TOOL_NAME,
+  ITEM_ELIGIBILITY_TOOL_NAME,
+  itemAfterSalesResultSchema,
+  itemEligibilityResultSchema,
+  type ItemAfterSalesResult,
+  type ItemEligibilityResult,
+  type ItemEligibilityTarget,
+  type ItemReadScope,
+  type ItemReadFailure,
+  type OrderItemTarget
+} from './item-read-tool.js';
 import { RETURN_TOOL_NAME, returnToolResultSchema, type ReturnToolResult } from './return-tool.js';
 
 export type OrderToolResult =
@@ -51,7 +65,13 @@ function classifyFailure(error: unknown): 'timeout' | 'unavailable' {
 
 async function callShopCareTool(
   options: OrderToolClientOptions,
-  input: { name: string; args: Record<string, string>; delegation: object; traceId?: string }
+  input: {
+    name: string;
+    args: Record<string, string>;
+    delegation: object;
+    traceId?: string;
+    itemRead?: true;
+  }
 ): Promise<unknown> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_ORDER_TOOL_TIMEOUT_MS;
   const headers: Record<string, string> = {
@@ -59,12 +79,38 @@ async function callShopCareTool(
     ...(input.traceId ? { [TRACE_HEADER]: input.traceId } : {})
   };
   const client = new Client({ name: 'shopcare-chat', version: '0.1.0' });
+  const budget = input.itemRead ? {
+    controller: new AbortController(),
+    deadline: performance.now() + timeoutMs,
+    reason: new DOMException('Order item request timed out', 'TimeoutError')
+  } : undefined;
+  function verifyDeadline() {
+    if (!budget) return;
+    if (performance.now() >= budget.deadline) budget.controller.abort(budget.reason);
+    budget.controller.signal.throwIfAborted();
+  }
+
+  // 通知没有 SDK 请求定时器。所有 HTTP 阶段共用一个信号，并防止延迟处理重新发请求。
+  const send = options.fetchImpl ?? fetch;
+  const budgetedFetch: OrderToolClientOptions['fetchImpl'] = budget && (async (resource, init) => {
+    verifyDeadline();
+    const signal = init?.signal
+      ? AbortSignal.any([budget.controller.signal, init.signal])
+      : budget.controller.signal;
+    signal.throwIfAborted();
+    const response = await send(resource, { ...init, signal });
+    verifyDeadline();
+    return response;
+  });
+  const fetchImpl = budgetedFetch ?? options.fetchImpl;
   const transport = new StreamableHTTPClientTransport(new URL(options.endpoint), {
     requestInit: { headers },
-    ...(options.fetchImpl ? { fetch: options.fetchImpl } : {})
+    ...(fetchImpl ? { fetch: fetchImpl } : {})
   });
-  try {
-    await client.connect(transport, { timeout: timeoutMs });
+  const requestSignal = budget ? { signal: budget.controller.signal } : {};
+  async function exchange(): Promise<unknown> {
+    await client.connect(transport, { timeout: timeoutMs, ...requestSignal });
+    verifyDeadline();
     const response = await client.callTool(
       {
         name: input.name,
@@ -72,8 +118,10 @@ async function callShopCareTool(
         _meta: { [ORDER_DELEGATION_META_KEY]: input.delegation }
       },
       undefined,
-      { timeout: timeoutMs, maxTotalTimeout: timeoutMs }
+      { timeout: timeoutMs, maxTotalTimeout: timeoutMs, ...requestSignal }
     );
+    verifyDeadline();
+    if (input.itemRead && response.isError === true) return undefined;
     // 优先消费结构化输出，兼容只返回文本 JSON 的同协议实现。
     if (response.structuredContent) return response.structuredContent;
     const content = response.content as unknown[] | undefined;
@@ -82,10 +130,28 @@ async function callShopCareTool(
       first && typeof first === 'object' && 'type' in first && first.type === 'text' &&
       'text' in first && typeof first.text === 'string'
     ) {
-      try { return JSON.parse(first.text); } catch { return undefined; }
+      try {
+        const payload: unknown = JSON.parse(first.text);
+        verifyDeadline();
+        return payload;
+      } catch {
+        return undefined;
+      }
     }
     return undefined;
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = budget && new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      budget.controller.abort(budget.reason);
+      reject(budget.reason);
+    }, Math.max(0, Math.ceil(budget.deadline - performance.now())));
+  });
+  try {
+    return expired ? await Promise.race([exchange(), expired]) : await exchange();
   } finally {
+    clearTimeout(timer);
     // 单次请求连接：失败也要关闭，避免 SSE 监听残留。
     await client.close().catch(() => undefined);
   }
@@ -158,6 +224,66 @@ export function createReturnToolClient(options: OrderToolClientOptions): ReturnT
       } catch {
         return { resultCode: 'unavailable' };
       }
+    }
+  };
+}
+
+interface ItemReadInput extends OrderItemTarget {
+  session: Pick<DemoSessionRecord, 'visitorId' | 'expiresAt'>;
+  trace?: RequestTrace;
+}
+
+/**
+ * 构造可信服务的明细读取客户端。调用者须先从服务端取得有效会话与明确选中的目标明细。
+ * 查询仅报告当前事实；委托与返回值均不能作为办理或写入授权。
+ */
+export function createOrderItemToolClient(options: OrderToolClientOptions) {
+  const now = options.now ?? Date.now;
+
+  async function requestItem<T extends ItemAfterSalesResult | ItemEligibilityResult>(
+    input: ItemReadInput, scope: ItemReadScope, schema: ZodType<T>
+  ): Promise<T | ItemReadFailure> {
+    try {
+      const { orderId, itemId } = input;
+      const target = { orderId, itemId };
+      const signing = { secret: options.delegationSecret, now: now() };
+      const delegation = signItemReadDelegation(target, input.session, signing, scope);
+      if (!delegation) return { resultCode: 'invalid_delegation' };
+      const args = scope.operation ? { ...target, operation: scope.operation } : target;
+      const candidate = await callShopCareTool(options, {
+        name: scope.name, args, delegation, traceId: input.trace?.traceId, itemRead: true
+      });
+      const parsed = schema.safeParse(candidate);
+      if (!parsed.success) return { resultCode: 'unavailable' };
+      const result = parsed.data;
+      if ('orderId' in result && (result.orderId !== orderId || result.itemId !== itemId)) {
+        return { resultCode: 'unavailable' };
+      }
+      if ('operation' in result && result.operation !== scope.operation) return { resultCode: 'unavailable' };
+      return result;
+    } catch (error) {
+      return error instanceof StreamableHTTPError && (error.code === 401 || error.code === 403)
+        ? { resultCode: 'forbidden' }
+        : { resultCode: 'unavailable' };
+    }
+  }
+
+  async function readItem<T extends ItemAfterSalesResult | ItemEligibilityResult>(
+    input: ItemReadInput, scope: ItemReadScope, schema: ZodType<T>
+  ): Promise<T | ItemReadFailure> {
+    const started = performance.now();
+    const result = await requestItem(input, scope, schema);
+    input.trace?.addSpan(`tool.${scope.name}`, { toolName: scope.name, resultCode: result.resultCode }, performance.now() - started);
+    return result;
+  }
+
+  return {
+    getItemAfterSales(input: ItemReadInput): Promise<ItemAfterSalesResult> {
+      return readItem(input, { name: ITEM_AFTER_SALES_TOOL_NAME }, itemAfterSalesResultSchema);
+    },
+    checkItemEligibility(input: ItemReadInput & ItemEligibilityTarget) {
+      const scope = { name: ITEM_ELIGIBILITY_TOOL_NAME, operation: input.operation } as const;
+      return readItem(input, scope, itemEligibilityResultSchema);
     }
   };
 }

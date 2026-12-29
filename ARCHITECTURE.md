@@ -24,7 +24,7 @@ ShopCare 是可公开部署的电商售后演示。顾客在同一对话中咨�
 | 浏览器 → 站内 API → 服务端用例 | React 负责展示和提交输入。浏览器经同源 HTTP 使用 Fastify，`src/shared/` 只放双方使用的站内契约。业务资格、供应商协议和凭证留在服务端。 |
 | 聊天入口 → 问答、订单、售后或人工用例 | JSON 和 SSE 共用分流。结构化动作保留输入用途，模型分类帮助确定本轮主诉，各业务用例决定可执行操作。[输入分流 ADR](docs/adr/0002-intent-routing-and-flow-control.md) |
 | 问答用例 → 检索、生成与证据核验 | 检索提供版本化候选，生成消费当轮证据，服务端核对可发布的引用和正文。模型与向量后端经服务端接入，检索分数与模型分类均无权授予订单或工具权限。[政策问答规格](openspec/specs/grounded-faq/spec.md) |
-| 售后用例 → 持久化与内网订单工具 | 服务端办理状态绑定顾客确认的对象，SQLite 承担最终写入的事务保障。完整单号查单与已授权退货经订单 MCP 执行，工具按调用权限和业务绑定校验。[查单规格](openspec/specs/visitor-order-query/spec.md) · [退货规格](openspec/specs/visitor-return-request/spec.md) · [换货规格](openspec/specs/visitor-exchange-request/spec.md) |
+| 售后用例 → 持久化与内网订单工具 | 服务端办理状态绑定顾客确认的对象，SQLite 承担最终写入的事务保障。完整单号查单与已授权退货经订单 MCP 执行。可信服务也可通过 MCP 读取选定明细的售后状态和初筛结论，工具在同一次只读快照核对会话、明细归属及已提交申请。[查单规格](openspec/specs/visitor-order-query/spec.md) · [退货规格](openspec/specs/visitor-return-request/spec.md) · [换货规格](openspec/specs/visitor-exchange-request/spec.md) |
 | 顾客反馈 → 服务端归属校验与本地复核 | 反馈以服务端签发的凭据关联访客和脱敏轨迹。新增公开回归用合成输入复现故障，生产反馈留在授权复核范围内。[反馈操作指南](docs/guides/operations.md#未解决反馈) |
 | 评测与回放 → 正式能力接口 | 评测侧选择套件、样本和历史对照策略，正式请求路径独立于评测脚本及冻结策略。受控回放的装配有独立入口。[评测扩展原则](docs/evaluation/evaluation.md#新增评测套件的扩展原则) |
 
@@ -32,6 +32,6 @@ ShopCare 是可公开部署的电商售后演示。顾客在同一对话中咨�
 
 - **输入用途与办理权限。** 改卡片或分流时，页面保留按钮、字段和自由文本的用途，服务端核对访客、当前步骤与交互标识。同一句「帮我申请退货」作为说明字段时随原办理处理，作为自由文本时根据整轮主诉分流。固定输入经过 JSON 和 SSE 应得到相同业务结果。[输入分流 ADR](docs/adr/0002-intent-routing-and-flow-control.md)
 - **咨询、本人资源与办理对象各有依据。** 改指代消解、购买候选或人工接续时，服务端用已核验的同页焦点解释追问，订单和工单沿用各自的访客归属校验。切换咨询 SKU 或查看另一条购买记录后，原售后摘要与回执仍指向已绑定明细。只有顾客明确确认切换后，服务端才在同一事务内结束旧草稿、使旧确认失效并创建新办理。切换本身不提交申请。[切换规则](docs/adr/0002-intent-routing-and-flow-control.md) · [会话记忆 ADR](docs/adr/0001-page-scoped-conversation-memory.md) · [领域术语](CONTEXT.md)
-- **咨询语料与资格同步，最终写入独立复核。** 改退换货期限或适用条件时，用同一组临界样例核对版本化政策、预览、拒绝说明与提交。预览有效但提交时已超期，服务端应拒绝首次写入。同一明细上的退换货互斥由实际写入事务保证，原确认成功后重试回读原回执。[退货规格](openspec/specs/visitor-return-request/spec.md) · [换货规格](openspec/specs/visitor-exchange-request/spec.md) · [明细迁移与版本边界](docs/guides/operations.md#订单明细迁移与版本边界)
+- **咨询语料与资格同步，最终写入独立复核。** 改退换货期限或适用条件时，用同一组临界样例核对版本化政策、预览、拒绝说明与提交。预览有效但提交时已超期，服务端应拒绝首次写入。同一明细上的退换货互斥由实际写入事务保证，原确认成功后重试回读原回执。明细初筛仅报告当次读取时可核实的阻塞或仍需核验，确认端各自复核最新数据。[内网读取契约](docs/guides/operations.md#内网订单明细售后读取) · [退货规格](openspec/specs/visitor-return-request/spec.md) · [换货规格](openspec/specs/visitor-exchange-request/spec.md) · [明细迁移与版本边界](docs/guides/operations.md#订单明细迁移与版本边界)
 - **当轮证据先于生成正文。** 改检索、问句改写、生成或流式展示时，服务端以原问判断答复，在输出前核对出处属于实际入模证据、引文可在对应材料定位。用越界引用验证拒绝，再单独检查政策解释与整轮覆盖。[多证据回答与引用校验](docs/agent-design/03-LLM生成/多证据回答与引用校验.md)
 - **运行模式与凭证按消费者隔离。** 改配置或启动编排时，在各入口核对来源优先级、空值和缺失行为，在实际消费者核对传递范围。真实部署缺必需凭证应拒绝就绪，默认离线评测使用固定替身，模型凭证由相应服务端请求使用。用合成标记核对无关进程和公开输出。[运行时规格](openspec/specs/runtime-configuration/spec.md) · [配置参考](docs/guides/configuration.md)

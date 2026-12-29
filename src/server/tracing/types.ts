@@ -40,7 +40,9 @@ export type SpanName =
   | 'business.exchange_confirm'
   | 'business.return_confirm'
   | 'tool.returns_submit'
-  | 'tool.orders_get_status';
+  | 'tool.orders_get_status'
+  | 'tool.orders_get_item_after_sales'
+  | 'tool.orders_check_item_eligibility';
 
 export type TraceValue = string | number | boolean | readonly string[];
 

@@ -1,10 +1,10 @@
 # 开发与验收
 
-2026-12-29，窗口 C，UW --native，L2 无票。切分、公开金标与判分只用于离线实验，产品对应[同口径评测与证据可追溯](../../product-scope.md#如何验收成品)。沿用 [任务末尾](tasks.md#workflow) 的独立设计评审及规划记录。窗口 B 已人工签收，本轮获准本地实施、验证、整合及独立规格验收。
+2026-12-29，窗口 C，UW --native，L2 无票。切分、公开金标与判分只用于离线实验，产品对应[同口径评测与证据可追溯](../../../product-scope.md#如何验收成品)。沿用 [任务末尾](tasks.md#workflow) 的独立设计评审及规划记录。窗口 B 已人工签收，本轮获准本地实施、验证、整合及独立规格验收。
 
 ## 父版与输入
 
-在 `codex/benchmark-chunking-strategies` 的独立工作树以 `0c3905373c4f07a7026f64895d4430f05068d3f1` 为父版，开工时与本地 `origin/main` 一致。保留窗口 B 的 [交付回执](../add-knowledge-ingestion-pipeline/workflow.md) 与主目录的 C 原规划。
+在 `codex/benchmark-chunking-strategies` 的独立工作树以 `0c3905373c4f07a7026f64895d4430f05068d3f1` 为父版，开工时与本地 `origin/main` 一致。保留窗口 B 的 [交付回执](../2026-12-30-add-knowledge-ingestion-pipeline/workflow.md) 与主目录的 C 原规划。
 
 B 候选按 `reports/chunking-verification/b-baseline.sha256` 逐文件校验后落入 C，清单摘要为 `52e66ac91f364ceae73ba1e038917dd0b73a48e5fd94038c6599053870a4e6c6`。另保留 B 的任务进度与签收记录。版本制品由 C 使用 C 自身的 `reports/knowledge/v1`，使用摘要打开后对 14 篇全文区间逐篇回读；七类各两篇。锁定摘要为 `7e8230ff11e94806b0dbd4a5eed97e38e89bb64c6e52363e20f84ebefcc8365b`。
 
@@ -16,7 +16,7 @@ B 候选按 `reports/chunking-verification/b-baseline.sha256` 逐文件校验后
 
 ## 整合候选与本机证据
 
-CLI 入口为 [chunking.ts](../../../scripts/bench/chunking.ts)，依次读取快照和固定开发集、按策略切分、用 BM25 取前五、按预算结算原文证据。长期回归为 [CLI 计划](../../../tests/chunking-inspect.test.ts)、[运行与复算](../../../tests/chunking-report.test.ts)、[切口反例](../../../tests/chunking-cuts.test.ts) 和[手算判分](../../../tests/chunking-scoring.test.ts)。真实语义缺测与固定向量结果在报告中各自保留。实验分母和教学复跑见[结果记录](results.md)。
+CLI 入口为 [chunking.ts](../../../../scripts/bench/chunking.ts)，依次读取快照和固定开发集、按策略切分、用 BM25 取前五、按预算结算原文证据。长期回归为 [CLI 计划](../../../../tests/chunking-inspect.test.ts)、[运行与复算](../../../../tests/chunking-report.test.ts)、[切口反例](../../../../tests/chunking-cuts.test.ts) 和[手算判分](../../../../tests/chunking-scoring.test.ts)。真实语义缺测与固定向量结果在报告中各自保留。实验分母和教学复跑见[结果记录](results.md)。
 
 主控用测试出站守卫完成 `reports/chunking/lesson-v1-final`，三轮原始行 3360 条，首轮质量行 1120 条。14 个正式变体和 1 个固定向量夹具各执行 210 次，1 个真实语义变体各题三轮跳过。复算输出与 `report.json` 原字节一致，运行锁摘要为 `9103130764aafcfa0b0377524aea7d89180b2779ff1a73cc122de49309d02541`。九条教学查阅命令均成功。快照基线定向回归 4 文件 22 项通过。
 

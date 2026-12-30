@@ -175,4 +175,4 @@ B 相对 A 提升完整对话与目标追问的答全且引全和首条引用命
 
 ### 合成知识的切分对照
 
-[离线切分基准](../guides/chunking-benchmark.md)冻结七类资料及 70 道公开题，按原文区间复算召回与上下文覆盖。真实语义向量缺测，固定夹具保留独立结果。运行环境、分母、逐法案例和阶段代价见[本次实验记录](../../openspec/changes/benchmark-chunking-strategies/results.md)。
+[离线切分基准](../guides/chunking-benchmark.md)冻结七类资料及 70 道公开题，按原文区间复算召回与上下文覆盖。真实语义向量缺测，固定夹具保留独立结果。运行环境、分母、逐法案例和阶段代价见[本次实验记录](../../openspec/changes/archive/2026-12-30-benchmark-chunking-strategies/results.md)。

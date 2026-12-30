@@ -26,4 +26,4 @@ pnpm bench:chunking report --run reports/chunking/lesson-v1
 
 默认从冻结资料生成确定性向量夹具，正式语义组标记缺测，夹具在报告中单列。已获准并准备好真实离线向量时，向计划与运行传入 `--vectors <本地 JSON>`。用 [semanticInput](../../scripts/bench/chunking/semantic.ts) 得到指定快照的有序切句、原文区间和摘要。文件声明 `schema` 为 `chunking-semantic-v1`，`source` 为 `embedding`，并提供 `snapshotDigest`、`sentenceDigest`、`model`、`dimension` 及原序的 `sentences`（每句的 `docId`、`revision`、`start`、`end` 和 `vector`）。切句次序、覆盖和向量形状须完整匹配。CLI 仅读本地文件。
 
-Token 用开发依赖 `js-tiktoken@1.0.21`（MIT）随包提供的 `cl100k_base` 词表。记录词表摘要与实际编码数，编码数是本实验单位。九法切口、得失和复跑命令见[实验记录](../../openspec/changes/benchmark-chunking-strategies/results.md)。
+Token 用开发依赖 `js-tiktoken@1.0.21`（MIT）随包提供的 `cl100k_base` 词表。记录词表摘要与实际编码数，编码数是本实验单位。九法切口、得失和复跑命令见[实验记录](../../openspec/changes/archive/2026-12-30-benchmark-chunking-strategies/results.md)。

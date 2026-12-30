@@ -1,6 +1,6 @@
 # 本机中文 Embedding
 
-实现和验收范围见[本地 Embedding 交付记录](../../openspec/changes/add-local-embedding/workflow.md)。
+实现和验收范围见[本地 Embedding 交付记录](../../openspec/changes/archive/2026-12-30-add-local-embedding/workflow.md)。
 
 在 Node.js 24 宿主机上用 CPU 运行 `Xenova/bge-small-zh-v1.5`。参考项目的本地 ONNX 方案使用 FP32、CLS 池化与 L2 归一化。模型最多处理 512 个 Token，超长输入由分词器截断。输出 512 维，不能复用默认云端的 1024 维政策文件或 Milvus 集合。
 

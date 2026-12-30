@@ -1,6 +1,6 @@
 # 本地 Embedding 交付记录
 
-UW 原生 L2，无票。2026-12-30 的独立规格验收已通过，用户随后明确签收候选 `90bfbc3f`。对应[产品目标](../../product-scope.md)的检索、证据与调用预算。使用本地合成数据，保留线上既有默认行为。前置[切分基准](../benchmark-chunking-strategies/signoff.md)已单独签收。
+UW 原生 L2，无票。2026-12-30 的独立规格验收已通过，用户随后明确签收候选 `90bfbc3f`。对应[产品目标](../../../product-scope.md)的检索、证据与调用预算。使用本地合成数据，保留线上既有默认行为。前置[切分基准](../2026-12-30-benchmark-chunking-strategies/signoff.md)已单独签收。
 
 ## 候选
 

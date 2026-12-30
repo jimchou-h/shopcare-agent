@@ -4,9 +4,19 @@
 
 - **订单明细售后查询**　可信服务可查询指定本人明细的已提交售后记录，并初筛退换货资格。初筛不能替代最终确认。复用原配置和数据卷，旧版订单工具服务对新增读取返回 `unavailable`。[调用与兼容性](docs/guides/operations.md#内网订单明细售后读取) · [行为规格](openspec/specs/visitor-order-item-after-sales-query/spec.md)
 
+## 2026-12-30 · 本地政策检索与服务可靠性
+
+实际上线提交为 `9dd815c38b111de096a80b890caead4ce2acf574`。
+
+- **知识入库**　支持离线导入七类公开合成资料，生成可核验版本、来源和原文位置的快照，供离线实验复用。[知识入库指南](docs/guides/knowledge-ingestion.md)
+- **切分基准**　按固定题集、检索口径和上下文预算比较多种切法，支持按题检查原文覆盖和复算结果。[切分基准指南](docs/guides/chunking-benchmark.md)
+- **本地 Embedding**　支持使用本机中文模型计算 512 维向量，校验政策索引的提供方、模型和维度，并为切分对照生成离线输入。[本地编码指南](docs/guides/local-embedding.md)
+- **本地 Embedding 部署**　演示环境的 app 已启用本地编码和预计算政策索引。专用镜像在监听前核对只读模型、发布摘要并完成预热。切换时订单工具使用配套镜像，SQLite 已由 15 升级至 17。恢复旧版前须核对数据库版本和迁移后写入。[部署验收](openspec/changes/archive/2026-12-30-add-local-embedding-deployment/target-host-checklist.md#上线记录) · [备份与恢复条件](docs/guides/operations.md#订单明细迁移与版本边界)
+- **服务熔断**　服务端可显式启用按操作计数的外部调用熔断。故障冷却后放行一次恢复探测，短路与本地预算拒绝按零出站记录。线上沿用原有调用方式。[启用与排障](docs/guides/troubleshooting.md#在线服务熔断) · [行为规格](openspec/specs/service-circuit-breaker/spec.md)
+
 ## 历史演进
 
-以下日期来自 OpenSpec 归档，表示变更归档时间。各项的正式发布日期和线上版本尚未核实。
+本节日期来自 OpenSpec 归档。已核实的上线版本见上方发布记录。
 
 ### 升级注意事项
 

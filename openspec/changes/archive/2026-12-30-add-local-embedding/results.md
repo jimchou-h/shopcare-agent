@@ -1,6 +1,6 @@
 # 本地 BGE 复现记录
 
-2026-12-30，Node.js 24.9.0，Windows x64 CPU。父版 `0c3905373c4f07a7026f64895d4430f05068d3f1`，叠加[窗口 C 已签收输入](../benchmark-chunking-strategies/signoff.md)。本次不改原切分算法或判分。模型与运行库准备、复跑方法见[本机中文 Embedding](../../../docs/guides/local-embedding.md)。
+2026-12-30，Node.js 24.9.0，Windows x64 CPU。父版 `0c3905373c4f07a7026f64895d4430f05068d3f1`，叠加[窗口 C 已签收输入](../2026-12-30-benchmark-chunking-strategies/signoff.md)。本次不改原切分算法或判分。模型与运行库准备、复跑方法见[本机中文 Embedding](../../../../docs/guides/local-embedding.md)。
 
 ## 编码与政策检索
 

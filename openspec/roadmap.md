@@ -72,16 +72,16 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 
 ### 近期专项规划
 
-**第一阶段四项与本地 Embedding 部署适配均已签收，并整合到本地 main 工作区。** 上表第 3 后专项至第 4 项的归档以共同父版 `0c39053` 的 `openspec/changes/archive/` 为准。
+**第一阶段四项与本地 Embedding 部署适配均已上线并归档。** 上线版本和启用范围见[更新日志](../CHANGELOG.md#2026-12-30--本地政策检索与服务可靠性)。上表第 3 后专项至第 4 项的归档以共同父版 `0c39053` 的 `openspec/changes/archive/` 为准。
 
 #### 第一阶段 · 核对签收与整合
 
 | 候选 | 本地进度与证据标识 | 复盘结论 |
 | --- | --- | --- |
-| A · [服务熔断](changes/add-service-circuit-breaker/proposal.md) | 已人工签收修订版 `d58a97a6`，规格与对抗复验通过，已本地整合 | 复用 Opossum。统一连接故障归因，预算拒绝按零出站计量，冷却后只放一次探测，保留订单幂等与权限校验 |
-| B · [知识入库](changes/add-knowledge-ingestion-pipeline/proposal.md) | 4/4 项完成，已签收并本地整合，快照 v1 摘要前缀 `7e8230ff` | 七类共 14 篇合成资料，可从命中位置回读原文。C、D 共用这份输入 |
-| C · [切分对照](changes/benchmark-chunking-strategies/proposal.md) | 5/5 项完成，已签收并本地整合，候选清单 `c1205eeb` | 九类切法、15 个正式变体，70 题含 56 道有据题与 14 道无据或过期题。原运行保留真实语义缺测 |
-| D · [本地 Embedding](changes/add-local-embedding/workflow.md) | 3/3 项完成，`90bfbc3f` 独立验收通过，已签收并本地整合 | 复用 BGE 中文小模型与 512 维向量，补测语义切分。[结果](changes/add-local-embedding/results.md)支持保留现有切法，部署容量另验 |
+| A · [服务熔断](changes/archive/2026-12-30-add-service-circuit-breaker/proposal.md) | 已人工签收修订版 `d58a97a6`，规格与对抗复验通过，已本地整合 | 复用 Opossum。统一连接故障归因，预算拒绝按零出站计量，冷却后只放一次探测，保留订单幂等与权限校验 |
+| B · [知识入库](changes/archive/2026-12-30-add-knowledge-ingestion-pipeline/proposal.md) | 4/4 项完成，已签收并本地整合，快照 v1 摘要前缀 `7e8230ff` | 七类共 14 篇合成资料，可从命中位置回读原文。C、D 共用这份输入 |
+| C · [切分对照](changes/archive/2026-12-30-benchmark-chunking-strategies/proposal.md) | 5/5 项完成，已签收并本地整合，候选清单 `c1205eeb` | 九类切法、15 个正式变体，70 题含 56 道有据题与 14 道无据或过期题。原运行保留真实语义缺测 |
+| D · [本地 Embedding](changes/archive/2026-12-30-add-local-embedding/workflow.md) | 3/3 项完成，`90bfbc3f` 独立验收通过，已签收并本地整合 | 复用 BGE 中文小模型与 512 维向量，补测语义切分。[结果](changes/archive/2026-12-30-add-local-embedding/results.md)支持保留现有切法，部署容量另验 |
 
 **切分实验怎么读。** 同一词法检索、2048 码点预算下，固定 1024 和 Token 1024 各完整覆盖 53/56，结构基线 41/56，语义切分 39/56。四组均在 14/14 道无据或过期题上返回干扰资料。覆盖率只能说明证据能否放进上下文，还需单测回答、引用和拒答。
 
@@ -91,7 +91,7 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 
 | Change | 交付范围 | 已验证范围 |
 | --- | --- | --- |
-| P0 · [add-local-embedding-deployment](changes/add-local-embedding-deployment/proposal.md) · [5/5](changes/add-local-embedding-deployment/tasks.md) | 本地编码放进可选 Linux 应用镜像，挂载只读模型、校验预计算索引，保留默认镜像和订单服务 | [隔离本地验收已签收](changes/add-local-embedding-deployment/workflow.md#签收状态)。2 vCPU、1 GiB 下三次冷启动和 240 条向量请求通过，预计算四并发 P95 为 30.06 ms，两种回滚均恢复原路线。目标主机与正式发布未验 |
+| P0 · [add-local-embedding-deployment](changes/archive/2026-12-30-add-local-embedding-deployment/proposal.md) · [5/5](changes/archive/2026-12-30-add-local-embedding-deployment/tasks.md) | 本地编码放进可选 Linux 应用镜像，挂载只读模型、校验预计算索引，保留默认镜像和订单服务 | 本地隔离验收通过 240 条向量请求和两次回滚。[目标机隔离冒烟及线上健康检查](changes/archive/2026-12-30-add-local-embedding-deployment/target-host-checklist.md#上线记录)已通过，正式质量对照待验 |
 
 #### 第三阶段 · 看实测缺口再立项
 

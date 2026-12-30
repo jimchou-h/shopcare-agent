@@ -2,7 +2,7 @@
 
 2026-12-29，UW --native，L2 无票。候选以远端 `0c39053` 为父版，在同级 `shopcare-knowledge-ingestion` 工作树的 `codex/add-knowledge-ingestion-pipeline` 分支开发。原规划通过 strict 校验，主目录保留原稿。
 
-按[产品验收基线](../../product-scope.md#按影响选择验证范围)核对“查商品资料”“问政策”及使用版本化证据复现结果。此次操作入口为离线 CLI 和脚本消费契约。1.1 由主控实施，1.2 商品和 1.3 活动指南由不同原生实施者负责；主控串行整合清单、公共契约与项目导航，再做 1.4 和整合检查。验收者从干净临时输出目录独立复测 AC1–5。
+按[产品验收基线](../../../product-scope.md#按影响选择验证范围)核对“查商品资料”“问政策”及使用版本化证据复现结果。此次操作入口为离线 CLI 和脚本消费契约。1.1 由主控实施，1.2 商品和 1.3 活动指南由不同原生实施者负责；主控串行整合清单、公共契约与项目导航，再做 1.4 和整合检查。验收者从干净临时输出目录独立复测 AC1–5。
 
 本轮授权覆盖本地改动、合成数据、项目检查与本地隔离冒烟。切分基准由后续窗口读取完整快照。真实供应商调用、远端写入、提交推送、归档与上线待授权。
 
@@ -10,7 +10,7 @@
 
 四项实施完成。v1 包共 14 篇，七类各 2 篇。政策、说明书、操作指南、自由长文的最长篇分别为 2270、2528、2362、2273 码点。跨平台复核发现三篇材料使用 CRLF，统一为 LF 后重新冻结并复验。
 
-- v1 摘要为 `7e8230ff11e94806b0dbd4a5eed97e38e89bb64c6e52363e20f84ebefcc8365b`。快照在本工作树 `reports/knowledge/v1`，版本锁在 [snapshot.sha256](../../../content/knowledge/v1/snapshot.sha256)。
+- v1 摘要为 `7e8230ff11e94806b0dbd4a5eed97e38e89bb64c6e52363e20f84ebefcc8365b`。快照在本工作树 `reports/knowledge/v1`，版本锁在 [snapshot.sha256](../../../../content/knowledge/v1/snapshot.sha256)。
 - 候选文件清单摘要为 `52e66ac91f364ceae73ba1e038917dd0b73a48e5fd94038c6599053870a4e6c6`。该清单覆盖实际改动文件，不计本记录和任务进度；清单与验证日志在本工作树 `reports/knowledge-verification`。
 - CLI、区间、商品、时效、摘要验证、失败聚合、并发和恢复回归随 `pnpm test` 执行。定向 6 文件 63 项通过，包含正式政策与商品目录回归。
 - 本地 `pnpm lint` 零错误，类型、构建、结构 362 文件、文档 109 份、OpenSpec strict 均通过。文档检查仍报告 103 项历史归档链接问题。
@@ -32,6 +32,6 @@
 
 2026-12-29 用户已人工签收窗口 B 本地候选，要求将本记录、v1 摘要与串行合并清单回传主窗口，由窗口 C 接续切分基准。提交、推送、归档和上线暂缓。清理事项沿本记录单独核销。
 
-窗口 C 可调用 [openSnapshot](../../../scripts/knowledge/snapshot.ts) 与 `readSpan`。输出根传本工作树的 `reports/knowledge`，摘要使用上文完整 v1 值。消费的是已冻结的 14 篇资料，可在 C 的独立工作区留存快照副本。
+窗口 C 可调用 [openSnapshot](../../../../scripts/knowledge/snapshot.ts) 与 `readSpan`。输出根传本工作树的 `reports/knowledge`，摘要使用上文完整 v1 值。消费的是已冻结的 14 篇资料，可在 C 的独立工作区留存快照副本。
 
 合并时串行整合 `package.json`、`README.md`、`AGENTS.md`、`ARCHITECTURE.md`、`openspec/roadmap.md`、`.gitattributes` 和 `.dockerignore`，核对 `docs/guides/development.md` 与 README 职责索引的引用。锁文件沿用父版。已签收候选保留在隔离分支的工作树中。

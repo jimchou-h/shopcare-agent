@@ -117,7 +117,10 @@ export async function readCompletionRecords(
     }
     emitRecord(records);
     // 只有实际收到非空内容才算有正文；空增量、仅终态、断流各自可分，都不冒充首段。
-    observer.onStatus?.(sawContent ? 'completed' : sawDelta ? 'empty' : 'terminal_only');
+    let status: 'completed' | 'empty' | 'terminal_only' = 'terminal_only';
+    if (sawContent) status = 'completed';
+    else if (sawDelta) status = 'empty';
+    observer.onStatus?.(status);
     return { model, usage };
   } finally {
     await reader.cancel().catch(() => {});

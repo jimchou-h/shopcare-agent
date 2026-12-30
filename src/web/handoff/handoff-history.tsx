@@ -37,7 +37,7 @@ function ClosedTicketHistory({ currentTicketId, onSessionExpired, onReadHistory 
   const [selected, setSelected] = useState<HandoffTicket | null>(null);
   const [expired, setExpired] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const requestRef = useRef<AbortController | null>(null);
 
   const sessionExpired = useCallback(() => {
@@ -48,14 +48,11 @@ function ClosedTicketHistory({ currentTicketId, onSessionExpired, onReadHistory 
     onSessionExpired?.();
   }, [onSessionExpired]);
 
-  const load = useCallback(async (before?: string) => {
+  const fetchPage = useCallback((before?: string) => {
     requestRef.current?.abort();
     const controller = new AbortController();
     requestRef.current = controller;
-    setLoading(true);
-    setFailed(false);
-    try {
-      const result = await readHandoffHistory(controller.signal, before);
+    readHandoffHistory(controller.signal, before).then((result) => {
       if (controller.signal.aborted) return;
       if (result.kind === 'session_required') {
         sessionExpired();
@@ -65,21 +62,33 @@ function ClosedTicketHistory({ currentTicketId, onSessionExpired, onReadHistory 
         tickets: [...previous.tickets, ...result.page.tickets],
         nextCursor: result.page.nextCursor
       }));
-    } catch {
+    }).catch(() => {
       if (!controller.signal.aborted) setFailed(true);
-    } finally {
+    }).finally(() => {
       if (!controller.signal.aborted) setLoading(false);
-    }
+    });
   }, [sessionExpired]);
 
+  function load(before?: string) {
+    setLoading(true);
+    setFailed(false);
+    fetchPage(before);
+  }
+
+  const [initialSessionHandler, setInitialSessionHandler] = useState(() => onSessionExpired);
+  if (initialSessionHandler !== onSessionExpired) {
+    setInitialSessionHandler(() => onSessionExpired);
+    setLoading(true);
+    setFailed(false);
+  }
   useEffect(() => {
-    void load();
+    fetchPage();
     return () => requestRef.current?.abort();
-  }, [load]);
+  }, [fetchPage]);
 
   if (expired) return <p role="status">演示会话已失效。</p>;
   if (!page) { return failed ? (
-    <div role="alert">暂时无法读取工单历史。 <Button size="small" onClick={() => void load()}>重试</Button></div>
+    <div role="alert">暂时无法读取工单历史。 <Button size="small" onClick={() => { load(); }}>重试</Button></div>
   ) : <p role="status">正在读取工单历史…</p>; }
 
   const visibleTickets = page.tickets.filter((ticket) => ticket.ticketId !== currentTicketId);
@@ -110,7 +119,7 @@ function ClosedTicketHistory({ currentTicketId, onSessionExpired, onReadHistory 
           loading={loading}
           onClick={() => {
           onReadHistory?.();
-          void load(next);
+          load(next);
         }}
         >更早的工单
         </Button>

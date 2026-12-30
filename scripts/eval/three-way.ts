@@ -363,6 +363,7 @@ async function main(): Promise<void> {
           candidates: [],
           retrievalMs: 0
         };
+        const reasonCode = verdict?.reasonCode || state.observation?.reason;
         return {
           response: finalResponse,
           observation,
@@ -381,11 +382,7 @@ async function main(): Promise<void> {
             route !== 'A' && state.shadowCalls.length === 0 ? 'not_called' : 'refused'
           ),
           upstreamError,
-          ...(verdict?.reasonCode
-            ? { reasonCode: verdict.reasonCode }
-            : state.observation?.reason
-              ? { reasonCode: state.observation.reason }
-              : {}),
+          ...(reasonCode ? { reasonCode } : {}),
           ...(verdict ? { verdict } : {})
         };
       }

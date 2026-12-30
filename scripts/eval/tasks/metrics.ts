@@ -30,6 +30,7 @@ export interface Observation extends Task {
 /** 每轮先覆盖所有场景，故障只跑一次，防止同一替身被当成独立的模型观测。 */
 export function planTasks(suite: ReadonlyArray<{ id: string; controlled: boolean }>, real: boolean): Task[] {
   if (!suite.length || new Set(suite.map((x) => x.id)).size !== suite.length) throw Error('场景为空或重复');
+  const providerMode = real ? 'real' : 'offline';
   const tasks: Task[] = [];
   for (let round = 1; round <= (real ? 3 : 1); round++) {
     for (const item of suite) {
@@ -38,7 +39,7 @@ export function planTasks(suite: ReadonlyArray<{ id: string; controlled: boolean
         id: item.id,
         key: `${item.id}-${round}`,
         round,
-        mode: item.controlled ? 'controlled' : real ? 'real' : 'offline'
+        mode: item.controlled ? 'controlled' : providerMode
       });
     }
   }

@@ -126,15 +126,10 @@ export function decideDefaultStrategy(report: ReleaseDecisionInput): ReleaseDeci
   const insufficientComparison = reasons.some(
     (reason) => reason === 'baseline_not_evaluated' || reason === 'baseline_denominator_mismatch'
   );
-  return {
-    status: reasons.length === 0
-      ? 'switch_to_candidate'
-      : insufficientComparison
-        ? 'not_evaluated'
-        : 'keep_rule',
-    reasons,
-    report
-  };
+  let status: ReleaseDecision['status'] = 'keep_rule';
+  if (reasons.length === 0) status = 'switch_to_candidate';
+  else if (insufficientComparison) status = 'not_evaluated';
+  return { status, reasons, report };
 }
 
 /** 决策记录的人类可读版；与 JSON 同源，分母与门槛不会各写一份。 */

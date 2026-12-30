@@ -377,7 +377,7 @@ interface StepTarget {
   item?: OrderItem;
 }
 
-function reasonStep(
+export function reasonStep(
   target: StepTarget,
   interactionId: string,
   replacesInteractionId?: string,
@@ -446,7 +446,7 @@ function stepResponse(
 ): ExchangeFlowResponse {
   // 旧进度没有交互标识时补发一个，页面按钮随后可携带它提交。
   const currentInteractionId =
-    interactionId ?? flow.interactionId ?? deps.repository.rotateFlowInteraction(flow.visitorId, deps.now) ?? '';
+    interactionId ?? flow.interactionId ?? deps.repository.rotateFlowInteraction(flow.visitorId, deps.now, flow.revision) ?? '';
   const target = stepTarget(flow, deps);
   // 处于原因步骤或还没记录原因时先问原因；已有原因则进入商品申报。
   if (flow.step === 'reason' || !flow.reason) {
@@ -567,7 +567,7 @@ function ensureInteraction(flow: FlowRecord, deps: ExchangeFlowDeps): string {
   // 已有标识直接复用；旧进度没有标识时轮换一个新的供本轮按钮携带。
   return (
     flow.interactionId ??
-    deps.repository.rotateFlowInteraction(flow.visitorId, deps.now) ??
+    deps.repository.rotateFlowInteraction(flow.visitorId, deps.now, flow.revision) ??
     ''
   );
 }
@@ -618,19 +618,27 @@ function resumeOwnFlow(
   session: ExchangeSession,
   flow: FlowRecord,
   deps: ExchangeFlowDeps,
-  rotate: boolean
+  rotate: boolean,
+  explicitlyResuming: boolean
 ): ChatResponse {
+  function allowSwitch(reference: string | null, binding: 'confirmation' | 'interaction') {
+    if (rotate && explicitlyResuming && reference) {
+      deps.repository.allowSwitchAfterResume?.(flow, reference, binding);
+    }
+  }
+
   // 已受理的订单不再推进，清理遗留进度并返回原回执。
   const application = deps.repository.findExchangeApplication(
     session.visitorId, flow.orderId, flow.itemId
   );
   if (application) {
-    deps.repository.clearFlow(session.visitorId);
+    deps.repository.clearFlow(session.visitorId, flow.revision);
     return alreadySubmitted(application);
   }
 
   if (flow.needsReview) {
     const reviewed = rotate ? deps.repository.reopenLegacyFlow(flow, deps.now) : null;
+    if (reviewed) allowSwitch(reviewed.interactionId, 'interaction');
     return reviewed ? stepResponse(reviewed, deps) : notice(EXCHANGE_FLOW_MESSAGES.legacyReview);
   }
 
@@ -643,8 +651,9 @@ function resumeOwnFlow(
     flow.expiresAt !== null &&
     flow.expiresAt <= deps.now
   ) {
-    const restarted = deps.repository.restartExpiredFlow(session.visitorId, deps.now);
+    const restarted = deps.repository.restartExpiredFlow(session.visitorId, deps.now, flow.revision);
     if (restarted.outcome === 'restarted') {
+      allowSwitch(restarted.interactionId, 'interaction');
       return reasonStep(
         stepTarget(flow, deps),
         restarted.interactionId,
@@ -657,7 +666,7 @@ function resumeOwnFlow(
       session.visitorId, flow.orderId, flow.itemId
     );
     if (submitted) {
-      deps.repository.clearFlow(session.visitorId);
+      deps.repository.clearFlow(session.visitorId, flow.revision);
       return alreadySubmitted(submitted);
     }
   }
@@ -665,14 +674,17 @@ function resumeOwnFlow(
   // 有效确认摘要：原标识、原截止时间，不轮换、不续期。
   const summary = summaryFromFlow(flow, session.visitorId, deps);
   if (summary) {
+    if (summary.outcome === 'summary') allowSwitch(summary.confirmationId, 'confirmation');
     return summary;
   }
 
   // 尚未生成摘要（原因/申报步骤）：恢复当前步骤。
   const oldInteractionId = flow.interactionId ?? undefined;
   const interactionId = rotate
-    ? deps.repository.rotateFlowInteraction(session.visitorId, deps.now) ?? oldInteractionId ?? ''
+    ? deps.repository.rotateFlowInteraction(session.visitorId, deps.now, flow.revision)
     : oldInteractionId ?? ensureInteraction(flow, deps);
+  if (!interactionId) return latestStep(flow.visitorId, deps);
+  allowSwitch(interactionId, 'interaction');
   return stepResponse(flow, deps, interactionId, rotate ? oldInteractionId : undefined);
 }
 
@@ -701,12 +713,12 @@ function completeDeclaration(
   // 订单已不存在则结束办理并提示，避免对失效订单生成摘要。
   const target = deps.repository.findOrderItem(session.visitorId, flow.orderId, flow.itemId);
   if (!target) {
-    deps.repository.cancelFlow(session.visitorId, deps.now);
+    deps.repository.cancelFlow(session.visitorId, deps.now, flow.revision);
     return notice(EXCHANGE_MESSAGES.notFound);
   }
   const { order, item } = target;
   if (deps.repository.hasSubmittedReturn(session.visitorId, order.orderId, item.itemId)) {
-    deps.repository.cancelFlow(session.visitorId, deps.now);
+    deps.repository.cancelFlow(session.visitorId, deps.now, flow.revision);
     return ineligible('return_exists');
   }
 
@@ -718,7 +730,7 @@ function completeDeclaration(
   });
   if (!eligibility.eligible) {
     // 不满足条件时结束本次办理，顾客可重新发起并核对新的申报。
-    deps.repository.cancelFlow(session.visitorId, deps.now);
+    deps.repository.cancelFlow(session.visitorId, deps.now, flow.revision);
     return ineligible(eligibility.reason);
   }
 
@@ -733,11 +745,11 @@ function completeDeclaration(
     now: deps.now,
     // 说明从办理进度复制到摘要，确认时从摘要还原。
     ...(flow.reasonNote ? { reasonNote: flow.reasonNote } : {}),
-    flow: { interactionId: flow.interactionId, flowId: flow.flowId }
+    flow: { interactionId: flow.interactionId, flowId: flow.flowId, revision: flow.revision }
   });
   if (!preview) {
     if (deps.repository.hasSubmittedReturn(session.visitorId, order.orderId, item.itemId)) {
-      deps.repository.cancelFlow(session.visitorId, deps.now);
+      deps.repository.cancelFlow(session.visitorId, deps.now, flow.revision);
       return ineligible('return_exists');
     }
     const current = deps.repository.findFlow(session.visitorId);
@@ -752,6 +764,11 @@ function completeDeclaration(
     expiresAt: preview.expiresAt,
     reasonNote: flow.reasonNote ?? undefined
   });
+}
+
+function latestStep(visitorId: string, deps: ExchangeFlowDeps): ChatResponse {
+  const current = deps.repository.findFlow(visitorId);
+  return current ? repromptCurrent(current, deps) : notice(EXCHANGE_FLOW_MESSAGES.noActiveFlow);
 }
 
 /** 交互标识不匹配时只重新提示当前步骤并回传仍有效的标识，不轮换、不推进。 */
@@ -800,7 +817,7 @@ function handleAction(
       deps.now
     );
     if (result.outcome === 'already_submitted') {
-      deps.repository.clearFlow(flow.visitorId);
+      deps.repository.clearFlow(flow.visitorId, flow.revision);
       return alreadySubmitted(result.application);
     }
     if (result.outcome === 'invalid') {
@@ -837,9 +854,9 @@ function handleAction(
     // 只有「其他原因」的整句说明会随原因落库；质量问题或未填一律清除旧说明。
     const note = action.value === 'other' ? action.reasonNote?.trim() || undefined : undefined;
     const interactionId = deps.repository.setFlowReason(
-      flow.visitorId, action.value, deps.now, note
+      flow.visitorId, action.value, deps.now, flow.revision, note
     );
-    return declarationStep(stepTarget(flow, deps), action.value, interactionId, note);
+    return interactionId ? declarationStep(stepTarget(flow, deps), action.value, interactionId, note) : latestStep(flow.visitorId, deps);
   }
 
   // 申报按钮同样要求处于申报步骤、已有原因且标识匹配。
@@ -859,14 +876,14 @@ function createProgressStore(repository: DemoRepository, itemId?: string): FlowP
     find(visitorId) {
       return repository.findFlow(visitorId);
     },
-    rotateInteraction(visitorId, now) {
-      return repository.rotateFlowInteraction(visitorId, now);
+    rotateInteraction(visitorId, now, progress) {
+      return progress.revision ? repository.rotateFlowInteraction(visitorId, now, progress.revision) : null;
     },
-    clear(visitorId) {
-      repository.clearFlow(visitorId);
+    clear(visitorId, progress) {
+      if (progress?.revision) repository.clearFlow(visitorId, progress.revision);
     },
-    cancel(visitorId, now) {
-      return repository.cancelFlow(visitorId, now);
+    cancel(visitorId, now, progress) {
+      return Boolean(progress.revision && repository.cancelFlow(visitorId, now, progress.revision));
     }
   };
 }
@@ -928,8 +945,8 @@ function handleExchangeText(
       };
     }
     // 识别成功后记录原因并进入申报，返回的新标识供下一轮按钮携带。
-    const interactionId = deps.repository.setFlowReason(flow.visitorId, reason, deps.now);
-    return declarationStep(stepTarget(flow, deps), reason, interactionId);
+    const interactionId = deps.repository.setFlowReason(flow.visitorId, reason, deps.now, flow.revision);
+    return interactionId ? declarationStep(stepTarget(flow, deps), reason, interactionId) : latestStep(flow.visitorId, deps);
   }
 
   if (flow.step === 'declaration') {
@@ -1069,7 +1086,7 @@ export function handleExchangeFlow(
       }
       // 分类迟到且期间被另一页重开时只展示当前步骤，不轮换按钮。
       const rotate = input.expectedFlowId === undefined || flow.flowId === input.expectedFlowId;
-      return resumeOwnFlow(session, flow, deps, rotate);
+      return resumeOwnFlow(session, flow, deps, rotate, detectIntent(input.question ?? '') === 'resume');
     }
     if (intent === 'start') {
       const selected = deps.repository.findOrderItem(

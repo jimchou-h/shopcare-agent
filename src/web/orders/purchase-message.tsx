@@ -1,23 +1,26 @@
 import { Alert, Button, Space } from 'antd';
 import { CommerceCard } from './commerce-card';
 import type { OrderItem } from '../../shared/orders';
-import type { PurchaseAction, PurchaseQueryResponse } from '../../shared/purchases';
+import type { AfterSalesOperation, PurchaseAction, PurchaseQueryResponse } from '../../shared/purchases';
 
 const purchaseDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeZone: 'Asia/Shanghai' });
 
 export function PurchaseLineActions({
-  orderId, item, interactionId, disabled, onAction
+  orderId, item, interactionId, disabled, onAction, switchOperation
 }: {
   orderId: string;
   item: OrderItem;
   interactionId: string;
   disabled?: boolean;
+  switchOperation?: AfterSalesOperation;
   onAction: (action: PurchaseAction, label: string) => void;
 }) {
+  const operations = switchOperation ? [switchOperation] : ['return', 'exchange'] as const;
   return (
     <Space className="purchase-actions" wrap>
-      {(['return', 'exchange'] as const).map((operation) => {
-        const label = operation === 'return' ? '办理退货' : '办理换货';
+      {operations.map((operation) => {
+        const businessLabel = operation === 'return' ? '办理退货' : '办理换货';
+        const label = switchOperation ? '选择这件商品' : businessLabel;
         return (
           <Button
             key={operation}
@@ -61,28 +64,33 @@ export function PurchaseMessage({
   return (
     <CommerceCard icon="history" title="购买记录" extra={`共 ${response.records.length} 条`}>
       <ul className="purchase-list">
-        {response.records.map(({ orderId, item, status, signedAt, purchasedAt }) => (
-          <li key={`${orderId}:${item.itemId}`}>
-            <div className="purchase-details">
-              <div className="purchase-details__title">
-                <strong>{item.productName}</strong>
-                <span>{status}</span>
+        {response.records.map(({ orderId, item, status, signedAt, purchasedAt }) => {
+          const showPurchaseDate = Boolean(response.switchOperation) || signedAt === null;
+          const date = showPurchaseDate ? purchasedAt : signedAt;
+          return (
+            <li key={`${orderId}:${item.itemId}`}>
+              <div className="purchase-details">
+                <div className="purchase-details__title">
+                  <strong>{item.productName}</strong>
+                  <span>{status}</span>
+                </div>
+                <div className="purchase-details__meta">
+                  <span>第 {item.lineNumber} 项</span>
+                  <span>{orderId}</span>
+                  <span>{showPurchaseDate ? '购买于' : '签收于'} {purchaseDate.format(date ?? purchasedAt)}</span>
+                </div>
               </div>
-              <div className="purchase-details__meta">
-                <span>第 {item.lineNumber} 项</span>
-                <span>{orderId}</span>
-                <span>{signedAt === null ? '购买于' : '签收于'} {purchaseDate.format(signedAt ?? purchasedAt)}</span>
-              </div>
-            </div>
-            <PurchaseLineActions
-              orderId={orderId}
-              item={item}
-              interactionId={response.interactionId}
-              disabled={actionsLocked}
-              onAction={onAction}
-            />
-          </li>
-        ))}
+              <PurchaseLineActions
+                orderId={orderId}
+                item={item}
+                interactionId={response.interactionId}
+                switchOperation={response.switchOperation}
+                disabled={actionsLocked}
+                onAction={onAction}
+              />
+            </li>
+          );
+        })}
       </ul>
     </CommerceCard>
   );

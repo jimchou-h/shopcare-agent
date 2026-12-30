@@ -7,6 +7,7 @@ import { ChatIcon } from './chat-icon';
 import { OrderMessage } from '../orders/order-message';
 import { PurchaseMessage } from '../orders/purchase-message';
 import { ExchangeFlowMessage, type ExchangeCardState, type ExchangeNoteInteraction, type ExchangeSubmissionStatus } from '../exchange/exchange-flow-message';
+import { AfterSalesSwitchControls, AfterSalesSwitchMessage } from './after-sales-switch-message';
 import { ReturnFlowMessage } from '../returns/return-message';
 import type { ReturnSubmissionStatus } from '../returns/return-summary-card';
 import type { TurnProcess } from './stream-decoder';
@@ -29,6 +30,13 @@ export function modeLabel(mode?: ChatMode): string {
   return '预置演示';
 }
 
+function switchReference(response: Extract<ChatResponse, { status: 'exchange_flow' | 'return_flow' }>) {
+  if (response.outcome === 'summary' && response.summary.item) return response.confirmationId;
+  if (response.outcome === 'manual' && response.item) return response.interactionId;
+  if (response.outcome === 'step' && response.step !== 'order' && response.item) return response.interactionId;
+  return undefined;
+}
+
 export function AssistantMessage({
   feedbackToken,
   response,
@@ -49,6 +57,9 @@ export function AssistantMessage({
   exchangeStepSuperseded,
   exchangeActionsLocked,
   purchaseActionsLocked,
+  switchActionsLocked,
+  switchProposalCurrent,
+  switchSourceLocked,
   exchangeNote,
   exchangeCardState,
   messageId,
@@ -75,6 +86,9 @@ export function AssistantMessage({
   /** 人工接管或本页已有在途请求：换货卡片与确认入口全部暂停。 */
   exchangeActionsLocked?: boolean;
   purchaseActionsLocked?: boolean;
+  switchActionsLocked?: boolean;
+  switchProposalCurrent?: boolean;
+  switchSourceLocked?: boolean;
   /** 当前换货原因卡的选填说明交互，由页面按 interactionId 提供。 */
   exchangeNote?: ExchangeNoteInteraction;
   /** 页面按完整消息列表推导的卡片生命周期。 */
@@ -173,6 +187,17 @@ export function AssistantMessage({
     );
   }
 
+  if (response.status === 'after_sales_switch') {
+    return (
+      <AfterSalesSwitchMessage
+        response={response}
+        onSend={onSend}
+        onAction={onAction}
+        disabled={switchActionsLocked || (response.outcome === 'proposal' && !switchProposalCurrent)}
+      />
+    );
+  }
+
   // 改地址：交给 AddressFlowMessage 按办理结果渲染。
   if (response.status === 'address_flow') {
     return (
@@ -181,37 +206,59 @@ export function AssistantMessage({
   }
 
   if (response.status === 'return_flow') {
+    const source = switchReference(response);
     return (
-      <ReturnFlowMessage
-        response={response}
-        current={returnCurrent}
-        pending={returnPending}
-        traceId={traceId}
-        onAction={onAction}
-        onClaim={onClaim}
-        claimPending={claimPending}
-        onHandoff={() => onSend('转人工')}
-        onSubmissionStatusChange={onReturnSubmissionStatusChange}
-      />
+      <>
+        <ReturnFlowMessage
+          response={response}
+          current={returnCurrent}
+          pending={returnPending}
+          traceId={traceId}
+          onAction={onAction}
+          onClaim={onClaim}
+          claimPending={claimPending}
+          onHandoff={() => onSend('转人工')}
+          onSubmissionStatusChange={onReturnSubmissionStatusChange}
+        />
+        {source && returnCurrent && !switchSourceLocked && (
+          <AfterSalesSwitchControls
+            operation="return"
+            reference={source}
+            disabled={switchActionsLocked}
+            onAction={onAction}
+          />
+        )}
+      </>
     );
   }
 
   // 其余状态：交给 ExchangeFlowMessage 按换货办理结果渲染。
+  const source = switchReference(response);
   return (
-    <ExchangeFlowMessage
-      response={response}
-      onSend={onSend}
-      onAction={onAction}
-      onClaim={onClaim}
-      claimPending={claimPending}
-      traceId={traceId}
-      onProcess={onProcess}
-      stepSuperseded={exchangeStepSuperseded}
-      actionsLocked={exchangeActionsLocked}
-      note={exchangeNote}
-      cardState={exchangeCardState}
-      messageId={messageId}
-      onExchangeSubmissionChange={onExchangeSubmissionChange}
-    />
+    <>
+      <ExchangeFlowMessage
+        response={response}
+        onSend={onSend}
+        onAction={onAction}
+        onClaim={onClaim}
+        claimPending={claimPending}
+        traceId={traceId}
+        onProcess={onProcess}
+        stepSuperseded={exchangeStepSuperseded}
+        actionsLocked={exchangeActionsLocked}
+        note={exchangeNote}
+        cardState={exchangeCardState}
+        messageId={messageId}
+        onExchangeSubmissionChange={onExchangeSubmissionChange}
+      />
+      {source && exchangeCardState === 'active' && !switchSourceLocked && (
+        <AfterSalesSwitchControls
+          operation="exchange"
+          reference={source}
+          disabled={switchActionsLocked}
+          onAction={onAction}
+        />
+      )}
+    </>
   );
 }

@@ -491,29 +491,28 @@ it('写入前超时跨至第 8 天后显示已逾期，原操作也不能首次�
   expect(counts()).toEqual({ returns: 0, exchanges: 0 });
 });
 
-it('结果未知且摘要超过十分钟后须重新申报，旧确认不能写入', async () => {
+it('已授权退货跨过有效期仍保留原操作，旧确认不能首次写入', async () => {
   const owner = await claim();
-  const { confirmationId } = await preview(owner);
+  const { confirmationId, interactionId } = await preview(owner);
   timeOutBeforeWrite = true;
   expect((await returnConfirm(owner.cookie, confirmationId)).json()).toMatchObject({ status: 'result_unknown' });
   now += 10 * 60 * 1000;
+  const pending = { status: 'return_flow', outcome: 'pending', confirmationId };
+  for (const action of [
+    { type: 'return_resume' },
+    { type: 'return_start' },
+    { type: 'return_cancel', interactionId },
+    { type: 'return_declaration', interactionId, value: 'complete' }
+  ]) {
+    expect((await post('/api/chat', { action }, owner.cookie)).json()).toMatchObject(pending);
+  }
   timeOutBeforeWrite = false;
-  const resumed = (await post('/api/chat', { action: { type: 'return_resume' } }, owner.cookie)).json<{
-    interactionId: string;
-  }>();
-  expect(resumed).toMatchObject({ status: 'return_flow', outcome: 'step', step: 'declaration' });
   expect((await returnConfirm(owner.cookie, confirmationId)).json()).toMatchObject({
     status: 'rejected', reason: 'confirmation_unavailable'
   });
+  expect(attemptedOperationIds).toEqual([attemptedOperationIds[0], attemptedOperationIds[0]]);
+  expect((await post('/api/chat', { action: { type: 'return_resume' } }, owner.cookie)).json()).toMatchObject(pending);
   expect(counts()).toEqual({ returns: 0, exchanges: 0 });
-
-  const freshSummary = (await post('/api/chat', {
-    action: { type: 'return_declaration', interactionId: resumed.interactionId, value: 'complete' }
-  }, owner.cookie)).json<{ confirmationId: string }>();
-  expect(freshSummary).toMatchObject({ outcome: 'summary' });
-  expect(freshSummary.confirmationId).not.toBe(confirmationId);
-  expect((await returnConfirm(owner.cookie, freshSummary.confirmationId)).json()).toMatchObject({ status: 'submitted' });
-  expect(counts()).toEqual({ returns: 1, exchanges: 0 });
 });
 
 it('本人从当前摘要明确确认，经真实内网 MCP 创建一笔退货并返回原回执', async () => {

@@ -1,6 +1,6 @@
 # ShopCare Agent 成品路线图
 
-更新于 2026-12-23。已确认以完整电商客服体验为主线，在实际场景中复用 Agent 能力。下列里程碑、开发顺序和指标为建议，具体范围以各 Change 为准。完整产品边界见[产品目标与验收基线](product-scope.md)。
+更新于 2026-12-29。已确认以完整电商客服体验为主线，在实际场景中复用 Agent 能力。下列里程碑、开发顺序和指标为建议，具体范围以各 Change 为准。完整产品边界见[产品目标与验收基线](product-scope.md)。
 
 ## 成品要能演示什么
 
@@ -20,7 +20,7 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 
 ### V2.0 知识运营和质量改进
 
-运营人员可发布或回滚一版政策，核对索引、引用和反馈变化。维护者能区分理解、召回、精排、入模、生成和工具执行问题，按同题结果比较质量、延迟和成本。重复出现的维护操作再集中到运营页面。独立向量库、知识图谱和编排框架均须用具体场景证明收益。
+运营人员可发布或回滚一版政策，核对索引、引用和反馈变化。维护者能区分理解、召回、精排、入模、生成和工具执行问题，按同题结果比较质量、延迟和成本。重复出现的维护操作再集中到运营页面。独立向量库先完成工程落地并独立评测；知识图谱和编排框架仍须用具体场景证明收益。
 
 ## 当前基线
 
@@ -28,12 +28,12 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 | --- | --- | --- |
 | 问答与知识 | [政策混合检索](specs/hybrid-policy-retrieval/spec.md)、[多诉求问答](specs/multi-intent-policy-qa/spec.md)、[商品资料与联合问答](specs/product-knowledge-qa/spec.md) | 整句问答为主。商品走 CSV 导入与 SQLite 查询，政策向量默认在进程内检索，本机可选 [Milvus](specs/policy-vector-store/spec.md) |
 | 对话与人工 | [意图路由](specs/support-intent-routing/spec.md)、[多轮流程](specs/reusable-support-flows/spec.md)、[人工接待](specs/support-handoff/spec.md)、[SSE](specs/support-chat-streaming/spec.md) | 已支持办理进度和人工交接。[会话记忆](changes/archive/2026-12-17-add-conversation-memory/verification.md)已验收归档，单问 P95 超预算按本次例外记录。复杂政策条件继承另行验证 |
-| 订单与写入 | [查单](specs/visitor-order-query/spec.md)、[换货](specs/visitor-exchange-request/spec.md)、[退货](specs/visitor-return-request/spec.md) | MCP 支持订单查询和已确认的退货提交。[示例订单](../src/server/demo-session/repository.ts)的商品固定为双肩包，目前不能完整演示从耳机咨询到对应订单退货 |
+| 订单与写入 | [查单](specs/visitor-order-query/spec.md)、[换货](specs/visitor-exchange-request/spec.md)、[退货](specs/visitor-return-request/spec.md) | MCP 支持订单查询和已确认的退货提交。[示例会话](../src/server/demo-session/repository.ts)可领取近期双明细单和历史单。从耳机咨询可查看本人购买并选定明细。多商品已签收归档，实际部署版本按环境核对 |
 | 工程保障 | [护栏](specs/conversation-guardrails/spec.md)、[评测](specs/support-evaluation-baseline/spec.md)、[追踪](specs/support-tracing/spec.md)、[缓存](changes/archive/2026-12-08-add-policy-answer-cache/proposal.md) | 固定样例、真实服务评测和线上表现分别记录。部署验收按实际镜像与环境核对 |
 
 **最近一次策略决定**（本地提交 `ab59452`）。简化链路普通政策精排上限由 5 提至 10，回答模型仍最多接收 5 条。24 道独立多政策题中，答全且引全从 20/24 到 22/24，3 道改善、1 道退步。精排 P95 从 161 ms 到 341 ms。日常组仍为 22/24。商品联合组仍为 10/12，保留精排 5 条、成功时入模最多 3 条政策。以上为真实服务离线对照，样本有限。服务器版本单独核对。
 
-**2026-12-23 · 上下文改写采用 B**。[add-contextual-query-rewrite](changes/archive/2026-12-24-add-contextual-query-rewrite/proposal.md)经用户确认正式采用 B（仅改写）为生产默认：满足同页有效唯一锚点与明确跨主题短问时使用改写问召回，未触发或失效沿用 A 原问；A 保留回退与评测基线，C 保留双查询对照能力、暂不默认启用，后续引入 LLM Query Rewrite 时再评估。依据隔离边界修复后的独立留出集 v2 复测：完整对话（质量分母 29）答全且引全 29/29、首条引用命中 89.7%、误继承 0/12；目标追问答全且引全 12/12、首条引用命中 91.7%、误继承 0/6；向量编码低于 C。目标质量分母 12、澄清 4、误继承 6 不足 20，未重跑未校准裁判与受控错误鲁棒性；不宣称所有原冻结门槛通过，历史报告、冻结标准和评分不改不追溯。
+**2026-12-23 · 上下文改写采用 B**。现状及后续复评见[交付顺序](#交付顺序)，采用边界见[产品决定](product-scope.md#决策记录)，数据与统计例外见[留出集 v2 复盘](../docs/evaluation/experiments.md#case10)。
 
 ## 近期工程计划
 
@@ -48,20 +48,23 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 
 ## 交付顺序
 
-业务第 1 项会话记忆已交付并归档。接续的检索性能专项已通过工程验收并归档。真实服务对照与隔离容器演练尚未执行，预计算暂不启用。下表编号仅表示业务线内部顺序。按[项目交付约定](../AGENTS.md#规格与交付)分级，在方案中一并列明范围、验证、必要的预算和工单安排。业务第 2、3 项在近期工程计划完成后可并行。
+业务第 1 项会话记忆已交付并归档。接续的检索性能专项已通过工程验收并归档。真实服务对照与隔离容器演练尚未执行，预计算暂不启用。按[产品验收基线](product-scope.md#按影响选择验证范围)选择验证范围，在方案中一并列明范围、验证、必要的预算和工单安排。向量库工程及合成基准已归档，电商领域扩展也已签收归档；后续实施另行授权。
 
 | 顺序 | 拟议 Change | 用户效果与实现范围 | 验收重点 |
 | --- | --- | --- | --- |
 | 1 | [add-conversation-memory](specs/conversation-memory/spec.md) | 同页记住最近确认的 SKU 和有依据的话题，按家族换款、纠正、清空与过期 | 维持原业务标签，不新增模型调用。验证误继承、跨页隔离和公共缓存绕过，不跨轮认定个案条件 |
 | 1 后专项 | [precompute-policy-vectors](changes/archive/2026-12-17-precompute-policy-vectors/proposal.md) | 发布前计算公开政策向量，启用后每次向量检索只编码顾客问题 | 对照实际调用、精排前召回、首段和整轮耗时。验证引用与答案质量、故障降级和同版回滚 |
-| 2 | [add-contextual-query-rewrite](changes/archive/2026-12-24-add-contextual-query-rewrite/proposal.md) | 已由用户确认采用 B（仅改写）为生产默认：用枚举槽位补全明确的退换货追问，未触发或失效回退 A。A 保留回退与评测基线，C 保留双查询加权融合的对照能力、暂不默认启用，后续引入 LLM Query Rewrite 时再评估。 | 非评测请求默认 B，核对原问保留、答全与引用、误继承、回退、隔离、缓存与调用预算；采用依据和小样本例外按 Change 记录，保留历史评测不改分 |
+| 2 | [add-contextual-query-rewrite](changes/archive/2026-12-24-add-contextual-query-rewrite/proposal.md) | 已归档，默认采用 B。C 双查询等待模型改写或更大独立样本再复评。 | 非评测请求默认 B，核对原问保留、答全与引用、误继承、回退、隔离、缓存与调用预算；采用依据和小样本例外按 Change 记录，保留历史评测不改分 |
 | 2 后专项 | [harden-agent-security-guardrails](changes/archive/2026-12-25-harden-agent-security-guardrails/proposal.md) | 已归档。默认在同次分类中执行安全判断，保留 B0 回滚，补强材料隔离与输出保护 | 分开核对模型检出、服务端阻断、敏感内容泄漏、正常误拒和延迟 |
 | 2a | [add-chitchat-and-complaint-routing](changes/archive/2026-12-25-add-chitchat-and-complaint-routing/proposal.md) | 安全专项确定分类契约后，支持寒暄、能力介绍与投诉引导。混合表达优先解决业务 | 对照业务误分、投诉误建单、办理接续与模型调用 |
 | 2b | [add-emotion-aware-response](changes/archive/2026-12-26-add-emotion-aware-response/proposal.md) | 已归档。同次分类的当轮情绪 B 为生产默认，仅调整回复措辞，情绪 A 可独立回退 | 复用真机 A/B 与盲评，验收生产装配、回退、业务等价与当轮隔离 |
 | 2c | [add-vector-store](changes/archive/2026-12-26-add-vector-store/proposal.md) | 已归档。政策向量默认 Memory，本机可选 Milvus，支持 FLAT 与 HNSW | 已验证只读权限、版本发布、回滚、在途保护、故障降级与严格评测。规模收益另行评估 |
 | 2d | [benchmark-vector-store](changes/archive/2026-12-27-benchmark-vector-store/proposal.md) | 已归档。用 1 万和 10 万条合成向量比较 Memory、FLAT 与 HNSW | [实测报告](changes/archive/2026-12-27-benchmark-vector-store/records/benchmark-results.md)记录召回、性能与资源取舍，生产默认继续使用 Memory |
 | 3 | [expand-commerce-domain](changes/archive/2026-12-28-expand-commerce-domain/proposal.md) | 让访客拥有多笔合成订单，明细关联 SKU 和售后记录，可从咨询找到本人购买的商品 | 无匹配、一笔、多笔、历史订单、跨访客隔离。换咨询型号不换办理对象 |
-| 4 | `expand-order-mcp-tools` | 根据已授权订单明细查状态、售后记录和适用资格 | 对照服务端业务规则，工具只返回必要数据。超时或无权限时不推断资格 |
+| 3 后专项 | [eliminate-lint-errors-and-enforce-gate](changes/archive/2026-12-28-eliminate-lint-errors-and-enforce-gate/workflow.md#交付与归档) | 已交付归档。统一 `pnpm lint` 检查源码、测试和脚本，作为本地与 CI 门禁 | 三组零错误，检查故障阻断，保留历史警告及覆盖证据 |
+| 文档专项 | [reorganize-project-documentation](changes/archive/2026-12-29-reorganize-project-documentation/verification.md#8-交付与归档) · [前轮归档](changes/archive/2026-12-28-reorganize-project-documentation/verification.md#交付与归档) | 已签收归档。首页按任务引路，文档按用途分组，根指令精简，保留旧书签 | AC1–AC14 覆盖导航、内容保全、只读引用检查和[更新日志](../CHANGELOG.md)的升级与发布归属 |
+| 3a | [switch-active-after-sales-flow](changes/archive/2026-12-29-switch-active-after-sales-flow/workflow.md#交付与归档) | 已签收归档。同一明细可在退货和换货间切换，同类办理可另选本人明细，顾客确认后生效 | 已核对原进度保留、旧确认失效、跨访客拒绝、重复与并发、未决授权和人工暂停保护 |
+| 4 | [expand-order-mcp-tools](changes/archive/2026-12-29-expand-order-mcp-tools/workflow.md#交付与归档) | 已交付归档。可信服务可读取获授权明细的售后状态并初筛退换货资格 | 核验归属、时限与只读快照。超时或无权限时不推断资格，提交由原流程独立复核 |
 | 5 | `add-agent-tool-planning` | 为「看一下上周买的耳机还能不能退」组合只读查询 | 先有可复现的固定步骤基线，再比较工具选择、参数、调用数和任务完成率。限制步数与耗时，写操作保留明确确认 |
 | 6 | `refine-business-execution` | 选定明细后继续原办理，支持插问、转人工、恢复与重试 | 核对摘要、订单明细、资格变化、重复确认与回执。复用现有 Flow，仅补实测缺口 |
 
@@ -75,6 +78,9 @@ V1.0 的完成依据是这些分支能在同一部署版本上演示，附有独
 | 运营需要频繁更新政策或说明书 | `add-knowledge-ingestion-pipeline` 与知识管理页面 | 结构切分、增删改、重复导入、索引一致性、失败回滚和原文定位。商品主数据保留 CSV |
 | 复杂问题反复漏掉同类条款 | `add-adaptive-policy-retrieval` | 最多补检一次，对照答全率、无依据误答、触发比例、P95 和成本 |
 | 现有流程难以处理多步分支与中断 | 在工具编排试验中对照 LangGraph | 比较恢复正确性、额外调用、维护成本与现有 Flow 兼容性 |
+| 商品语义检索有明确需求 | `add-product-semantic-retrieval` | 单独规划商品召回、型号消歧与质量对照，不阻塞向量库和基准 |
+| 需要独立监控向量服务运行状态 | `add-vector-store-observability`（Prometheus + Grafana） | 单独规划指标、仪表盘及运维边界，不阻塞向量库和基准 |
+| 需要降低外部检索服务依赖（低优先级） | `add-local-embedding-provider`，评估自部署 Embedding 与 Rerank | 在 4 核 4 GB、Memory 检索条件下，先对比云端与本地向量编码（可选 ONNX），再分别评估云端重排、本地重排和关闭重排。按召回、引用、回答质量、P95、资源峰值与成本决定是否采用 |
 | 配件兼容性或保修关系需要多跳查询 | `add-knowledge-graph-retrieval`，对照 Neo4j | 先验证关联数据和 SQL 基线，再比较关系覆盖、出处和维护成本 |
 | 真实调用显示延迟、成本或可用性问题 | `optimize-model-serving` | 每次只改变一个变量，分组对照质量、首段正文与整轮 P95、每次成功任务成本和故障恢复 |
 | 多政策引用的高召回回答使下一轮追问缺少唯一锚点（真机 2/8 目标轮 `invalid_anchor` 回退原问） | `add-primary-aspect-anchor`（从多政策引用中提取主咨询维度作为页级锚点） | 对照追问继承率、误继承与生成提示差异；保持单锚点保守降级作为基线。单独立项与独立留出验证，不在 `add-contextual-query-rewrite` 实现 |

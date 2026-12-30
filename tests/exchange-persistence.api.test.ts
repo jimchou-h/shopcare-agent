@@ -589,27 +589,33 @@ describe('失效与消费后的摘要不再保留说明（P2 #139/#142）', () =
       expect(summaryOf(editedSummary.confirmationId)).toMatchObject({ reason_note: null });
       expect(summaryOf(editedSummary.confirmationId).superseded_at).not.toBeNull();
 
-      // 3. 旧预览入口替换摘要：同一订单的旧摘要清空说明，新摘要保存新说明。
+      // 3. 独立预览不能替换聊天摘要。明确取消后，首份独立摘要仍可被下一份独立摘要替换并清除说明。
       const replaced = await harness.claim();
       const replacedSummary = await reachNotedSummary(app, replaced.cookie);
       const previous = summaryOf(replacedSummary.confirmationId);
       const db = new DatabaseSync(harness.databasePath);
       try {
         const store = createExchangeStore(db);
-        store.replacePreview({
+        const input = {
           tokenHash: previous.token_hash,
           visitorId: previous.visitor_id,
           orderId: previous.order_id,
-          reason: 'quality',
+          reason: 'other' as const,
           declaration: DECLARATION,
           now: START + 1000,
-          reasonNote: 'SYNTH-MARK-P2-替换说明'
-        });
+          reasonNote: note
+        };
+        expect(store.replacePreview(input)).toBeNull();
+        expect(summaryOf(replacedSummary.confirmationId)).toMatchObject({ reason_note: note, superseded_at: null });
+        expect((await ask(app, '取消换货', replaced.cookie)).json()).toMatchObject({ outcome: 'cancelled' });
+        const independent = store.replacePreview(input);
+        expect(independent).not.toBeNull();
+        expect(store.replacePreview({ ...input, reasonNote: 'SYNTH-MARK-P2-替换说明' })).not.toBeNull();
+        expect(summaryOf(independent!.confirmationId)).toMatchObject({ reason_note: null });
+        expect(summaryOf(independent!.confirmationId).superseded_at).not.toBeNull();
       } finally {
         db.close();
       }
-      expect(summaryOf(replacedSummary.confirmationId)).toMatchObject({ reason_note: null });
-      expect(summaryOf(replacedSummary.confirmationId).superseded_at).not.toBeNull();
       expect(read<{ reason_note: string | null }>(
         'SELECT reason_note FROM exchange_summaries WHERE reason_note IS NOT NULL'
       )).toContainEqual({ reason_note: 'SYNTH-MARK-P2-替换说明' });

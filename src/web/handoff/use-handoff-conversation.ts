@@ -105,7 +105,7 @@ conversation: { ...value.conversation, ticket, messages },
       }
     }
 
-    void connect();
+    connect();
     return () => {
       controller.abort();
       source?.close();

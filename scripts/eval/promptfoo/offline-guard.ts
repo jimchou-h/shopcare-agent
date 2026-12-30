@@ -18,7 +18,9 @@ export function installOfflineFetchGuard(mode: 'fixture' | 'real'): void {
   installed = true;
   const original = globalThis.fetch;
   globalThis.fetch = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> => {
-    const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    let raw: string;
+    if (typeof input === 'string') raw = input;
+    else raw = input instanceof URL ? input.href : input.url;
     let url: URL;
     try {
       url = new URL(raw);

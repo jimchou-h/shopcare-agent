@@ -277,19 +277,11 @@ export function createHandoffClassifier(options: HandoffClassifierOptions) {
     if (!parsed.success) {
       throw new DeepSeekError('invalid_response');
     }
-    const intent: IntentName | undefined =
-      parsed.data.intent ??
-      (parsed.data.decision === 'handoff'
-        ? 'handoff'
-        : parsed.data.decision === 'continue_route'
-          ? 'policy'
-          : parsed.data.decision === 'clarify'
-            ? 'clarify'
-            : undefined);
-    if (!intent) {
-      throw new DeepSeekError('invalid_response');
-    }
-    return intent;
+    if (parsed.data.intent) return parsed.data.intent;
+    if (parsed.data.decision === 'handoff') return 'handoff';
+    if (parsed.data.decision === 'continue_route') return 'policy';
+    if (parsed.data.decision === 'clarify') return 'clarify';
+    throw new DeepSeekError('invalid_response');
   }
 
   return (safetyEnabled

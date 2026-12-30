@@ -127,7 +127,8 @@ describe('通用客服流程运行器', () => {
   });
 
   it('恢复时没有可展示结果则轮换交互标识并重问当前步骤', () => {
-    const currentStore = makeStore(makeProgress({ step: 'second', interactionId: 'old' }));
+    const progress = makeProgress({ step: 'second', interactionId: 'old', revision: 'original-revision' });
+    const currentStore = makeStore(progress);
     const reprompt = vi.fn(() => notice('reprompt'));
     const definition = makeDefinition({
       detectIntent: (question) => (question === '恢复' ? 'resume' : null),
@@ -137,7 +138,7 @@ describe('通用客服流程运行器', () => {
     const result = runFlow({ question: '恢复' }, makeDeps(currentStore), definition);
 
     expect(result).toMatchObject({ message: 'reprompt' });
-    expect(currentStore.rotateInteraction).toHaveBeenCalledWith(SESSION.visitorId, 1000);
+    expect(currentStore.rotateInteraction).toHaveBeenCalledWith(SESSION.visitorId, 1000, progress);
     expect(reprompt).toHaveBeenCalledWith(
       expect.objectContaining({
         progress: expect.objectContaining({ interactionId: 'int-rotated' })
@@ -148,8 +149,10 @@ describe('通用客服流程运行器', () => {
   it('恢复或取消但没有进行中的办理时给出统一提示', () => {
     const currentStore = makeStore(null);
     const definition = makeDefinition({
-      detectIntent: (question) =>
-        (question === '恢复' ? 'resume' : question === '取消' ? 'cancel' : null)
+      detectIntent: (question) => {
+        if (question === '恢复') return 'resume';
+        return question === '取消' ? 'cancel' : null;
+      }
     });
 
     expect(runFlow({ question: '恢复' }, makeDeps(currentStore), definition)).toMatchObject({
@@ -172,12 +175,12 @@ describe('通用客服流程运行器', () => {
     const result = runFlow({ question: '取消' }, makeDeps(currentStore), definition);
 
     expect(result).toMatchObject({ message: 'cancelled' });
-    expect(currentStore.cancel).toHaveBeenCalledWith(SESSION.visitorId, 1000);
+    expect(currentStore.cancel).toHaveBeenCalledWith(SESSION.visitorId, 1000, makeProgress());
     expect(onCancel).toHaveBeenCalledOnce();
   });
 
-  it('已有业务回执时优先返回回执并清理进度', () => {
-    const currentStore = makeStore(makeProgress());
+  it('发起请求读回已有回执时保留另一笔办理的进度', () => {
+    const currentStore = makeStore(makeProgress({ orderId: 'SC-000000000002', revision: 'another-flow-revision' }));
     const definition = makeDefinition({
       detectIntent: (question) => (question === '开始' ? 'start' : null),
       findCompleted: () => notice('receipt')
@@ -187,7 +190,20 @@ describe('通用客服流程运行器', () => {
 
     expect(result).toMatchObject({ message: 'receipt' });
     expect(currentStore.start).not.toHaveBeenCalled();
-    expect(currentStore.clear).toHaveBeenCalledWith(SESSION.visitorId);
+    expect(currentStore.clear).not.toHaveBeenCalled();
+  });
+
+  it('恢复已完成的办理时只清理本轮读取到的进度', () => {
+    const progress = makeProgress({ step: 'confirmation', revision: 'completed-revision' });
+    const currentStore = makeStore(progress);
+    const definition = makeDefinition({
+      detectIntent: (question) => (question === '恢复' ? 'resume' : null),
+      findCompleted: () => notice('receipt')
+    });
+
+    expect(runFlow({ question: '恢复' }, makeDeps(currentStore), definition))
+      .toMatchObject({ message: 'receipt' });
+    expect(currentStore.clear).toHaveBeenCalledWith(SESSION.visitorId, progress);
   });
 
   it('不属于本流程的结构化动作交回分发链', () => {

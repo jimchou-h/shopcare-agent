@@ -8,7 +8,7 @@ import {
 } from '../../shared/chat';
 import { FEEDBACK_TOKEN_HEADER, feedbackTokenSchema } from '../../shared/feedback';
 import type { ReturnFlowAction } from '../../shared/returns';
-import { isPurchaseAction, type PurchaseAction } from '../../shared/purchases';
+import { isPurchaseAction, type AfterSalesSwitchAction, type PurchaseAction } from '../../shared/purchases';
 import {
   CHAT_ANSWER_STREAM_HEADER,
   CHAT_STREAM_ACCEPT,
@@ -26,7 +26,8 @@ export type ChatFlowAction =
   | ExchangeFlowAction
   | AddressFlowAction
   | ReturnFlowAction
-  | PurchaseAction;
+  | PurchaseAction
+  | AfterSalesSwitchAction;
 
 /** 一次请求要么是文本问题，要么是绑定当前步骤的结构化动作。 */
 export type ChatRequestPayload =
@@ -42,6 +43,9 @@ export type ChatMessage =
       question: string;
       /** 终态到达前同一条消息先占位；只有已通过校验的响应才写入 response。 */
       response?: ChatResponse;
+      /** 同一页面只把首次可见的切换结果作为草稿生命周期的起点。 */
+      switchTransition?: boolean;
+      decidedProposalId?: string;
       feedbackToken?: string;
       streamedAnswer?: string;
       draftRevision?: number;
@@ -88,6 +92,7 @@ export function useChat() {
   const cancelCurrent = useRef<(() => void) | null>(null);
   // 序号：nextId 统一分配消息 id，保证后追加的消息排在会话末尾。
   const nextId = useRef(0);
+  const visibleSwitches = useRef(new Set<string>());
 
   // 卸载中止：组件销毁时取消在途请求，避免对已卸载组件更新状态。
   useEffect(() => () => activeRequest.current?.abort(), []);
@@ -117,7 +122,11 @@ export function useChat() {
     // 已由上面的互斥保证没有在途请求，这里直接建立本轮唯一的中止器。
     const controller = new AbortController();
     activeRequest.current = controller;
-    const purchaseAction = 'action' in payload && isPurchaseAction(payload.action) ? payload.action : undefined;
+    const action = 'action' in payload ? payload.action : undefined;
+    const purchaseAction = isPurchaseAction(action) ? action : undefined;
+    const decidedProposalId = action?.type === 'after_sales_switch_confirm' || action?.type === 'after_sales_switch_keep'
+      ? action.proposalId
+      : undefined;
     if (!purchaseAction) invalidatePurchaseCard();
 
     // 用户消息：只有用户主动发起的轮次才追加气泡，重试沿用原问题不重复追加。
@@ -147,8 +156,9 @@ export function useChat() {
           (response.status === 'purchase_query' && response.outcome === 'matches')) {
         setPurchaseCardId(pendingId);
       } else if (purchaseAction?.type === 'purchase_select' &&
-          (response.status === 'return_flow' || response.status === 'exchange_flow') &&
-          ['step', 'summary', 'pending'].includes(response.outcome)) {
+          ((response.status === 'after_sales_switch' && ['proposal', 'unavailable'].includes(response.outcome)) ||
+            ((response.status === 'return_flow' || response.status === 'exchange_flow') &&
+              ['step', 'summary', 'pending'].includes(response.outcome)))) {
         invalidatePurchaseCard();
       }
       // 有正文流时等最后一段字显示完，其他终态随结果立即清除本轮输入。
@@ -156,11 +166,33 @@ export function useChat() {
         (response.status === 'answered' || response.status === 'multi_policy');
       const eligible = token && feedbackTokenSchema.safeParse(token).success &&
         ['answered', 'multi_policy', 'insufficient_evidence'].includes(response.status);
-      setMessages((current) => current.map((item) => (
-        item.id === pendingId && item.role === 'assistant'
-          ? { ...item, response, ...(eligible ? { feedbackToken: token } : {}), process: finalProcess, draftRevision: waitForText ? options.draftRevision : undefined }
-          : item
-      )));
+      let progress: ChatResponse | undefined;
+      let switchTransition = false;
+      if (response.status === 'after_sales_switch' && response.outcome === 'switched' &&
+          !visibleSwitches.current.has(response.proposalId)) {
+        visibleSwitches.current.add(response.proposalId);
+        progress = response.progress;
+        switchTransition = response.firstWrite || progress !== undefined;
+      }
+      const next: ChatMessage[] = progress ? [{
+        id: ++nextId.current, role: 'assistant', question: submittedQuestion, response: progress
+      }] : [];
+      setMessages((current) => [
+        ...current.map((item) => (
+          item.id === pendingId && item.role === 'assistant'
+            ? {
+              ...item,
+              response,
+              ...(eligible ? { feedbackToken: token } : {}),
+              ...(switchTransition ? { switchTransition } : {}),
+              ...(decidedProposalId ? { decidedProposalId } : {}),
+              process: finalProcess,
+              draftRevision: waitForText ? options.draftRevision : undefined
+            }
+            : item
+        )),
+        ...next
+      ]);
       if (!waitForText) clearSubmittedDraft(options.draftRevision);
       setStatus('idle');
     }
@@ -428,15 +460,17 @@ export function useChat() {
         setStatus('invalid');
         return;
       }
-      void ask({ question, policyResponseVersion: 2 }, question, { appendUser: true, draftRevision: editor.revision });
+      ask({ question, policyResponseVersion: 2 }, question, {
+        appendUser: true, draftRevision: editor.revision
+      });
     },
     /** 文本快捷回复直接作为下一轮问题提交，不覆盖输入框中的草稿。 */
     send(question: string) {
-      void ask({ question, policyResponseVersion: 2 }, question, { appendUser: true });
+      ask({ question, policyResponseVersion: 2 }, question, { appendUser: true });
     },
     /** 步骤按钮提交结构化动作；显示文本只用于会话记录。 */
     sendAction(action: ChatFlowAction, label: string) {
-      void ask({ action }, label, { appendUser: true });
+      ask({ action }, label, { appendUser: true });
     },
     /**
      * 只重试顾客点击的那一条失败消息：按消息 id 取回发送时保存的原载荷，
@@ -461,7 +495,9 @@ export function useChat() {
         return;
       }
       setMessages((current) => current.filter((message) => message.id !== failure.id));
-      void ask(failure.payload, failure.question, { appendUser: false, draftRevision: failure.draftRevision });
+      ask(failure.payload, failure.question, {
+        appendUser: false, draftRevision: failure.draftRevision
+      });
     }
   };
 }

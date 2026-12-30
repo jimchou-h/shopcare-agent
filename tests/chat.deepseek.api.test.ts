@@ -42,8 +42,8 @@ async function askWith(
 
 function generatorReturning(generation: DeepSeekGeneration | Error) {
   return {
-    generate: vi.fn(
-      async (_input: { question: string; candidates: readonly EvidenceCandidate[] }) => {
+    generate: vi.fn<DeepSeekGenerator['generate']>(
+      async () => {
         if (generation instanceof Error) {
           throw generation;
         }

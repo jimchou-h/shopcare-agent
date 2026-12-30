@@ -218,13 +218,21 @@ describe('办理与人工接管：咨询焦点不改变业务状态', () => {
       const otherTarget = await findPurchases('L1 Pro');
       expect(otherTarget.orderId).toBe(firstTarget.orderId);
       expect(otherTarget.itemId).not.toBe(firstTarget.itemId);
-      expect((await post('/api/chat', { action: otherTarget })).json()).toMatchObject({
-        status: 'purchase_query', outcome: 'active_flow'
+      const proposal = (await post('/api/chat', { action: otherTarget })).json<ChatResponse>();
+      expect(proposal).toMatchObject({
+        status: 'after_sales_switch',
+        outcome: 'proposal',
+        sourceFlow: { operation: 'exchange', orderId: firstTarget.orderId, item: { itemId: firstTarget.itemId } },
+        targetFlow: { operation: 'exchange', orderId: otherTarget.orderId, item: { itemId: otherTarget.itemId } }
       });
+      const keep = { type: 'after_sales_switch_keep', proposalId: fieldOf(proposal, 'proposalId') };
+      expect((await post('/api/chat', { action: keep })).json()).toMatchObject({ outcome: 'kept' });
       const refreshed = await harness.issueContext(cookie);
       const refreshPage = { contextId: refreshed.contextId, cookie };
       expect(await harness.ask('继续换货', refreshPage)).toMatchObject({
-        outcome: 'summary', confirmationId: oldConfirmation, summary: { item: { itemId: firstTarget.itemId } }
+        outcome: 'summary',
+        confirmationId: oldConfirmation,
+        summary: { item: { itemId: firstTarget.itemId }, reasonNote: '合成换货说明' }
       });
       expect(await harness.ask('确认', refreshPage)).toMatchObject({ outcome: 'notice', message: expect.stringContaining('确认提交') });
       const ticket = await harness.ask('转人工', refreshPage);

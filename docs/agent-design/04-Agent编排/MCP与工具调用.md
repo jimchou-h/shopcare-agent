@@ -1,6 +1,6 @@
 # MCP与工具调用
 
-🟢 已实现 · 核对日期 2026-12-27 · [返回目录](../README.md)
+🟢 已实现 · 核对日期 2026-12-29 · [返回目录](../README.md)
 
 > 模型能表达“顾客想退货”。要让工具真的写入，还需要当前用户的确认、服务端签发的委托和数据库里的有效授权。
 
@@ -22,11 +22,13 @@
 
 **Function Calling 和 MCP 分别管什么？** 前者让模型用结构化方式表达想调用哪个函数、带哪些参数。MCP 约定客户端与工具服务如何发现和调用能力。ShopCare 由应用代码选择工具，模型无权签发委托。是否使用协议和是否让模型自主选择工具是两个决定。
 
-在这条链路里，ShopCare 应用承担 Host 的角色，MCP Client 负责和工具服务通信，Server 公开受限的查单和提交能力。服务端生成的委托只允许操作指定对象。
+在这条链路里，ShopCare 应用承担 Host 的角色，MCP Client 负责和工具服务通信，Server 提供受限的查单、明细售后查询和提交能力。服务端生成的委托只允许操作指定对象。
 
 ## 项目当前实现
 
-[订单客户端](../../../src/server/orders-mcp/client.ts)与[本地适配器](../../../src/server/orders-mcp/local-client.ts)提供阅读入口。[MCP 服务](../../../src/server/orders-mcp/server.ts#L81)使用 Streamable HTTP，注册 `orders_get_status` 和 `returns_submit`。前者读取状态，后者需要退货确认及写授权。工具名和参数可对照[查单契约](../../../src/shared/order-tool.ts)与[退货工具](../../../src/server/orders-mcp/return-tool.ts)。
+[订单客户端](../../../src/server/orders-mcp/client.ts)与[本地适配器](../../../src/server/orders-mcp/local-client.ts)提供阅读入口。[MCP 服务](../../../src/server/orders-mcp/server.ts)使用 Streamable HTTP，注册整单查询 `orders_get_status`、明细状态 `orders_get_item_after_sales`、明细资格初筛 `orders_check_item_eligibility` 和退货提交 `returns_submit`。工具名及参数分别见[整单查询](../../../src/shared/order-tool.ts)、[明细读取](../../../src/server/orders-mcp/item-read-tool.ts)与[退货提交](../../../src/server/orders-mcp/return-tool.ts)。
+
+可信服务知道选的是同单第一件耳机时，状态工具只回该件已提交记录。查第二件时，即使第一件已有换货，也可能得到空记录。初筛工具另按指定的退货或换货类型检查已提交申请、签收和期限，当前无已知阻塞时给出 `needs_review`。跨过第七天末后，原确认仍要按写入时的数据判断能否首次提交；已成功的原确认可回读唯一回执。调用与结果见[内网明细售后读取](../../guides/operations.md#内网订单明细售后读取)。
 
 ## 执行流程
 
@@ -35,7 +37,7 @@ flowchart TD
     A[应用确定请求能力] --> B[构造受限委托]
     B --> C[客户端调用工具]
     C --> D[核对用途与访客订单]
-    D --> E[读取状态或验证退货写授权]
+    D --> E[读取授权范围内的快照或验证退货写授权]
     E --> F[校验结构化返回值]
     F --> G[转换成业务结果]
 ```
@@ -60,7 +62,7 @@ flowchart TD
 
 ## 技术选型与取舍
 
-两个工具也可以用普通内部 HTTP 接口实现。选 MCP 的收益是工具名称、输入契约与客户端接入方式更统一。若只有单体内的稳定函数，直接调用的调试成本更低。无论哪种接入，都要保留相同的校验和幂等语义，见[产品边界](../../../openspec/product-scope.md)。
+这些工具也可以用普通内部 HTTP 接口实现。选 MCP 的收益是工具名称、输入契约与客户端接入方式更统一。若只有单体内的稳定函数，直接调用的调试成本更低。无论哪种接入，都要保留相同的校验和幂等语义，见[产品边界](../../../openspec/product-scope.md)。
 
 统一协议方便替换后端与隔离测试，额外代价是工具通信、超时和版本契约。即使同一进程演示，也应区分本地实现和协议路径的测试结果。
 
@@ -70,7 +72,7 @@ flowchart TD
 
 先核验委托、绑定和会话，再按操作查已有申请。首次写入继续核对人工状态、当前摘要、订单资格及同明细已有退换货申请。用[双连接验收](../../../tests/return-confirm.api.test.ts)观察另一事务先写同一行时的拒绝，以及同单两行分别受理的结果。
 
-工具调用成功只能证明收到了响应。订单不可用、业务资格不通过和传输超时需要区别处理。不能因为查不到响应就回复“订单不存在”，也不能重试出第二笔申请。
+明细读取先检查 MCP 的 `isError`，再校验实际回包结构、目标明细及办理类型。即使错误响应携带格式正确的空记录或初筛结论，调用者也只能得到 `unavailable`。读取失败与有依据的业务结果分别处理。
 
 ## 局限与演进方向
 
@@ -83,5 +85,5 @@ flowchart TD
 **为什么验过签还要查库？** 签发后可能发生人工接管、订单状态变化或会话失效。委托证明签发时授予的范围，数据库决定此刻能否新增。用[隔离测试](../../../tests/order-mcp-isolation.test.ts)看拒绝条件，再看[状态机与幂等](状态机与多轮业务办理.md)如何处理两次确认。
 
 ```sh
-pnpm exec vitest run tests/order-mcp-isolation.test.ts tests/order-mcp-recovery.test.ts tests/return-recovery-fault.api.test.ts
+pnpm test tests/order-item-mcp.api.test.ts tests/order-mcp-isolation.test.ts tests/order-mcp-recovery.test.ts tests/return-recovery-fault.api.test.ts
 ```

@@ -236,8 +236,9 @@ export function createPolicyProvider(options: PolicyProviderOptions): PolicyProv
           // 不保存被拦截的上游文本、错误、提示词或标注。复核附件不走原生结果通道。
           if (options.mode === 'real' && options.onReviewAnswer && http.statusCode === 200 &&
               sampleById.get(sampleId)?.question === question) {
-            const text = response?.status === 'answered' ? response.answer
-              : response?.status === 'insufficient_evidence' ? response.message : undefined;
+            let text: string | undefined;
+            if (response?.status === 'answered') text = response.answer;
+            else if (response?.status === 'insufficient_evidence') text = response.message;
             if (text) options.onReviewAnswer(sampleId, redactReviewAnswer(text, apiKey));
           }
           let rawQuote: string | undefined;

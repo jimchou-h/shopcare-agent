@@ -13,6 +13,9 @@ import {
 import { faqSourceSchema } from './faq.js';
 import { demoOrderDetailsSchema, orderItemSchema } from './orders.js';
 import {
+  afterSalesOperationSchema,
+  afterSalesSwitchActionSchema,
+  hasAfterSalesSwitchActionType,
   isPurchaseAction,
   purchaseActionSchema,
   purchaseInteractionIdSchema,
@@ -101,7 +104,8 @@ export const chatRequestSchema = z
       exchangeFlowActionSchema,
       addressFlowActionSchema,
       returnFlowActionSchema,
-      purchaseActionSchema
+      purchaseActionSchema,
+      afterSalesSwitchActionSchema
     ]).optional(),
     policyResponseVersion: policyResponseVersionSchema.optional()
   })
@@ -116,6 +120,9 @@ export const chatRequestSchema = z
   })
   .refine((value) => value.question === undefined || !isPurchaseAction(value.action), {
     message: '请单独提交购买查询或商品明细操作。'
+  })
+  .refine((value) => value.question === undefined || !hasAfterSalesSwitchActionType(value.action), {
+    message: '请单独提交售后切换操作。'
   });
 
 /** 请求无法处理、生成服务不可用或来源不受信任时返回的稳定错误码，与业务结果区分。 */
@@ -441,7 +448,47 @@ export type MultiPolicyResponse = z.infer<typeof multiPolicyResponseSchema>;
  * 只有结构完整时才进入对应渲染分支，避免异常响应在渲染出处或订单时崩溃。
  * 查单结果本身按 `outcome` 判别，这里用普通联合承载它与政策回答。
  */
+const afterSalesSwitchStepSchema = z.enum(['reason', 'declaration', 'confirmation']);
+const afterSalesSwitchItemSchema = z.object({
+  operation: afterSalesOperationSchema,
+  orderId: z.string(),
+  purchasedAt: z.number(),
+  item: orderItemSchema
+});
+
+export const afterSalesSwitchResponseSchema = z.discriminatedUnion('outcome', [
+  z.object({
+    status: z.literal('after_sales_switch'),
+    outcome: z.literal('proposal'),
+    proposalId: purchaseInteractionIdSchema,
+    expiresAt: z.number(),
+    sourceFlow: afterSalesSwitchItemSchema.extend({ step: afterSalesSwitchStepSchema }),
+    targetFlow: afterSalesSwitchItemSchema,
+    message: z.string()
+  }),
+  z.object({
+    status: z.literal('after_sales_switch'),
+    outcome: z.literal('switched'),
+    proposalId: purchaseInteractionIdSchema,
+    firstWrite: z.boolean(),
+    message: z.string(),
+    current: z.object({
+      operation: afterSalesOperationSchema,
+      step: afterSalesSwitchStepSchema.or(z.literal('order'))
+    }).optional(),
+    progress: z.union([exchangeFlowResponseSchema, returnFlowResponseSchema]).optional()
+  }),
+  z.object({
+    status: z.literal('after_sales_switch'),
+    outcome: z.enum(['kept', 'unavailable', 'ineligible', 'pending', 'same_target', 'choose_item']),
+    message: z.string()
+  })
+]);
+
+export type AfterSalesSwitchResponse = z.infer<typeof afterSalesSwitchResponseSchema>;
+
 export const chatResponseSchema = z.union([
+  afterSalesSwitchResponseSchema,
   answeredChatResponseSchema,
   insufficientEvidenceResponseSchema,
   orderQueryResponseSchema,

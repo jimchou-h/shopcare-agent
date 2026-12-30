@@ -146,6 +146,8 @@ function makeAnswer(sample: ShadowSample, mode: 'baseline' | 'shadow'): ShadowAn
   const shadow = mode === 'shadow' ? verdictFor(sample) : undefined;
   const modelInputCandidateIds =
     sample.id === 's-out-of-scope' ? ['faq-shipping-fee'] : ['faq-return-condition'];
+  const intentLatency = mode === 'baseline' ? 10 : 14;
+  const policyLatency = mode === 'baseline' ? 30 : 40;
   return {
     response: chatFor(sample),
     observation: {
@@ -166,7 +168,7 @@ function makeAnswer(sample: ShadowSample, mode: 'baseline' | 'shadow'): ShadowAn
           shadowModelInputCandidateIds: shadow.retainedCandidateIds
         }
       : {}),
-    latencyMs: mode === 'baseline' ? (sample.id === 's-intent' ? 10 : 30) : sample.id === 's-intent' ? 14 : 40
+    latencyMs: sample.id === 's-intent' ? intentLatency : policyLatency
   };
 }
 

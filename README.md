@@ -8,7 +8,7 @@
 
 准备好 **Node.js 24** 和 **pnpm 10**。首次体验无需 API Key、Docker 或 Redis。
 
-> **升级提醒**　未指定模式且本机已有 DeepSeek Key，`pnpm dev` 会自动启用真实模型，提问可能产生费用。只想用预置回答时，请先[指定预置模式](docs/operations.md#开发模式热更新)。
+> **升级提醒**　未指定模式且本机已有 DeepSeek Key，`pnpm dev` 会自动启用真实模型，提问可能产生费用。只想用预置回答时，请先[指定预置模式](docs/guides/development.md#开发模式热更新)。
 
 ```sh
 git clone https://github.com/jimchou-h/shopcare-agent.git
@@ -35,7 +35,7 @@ pnpm dev
 DEEPSEEK_API_KEY=替换为你的密钥
 ```
 
-启动时看终端的问答模式。没有 Key 时为 `preset`，填写后为 `deepseek`。如果以前手动设置过 `CHAT_MODE`，请先[清除覆盖](docs/operations.md#开发模式热更新)。
+启动时看终端的问答模式。没有 Key 时为 `preset`，填写后为 `deepseek`。如果以前手动设置过 `CHAT_MODE`，请先[清除覆盖](docs/guides/development.md#开发模式热更新)。
 
 发送「退款发起后多久到账？」观察流式回复和政策出处。只配 DeepSeek 就能生成回答。要同时体验向量召回和重排，可再配置 [`SILICONFLOW_API_KEY`](.env.example)。
 
@@ -45,14 +45,16 @@ DEEPSEEK_API_KEY=替换为你的密钥
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |
-| 跟读一次请求 | [从页面到业务处理与回归测试](docs/operations.md#项目结构与导航) · [前后端工程速查](docs/shopcare-knowledge.md) |
-| 理解方案和取舍 | [Agent 设计与流程图](docs/agent-design/README.md) · [实验结果与失败案例](docs/shopcare-tradeoffs-and-evaluation.md) · [架构决策](docs/adr/) |
-| 配置和部署 | [配置参考](docs/runtime-configuration.md) · [开发端口](docs/operations.md#开发模式热更新) · [Docker 部署](docs/operations.md#docker-部署) · [订单数据卷升级](docs/operations.md#订单明细迁移与版本边界) · [政策向量预计算](docs/deployment-policy-vectors.md) · [政策向量库](docs/vector-store.md) |
-| 复核未解决的回复 | [查看反馈与登记验证](docs/operations.md#未解决反馈) |
-| 排查回复异常 | [按 Trace ID 定位](docs/tracing.md) · [测试与构建](docs/operations.md#检查) |
-| 验证 AI 和售后流程 | [Promptfoo 快速回归](docs/operations.md#客服评测基线) · [扩展开发集与专项](docs/operations.md#公开扩展开发集) · [新增同类题](docs/operations.md#新增同类题的最小步骤与例外要求) · [语义裁判](docs/operations.md#政策语义复核) · [售后任务](docs/agent-task-baseline.md) |
-| 比较向量检索后端 | [离线向量库基准](docs/operations.md#离线向量库基准) |
-| 查行为约定 | [产品与验收基线](openspec/product-scope.md) · [生效规格](openspec/specs/) · [进行中的变更](openspec/changes/) · [历史记录](openspec/changes/archive/) |
+| 体验售后 | [用预置回答启动](docs/guides/development.md#开发模式热更新) · [试试三个售后场景](#试试这三个场景) |
+| 开发与测试 | [运行类型检查、测试和构建](docs/guides/development.md#检查) · [跟读一次请求](docs/guides/development.md#业务阅读路径) · [运行配置](docs/guides/configuration.md) |
+| 部署与排障 | [Docker 部署](docs/guides/operations.md#docker-部署) · [HTTPS 回复整段出现时检查代理缓冲](docs/guides/operations.md#开放-https-入口) · [按 Trace ID 查一轮请求](docs/guides/troubleshooting.md#本地按-trace-id-回读) · [复核未解决反馈](docs/guides/operations.md#未解决反馈) |
+| 理解架构与案例 | [项目架构](ARCHITECTURE.md) · [前后端工程速查](docs/guides/engineering-reference.md) · [Agent 设计与流程图](docs/agent-design/README.md) · [历史实验与反例](docs/evaluation/experiments.md) |
+| 运行评测 | [跑离线快速集并查看报告](docs/evaluation/evaluation.md#客服评测基线) · [售后任务如何计量](docs/evaluation/task-baseline.md#结果怎么看) · [复算向量库基准](docs/evaluation/vector-benchmark.md#按运行目录复算报告) |
+| 维护向量服务 | [排查 Milvus 在线降级](docs/architecture/vector-store.md#在线绑定降级与恢复) · [回滚预计算制品](docs/architecture/policy-vectors.md#6-回滚) |
+| 查看升级与交付记录 | [更新日志与升级注意事项](CHANGELOG.md) · [活动变更](openspec/changes/) · [变更归档](openspec/changes/archive/) |
+| 查产品规则与计划 | [产品与验收基线](openspec/product-scope.md) · [生效规格](openspec/specs/) · [路线图](openspec/roadmap.md) |
+
+整合检查使用 `pnpm lint`。维护链接与索引时运行 `pnpm check:docs` 和 `pnpm check:structure`，见[检查说明](docs/guides/development.md#检查)。
 
 ## 文件职责索引
 
@@ -65,13 +67,15 @@ DEEPSEEK_API_KEY=替换为你的密钥
 
 | 文件 | 职责 |
 | --- | --- |
-| [AGENTS.md](AGENTS.md) | 仓库协作约定：分级流程、代码边界与验证要求 |
+| [AGENTS.md](AGENTS.md) | 项目导航、代码边界、验证要求与文档维护约定 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 架构原则、模块职责、依赖方向与跨模块不变量 |
+| [CHANGELOG.md](CHANGELOG.md) | 重要功能变化、升级提醒与发布记录 |
 | [CONTEXT.md](CONTEXT.md) | 领域术语表：顾客咨询、咨询焦点与办理对象的口径 |
 | [Dockerfile](Dockerfile) | 应用镜像构建步骤与运行入口 |
 | [docker-compose.yml](docker-compose.yml) | app、orders-mcp 与可选 redis 的服务编排 |
 | [compose.vector.yaml](compose.vector.yaml) | 独立本机 Milvus、etcd、MinIO 与可选 Attu 的隔离编排，固定镜像且不共用业务卷 |
 | [package.json](package.json) | 包命令、依赖与引擎版本清单 |
-| [eslint.config.cjs](eslint.config.cjs) | 按执行环境配置 JS、TS 和 React 检查，见[检查说明](docs/operations.md#检查) |
+| [eslint.config.cjs](eslint.config.cjs) | 按执行环境配置 JS、TS 和 React 检查，见[检查说明](docs/guides/development.md#检查) |
 | [.stylelintrc.cjs](.stylelintrc.cjs) | 接入共享 CSS 规则并保留非法色值检查 |
 | [pnpm-lock.yaml](pnpm-lock.yaml) | pnpm 依赖锁定文件 |
 | [tsconfig.base.json](tsconfig.base.json) | TypeScript 严格编译公共配置 |
@@ -308,12 +312,13 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 文件 | 职责 |
 | --- | --- |
 | [client.ts](src/server/orders-mcp/client.ts) | 订单工具的 MCP 客户端 |
-| [delegation.ts](src/server/orders-mcp/delegation.ts) | 按用途签发和校验查单、退货委托，退货委托绑定原操作与明细 |
+| [delegation.ts](src/server/orders-mcp/delegation.ts) | 签发和校验按用途绑定的整单读取、明细读取和退货写入委托 |
 | [index.ts](src/server/orders-mcp/index.ts) | 订单工具进程启动入口 |
+| [item-read-tool.ts](src/server/orders-mcp/item-read-tool.ts) | 明细售后状态及资格初筛的工具契约与只读结果 |
 | [local-client.ts](src/server/orders-mcp/local-client.ts) | 本地直读订单客户端 |
 | [return-tool.ts](src/server/orders-mcp/return-tool.ts) | 退货工具参数、明细委托和结果数据校验 |
 | [server.ts](src/server/orders-mcp/server.ts) | MCP 服务端工具注册 |
-| [store.ts](src/server/orders-mcp/store.ts) | MCP 使用只读连接查询归属当前访客的单号及明细 |
+| [store.ts](src/server/orders-mcp/store.ts) | MCP 只读连接按访客查单，并在单一快照核对会话、所选明细和已提交申请 |
 
 </details>
 
@@ -382,6 +387,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 文件 | 职责 |
 | --- | --- |
 | [runner.ts](src/server/flows/runner.ts) | 通用办理流程运行器 |
+| [after-sales-switch.ts](src/server/flows/after-sales-switch.ts) | 核对当前办理与页面来源的切换提议并原子替换退换货草稿 |
 
 </details>
 
@@ -423,6 +429,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 文件 | 职责 |
 | --- | --- |
 | [customer-chat.tsx](src/web/chat/customer-chat.tsx) | 顾客对话页面：输入、滚动、草稿与人工订阅 |
+| [after-sales-switch-message.tsx](src/web/chat/after-sales-switch-message.tsx) | 展示售后切换、保留动作及订单明细对照 |
 | [assistant-message.tsx](src/web/chat/assistant-message.tsx) | 助手消息按响应状态分发渲染 |
 | [failure-message.tsx](src/web/chat/failure-message.tsx) | 失败消息与单轮重试入口 |
 | [chat-icon.tsx](src/web/chat/chat-icon.tsx) | 顾客页服务、消息操作和处理阶段图标 |
@@ -513,7 +520,10 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [smoke.mjs](scripts/smoke.mjs) | 容器就绪与问答冒烟检查 |
 | [verify-local.mjs](scripts/verify-local.mjs) | 本机 MCP 链路端到端检查 |
 | [check-structure.mjs](scripts/check-structure.mjs) | 只读核对 README 文件索引与工作树是否一致 |
-| [lint.mjs](scripts/lint.mjs) | 按目录选择源码并输出规则检查报告，保留 lib 下的样式文件 |
+| [check-docs.mjs](scripts/check-docs.mjs) | 只读检查现行 Markdown 引用并单列归档内部的历史问题。 |
+| [repository-paths.mjs](scripts/repository-paths.mjs) | 提供导航检查共用的 Git 路径清单、真实大小写和仓库边界处理。 |
+| [lint.mjs](scripts/lint.mjs) | 提供 pnpm lint 与三个单项入口，汇总检查状态和退出码 |
+| [lint-scan.mjs](scripts/lint-scan.mjs) | 用 ESLint 和 Stylelint 实查文件并验证覆盖、诊断和报告协议 |
 | [vector.ts](scripts/vector.ts) | 隔离政策向量栈与发布维护命令行入口：启动、初始化、诊断、发布、回滚、清理、保留数据停止与真实集成入口 |
 | [vector-integration.ts](scripts/vector-integration.ts) | 真实本机 Milvus 集成：V1–V3 全量发布、索引兼容回滚与受保护清理、错行/半写/受限/权限撤销、PID 证明恢复、重启回读、在线绑定与严格评测，仅操作专用集成命名空间并自动清理 |
 

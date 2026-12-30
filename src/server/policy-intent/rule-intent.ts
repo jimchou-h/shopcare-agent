@@ -329,7 +329,9 @@ export function buildVerifiedFallbackAnswer(
         .some((clause) => objectCue[value].test(clause) && requirementNegated.test(clause));
     });
   };
-  const answer = covers(entry.answer) ? entry.answer : covers(entry.excerpt) ? entry.excerpt : undefined;
+  let answer: string | undefined;
+  if (covers(entry.answer)) answer = entry.answer;
+  else if (covers(entry.excerpt)) answer = entry.excerpt;
   if (!answer) {
     return undefined;
   }

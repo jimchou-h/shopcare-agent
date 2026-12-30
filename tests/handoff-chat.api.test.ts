@@ -148,7 +148,7 @@ describe('人工接待消息', () => {
       handoffClassifier: { classify },
 generate: { generate },
 observeRoute,
-      orderToolClient: { getStatus, async close() {} },
+      orderToolClient: { getStatus, async close() { return undefined; } },
 repository,
 addressStore
     });

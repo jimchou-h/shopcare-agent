@@ -5,6 +5,8 @@ import type { IntentClassifier } from '../src/server/chat/handoff';
 import { createHandoffClassifier } from '../src/server/chat/handoff-classifier';
 import { loadConfig } from '../src/server/config';
 
+type ClassifierFetch = (url: unknown, init?: RequestInit) => Promise<Response>;
+
 const config = {
   chatMode: 'deepseek' as const,
   deepseekApiKey: 'sk-server-test',
@@ -19,7 +21,7 @@ const items: MultiGeneration['items'] = [
 
 describe('正式政策问答的单一分类', () => {
   it.each(['/api/chat', '/api/chat/stream'])('旧版协商和部署开关都沿用整句 C（%s）', async (url) => {
-    const provider = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response(JSON.stringify({
+    const provider = vi.fn<ClassifierFetch>(async () => new Response(JSON.stringify({
       choices: [{ message: { content: '{"intent":"policy"}' } }]
     })));
     const generate = vi.fn(async () => ({ status: 'insufficient_evidence' as const }));
@@ -121,7 +123,7 @@ async function ask(
   modelOutput: { intent: string; policyPlan?: unknown; splitConfidence?: unknown } = { intent: 'policy' },
   sse = false
 ) {
-  const provider = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response(JSON.stringify({
+  const provider = vi.fn<ClassifierFetch>(async () => new Response(JSON.stringify({
     choices: [{ message: { content: JSON.stringify({ intent: modelOutput.intent }) } }]
   })));
   const adapter = createHandoffClassifier({ apiKey: 'sk-server-test', fetchImpl: provider });

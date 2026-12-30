@@ -112,7 +112,7 @@ export async function clearChatContext(): Promise<'cleared' | 'page_only'> {
   }
 
   // 清除后换新句柄：下一次完整提问可以重新建立焦点，而不是停在无记忆状态。
-  void startChatContext();
+  startChatContext();
   return outcome;
 }
 
@@ -128,7 +128,7 @@ export async function chatContextHeaders(
 ): Promise<Record<string, string>> {
   if (!contextId && !pending) {
     // 上一次初始化失败：在下一次正常提交时补一次有界重试。
-    void startChatContext();
+    startChatContext();
   }
   if (!contextId && pending) {
     contextId = await withTimeout(pending, timeoutMs);
@@ -136,7 +136,7 @@ export async function chatContextHeaders(
   // 挂载时的初始化刚好失败：本次提交再补一次（每次提交最多两次请求），
   // 服务恢复后顾客不必等到下一轮才重新获得记忆。
   if (!contextId && !pending) {
-    void startChatContext();
+    startChatContext();
     if (pending) {
       contextId = await withTimeout(pending, timeoutMs);
     }
@@ -157,7 +157,7 @@ export function noteChatContextState(headers: Headers | undefined): void {
     listener();
   }
   // 立刻为下一轮重新申请，避免顾客连续追问时每轮都落回无记忆。
-  void startChatContext();
+  startChatContext();
 }
 
 function withTimeout(
@@ -171,7 +171,7 @@ function withTimeout(
       settled = true;
       resolve(undefined);
     }, timeoutMs);
-    void promise.then(
+    promise.then(
       (value) => {
         if (settled) return;
         settled = true;

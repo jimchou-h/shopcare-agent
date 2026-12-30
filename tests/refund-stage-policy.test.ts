@@ -25,13 +25,10 @@ function generatorPick(faqId: string) {
 }
 
 function rejectingGenerator() {
-  return {
-    generate: vi.fn(
-      async (_input: { candidates: ReadonlyArray<{ faqId: string }> }): Promise<DeepSeekGeneration> => ({
-        status: 'insufficient_evidence'
-      })
-    )
-  };
+  const refuse = async (): Promise<DeepSeekGeneration> => ({ status: 'insufficient_evidence' });
+  interface Input { candidates: ReadonlyArray<{ faqId: string }> }
+  type GenerateFixture = (input: Input) => Promise<DeepSeekGeneration>;
+  return { generate: vi.fn<GenerateFixture>(refuse) };
 }
 
 async function ask(

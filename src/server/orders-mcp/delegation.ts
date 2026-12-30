@@ -4,6 +4,7 @@ import {
   orderDelegationSchema,
   type OrderDelegation
 } from '../../shared/order-tool.js';
+import { itemReadDelegationSchema, type ItemReadDelegation, type ItemReadScope, type OrderItemTarget } from './item-read-tool.js';
 import { RETURN_TOOL_PURPOSE, returnDelegationSchema, type ReturnDelegation } from './return-tool.js';
 
 /** 委托默认有效期；单次查单足够，过期后需要聊天服务重新签发。 */
@@ -121,4 +122,55 @@ export function verifyServiceToken(value: string | undefined, expected: string):
   return (
     actualBytes.length === expectedBytes.length && timingSafeEqual(actualBytes, expectedBytes)
   );
+}
+
+type UnsignedItemReadDelegation = Omit<ItemReadDelegation, 'signature'> & Pick<ItemReadScope, 'operation'>;
+
+function itemReadHmac(secret: string, value: UnsignedItemReadDelegation): string {
+  const { purpose, visitorId, orderId, itemId, operation, expiresAt } = value;
+  // 明细标识允许任意非空字符串，用定序 JSON 数组区分字段边界。
+  return createHmac('sha256', secret).update(JSON.stringify([purpose, visitorId, orderId, itemId, operation ?? null, expiresAt])).digest('hex');
+}
+
+/** 由可信调用方为已验证的会话与明细签发只读委托，授权上限取会话到期及委托窗口的较早时刻。 */
+export function signItemReadDelegation(
+  target: OrderItemTarget,
+  session: { visitorId: string; expiresAt?: number },
+  options: { secret: string; now: number },
+  scope: ItemReadScope
+): ItemReadDelegation | null {
+  const { expiresAt } = session;
+  if (!options.secret || expiresAt === undefined || !Number.isSafeInteger(expiresAt)
+    || expiresAt <= options.now) {
+    return null;
+  }
+  const unsigned: UnsignedItemReadDelegation = {
+    orderId: target.orderId,
+    itemId: target.itemId,
+    visitorId: session.visitorId,
+    purpose: `${scope.name}:read`,
+    ...(scope.operation ? { operation: scope.operation } : {}),
+    expiresAt: Math.min(expiresAt, options.now + DEFAULT_DELEGATION_TTL_MS)
+  };
+  const signature = itemReadHmac(options.secret, unsigned);
+  const parsed = itemReadDelegationSchema.safeParse({ ...unsigned, signature });
+  return parsed.success ? parsed.data : null;
+}
+
+/** 校验明细读取的签名、期限与请求目标；真实会话有效性由只读快照独立核对。 */
+export function verifyItemReadDelegation(
+  value: unknown,
+  target: OrderItemTarget,
+  options: { secret: string; now: number },
+  scope: ItemReadScope
+): ItemReadDelegation | null {
+  const parsed = itemReadDelegationSchema.safeParse(value);
+  if (!parsed.success || !options.secret) return null;
+  const { data } = parsed;
+  if (data.purpose !== `${scope.name}:read` || ('operation' in data ? data.operation : undefined) !== scope.operation
+    || data.orderId !== target.orderId || data.itemId !== target.itemId
+    || data.expiresAt <= options.now || data.expiresAt > options.now + DEFAULT_DELEGATION_TTL_MS) {
+    return null;
+  }
+  return verifyServiceToken(data.signature, itemReadHmac(options.secret, data)) ? data : null;
 }

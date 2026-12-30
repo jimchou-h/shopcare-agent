@@ -9,7 +9,7 @@ description: 部署 ShopCare 到既有腾讯云 Docker Compose 主机，或检�
 
 先确认用户要的是检查、更新还是回滚。只有明确要求更新线上才切换服务。授权一次部署不包含推送本机未提交代码、改 DNS、换证书、开放端口、切换访问模式或发起计费问答。明确指定的版本、目标或配置优先。身份、版本或数据安全无法核实时，暂停对应操作，说明影响。
 
-从仓库根目录工作。对照 [部署配置](../../../docs/runtime-configuration.md)、[Compose](../../../docker-compose.yml)、[镜像](../../../Dockerfile) 和 [向量挂载说明](../../../docs/deployment-policy-vectors.md)。服务器现有配置决定实际启用的能力。每次重新核对，别用示例文件替换线上配置。
+从仓库根目录工作。对照 [部署配置](../../../docs/guides/configuration.md)、[Compose](../../../docker-compose.yml)、[镜像](../../../Dockerfile) 和 [向量挂载说明](../../../docs/architecture/policy-vectors.md)。服务器现有配置决定实际启用的能力。每次重新核对，别用示例文件替换线上配置。
 
 ## 一、核验连接与候选
 

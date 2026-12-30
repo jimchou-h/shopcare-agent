@@ -272,7 +272,7 @@ signal,
           if (!reply.success) return finish(null);
           const { data } = reply;
           if (data.type === 'result') return finish(data.pass);
-          void complete(data.prompt).then((output) => {
+          complete(data.prompt).then((output) => {
             if (child.connected) child.send({ type: 'completion', output }, () => {});
           });
         };
@@ -307,5 +307,5 @@ signal,
 }
 
 if (process.send && process.argv[2] === workerFlag && process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  void nativeWorker();
+  nativeWorker();
 }

@@ -648,13 +648,16 @@ export function createMultiEvaluationRuntime(): MultiEvaluationRuntime {
           firstTokenMs: latencyMs
         };
       });
+      let outcome: 'multi_policy' | 'multi_failed' | 'single_fallback' = 'single_fallback';
+      if (body.status === 'multi_policy') outcome = 'multi_policy';
+      else if (spansFor(records, traceId, 'chat.policy_plan').some(
+        (span) => span.attributes.planKind === 'multiple'
+      )) outcome = 'multi_failed';
       const round: RoundResult = {
         caseId: testCase.id,
         subset: testCase.subset,
         passed: items.every((item) => item.passed),
-        outcome: body.status === 'multi_policy' ? 'multi_policy' :
-          spansFor(records, traceId, 'chat.policy_plan').some((span) => span.attributes.planKind === 'multiple')
-            ? 'multi_failed' : 'single_fallback',
+        outcome,
         ...(traceId ? { traceId } : {}),
         items,
         latencyMs

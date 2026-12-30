@@ -87,11 +87,9 @@ outcome: 'manual',
 }
 
 function ineligible(reason: ReturnIneligibleReason): ReturnFlowResponse {
-  const policy = reason === 'condition_not_met'
-    ? CONDITION_POLICY
-    : reason === 'not_signed' || reason === 'overdue'
-      ? WINDOW_POLICY
-      : null;
+  let policy: typeof CONDITION_POLICY | typeof WINDOW_POLICY | null = null;
+  if (reason === 'condition_not_met') policy = CONDITION_POLICY;
+  else if (reason === 'not_signed' || reason === 'overdue') policy = WINDOW_POLICY;
   return {
     status: 'return_flow',
 outcome: 'ineligible',
@@ -118,7 +116,9 @@ function chooseOrder(ctx: FlowContext, repository: DemoRepository): ReturnFlowRe
   };
 }
 
-function reasonStep(progress: ReturnProgress, item: OrderItem, message = '请选择退货原因。'): ReturnFlowResponse {
+export function reasonStep(
+  progress: Pick<ReturnProgress, 'orderId' | 'interactionId'>, item: OrderItem, message = '请选择退货原因。'
+): ReturnFlowResponse {
   return {
     status: 'return_flow',
 outcome: 'step',
@@ -205,14 +205,14 @@ function currentStep(ctx: FlowContext, deps: ReturnFlowDeps, selectionHint?: str
   if (progress.step === 'declaration') return declarationStep(progress, item, selectionHint);
   const denied = orderEligibility(order, item, deps);
   if (denied) {
-    if (!deps.store.cancelCurrent(progress, ctx.now)) return recoverReturnFlow(deps) ?? ineligible(denied);
+    if (!deps.store.cancelCurrent(progress)) return recoverReturnFlow(deps) ?? ineligible(denied);
     return ineligible(denied);
   }
   if (!progress.confirmationId || !progress.expiresAt || progress.expiresAt <= ctx.now || progress.tokenHash !== ctx.tokenHash) {
     // 摘要失效后回到申报，新交互标识使旧摘要和按钮都不能再次使用。
     deps.store.advance(progress, { step: 'declaration', collectedCondition: progress.condition }, ctx.now);
     const refreshed = deps.store.find(ctx.session.visitorId);
-    return refreshed?.step === 'declaration'
+    return refreshed?.step === 'declaration' && refreshed.orderId === orderId && refreshed.itemId === itemId
       ? declarationStep(refreshed, item, '原摘要已失效，请重新核对商品现状。')
       : notice('原摘要已失效，请继续退货以重新核对。');
   }
@@ -234,7 +234,7 @@ function priorReceipt(
 function handleAction(action: ReturnFlowAction, ctx: FlowContext, deps: ReturnFlowDeps): ReturnFlowResponse {
   const { progress } = ctx;
   if (action.type === 'return_cancel') {
-    if (!deps.store.cancelCurrent(progress, ctx.now)) return currentStep(ctx, deps);
+    if (!deps.store.cancelCurrent(progress)) return currentStep(ctx, deps);
     return { status: 'return_flow', outcome: 'cancelled', message: '已取消退货办理。' };
   }
   if (action.type === 'return_reason') {
@@ -267,7 +267,7 @@ function handleAction(action: ReturnFlowAction, ctx: FlowContext, deps: ReturnFl
   const denied = orderEligibility(order, item, deps);
   if (denied) {
     if (action.type === 'return_order') return ineligible(denied);
-    if (!deps.store.cancelCurrent(progress, ctx.now)) return recoverReturnFlow(deps) ?? ineligible(denied);
+    if (!deps.store.cancelCurrent(progress)) return recoverReturnFlow(deps) ?? ineligible(denied);
     return ineligible(denied);
   }
   if (action.type === 'return_order') {
@@ -275,7 +275,7 @@ function handleAction(action: ReturnFlowAction, ctx: FlowContext, deps: ReturnFl
     return currentStep(ctx, deps);
   }
   if (action.value === 'incomplete') {
-    if (!deps.store.cancelCurrent(progress, ctx.now)) return currentStep(ctx, deps);
+    if (!deps.store.cancelCurrent(progress)) return currentStep(ctx, deps);
     return ineligible('condition_not_met');
   }
   if (!ctx.tokenHash) return notice('请重新领取示例订单。');
@@ -349,8 +349,11 @@ export function handleReturnFlow(
   input: { action?: ReturnFlowAction; command?: 'start' | 'resume'; question?: string; target?: PurchaseTarget },
   deps: ReturnFlowDeps
 ): ReturnFlowResponse | null {
-  const intent = input.command ??
-    (input.action?.type === 'return_start' ? 'start' : input.action?.type === 'return_resume' ? 'resume' : undefined);
+  let intent = input.command;
+  if (intent === undefined) {
+    if (input.action?.type === 'return_start') intent = 'start';
+    else if (input.action?.type === 'return_resume') intent = 'resume';
+  }
   const session = deps.tokenHash ? deps.repository.findSession(deps.tokenHash, deps.now) : null;
   const existing = session ? deps.store.find(session.visitorId) : null;
   if (existing?.paused) return notice(HANDOFF_RESUME_HINT);

@@ -128,11 +128,9 @@ export async function runScenario(id: string, options: BuildAppOptions = {}) {
           ? undefined
           : {
               async generate({ question, candidates }) {
-                const faqId = question.includes('换货')
-                  ? 'faq-exchange-window'
-                  : question.includes('邮费')
-                  ? 'faq-return-shipping'
-                  : 'faq-return-window';
+                let faqId = 'faq-return-window';
+                if (question.includes('换货')) faqId = 'faq-exchange-window';
+                else if (question.includes('邮费')) faqId = 'faq-return-shipping';
                 const evidenceQuote = candidates.find((item) => item.faqId === faqId)?.excerpt;
                 if (!evidenceQuote) return { status: 'insufficient_evidence' };
                 return { status: 'answered', faqId, evidenceQuote, answer: evidenceQuote };
@@ -296,12 +294,8 @@ export async function runScenario(id: string, options: BuildAppOptions = {}) {
       await returns();
     }
   } catch (error) {
-    reason =
-      error instanceof Mismatch
-        ? error.message
-        : error instanceof z.ZodError
-        ? 'response_schema'
-        : 'runtime_error';
+    if (error instanceof Mismatch) reason = error.message;
+    else reason = error instanceof z.ZodError ? 'response_schema' : 'runtime_error';
   } finally {
     try {
       if (db) {

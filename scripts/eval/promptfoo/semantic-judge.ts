@@ -57,8 +57,9 @@ const METRIC_IDS = new Set(SEMANTIC_METRICS.map((metric) => metric.id));
 /** 默认关闭：环境凭证或开关不能开启裁判，缺任一显式授权项都在调用前退出。 */
 export function precheckSemanticJudge(
   request: SemanticJudgeRequest | undefined,
-  _env: SemanticJudgeEnv = {}
-): PrecheckResult {
+  env?: SemanticJudgeEnv
+): PrecheckResult;
+export function precheckSemanticJudge(request: SemanticJudgeRequest | undefined): PrecheckResult {
   if (!request) return { enabled: false, reason: 'disabled_by_default' };
   if (!Array.isArray(request.metrics) || request.metrics.length === 0) {
     return { enabled: false, reason: 'missing_metrics' };

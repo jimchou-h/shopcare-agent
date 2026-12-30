@@ -14,7 +14,7 @@
 
 ## 项目当前实现
 
-[向量适配器](../../../src/server/faq/vector.ts#L194)把标题、主题、原文、结论和问法拼成文档。默认模型 `BAAI/bge-large-zh-v1.5`，默认 1024 维。[构建入口](../../../src/server/faq/policy-vectors/cli.ts)对应 `pnpm build:policy-vectors`，构建涉及模型调用。
+[向量索引 vectorIndex](../../../src/server/faq/vector.ts)把标题、主题、原文、结论和问法拼成文档。默认模型 `BAAI/bge-large-zh-v1.5`，默认 1024 维。[构建入口](../../../src/server/faq/policy-vectors/cli.ts)对应 `pnpm build:policy-vectors`，构建涉及模型调用。
 
 [启动加载](../../../src/server/faq/policy-vectors/runtime.ts)读取 `POLICY_VECTOR_INDEX_PATH` 指向的产物。[索引选择](../../../src/server/policy/collect-candidates.ts)区分未配置、有效、不可用三种情况。
 
@@ -51,7 +51,7 @@ flowchart TD
 
 校验维度相同仍可能读到旧政策。用[产物校验](../../../src/server/faq/policy-vectors/verify.ts)追踪版本和内容，使用[运行时测试](../../../tests/policy-vector-runtime.test.ts)核对缺失、错配、命中时的外呼。
 
-历史任务基线未装载预计算索引，文档编码占当轮向量用量的大部分。真机配对测速暂缓，预计算上线后的延迟与费用仍需单独取证。见[向量预计算复盘](../../shopcare-tradeoffs-and-evaluation.md#相关历史记录)。
+历史任务基线未装载预计算索引，文档编码占当轮向量用量的大部分。真机配对测速暂缓，预计算上线后的延迟与费用仍需单独取证。见[向量预计算复盘](../../evaluation/experiments.md#相关历史记录)。
 
 ## 局限与演进方向
 

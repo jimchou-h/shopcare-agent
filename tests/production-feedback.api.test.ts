@@ -317,7 +317,7 @@ describe('反馈保留与旧数据卷', () => {
       const migrationLedger = repository.database!.prepare(`
         SELECT version FROM schema_migrations WHERE version >= 14 ORDER BY version
       `).all();
-      expect(migrationLedger).toEqual([{ version: 14 }, { version: 15 }, { version: 16 }]);
+      expect(migrationLedger).toEqual([{ version: 14 }, { version: 15 }, { version: 16 }, { version: 17 }]);
       const claimed = `${await browser(app)}; ${oldSession.cookie}`;
       const feedbackToken = (await ask(app, claimed)).headers[tokenHeader];
       expect((await submit(app, claimed, feedbackToken)).statusCode).toBe(200);

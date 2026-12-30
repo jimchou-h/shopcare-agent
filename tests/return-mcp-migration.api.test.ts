@@ -296,8 +296,8 @@ it('v15 迁移仅绑定旧明细，保留原会话和回执，且第二次启动
       const db = new DatabaseSync(databasePath);
       try {
         currentLedger = migrationState(db);
-        expect(currentLedger.slice(0, -1)).toEqual(previousLedger);
-        expect(currentLedger.at(-1)).toMatchObject({ version: 16 });
+        expect(currentLedger.slice(0, -2)).toEqual(previousLedger);
+        expect(currentLedger.slice(-2)).toMatchObject([{ version: 16 }, { version: 17 }]);
         expect(legacyCounts(db)).toEqual(previousCounts);
         expect(db.prepare('SELECT * FROM demo_sessions WHERE order_id = ?').get(pending.order.orderId)).toEqual(previousSession);
         expect(db.prepare('SELECT * FROM demo_orders WHERE order_id = ?').get(pending.order.orderId)).toEqual(previousOrder);

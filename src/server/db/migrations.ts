@@ -34,6 +34,26 @@ const HANDOFF_WRITE_GUARDS = `${[
   BEGIN SELECT RAISE(ABORT, 'handoff_active'); END;
 `;
 
+// 每次写入取得新修订，包含旧卷恢复、人工暂停以及取消后同目标再开。
+const AFTER_SALES_REVISIONS = ['exchange', 'return'].map((operation) => `
+  INSERT OR REPLACE INTO after_sales_flow_revisions (visitor_id, operation, revision)
+  SELECT visitor_id, '${operation}', lower(hex(randomblob(16))) FROM ${operation}_flows;
+  CREATE TRIGGER IF NOT EXISTS after_sales_${operation}_started AFTER INSERT ON ${operation}_flows
+  BEGIN
+    INSERT INTO after_sales_flow_revisions (visitor_id, operation, revision)
+      VALUES (NEW.visitor_id, '${operation}', lower(hex(randomblob(16))));
+  END;
+  CREATE TRIGGER IF NOT EXISTS after_sales_${operation}_advanced AFTER UPDATE ON ${operation}_flows
+  BEGIN
+    UPDATE after_sales_flow_revisions SET revision = lower(hex(randomblob(16)))
+    WHERE visitor_id = NEW.visitor_id AND operation = '${operation}';
+  END;
+  CREATE TRIGGER IF NOT EXISTS after_sales_${operation}_ended AFTER DELETE ON ${operation}_flows
+  BEGIN
+    DELETE FROM after_sales_flow_revisions WHERE visitor_id = OLD.visitor_id AND operation = '${operation}';
+  END;
+`).join('\n');
+
 /**
  * 迁移按版本顺序执行，且已记录的版本不会重复执行。
  * 结构版本决定兼容边界。涉及重建的迁移须应用和 MCP 同版启动。
@@ -344,7 +364,51 @@ const MIGRATIONS: readonly Migration[] = [
       ) STRICT;
     `
   },
-  { version: 16, sql: '', ensure: migrateCommerceOrders, rebuildTables: true }
+  { version: 16, sql: '', ensure: migrateCommerceOrders, rebuildTables: true },
+  {
+    version: 17,
+    sql: `
+      CREATE TABLE IF NOT EXISTS after_sales_flow_revisions (
+        visitor_id TEXT NOT NULL,
+        operation TEXT NOT NULL CHECK (operation IN ('exchange', 'return')),
+        revision TEXT NOT NULL,
+        paused_handoff_id TEXT,
+        PRIMARY KEY (visitor_id, operation)
+      ) STRICT;
+      ${AFTER_SALES_REVISIONS}
+      UPDATE after_sales_flow_revisions AS r SET paused_handoff_id = (
+        SELECT ticket_id FROM handoff_tickets
+        WHERE visitor_id = r.visitor_id AND flow_kind = 'exchange' AND state IN ('waiting', 'in_progress')
+      ) WHERE operation = 'exchange';
+      CREATE TRIGGER IF NOT EXISTS after_sales_handoff_started AFTER INSERT ON handoff_tickets
+      WHEN NEW.state IN ('waiting', 'in_progress')
+      BEGIN
+        UPDATE after_sales_flow_revisions SET revision = lower(hex(randomblob(16))),
+          paused_handoff_id = CASE WHEN operation = 'exchange' THEN NEW.ticket_id END
+        WHERE visitor_id = NEW.visitor_id;
+      END;
+      CREATE TABLE IF NOT EXISTS after_sales_switch_proposals (
+        sequence INTEGER PRIMARY KEY,
+        proposal_id TEXT NOT NULL UNIQUE,
+        visitor_id TEXT NOT NULL,
+        token_hash TEXT NOT NULL REFERENCES demo_sessions(token_hash) ON DELETE CASCADE,
+        page_hash TEXT NOT NULL,
+        source_operation TEXT NOT NULL CHECK (source_operation IN ('exchange', 'return')),
+        source_order_id TEXT NOT NULL,
+        source_item_id TEXT NOT NULL,
+        source_revision TEXT NOT NULL,
+        target_operation TEXT NOT NULL CHECK (target_operation IN ('exchange', 'return')),
+        target_order_id TEXT NOT NULL,
+        target_item_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('open', 'superseded', 'kept', 'switched')),
+        result_revision TEXT
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS after_sales_switch_visitor_sequence ON after_sales_switch_proposals(visitor_id, sequence DESC);
+      CREATE INDEX IF NOT EXISTS after_sales_switch_session ON after_sales_switch_proposals(token_hash);
+      CREATE UNIQUE INDEX IF NOT EXISTS after_sales_switch_one_open ON after_sales_switch_proposals(visitor_id) WHERE state = 'open';
+    `
+  }
 ];
 
 export function runMigrations(db: DatabaseSync): void {

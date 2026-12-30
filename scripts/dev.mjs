@@ -38,7 +38,7 @@ function start(name, args, env, onReady) {
     let buffer = '';
     const print = (line) => {
       destination.write(`[${name}] ${line}\n`);
-      if (/^(服务|订单工具服务)启动失败：/.test(line)) void stop(1);
+      if (/^(服务|订单工具服务)启动失败：/.test(line)) stop(1);
       if (!stopping) onReady?.(line.trim());
     };
     stream.setEncoding('utf8');
@@ -53,9 +53,9 @@ function start(name, args, env, onReady) {
   forward(child.stderr, process.stderr);
   child.once('error', () => {
     process.stderr.write(`[dev] ${name} 启动失败。\n`);
-    void stop(1);
+    stop(1);
   });
-  child.once('exit', (code) => { if (!stopping) void stop(code || 1); });
+  child.once('exit', (code) => { if (!stopping) stop(code || 1); });
 }
 
 async function stop(code) {
@@ -87,7 +87,7 @@ async function stop(code) {
 }
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, () => void stop(0));
+  process.once(signal, () => { stop(0); });
 }
 
 try {

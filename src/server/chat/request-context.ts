@@ -1,6 +1,6 @@
 import type { FastifyRequest } from 'fastify';
 import { CHAT_CONTEXT_COOKIE, CHAT_CONTEXT_HEADER, chatContextIdSchema } from '../../shared/context.js';
-import { hasPurchaseActionType } from '../../shared/purchases.js';
+import { hasAfterSalesSwitchActionType, hasPurchaseActionType } from '../../shared/purchases.js';
 import { hashSessionToken } from '../demo-session/token.js';
 import type { DemoRepository } from '../demo-session/repository.js';
 import { DEMO_SESSION_COOKIE, readCookie } from '../http/cookies.js';
@@ -71,11 +71,12 @@ function resolve(
     return { reset: true };
   }
 
+  const action = (request.body as { action?: unknown } | null)?.action;
   const snapshot = options.store.read({
     contextId: handle.data,
     ...(cookieToken ? { cookieDigest: hashContextToken(cookieToken) } : {}),
     ...(visitorId ? { visitorId } : {}),
-    readOnly: hasPurchaseActionType((request.body as { action?: unknown } | null)?.action),
+    readOnly: hasPurchaseActionType(action) || hasAfterSalesSwitchActionType(action),
     now
   });
   return snapshot ? { snapshot, reset: false } : { reset: true };

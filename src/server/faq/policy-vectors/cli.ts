@@ -46,7 +46,9 @@ function parseArgv(argv: readonly string[]): ParsedArgv {
     fail(POLICY_VECTOR_ERROR_CODES.invalidArguments, '用法：--output <file> 或 --verify <file>');
   }
   const [flag, file] = argv;
-  const mode = flag === '--output' ? 'build' : flag === '--verify' ? 'verify' : undefined;
+  let mode: 'build' | 'verify' | undefined;
+  if (flag === '--output') mode = 'build';
+  else if (flag === '--verify') mode = 'verify';
   if (!mode) {
     fail(POLICY_VECTOR_ERROR_CODES.invalidArguments, '只支持 --output 或 --verify');
   }
@@ -125,4 +127,4 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   }
 }
 
-void main();
+main();

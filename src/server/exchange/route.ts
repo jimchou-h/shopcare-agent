@@ -53,6 +53,12 @@ sources: exchangeEligibilitySources(reason)
   };
 }
 
+const PREVIEW_CONFLICT = {
+  status: 'exchange_preview',
+  outcome: 'active_flow_in_progress',
+  message: '你正在聊天中办理售后，请先继续或取消原办理，再使用此入口。'
+} as const;
+
 const CONFIRM_MESSAGES = {
   session_required: EXCHANGE_MESSAGES.sessionRequired,
   expired: EXCHANGE_MESSAGES.expired,
@@ -116,6 +122,7 @@ export function registerExchangeRoute(
       const paused = currentHandoff(request, deps.repository, deps.handoffStore, currentTime);
       if (paused) return reply.code(409).send(paused);
 
+      const expectedSwitchGeneration = deps.repository.latestSwitchGeneration?.(session.visitorId);
       // 越界订单与不存在订单返回同一结果，避免泄露其他访客的单号。
       const { orderId, itemId } = parsed.data;
       const target = deps.repository.findOrderItem(session.visitorId, orderId, itemId);
@@ -139,14 +146,7 @@ export function registerExchangeRoute(
       // 同单正在聊天办理时旧预览不得替换摘要，先提示继续或取消原办理，
       // 避免对话卡与预览入口同时给出两份可提交内容。无聊天进度时保留原契约。
       const activeFlow = deps.repository.findFlow(session.visitorId);
-      if (activeFlow) {
-        const body: ExchangePreviewResponse = {
-          status: 'exchange_preview',
-          outcome: 'active_flow_in_progress',
-          message: '你正在聊天中办理换货，请先继续或取消原办理，再使用此入口。'
-        };
-        return body;
-      }
+      if (activeFlow || deps.repository.hasOtherActiveFlow?.(session.visitorId)) return PREVIEW_CONFLICT;
 
       // 同一明细已受理时直接返回原回执。
       const existingApplication = deps.repository.findExchangeApplication(
@@ -184,9 +184,14 @@ export function registerExchangeRoute(
         itemId: item.itemId,
         reason: parsed.data.reason,
         declaration: parsed.data.declaration,
-        now: currentTime
+        now: currentTime,
+        clock: now,
+        expectedSwitchGeneration
       });
       if (!preview) {
+        if (deps.repository.findFlow(session.visitorId) || deps.repository.hasOtherActiveFlow?.(session.visitorId)) {
+          return PREVIEW_CONFLICT;
+        }
         return deps.repository.hasSubmittedReturn(session.visitorId, order.orderId, item.itemId)
           ? previewDenied('return_exists')
           : { status: 'exchange_preview', outcome: 'not_found', message: EXCHANGE_MESSAGES.notFound };

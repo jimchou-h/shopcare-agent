@@ -31,7 +31,7 @@
 | `foreign_keys = ON` | 执行表之间声明的约束和级联清理 | 只有明确声明级联关系的数据才会随之清理 |
 | 文件库使用 `journal_mode = WAL` | 写入先记入预写日志，读者通常还能读取已有快照 | 同一时刻写事务仍要排队，不能假设多个进程可随意并行修改 |
 
-退货的[流程存储](../../../src/server/returns/store.ts)处理办理进度，[提交存储](../../../src/server/returns/submission-store.ts#L178)处理实际写入。[换货存储](../../../src/server/exchange/store.ts)有自己的确认逻辑。遇到“能恢复卡片却找不到申请”，要分开查这两类记录。
+退货的[流程存储](../../../src/server/returns/store.ts)处理办理进度，[提交存储](../../../src/server/returns/submission-store.ts)的 `submit`处理实际写入。[换货存储](../../../src/server/exchange/store.ts)有自己的确认逻辑。遇到“能恢复卡片却找不到申请”，要分开查这两类记录。
 
 ### Redis 到底缓存了什么？
 

@@ -17,10 +17,13 @@ export interface ExchangePreviewInput {
   reason: ExchangeReason;
   declaration: ExchangeDeclaration;
   now: number;
+  /** HTTP 预览在等锁后重新读取会话时钟。 */
+  clock?: () => number;
+  expectedSwitchGeneration?: number;
   /** 其他原因说明；仅来自本人有效的「其他原因」动作，空值按未填处理。 */
   reasonNote?: string;
   /** 对话预览须在同一事务内匹配当前申报步骤并推进摘要。 */
-  flow?: { interactionId: string | null; flowId: string | null };
+  flow?: { interactionId: string | null; flowId: string | null; revision: string };
 }
 
 export interface ExchangePreviewRecord {
@@ -51,6 +54,8 @@ export interface ExchangeFlowRecord {
   visitorId: string;
   orderId: string;
   itemId: string;
+  revision: string;
+  switchPausedHandoffId: string | null;
   needsReview: boolean;
   step: ExchangeFlowStep;
   reason: ExchangeReason | null;
@@ -125,6 +130,10 @@ export interface ExchangeStore {
    * 旧摘要会被标记为已替换，即使顾客拿到过旧标识也无法继续提交。
    */
   replacePreview: (input: ExchangePreviewInput) => ExchangePreviewRecord | null;
+  latestSwitchGeneration?: (visitorId: string) => number;
+  hasOtherActiveFlow?: (visitorId: string) => boolean;
+  /** 显式恢复已核对的本次草稿后，只解锁切换权限并轮换切换修订。 */
+  allowSwitchAfterResume?: (flow: ExchangeFlowRecord, reference: string, binding: 'confirmation' | 'interaction') => void;
   /** 换货预览和首次提交在写事务内复核该明细的退货申请。 */
   hasSubmittedReturn: (visitorId: string, orderId: string, itemId: string) => boolean;
   /** 省略明细时仅定位本人单明细订单的申请。 */
@@ -164,7 +173,7 @@ export interface ExchangeStore {
    * 只在本人同单进度处于 confirmation、摘要已过期、未提交申请且无人工接管时生效；
    * 成功时轮换交互标识与办理关联标识，供新一轮办理使用。
    */
-  restartExpiredFlow: (visitorId: string, now: number) => RestartExpiredFlowResult;
+  restartExpiredFlow: (visitorId: string, now: number, revision: string) => RestartExpiredFlowResult;
   /** 旧确认重新核对时保留已填原因、申报和明细，并让旧确认及动作失效。 */
   reopenLegacyFlow: (flow: ExchangeFlowRecord, now: number) => ExchangeFlowRecord | null;
   /** 读取当前访客的办理进度；不存在时返回 null。 */
@@ -173,17 +182,17 @@ export interface ExchangeStore {
    * 记录换货原因并进入商品申报步骤，返回申报步骤的新交互标识。
    * 只有「其他原因」可带说明；传入空值会清除上一次的说明。
    */
-  setFlowReason: (visitorId: string, reason: ExchangeReason, now: number, reasonNote?: string) => string;
+  setFlowReason: (visitorId: string, reason: ExchangeReason, now: number, revision: string, reasonNote?: string) => string;
   /** 为当前步骤生成新的交互标识；没有进度时返回 null。 */
-  rotateFlowInteraction: (visitorId: string, now: number) => string | null;
+  rotateFlowInteraction: (visitorId: string, now: number, revision: string) => string | null;
   /** 只删除办理进度，不影响任何摘要；用于已提交后清理遗留状态。 */
-  clearFlow: (visitorId: string) => void;
+  clearFlow: (visitorId: string, revision: string) => void;
   /**
    * 取消办理：撤销该访客尚未使用的摘要并删除进度。
    *
    * 返回是否存在可取消的进度，便于接口区分「已取消」与「本就未办理」。
    */
-  cancelFlow: (visitorId: string, now: number) => boolean;
+  cancelFlow: (visitorId: string, now: number, revision: string) => boolean;
 }
 
 /** 申请编号的字符集，去掉易混淆的 I、O、0、1。 */
@@ -234,6 +243,8 @@ function toFlow(row: Record<string, unknown>): ExchangeFlowRecord {
     visitorId: String(row.visitor_id),
     orderId: String(row.order_id),
     itemId: String(row.item_id),
+    revision: String(row.revision),
+    switchPausedHandoffId: typeof row.paused_handoff_id === 'string' ? row.paused_handoff_id : null,
     needsReview: Number(row.needs_review) === 1,
     step: String(row.step) as ExchangeFlowStep,
     reason: row.reason === null || row.reason === undefined ? null : (String(row.reason) as ExchangeReason),
@@ -264,8 +275,37 @@ function toSqliteBoolean(value: boolean): number {
   return value ? 1 : 0;
 }
 
+/** 创建供已有写事务调用的草稿操作。撤销不修改已使用的摘要和历史回执。 */
+export function createExchangeDraftWrites(db: DatabaseSync) {
+  const insert = db.prepare(`
+    INSERT INTO exchange_flows (visitor_id, order_id, item_id, step, interaction_id, flow_trace_id, updated_at)
+    VALUES (?, ?, ?, 'reason', ?, ?, ?)
+  `);
+  const revoke = db.prepare(`
+    UPDATE exchange_summaries SET superseded_at = ?, reason_note = NULL
+    WHERE visitor_id = ? AND superseded_at IS NULL AND consumed_at IS NULL
+  `);
+  return {
+    start(input: StartExchangeFlowInput) {
+      const interactionId = createInteractionId();
+      if (insert.run(input.visitorId, input.orderId, input.itemId, interactionId, createFlowId(), input.now).changes !== 1) {
+        throw new Error('无法创建换货办理。');
+      }
+      return interactionId;
+    },
+    revoke(visitorId: string, now: number) {
+      revoke.run(now, visitorId);
+    }
+  };
+}
+
 /** 创建换货仓储：所有事务性 SQL 收在此处，预览与确认的原子性和幂等由实现保证。 */
 export function createExchangeStore(db: DatabaseSync): ExchangeStore {
+  const draft = createExchangeDraftWrites(db);
+  const otherActiveFlow = db.prepare(`
+    SELECT 1 FROM return_flows WHERE visitor_id = $visitorId
+    UNION ALL SELECT 1 FROM address_flows WHERE visitor_id = $visitorId
+  `);
   const findSummary = db.prepare(`
     SELECT token_hash, visitor_id, order_id, item_id, reason, reason_note,
            item_intact, accessories_complete, original_packaging, gift_complete,
@@ -296,42 +336,78 @@ export function createExchangeStore(db: DatabaseSync): ExchangeStore {
     AND (SELECT count(*) FROM demo_order_items WHERE order_id = o.order_id) = 1
   `);
   const findFlowRow = db.prepare(`
-    SELECT visitor_id, order_id, item_id, needs_review, step, reason, reason_note,
-           item_intact, accessories_complete, original_packaging, gift_complete,
-           interaction_id, confirmation_id, expires_at, flow_trace_id
-    FROM exchange_flows
-    WHERE visitor_id = ?
+    SELECT f.*, r.revision, r.paused_handoff_id
+    FROM exchange_flows f JOIN after_sales_flow_revisions r USING (visitor_id)
+    WHERE f.visitor_id = ? AND r.operation = 'exchange'
   `);
+
+  const atRevision = `EXISTS (SELECT 1 FROM after_sales_flow_revisions r
+    WHERE r.visitor_id = exchange_flows.visitor_id AND r.operation = 'exchange' AND r.revision = ?)`;
+  const remove = db.prepare(`DELETE FROM exchange_flows WHERE visitor_id = ? AND ${atRevision}`);
+  const allowSwitchAfterResume = db.prepare(`
+    UPDATE after_sales_flow_revisions SET paused_handoff_id = NULL, revision = lower(hex(randomblob(16)))
+    WHERE visitor_id = $visitor AND operation = 'exchange' AND paused_handoff_id = $ticket
+      AND EXISTS (SELECT 1 FROM exchange_flows WHERE visitor_id = $visitor AND order_id = $order AND item_id = $item
+        AND CASE WHEN $binding = 'confirmation' THEN confirmation_id ELSE interaction_id END = $reference)
+      AND NOT EXISTS (SELECT 1 FROM handoff_tickets WHERE visitor_id = $visitor AND state IN ('waiting', 'in_progress'))
+  `);
+  const switchGeneration = db.prepare(`
+    SELECT MAX(sequence) AS generation FROM after_sales_switch_proposals WHERE visitor_id = ? AND state = 'switched'
+  `);
+  function latestSwitchGeneration(visitorId: string): number {
+    return Number(switchGeneration.get(visitorId)?.generation ?? 0);
+  }
 
   const submittedReturn = db.prepare('SELECT 1 FROM return_applications WHERE visitor_id = ? AND order_id = ? AND item_id = ?');
   const hasActiveHandoff = db.prepare("SELECT 1 FROM handoff_tickets WHERE visitor_id = ? AND state IN ('waiting', 'in_progress')");
   const hasActiveSession = db.prepare('SELECT 1 FROM demo_sessions WHERE token_hash = ? AND visitor_id = ? AND expires_at > ?');
 
   return {
+    latestSwitchGeneration,
+    hasOtherActiveFlow(visitorId) {
+      return Boolean(otherActiveFlow.get({ visitorId }));
+    },
+    allowSwitchAfterResume(flow, reference, binding) {
+      if (!flow.switchPausedHandoffId) return;
+      allowSwitchAfterResume.run({
+        visitor: flow.visitorId,
+        ticket: flow.switchPausedHandoffId,
+        order: flow.orderId,
+        item: flow.itemId,
+        reference,
+        binding
+      });
+    },
     hasSubmittedReturn(visitorId, orderId, itemId) {
       return Boolean(submittedReturn.get(visitorId, orderId, itemId));
     },
     replacePreview(input) {
       // 24 位 base64url 随机串，不含业务含义，只作为摘要与幂等键。
       const confirmationId = randomBytes(18).toString('base64url');
-      const expiresAt = input.now + PREVIEW_TTL_MS;
-
       db.exec('BEGIN IMMEDIATE');
       try {
+        const now = input.clock?.() ?? input.now;
+        const expiresAt = now + PREVIEW_TTL_MS;
         const itemId = input.itemId ?? findSoleItem.get(input.visitorId, input.orderId)?.item_id;
         if (
+          !hasActiveSession.get(input.tokenHash, input.visitorId, now) ||
           typeof itemId !== 'string' || !findOrderState.get(input.visitorId, input.orderId, itemId) ||
           submittedReturn.get(input.visitorId, input.orderId, itemId)
         ) {
           db.exec('COMMIT');
           return null;
         }
-        const current = input.flow ? findFlowRow.get(input.visitorId) : undefined;
+        const current = findFlowRow.get(input.visitorId);
+        if (otherActiveFlow.get({ visitorId: input.visitorId }) || (!input.flow && current) ||
+            (input.expectedSwitchGeneration !== undefined && input.expectedSwitchGeneration !== latestSwitchGeneration(input.visitorId))) {
+          db.exec('COMMIT');
+          return null;
+        }
         if (input.flow && (
           !current || current.step !== 'declaration' ||
           current.order_id !== input.orderId || current.item_id !== itemId ||
           current.interaction_id !== input.flow.interactionId ||
-          current.flow_trace_id !== input.flow.flowId
+          current.flow_trace_id !== input.flow.flowId || current.revision !== input.flow.revision
         )) {
           db.exec('COMMIT');
           return null;
@@ -597,9 +673,6 @@ reason: 'return_exists',
     },
 
     startFlow(input) {
-      const interactionId = createInteractionId();
-      // 每次重新发起办理都换新关联标识：两次办理不能被串成同一条轨迹。
-      const flowId = createFlowId();
       db.exec('BEGIN IMMEDIATE');
       try {
         const current = findFlowRow.get(input.visitorId);
@@ -607,19 +680,12 @@ reason: 'return_exists',
           db.exec('COMMIT');
           return String(current.interaction_id ?? '');
         }
-        // 重新发起即作废该访客尚未提交的摘要，避免旧确认沿用旧原因和运费条件提交。
-        // 作废快照不再保存说明。
-        db.prepare(
-          `UPDATE exchange_summaries
-              SET superseded_at = ?, reason_note = NULL
-            WHERE visitor_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
-        ).run(input.now, input.visitorId);
-
-        // 已有进度只能显式取消；新步骤由重核后的订单与明细绑定。
-        db.prepare(
-          `INSERT INTO exchange_flows (visitor_id, order_id, item_id, step, interaction_id, flow_trace_id, updated_at)
-           VALUES (?, ?, ?, 'reason', ?, ?, ?)`
-        ).run(input.visitorId, input.orderId, input.itemId, interactionId, flowId, input.now);
+        if (otherActiveFlow.get({ visitorId: input.visitorId })) {
+          db.exec('COMMIT');
+          return '';
+        }
+        draft.revoke(input.visitorId, input.now);
+        const interactionId = draft.start(input);
 
         db.exec('COMMIT');
         return interactionId;
@@ -709,12 +775,12 @@ reason: 'return_exists',
       }
     },
 
-    restartExpiredFlow(visitorId, now) {
+    restartExpiredFlow(visitorId, now, revision) {
       db.exec('BEGIN IMMEDIATE');
       try {
         const flow = findFlowRow.get(visitorId);
         if (
-          !flow ||
+          !flow || flow.revision !== revision ||
           String(flow.step) !== 'confirmation' ||
           flow.expires_at === null ||
           Number(flow.expires_at) > now
@@ -771,53 +837,45 @@ reason: 'return_exists',
       const row = db.prepare(`
         UPDATE exchange_flows SET step = 'declaration', confirmation_id = NULL, expires_at = NULL,
           needs_review = 0, interaction_id = ?, updated_at = ?
-        WHERE visitor_id = ? AND order_id = ? AND item_id = ? AND confirmation_id = ? AND needs_review = 1
-        RETURNING *
-      `).get(createInteractionId(), now, flow.visitorId, flow.orderId, flow.itemId, flow.confirmationId);
-      return row ? toFlow(row) : null;
+        WHERE visitor_id = ? AND order_id = ? AND item_id = ? AND confirmation_id = ? AND needs_review = 1 AND ${atRevision}
+        RETURNING visitor_id
+      `).get(createInteractionId(), now, flow.visitorId, flow.orderId, flow.itemId, flow.confirmationId, flow.revision);
+      const updated = row && findFlowRow.get(flow.visitorId);
+      return updated ? toFlow(updated) : null;
     },
 
-    setFlowReason(visitorId, reason, now, reasonNote) {
+    setFlowReason(visitorId, reason, now, revision, reasonNote) {
       const interactionId = createInteractionId();
       // 原因和说明同一次写入并轮换标识；改选其他原因或质量问题都会覆盖旧说明。
       const note = reasonNote?.trim() || null;
-      db.prepare(
+      const result = db.prepare(
         `UPDATE exchange_flows
             SET step = 'declaration', reason = ?, reason_note = ?, interaction_id = ?,
                 confirmation_id = NULL, expires_at = NULL, updated_at = ?
-          WHERE visitor_id = ?`
-      ).run(reason, note, interactionId, now, visitorId);
-      return interactionId;
+          WHERE visitor_id = ? AND step = 'reason' AND ${atRevision}`
+      ).run(reason, note, interactionId, now, visitorId, revision);
+      return result.changes === 1 ? interactionId : '';
     },
 
-    rotateFlowInteraction(visitorId, now) {
-      if (!findFlowRow.get(visitorId)) {
-        return null;
-      }
+    rotateFlowInteraction(visitorId, now, revision) {
       const interactionId = createInteractionId();
-      db.prepare(
-        `UPDATE exchange_flows SET interaction_id = ?, updated_at = ? WHERE visitor_id = ?`
-      ).run(interactionId, now, visitorId);
-      return interactionId;
+      const result = db.prepare(
+        `UPDATE exchange_flows SET interaction_id = ?, updated_at = ? WHERE visitor_id = ? AND ${atRevision}`
+      ).run(interactionId, now, visitorId, revision);
+      return result.changes === 1 ? interactionId : null;
     },
 
-    clearFlow(visitorId) {
-      db.prepare('DELETE FROM exchange_flows WHERE visitor_id = ?').run(visitorId);
+    clearFlow(visitorId, revision) {
+      remove.run(visitorId, revision);
     },
 
-    cancelFlow(visitorId, now) {
+    cancelFlow(visitorId, now, revision) {
       db.exec('BEGIN IMMEDIATE');
       try {
-        const existing = findFlowRow.get(visitorId);
-        // 撤销该访客所有尚未使用或替换的摘要，旧确认按钮因此无法再提交。
-        db.prepare(
-          `UPDATE exchange_summaries
-              SET superseded_at = ?, reason_note = NULL
-            WHERE visitor_id = ? AND superseded_at IS NULL AND consumed_at IS NULL`
-        ).run(now, visitorId);
-        db.prepare('DELETE FROM exchange_flows WHERE visitor_id = ?').run(visitorId);
+        const cancelled = remove.run(visitorId, revision).changes === 1;
+        if (cancelled) draft.revoke(visitorId, now);
         db.exec('COMMIT');
-        return Boolean(existing);
+        return cancelled;
       } catch (error) {
         db.exec('ROLLBACK');
         throw error;

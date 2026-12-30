@@ -241,11 +241,9 @@ export async function replayGeneration(sample: GenerationSample): Promise<Genera
   }
 
   const answered = body.status === 'answered' ? body : undefined;
-  const status = httpStatus === 502
-    ? 'upstream_error'
-    : answered && 'mode' in answered && answered.mode === 'fallback'
-      ? 'fallback'
-      : body.status;
+  let status: typeof body.status | 'upstream_error' | 'fallback';
+  if (httpStatus === 502) status = 'upstream_error';
+  else status = answered && 'mode' in answered && answered.mode === 'fallback' ? 'fallback' : body.status;
   const evidenceId = answered?.source?.id;
   const answer = answered?.answer ?? ('message' in body ? body.message : '');
   const expected = sample.expectation;

@@ -2,10 +2,10 @@
 // 只读导航一致性检查：核对 README 文件职责索引、正文源码链接与实际工作树是否一致。
 // 不联网、不读取凭证内容、不改写工作区；成功返回 0，发现问题返回非零并逐项给出路径与原因。
 
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { indexWorktreePaths, listWorktreePaths, resolveInside } from './repository-paths.mjs';
 
 // 默认检查本仓库；显式传入根目录仅供夹具测试使用，正常命令无需参数。
 const REPO = resolve(process.argv[2] ?? dirname(fileURLToPath(import.meta.url)), process.argv[2] ? '.' : '..');
@@ -24,50 +24,15 @@ function inScope(path) {
   return !path.includes('/') && !path.includes('\\');
 }
 
-// git 默认把非 ASCII 路径转成带引号的八进制转义（"src/\350..."），会导致中文路径漏检。
-// 统一用 -z 输出 NUL 分隔的原始字节路径，再按 NUL 切分，保留中文与真实大小写。
-function gitLines(args) {
-  try {
-    return execFileSync('git', [...args, '-z'], { cwd: REPO, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-      .split('\0')
-      .filter(Boolean);
-  } catch {
-    return [];
-  }
-}
-
-/** 实际应登记的工作树文件：跟踪文件 + 未忽略的新文件，排除已删除项。 */
-function worktreeFiles() {
-  const tracked = gitLines(['ls-files']);
-  const untracked = gitLines(['ls-files', '--others', '--exclude-standard']);
-  const all = new Set([...tracked, ...untracked].map((p) => p.replace(/\\/g, '/')));
-  return [...all]
-    .filter(inScope)
-    .filter((path) => {
-      const full = join(REPO, path);
-      try {
-        return existsSync(full) && statSync(full).isFile();
-      } catch {
-        return false;
-      }
-    });
-}
-
-/** 工作树里的全部路径（不限登记范围）与真实大小写，供正文链接核对存在性与大小写。 */
-function realCaseByLower() {
-  const tracked = gitLines(['ls-files']);
-  const untracked = gitLines(['ls-files', '--others', '--exclude-standard']);
-  const map = new Map();
-  for (const path of new Set([...tracked, ...untracked].map((p) => p.replace(/\\/g, '/')))) {
-    map.set(path.toLowerCase(), path);
-    // 同时登记各级父目录的真实大小写，供正文目录链接核对。
-    const parts = path.split('/');
-    for (let i = 1; i < parts.length; i++) {
-      const dir = parts.slice(0, i).join('/');
-      if (!map.has(dir.toLowerCase())) map.set(dir.toLowerCase(), dir);
+/** 实际应登记的文件，排除工作树中已删除的项。 */
+function worktreeFiles(files) {
+  return files.filter(inScope).filter((path) => {
+    try {
+      return statSync(join(REPO, path)).isFile();
+    } catch {
+      return false;
     }
-  }
-  return map;
+  });
 }
 
 function parseIndex(text) {
@@ -90,9 +55,7 @@ function resolveInRepo(link) {
   if (!link || isAbsolute(link) || /^[a-z]+:/i.test(link) || link.startsWith('//')) return undefined;
   const cleaned = link.split('#')[0].split('?')[0];
   if (!cleaned) return undefined;
-  const target = normalize(resolve(REPO, cleaned));
-  if (target !== REPO && !target.startsWith(REPO + sep)) return undefined;
-  return relative(REPO, target).replace(/\\/g, '/');
+  return resolveInside(REPO, cleaned);
 }
 
 /**
@@ -157,8 +120,16 @@ function main() {
   const { entries, markerError } = parseIndex(text);
   if (markerError) problems.push(markerError);
 
-  const expected = new Set(worktreeFiles());
-  const realCase = realCaseByLower();
+  let files;
+  try {
+    files = listWorktreePaths(REPO);
+  } catch {
+    process.stderr.write('check:structure 失败：无法读取 Git 文件清单\n');
+    process.exitCode = 1;
+    return;
+  }
+  const expected = new Set(worktreeFiles(files));
+  const realCase = indexWorktreePaths(files).byLower;
   const seen = new Map();
 
   for (const entry of entries) {
@@ -195,12 +166,12 @@ function main() {
   checkBodyLinks(text, realCase, problems);
 
   if (problems.length > 0) {
-    console.error('check:structure 失败：');
-    for (const problem of problems) console.error(`  - ${problem}`);
+    process.stderr.write('check:structure 失败：\n');
+    for (const problem of problems) process.stderr.write(`  - ${problem}\n`);
     process.exitCode = 1;
     return;
   }
-  console.log(`check:structure 通过：${expected.size} 个文件与 README 索引一致。`);
+  process.stdout.write(`check:structure 通过：${expected.size} 个文件与 README 索引一致。\n`);
 }
 
 main();

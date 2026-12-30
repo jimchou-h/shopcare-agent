@@ -7,6 +7,7 @@ import { writeCachedAnswer } from './answer-cache.js';
 import { commitChatFocus, invalidateAspectChatFocus, policyFocusOf } from './conversation-focus.js';
 import type { ChatRouteDeps } from './handle-chat-request.js';
 import type { ResolvedChatContext } from './request-context.js';
+import { currentServiceRequestSignal } from '../service-circuit.js';
 
 export const PUBLIC_POLICY_CORPUS = FAQ_CORPUS.filter((entry) => entry.access !== 'restricted');
 
@@ -36,11 +37,20 @@ export async function respondToPolicy(
   const { text: policyText, cacheQuestion, now, cacheNow, chatContext,
     trace, policyReply, reply, onResult, sendModelLimit, supportMessage } = turn;
   const cacheRuntime = deps.answerCache;
+  const caller = currentServiceRequestSignal();
+  const guardCacheWrite = Boolean(deps.serviceCircuits && cacheRuntime && cacheQuestion);
+  let degraded = false;
   try {
     const answer = await answerChatQuestion(policyText, {
       ...deps.policy,
       trace,
       policyReply,
+      ...(guardCacheWrite ? {
+        observeRoute: (route) => {
+          degraded ||= route.degraded;
+          deps.policy.observeRoute?.(route);
+        }
+      } : {}),
       ...(chatContext.snapshot?.focus ? { focus: chatContext.snapshot.focus } : {}),
       ...(deps.policyPreclassificationEnabled
         ? { candidateEvidenceContext: { corpusVersion: FAQ_CORPUS_VERSION, now: cacheNow } }
@@ -51,16 +61,18 @@ export async function respondToPolicy(
     // 写失败不改变已生成的答复，原因由缓存阶段单独记录。
     if (cacheRuntime && cacheQuestion) {
       const writeStarted = performance.now();
-      const written = await writeCachedAnswer(
-        cacheQuestion,
-        answer,
-        cacheRuntime.store,
-        cacheRuntime.config,
-        cacheRuntime.corpusVersion,
-        cacheRuntime.fingerprint,
-        cacheRuntime.corpus,
-        cacheNow
-      );
+      const written = guardCacheWrite && (caller?.aborted || degraded)
+        ? { status: 'skipped', reason: caller?.aborted ? 'cache_client_cancelled' : 'cache_dependency_degraded' }
+        : await writeCachedAnswer(
+            cacheQuestion,
+            answer,
+            cacheRuntime.store,
+            cacheRuntime.config,
+            cacheRuntime.corpusVersion,
+            cacheRuntime.fingerprint,
+            cacheRuntime.corpus,
+            cacheNow
+          );
       trace.addSpan(
         'cache.lookup',
         { decision: written.status === 'stored' ? 'write' : 'skip', reason: written.reason },
@@ -70,7 +82,7 @@ export async function respondToPolicy(
     // 已确认成功的纯政策答复一律切换话题并清除 SKU：缓存与直答的资格限制只决定
     // 是否读写公共资源，不决定记忆是否更新。商品联合分支由自己的提交边界保留 SKU。
     // 已发布的证据不足仅失效维度、不续期；上游故障与取消不写、不续期。
-    if (!policyReply?.signal.aborted) {
+    if (!policyReply?.signal.aborted && !caller?.aborted) {
       const decision = policyFocusOf(answer, PUBLIC_POLICY_CORPUS);
       if (decision.commit) commitChatFocus(deps, chatContext, decision.focus, now());
       else if (decision.invalidateAspect) invalidateAspectChatFocus(deps, chatContext, now());

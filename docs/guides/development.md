@@ -37,6 +37,7 @@
 | 回放与线上分流的差别 | [应用装配](../../src/server/app.ts) → [受控意图回放](../../src/server/policy/replay-intent.ts)。正式 C 不使用离线影子判定和冻结候选。 | [回放隔离](../../tests/eval-route-replay.test.ts) |
 | 旧订单卷升级后查退货 | [会话与订单领取](../../src/server/demo-session/repository.ts) → [历史明细映射](../../src/server/db/commerce-migration.ts) → [退货工具](../../src/server/orders-mcp/server.ts) | [迁移与工具回归](../../tests/return-mcp-migration.api.test.ts) · [版本边界](operations.md#订单明细迁移与版本边界) |
 | 合成向量库基准 | [命令入口](../../scripts/bench/vector-store.ts) → [计划与版本](../../scripts/bench/vector-plan.ts) → [查询组与执行](../../scripts/bench/vector-run.ts) → [复算分母和性能](../../scripts/bench/vector-report.ts) | [报告回归](../../tests/vector-benchmark-report.test.ts) · [运行与清理](../evaluation/vector-benchmark.md) |
+| 在线依赖熔断 | [应用装配](../../src/server/app.ts) → [许可与结算](../../src/server/service-circuit.ts) → [追踪](troubleshooting.md#在线服务熔断) | [时序契约](../../tests/service-circuit.test.ts) · [检索入口](../../tests/service-circuit.api.test.ts) · [订单工具](../../tests/order-read-circuit.test.ts) |
 | 定位一次失败 | [追踪入口](../../src/server/tracing/index.ts) → [评测入口](../../scripts/eval/promptfoo/entry.ts) | [客服评测基线](../evaluation/evaluation.md#客服评测基线) |
 
 <details>
@@ -60,6 +61,8 @@
 ## 开发模式（热更新）
 
 只体验预置回答时先按下方命令显式设置 `CHAT_MODE=preset` 再启动。打开顾客页后发送「换货期限是多久？」，预期看到 7 天和政策依据。终端若没有显示 `preset`，请核对当前终端变量和根目录的模式覆盖。
+
+在预置模式试用真实本地向量检索，见[本机中文 Embedding](local-embedding.md)。
 
 首次运行见 [快速启动](../../README.md#本地快速运行)。开发模式下，进程变量优先于仓库根目录的 `.env`。未指定 `CHAT_MODE` 时，非空 DeepSeek Key 会启用真实模型，发送问题可能计费。空模板直接使用预置回答。
 
@@ -151,6 +154,10 @@ pnpm build
 简化版 C 默认启用 `POLICY_PRECLASSIFICATION_ENABLED`。当前语料版本下的 `content/policy-route-audit.json` 只授权审核完整单问跳过分类。有效直答优先，其次尝试公共缓存，仍未命中时继续由 C 检索和答复。设置 `POLICY_PRECLASSIFICATION_ENABLED=false` 并重启服务可恢复原分流。办理中、待补单号和带个案内容的提问沿原有入口分流。口语查询订单状态时，模型只选 `order_query`，服务端从原问提取单号、核验访客归属后调用 MCP。
 
 维护政策维度时，对照[Query 改写](../agent-design/01-Query理解/Query改写.md#项目当前实现)核对触发、回退、缓存与追踪边界。改写使用的[版本化维度映射](../../content/policies/policy-aspects.v1.json)与语料保持一致。
+
+## 离线合成知识资料
+
+用[离线知识快照](knowledge-ingestion.md)构建、查阅七类合成资料并复核下游消费契约。[离线切分基准](chunking-benchmark.md)从同一快照生成分块、检索与复算产物。
 
 ## 检查
 

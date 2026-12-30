@@ -1,0 +1,1920 @@
+{
+  "schema": "chunking-questions-v1",
+  "snapshotDigest": "7e8230ff11e94806b0dbd4a5eed97e38e89bb64c6e52363e20f84ebefcc8365b",
+  "questions": [
+    {
+      "queryId": "faq-01",
+      "group": "faq",
+      "query": "换绑手机后退款到哪，跨境支付最长多久？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "cross-section"
+      ],
+      "requiredEvidenceIds": [
+        "faq-01-e1",
+        "faq-01-e2"
+      ]
+    },
+    {
+      "queryId": "faq-02",
+      "group": "faq",
+      "query": "退一件怎么算钱，缺配件是否一定符合无理由资格？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "exception",
+        "cross-section"
+      ],
+      "requiredEvidenceIds": [
+        "faq-02-e1",
+        "faq-02-e2"
+      ]
+    },
+    {
+      "queryId": "faq-03",
+      "group": "faq",
+      "query": "退款可以改到另一张卡吗？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "faq-03-e1"
+      ]
+    },
+    {
+      "queryId": "faq-04",
+      "group": "faq",
+      "query": "发起后通常几个工作日到账？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "faq-04-e1"
+      ]
+    },
+    {
+      "queryId": "faq-05",
+      "group": "faq",
+      "query": "看到退件物流签收就能倒算退款发起日吗？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "exception"
+      ],
+      "requiredEvidenceIds": [
+        "faq-05-e1"
+      ]
+    },
+    {
+      "queryId": "faq-06",
+      "group": "faq",
+      "query": "部分寄回时同单别的商品要计入吗？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "faq-06-e1"
+      ]
+    },
+    {
+      "queryId": "faq-07",
+      "group": "faq",
+      "query": "无理由退货的赠品和包装有什么要求？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "faq-07-e1"
+      ]
+    },
+    {
+      "queryId": "faq-08",
+      "group": "faq",
+      "query": "缺失配件在部分退款中可能怎样处理？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "faq-08-e1"
+      ]
+    },
+    {
+      "queryId": "faq-09",
+      "group": "faq",
+      "query": "退款手续费具体收取多少元？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "unanswerable"
+      ],
+      "requiredEvidenceIds": []
+    },
+    {
+      "queryId": "faq-10",
+      "group": "faq",
+      "query": "退款能否转为购物积分？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "unanswerable"
+      ],
+      "requiredEvidenceIds": []
+    },
+    {
+      "queryId": "policy-01",
+      "group": "policy",
+      "query": "无理由退货需满足什么时间及实物条件？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "cross-section"
+      ],
+      "requiredEvidenceIds": [
+        "policy-01-e1",
+        "policy-01-e2"
+      ]
+    },
+    {
+      "queryId": "policy-02",
+      "group": "policy",
+      "query": "换货提交时限与同周期次数上限分别是什么？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "cross-section"
+      ],
+      "requiredEvidenceIds": [
+        "policy-02-e1",
+        "policy-02-e2"
+      ]
+    },
+    {
+      "queryId": "policy-03",
+      "group": "policy",
+      "query": "质量问题退货的来回运费谁承担？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "policy-03-e1"
+      ]
+    },
+    {
+      "queryId": "policy-04",
+      "group": "policy",
+      "query": "无理由退货谁付寄回费用？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "policy-04-e1"
+      ]
+    },
+    {
+      "queryId": "policy-05",
+      "group": "policy",
+      "query": "商家收到退件后退款什么时候发起？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "exception"
+      ],
+      "requiredEvidenceIds": [
+        "policy-05-e1"
+      ]
+    },
+    {
+      "queryId": "policy-06",
+      "group": "policy",
+      "query": "换货审核之后何时寄回？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "policy-06-e1"
+      ]
+    },
+    {
+      "queryId": "policy-07",
+      "group": "policy",
+      "query": "换货寄回仍在运输中就证明新件发出了吗？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "exception"
+      ],
+      "requiredEvidenceIds": [
+        "policy-07-e1"
+      ]
+    },
+    {
+      "queryId": "policy-08",
+      "group": "policy",
+      "query": "无理由退货商品影响二次销售还能办理吗？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "exception"
+      ],
+      "requiredEvidenceIds": [
+        "policy-08-e1"
+      ]
+    },
+    {
+      "queryId": "policy-09",
+      "group": "policy",
+      "query": "退货可在签收后 90 天内无条件办理吗？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "unanswerable"
+      ],
+      "requiredEvidenceIds": []
+    },
+    {
+      "queryId": "policy-10",
+      "group": "policy",
+      "query": "换货寄回的指定承运商是哪一家？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "unanswerable"
+      ],
+      "requiredEvidenceIds": []
+    },
+    {
+      "queryId": "manual-01",
+      "group": "manual",
+      "query": "L1 标准版的单次和带盒总续航各是多少？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "same-name"
+      ],
+      "requiredEvidenceIds": [
+        "manual-01-e1",
+        "manual-01-e2"
+      ]
+    },
+    {
+      "queryId": "manual-02",
+      "group": "manual",
+      "query": "Pro 装箱有什么线材，连续使用的标称时长是多少？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "cross-section"
+      ],
+      "requiredEvidenceIds": [
+        "manual-02-e1",
+        "manual-02-e2"
+      ]
+    },
+    {
+      "queryId": "manual-03",
+      "group": "manual",
+      "query": "L1 标准版耳塞有几副、哪些尺寸？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "same-name"
+      ],
+      "requiredEvidenceIds": [
+        "manual-03-e1"
+      ]
+    },
+    {
+      "queryId": "manual-04",
+      "group": "manual",
+      "query": "Pro 的收纳袋怎么清点？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "manual-04-e1"
+      ]
+    },
+    {
+      "queryId": "manual-05",
+      "group": "manual",
+      "query": "标准版入盒没到位是否可以强压盒盖？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "exception"
+      ],
+      "requiredEvidenceIds": [
+        "manual-05-e1"
+      ]
+    },
+    {
+      "queryId": "manual-06",
+      "group": "manual",
+      "query": "携带 Pro 盒子但会议全程无法回盒，应看什么续航口径？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "exception"
+      ],
+      "requiredEvidenceIds": [
+        "manual-06-e1"
+      ]
+    },
+    {
+      "queryId": "manual-07",
+      "group": "manual",
+      "query": "标准版一侧声音较轻，先看手机哪个设置？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "manual-07-e1"
+      ]
+    },
+    {
+      "queryId": "manual-08",
+      "group": "manual",
+      "query": "Pro 排查补电时应把哪两个环节分开观察？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "manual-08-e1"
+      ]
+    },
+    {
+      "queryId": "manual-09",
+      "group": "manual",
+      "query": "L1 的防水等级具体是多少？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "unanswerable"
+      ],
+      "requiredEvidenceIds": []
+    },
+    {
+      "queryId": "manual-10",
+      "group": "manual",
+      "query": "L1 Pro 重量精确到多少克？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "unanswerable"
+      ],
+      "requiredEvidenceIds": []
+    },
+    {
+      "queryId": "table-01",
+      "group": "table",
+      "query": "L1 和 L1 Pro 的单次续航各多少小时？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "table-header",
+        "same-name"
+      ],
+      "requiredEvidenceIds": [
+        "table-01-e1",
+        "table-01-e2"
+      ]
+    },
+    {
+      "queryId": "table-02",
+      "group": "table",
+      "query": "两款的原装充电线分别是什么？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "table-header",
+        "same-name"
+      ],
+      "requiredEvidenceIds": [
+        "table-02-e1",
+        "table-02-e2"
+      ]
+    },
+    {
+      "queryId": "table-03",
+      "group": "table",
+      "query": "L1 的充电盒总续航是多少？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "table-header"
+      ],
+      "requiredEvidenceIds": [
+        "table-03-e1"
+      ]
+    },
+    {
+      "queryId": "table-04",
+      "group": "table",
+      "query": "L1 Pro 带盒总续航的数值与单位是什么？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "table-header"
+      ],
+      "requiredEvidenceIds": [
+        "table-04-e1"
+      ]
+    },
+    {
+      "queryId": "table-05",
+      "group": "table",
+      "query": "标准版目录列了几副硅胶耳塞？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "table-header"
+      ],
+      "requiredEvidenceIds": [
+        "table-05-e1"
+      ]
+    },
+    {
+      "queryId": "table-06",
+      "group": "table",
+      "query": "Pro 的记忆海绵耳塞有多少副？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "table-header",
+        "same-name"
+      ],
+      "requiredEvidenceIds": [
+        "table-06-e1"
+      ]
+    },
+    {
+      "queryId": "table-07",
+      "group": "table",
+      "query": "哪个 Pro 配件是一个单独计数的袋子？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "table-header"
+      ],
+      "requiredEvidenceIds": [
+        "table-07-e1"
+      ]
+    },
+    {
+      "queryId": "table-08",
+      "group": "table",
+      "query": "L1 的耳塞一副是什么意思？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "table-header"
+      ],
+      "requiredEvidenceIds": [
+        "table-08-e1"
+      ]
+    },
+    {
+      "queryId": "table-09",
+      "group": "table",
+      "query": "L1 的降噪深度是多少分贝？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "unanswerable"
+      ],
+      "requiredEvidenceIds": []
+    },
+    {
+      "queryId": "table-10",
+      "group": "table",
+      "query": "L1 Pro 支持的蓝牙协议版本是什么？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "unanswerable"
+      ],
+      "requiredEvidenceIds": []
+    },
+    {
+      "queryId": "promotion-01",
+      "group": "promotion",
+      "query": "六月券需什么商品标签，能和积分同时用吗？",
+      "on": "2026-06-30",
+      "scope": "demo",
+      "tags": [
+        "cross-section",
+        "exception"
+      ],
+      "requiredEvidenceIds": [
+        "promotion-01-e1",
+        "promotion-01-e2"
+      ]
+    },
+    {
+      "queryId": "promotion-02",
+      "group": "promotion",
+      "query": "七月券要选哪个版本，积分叠加怎样？",
+      "on": "2026-07-01",
+      "scope": "demo",
+      "tags": [
+        "cross-section",
+        "same-name"
+      ],
+      "requiredEvidenceIds": [
+        "promotion-02-e1",
+        "promotion-02-e2"
+      ]
+    },
+    {
+      "queryId": "promotion-03",
+      "group": "promotion",
+      "query": "六月活动首尾日期是否包含？",
+      "on": "2026-06-01",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "promotion-03-e1"
+      ]
+    },
+    {
+      "queryId": "promotion-04",
+      "group": "promotion",
+      "query": "七月活动末日是哪天？",
+      "on": "2026-07-31",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "promotion-04-e1"
+      ]
+    },
+    {
+      "queryId": "promotion-05",
+      "group": "promotion",
+      "query": "六月未带通勤配件标签的商品能满足条件吗？",
+      "on": "2026-06-15",
+      "scope": "demo",
+      "tags": [
+        "exception"
+      ],
+      "requiredEvidenceIds": [
+        "promotion-05-e1"
+      ]
+    },
+    {
+      "queryId": "promotion-06",
+      "group": "promotion",
+      "query": "七月购物车里旧六月券会自动变新版吗？",
+      "on": "2026-07-15",
+      "scope": "demo",
+      "tags": [
+        "exception"
+      ],
+      "requiredEvidenceIds": [
+        "promotion-06-e1"
+      ]
+    },
+    {
+      "queryId": "promotion-07",
+      "group": "promotion",
+      "query": "七月模拟券能叠加样例满减吗？",
+      "on": "2026-07-15",
+      "scope": "demo",
+      "tags": [
+        "exception"
+      ],
+      "requiredEvidenceIds": [
+        "promotion-07-e1"
+      ]
+    },
+    {
+      "queryId": "promotion-08",
+      "group": "promotion",
+      "query": "六月的演示券和积分是否有货币价值？",
+      "on": "2026-06-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "promotion-08-e1"
+      ]
+    },
+    {
+      "queryId": "promotion-09",
+      "group": "promotion",
+      "query": "八月清凉出行活动积分可叠加吗？",
+      "on": "2026-08-01",
+      "scope": "demo",
+      "tags": [
+        "expired"
+      ],
+      "requiredEvidenceIds": []
+    },
+    {
+      "queryId": "promotion-10",
+      "group": "promotion",
+      "query": "2025 年六月活动券适用哪些商品？",
+      "on": "2025-06-15",
+      "scope": "demo",
+      "tags": [
+        "expired"
+      ],
+      "requiredEvidenceIds": []
+    },
+    {
+      "queryId": "guide-01",
+      "group": "guide",
+      "query": "退货退款发起前要满足什么，钱退到哪里？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "cross-section"
+      ],
+      "requiredEvidenceIds": [
+        "guide-01-e1",
+        "guide-01-e2"
+      ]
+    },
+    {
+      "queryId": "guide-02",
+      "group": "guide",
+      "query": "换货何时寄回，商家签收后如何处理？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "cross-section",
+        "same-name"
+      ],
+      "requiredEvidenceIds": [
+        "guide-02-e1",
+        "guide-02-e2"
+      ]
+    },
+    {
+      "queryId": "guide-03",
+      "group": "guide",
+      "query": "退货物流签收是否等于已验收？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "exception"
+      ],
+      "requiredEvidenceIds": [
+        "guide-03-e1"
+      ]
+    },
+    {
+      "queryId": "guide-04",
+      "group": "guide",
+      "query": "退货封箱前如何避免混淆两件商品配件？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "guide-04-e1"
+      ]
+    },
+    {
+      "queryId": "guide-05",
+      "group": "guide",
+      "query": "无理由退货寄回费用由谁负担？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "guide-05-e1"
+      ]
+    },
+    {
+      "queryId": "guide-06",
+      "group": "guide",
+      "query": "换货质量问题产生的往返运费谁承担？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "guide-06-e1"
+      ]
+    },
+    {
+      "queryId": "guide-07",
+      "group": "guide",
+      "query": "换货仅有旧截图，能直接用旧收件信息吗？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "exception"
+      ],
+      "requiredEvidenceIds": [
+        "guide-07-e1"
+      ]
+    },
+    {
+      "queryId": "guide-08",
+      "group": "guide",
+      "query": "退货申请切换对象后是不是已经提交新申请？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "exception"
+      ],
+      "requiredEvidenceIds": [
+        "guide-08-e1"
+      ]
+    },
+    {
+      "queryId": "guide-09",
+      "group": "guide",
+      "query": "这次退货的具体收件地址是什么？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "unanswerable"
+      ],
+      "requiredEvidenceIds": []
+    },
+    {
+      "queryId": "guide-10",
+      "group": "guide",
+      "query": "换货运单号码是多少？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "unanswerable"
+      ],
+      "requiredEvidenceIds": []
+    },
+    {
+      "queryId": "article-01",
+      "group": "article",
+      "query": "L1 和 Pro 的单次续航分别多久？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "same-name"
+      ],
+      "requiredEvidenceIds": [
+        "article-01-e1",
+        "article-01-e2"
+      ]
+    },
+    {
+      "queryId": "article-02",
+      "group": "article",
+      "query": "南南收纳时先查什么，盒盖不严时发现了什么？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "cross-section"
+      ],
+      "requiredEvidenceIds": [
+        "article-02-e1",
+        "article-02-e2"
+      ]
+    },
+    {
+      "queryId": "article-03",
+      "group": "article",
+      "query": "小林为什么要区分全天合计与连续时段？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "exception"
+      ],
+      "requiredEvidenceIds": [
+        "article-03-e1"
+      ]
+    },
+    {
+      "queryId": "article-04",
+      "group": "article",
+      "query": "南南怎样记录充电状态与使用时间现象？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "article-04-e1"
+      ]
+    },
+    {
+      "queryId": "article-05",
+      "group": "article",
+      "query": "旅行笔记中南南如何核对带回的物品？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "article-05-e1"
+      ]
+    },
+    {
+      "queryId": "article-06",
+      "group": "article",
+      "query": "遇到需要听清路上提示的地方，小林怎么做？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "article-06-e1"
+      ]
+    },
+    {
+      "queryId": "article-07",
+      "group": "article",
+      "query": "外观相近的盒子能只靠昵称确定归属吗？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "same-name",
+        "exception"
+      ],
+      "requiredEvidenceIds": [
+        "article-07-e1"
+      ]
+    },
+    {
+      "queryId": "article-08",
+      "group": "article",
+      "query": "设备表现异常时南南建议记哪些条件？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [],
+      "requiredEvidenceIds": [
+        "article-08-e1"
+      ]
+    },
+    {
+      "queryId": "article-09",
+      "group": "article",
+      "query": "南南的真实电话号码是多少？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "unanswerable"
+      ],
+      "requiredEvidenceIds": []
+    },
+    {
+      "queryId": "article-10",
+      "group": "article",
+      "query": "小林的耳机防水等级是多少？",
+      "on": "2026-12-20",
+      "scope": "demo",
+      "tags": [
+        "unanswerable"
+      ],
+      "requiredEvidenceIds": []
+    }
+  ],
+  "evidence": [
+    {
+      "evidenceId": "faq-01-e1",
+      "alternatives": [
+        {
+          "docId": "demo-faq-refund-route",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 146,
+              "end": 158
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "faq-01-e2",
+      "alternatives": [
+        {
+          "docId": "demo-faq-refund-route",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 296,
+              "end": 314
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "faq-02-e1",
+      "alternatives": [
+        {
+          "docId": "demo-faq-refund-value",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 155,
+              "end": 172
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "faq-02-e2",
+      "alternatives": [
+        {
+          "docId": "demo-faq-refund-value",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 294,
+              "end": 321
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "faq-03-e1",
+      "alternatives": [
+        {
+          "docId": "demo-faq-refund-route",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 177,
+              "end": 190
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "faq-04-e1",
+      "alternatives": [
+        {
+          "docId": "demo-faq-refund-route",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 272,
+              "end": 295
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "faq-05-e1",
+      "alternatives": [
+        {
+          "docId": "demo-faq-refund-route",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 333,
+              "end": 361
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "faq-06-e1",
+      "alternatives": [
+        {
+          "docId": "demo-faq-refund-value",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 187,
+              "end": 203
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "faq-07-e1",
+      "alternatives": [
+        {
+          "docId": "demo-faq-refund-value",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 245,
+              "end": 269
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "faq-08-e1",
+      "alternatives": [
+        {
+          "docId": "demo-faq-refund-value",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 279,
+              "end": 294
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "policy-01-e1",
+      "alternatives": [
+        {
+          "docId": "demo-policy-return",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 194,
+              "end": 217
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "policy-01-e2",
+      "alternatives": [
+        {
+          "docId": "demo-policy-return",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 641,
+              "end": 668
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "policy-02-e1",
+      "alternatives": [
+        {
+          "docId": "demo-policy-exchange",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 189,
+              "end": 212
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "policy-02-e2",
+      "alternatives": [
+        {
+          "docId": "demo-policy-exchange",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 408,
+              "end": 428
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "policy-03-e1",
+      "alternatives": [
+        {
+          "docId": "demo-policy-return",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 1116,
+              "end": 1137
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "policy-04-e1",
+      "alternatives": [
+        {
+          "docId": "demo-policy-return",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 1101,
+              "end": 1116
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "policy-05-e1",
+      "alternatives": [
+        {
+          "docId": "demo-policy-return",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 1405,
+              "end": 1438
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "policy-06-e1",
+      "alternatives": [
+        {
+          "docId": "demo-policy-exchange",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 338,
+              "end": 362
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "policy-07-e1",
+      "alternatives": [
+        {
+          "docId": "demo-policy-exchange",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 362,
+              "end": 395
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "policy-08-e1",
+      "alternatives": [
+        {
+          "docId": "demo-policy-return",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 669,
+              "end": 688
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "manual-01-e1",
+      "alternatives": [
+        {
+          "docId": "demo-l1-manual",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 1312,
+              "end": 1344
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "manual-01-e2",
+      "alternatives": [
+        {
+          "docId": "demo-l1-manual",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 1363,
+              "end": 1403
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "manual-02-e1",
+      "alternatives": [
+        {
+          "docId": "demo-l1-pro-manual",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 230,
+              "end": 237
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "manual-02-e2",
+      "alternatives": [
+        {
+          "docId": "demo-l1-pro-manual",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 575,
+              "end": 600
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "manual-03-e1",
+      "alternatives": [
+        {
+          "docId": "demo-l1-manual",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 391,
+              "end": 404
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "manual-04-e1",
+      "alternatives": [
+        {
+          "docId": "demo-l1-pro-manual",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 381,
+              "end": 411
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "manual-05-e1",
+      "alternatives": [
+        {
+          "docId": "demo-l1-manual",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 2014,
+              "end": 2028
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "manual-06-e1",
+      "alternatives": [
+        {
+          "docId": "demo-l1-pro-manual",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 854,
+              "end": 888
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "manual-07-e1",
+      "alternatives": [
+        {
+          "docId": "demo-l1-manual",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 1134,
+              "end": 1148
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "manual-08-e1",
+      "alternatives": [
+        {
+          "docId": "demo-l1-pro-manual",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 921,
+              "end": 939
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "table-01-e1",
+      "alternatives": [
+        {
+          "docId": "demo-earbuds-battery",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 45,
+              "end": 73
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "table-01-e2",
+      "alternatives": [
+        {
+          "docId": "demo-earbuds-battery",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 153,
+              "end": 189
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "table-02-e1",
+      "alternatives": [
+        {
+          "docId": "demo-earbuds-accessories",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 91,
+              "end": 122
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "table-02-e2",
+      "alternatives": [
+        {
+          "docId": "demo-earbuds-accessories",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 280,
+              "end": 318
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "table-03-e1",
+      "alternatives": [
+        {
+          "docId": "demo-earbuds-battery",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 103,
+              "end": 139
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "table-04-e1",
+      "alternatives": [
+        {
+          "docId": "demo-earbuds-battery",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 197,
+              "end": 241
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "table-05-e1",
+      "alternatives": [
+        {
+          "docId": "demo-earbuds-accessories",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 140,
+              "end": 172
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "table-06-e1",
+      "alternatives": [
+        {
+          "docId": "demo-earbuds-accessories",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 340,
+              "end": 385
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "table-07-e1",
+      "alternatives": [
+        {
+          "docId": "demo-earbuds-accessories",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 395,
+              "end": 433
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "table-08-e1",
+      "alternatives": [
+        {
+          "docId": "demo-earbuds-accessories",
+          "revision": "v1",
+          "spans": [
+            {
+              "start": 184,
+              "end": 198
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "promotion-01-e1",
+      "alternatives": [
+        {
+          "docId": "demo-promotion-summer-june",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 207,
+              "end": 230
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "promotion-01-e2",
+      "alternatives": [
+        {
+          "docId": "demo-promotion-summer-june",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 288,
+              "end": 303
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "promotion-02-e1",
+      "alternatives": [
+        {
+          "docId": "demo-promotion-summer-july",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 240,
+              "end": 246
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "promotion-02-e2",
+      "alternatives": [
+        {
+          "docId": "demo-promotion-summer-july",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 280,
+              "end": 294
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "promotion-03-e1",
+      "alternatives": [
+        {
+          "docId": "demo-promotion-summer-june",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 123,
+              "end": 170
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "promotion-04-e1",
+      "alternatives": [
+        {
+          "docId": "demo-promotion-summer-july",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 142,
+              "end": 170
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "promotion-05-e1",
+      "alternatives": [
+        {
+          "docId": "demo-promotion-summer-june",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 261,
+              "end": 277
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "promotion-06-e1",
+      "alternatives": [
+        {
+          "docId": "demo-promotion-summer-july",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 247,
+              "end": 269
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "promotion-07-e1",
+      "alternatives": [
+        {
+          "docId": "demo-promotion-summer-july",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 295,
+              "end": 304
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "promotion-08-e1",
+      "alternatives": [
+        {
+          "docId": "demo-promotion-summer-june",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 76,
+              "end": 88
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "guide-01-e1",
+      "alternatives": [
+        {
+          "docId": "demo-guide-return-inspection",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 1268,
+              "end": 1299
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "guide-01-e2",
+      "alternatives": [
+        {
+          "docId": "demo-guide-return-inspection",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 1387,
+              "end": 1401
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "guide-02-e1",
+      "alternatives": [
+        {
+          "docId": "demo-guide-exchange-shipping",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 406,
+              "end": 438
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "guide-02-e2",
+      "alternatives": [
+        {
+          "docId": "demo-guide-exchange-shipping",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 670,
+              "end": 687
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "guide-03-e1",
+      "alternatives": [
+        {
+          "docId": "demo-guide-return-inspection",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 1211,
+              "end": 1229
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "guide-04-e1",
+      "alternatives": [
+        {
+          "docId": "demo-guide-return-inspection",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 778,
+              "end": 807
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "guide-05-e1",
+      "alternatives": [
+        {
+          "docId": "demo-guide-return-inspection",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 974,
+              "end": 989
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "guide-06-e1",
+      "alternatives": [
+        {
+          "docId": "demo-guide-exchange-shipping",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 583,
+              "end": 611
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "guide-07-e1",
+      "alternatives": [
+        {
+          "docId": "demo-guide-exchange-shipping",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 531,
+              "end": 564
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "guide-08-e1",
+      "alternatives": [
+        {
+          "docId": "demo-guide-return-inspection",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 511,
+              "end": 540
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "article-01-e1",
+      "alternatives": [
+        {
+          "docId": "demo-article-commute",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 465,
+              "end": 479
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "article-01-e2",
+      "alternatives": [
+        {
+          "docId": "demo-article-commute",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 496,
+              "end": 514
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "article-02-e1",
+      "alternatives": [
+        {
+          "docId": "demo-article-care",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 119,
+              "end": 130
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "article-02-e2",
+      "alternatives": [
+        {
+          "docId": "demo-article-care",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 158,
+              "end": 174
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "article-03-e1",
+      "alternatives": [
+        {
+          "docId": "demo-article-commute",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 364,
+              "end": 394
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "article-04-e1",
+      "alternatives": [
+        {
+          "docId": "demo-article-care",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 309,
+              "end": 340
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "article-05-e1",
+      "alternatives": [
+        {
+          "docId": "demo-article-care",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 419,
+              "end": 435
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "article-06-e1",
+      "alternatives": [
+        {
+          "docId": "demo-article-commute",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 1378,
+              "end": 1403
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "article-07-e1",
+      "alternatives": [
+        {
+          "docId": "demo-article-commute",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 1159,
+              "end": 1192
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "evidenceId": "article-08-e1",
+      "alternatives": [
+        {
+          "docId": "demo-article-care",
+          "revision": "r1",
+          "spans": [
+            {
+              "start": 233,
+              "end": 261
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

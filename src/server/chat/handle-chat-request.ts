@@ -80,6 +80,7 @@ import {
 import { PUBLIC_POLICY_CORPUS, respondToPolicy } from './policy-response.js';
 import { resolveIntent } from './resolve-intent.js';
 import type { HandoffStore } from '../handoff/handoff-store.js';
+import { currentServiceRequestSignal, withServiceRequestSignal, type ServiceCircuits } from '../service-circuit.js';
 import { currentHandoff, handoffPausedResponse, isHandoffBlocked } from '../handoff/handoff-pause.js';
 import { answerProductQuestion } from '../products/answer.js';
 import { answerProductPolicyQuestion } from '../products/joint-answer.js';
@@ -141,6 +142,7 @@ export interface ChatRouteDeps {
   handoffStore: HandoffStore;
   rateLimiter: RateLimiter;
   modelBudget?: ModelBudget;
+  serviceCircuits?: ServiceCircuits;
   /** 只读订单工具客户端；查单经 MCP 协议调用。 */
   orderToolClient: OrderToolClient;
   /** 改地址持久化；未提供时不启用改地址流程。 */
@@ -259,7 +261,19 @@ export async function handleChatRequest(
   policyReply?: PolicyReplyOutput
 ): Promise<unknown> {
   const run = () => runChatRequest(request, reply, deps, trace, onResult, policyReply);
-  return deps.modelBudget ? deps.modelBudget.run(run) : run();
+  const withBudget = () => (deps.modelBudget ? deps.modelBudget.run(run) : run());
+  if (!deps.serviceCircuits) return withBudget();
+  if (policyReply) return withServiceRequestSignal(policyReply.signal, withBudget);
+
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (request.raw.aborted || reply.raw.destroyed) abort();
+  reply.raw.once('close', abort);
+  try {
+    return await withServiceRequestSignal(controller.signal, withBudget);
+  } finally {
+    reply.raw.off('close', abort);
+  }
 }
 
 async function runChatRequest(
@@ -280,7 +294,8 @@ async function runChatRequest(
   const now = deps.now ?? Date.now;
   // SSE 客户端断开后不得提交迟到结果：业务结果照旧返回给调用方，但不再写入咨询记忆。
   const clientGone = (): boolean =>
-    policyReply?.signal.aborted === true || request.raw.aborted || reply.raw.destroyed;
+    policyReply?.signal.aborted === true || currentServiceRequestSignal()?.aborted === true ||
+    request.raw.aborted || reply.raw.destroyed;
   /** JSON 与 SSE 的政策终态共用提交判断：成功写焦点，已发布缺证只失效维度。 */
   const applyPolicyFocusDecision = (
     decision: ReturnType<typeof policyFocusOf>
@@ -972,6 +987,7 @@ async function runChatRequest(
       tokenHash,
       now: currentTime,
       orderTool: deps.orderToolClient,
+      signal: currentServiceRequestSignal(),
       selectedByModel,
       promptForMixed: deps.policy.mode === 'preset',
       ...(trace.enabled ? { traceId: trace.traceId } : {}),

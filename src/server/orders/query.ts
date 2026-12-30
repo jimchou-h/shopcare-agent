@@ -41,6 +41,8 @@ export interface OrderQuestionDeps {
   orderTool: OrderToolClient;
   /** 追踪开启时传播给工具进程，用于跨进程回查。 */
   traceId?: string;
+  /** 顾客断开时终止本次只读调用。 */
+  signal?: AbortSignal;
   /** 用例认领本轮请求时调用；政策问答不会收到这个回调。 */
   onStart?: () => void;
   /** 分类结果只授权进入只读用例。单号、待补状态和身份仍从本地读取。 */
@@ -148,6 +150,7 @@ export async function handleOrderQuestion(
     const result = await deps.orderTool.getStatus({
       orderId: token.toUpperCase(),
       visitorId: session.visitorId,
+      signal: deps.signal,
       ...(deps.traceId ? { traceId: deps.traceId } : {})
     });
     if (result.status === 'error') {
@@ -159,6 +162,7 @@ export async function handleOrderQuestion(
       return notice('not_found');
     }
 
+    if (deps.signal?.aborted) return notice('tool_unavailable');
     // 结清待补：查到订单后清掉「等待补单号」状态，避免下一轮单独输入单号被重复消费。
     deps.repository.setPending(deps.tokenHash!, false, deps.now);
 

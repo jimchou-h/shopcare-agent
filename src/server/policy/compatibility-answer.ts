@@ -82,10 +82,24 @@ export async function answerCompatibilityQuestion(
     let validationDiagnostics: GenerationProblem[] | undefined;
     let generation: DeepSeekGeneration;
     let telemetryAttributes: Record<string, string | number> = {};
+    function checkAnswer(result: Extract<DeepSeekGeneration, { status: 'answered' }>) {
+      const validationStarted = performance.now();
+      const validation = validateGeneration(result, evidence, allowedEntryIds);
+      // 线上核对条款适用性，不读取影子判定。
+      const applicable = deps.answerChain !== 'candidate' || !validation.ok ||
+        entryAppliesToQuestion(question, validation.entry, corpus);
+      return { validation, applicable, validationMs: Number((performance.now() - validationStarted).toFixed(3)) };
+    }
+    let checked: ReturnType<typeof checkAnswer> | undefined;
     try {
       generation = await deps.generate.generate({
         question: redactPolicyText(question),
-        candidates: generationCandidates
+        candidates: generationCandidates,
+        verify: (result) => {
+          if (result.status === 'insufficient_evidence') return true;
+          checked = checkAnswer(result);
+          return checked.validation.ok && checked.applicable;
+        }
       });
       // 遥测来自同一次调用：模型名与用量随结果返回，接受/拒绝/回退都记录同一份，
       // 避免在不同分支重复计数或漏记。
@@ -101,7 +115,9 @@ export async function answerCompatibilityQuestion(
         'generation.answer',
         {
           status: 'error',
-          modelInputCandidateIds: actualModelInputCandidateIds,
+          ...(error instanceof DeepSeekError && error.outbound === false ? {} : {
+            modelInputCandidateIds: actualModelInputCandidateIds
+          }),
           generationReasonCode: 'upstream_error',
           ...(error instanceof DeepSeekError ? { reason: error.reason } : {}),
           ...(matched ? { fallback: true } : {})
@@ -153,19 +169,12 @@ export async function answerCompatibilityQuestion(
 
     // validateGeneration 核对候选身份、结构、引文、原文事实与出站范围，未通过不得展示。
     // 只有校验通过的条款 ID 才能作为 evidenceId 导出，模型自报的 faqId 一律不采信。
-    const validationStarted = performance.now();
-    const validation = validateGeneration(generation, evidence, allowedEntryIds);
+    const { validation, applicable, validationMs } = checked ?? checkAnswer(generation);
     if (!validation.ok) {
       validationProblem = validation.problem;
     } else if (validation.diagnostics?.length) {
       validationDiagnostics = [...validation.diagnostics];
     }
-    // HTTP 答复路径与影子完全解耦：这里只做线上既有校验，不读影子判定。
-    const applicable =
-      deps.answerChain !== 'candidate' ||
-      !validation.ok ||
-      entryAppliesToQuestion(question, validation.entry, corpus);
-    const validationMs = Number((performance.now() - validationStarted).toFixed(3));
     const usedFallback = !validation.ok || !applicable;
     if (usedFallback && !generationReasonCode) {
       generationReasonCode = 'citation_validation_failed';

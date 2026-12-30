@@ -22,10 +22,15 @@
 | POLICY_ANSWER_CHAIN | dev 随模式 legacy 或 simplified；部署 simplified；问答服务，部署模板 |
 | POLICY_PRECLASSIFICATION_ENABLED | simplified 默认开启；问答服务，Compose 可覆盖 |
 | RERANK_ENABLED | dev 随模式关闭或开启；部署开启；检索服务，部署模板 |
-| SILICONFLOW_API_KEY | 空；向量与重排服务，两个模板；缺少时降级 |
-| EMBEDDING_MODEL | BAAI/bge-large-zh-v1.5；向量服务，Compose 可覆盖 |
+| SILICONFLOW_API_KEY | 空。云端向量与重排各自需要该凭证，本地编码无需凭证 |
+| EMBEDDING_PROVIDER | 默认 siliconflow。宿主机 Node 与[可选本地应用镜像](local-embedding.md#在容器中使用本地编码)可选 local，仅配合 memory，失败时不切云端 |
+| EMBEDDING_MODEL | 云端默认 BAAI/bge-large-zh-v1.5，Compose 可覆盖。本地留空或填写 Xenova/bge-small-zh-v1.5 |
+| LOCAL_EMBEDDING_CACHE_DIR | 默认 reports/models。仅本地提供方读取，指向 Xenova 的父目录 |
 | RERANK_MODEL | BAAI/bge-reranker-v2-m3；重排服务，Compose 可覆盖 |
 | POLICY_VECTOR_INDEX_PATH | 空，在线编码；检索服务，Compose 可覆盖 |
+| POLICY_VECTOR_INDEX_SHA256 | 普通启动不读取。可选镜像严格启动必填，CLI 校验可选。使用独立发布记录中的整文件 SHA-256 |
+| LOCAL_EMBEDDING_IMAGE_VERSION | 本地覆盖必填。app 专用镜像的版本标签 |
+| LOCAL_EMBEDDING_MODEL_ROOT / LOCAL_EMBEDDING_INDEX_FILE | 本地覆盖必填。宿主只读模型根目录与单个已发布索引文件，独立于业务卷 |
 | POLICY_VECTOR_BACKEND | 空等同 memory；政策向量后端，显式 milvus 才加载 SDK，见[政策向量库](../architecture/vector-store.md) |
 | MILVUS_ADDRESS | 空；显式 milvus 必填，仅接受 http(s) 地址，不回显取值 |
 | MILVUS_DATABASE / MILVUS_ALIAS | 空；显式 milvus 必填的隔离库与 Alias 标识，应用只读配置与离线命令一致 |
@@ -60,6 +65,8 @@
 | APP_PORT | 3000；Compose 宿主机回环映射，部署模板 |
 
 显式选择 Milvus 时，应用启动后独立只读复核并在默认 30 秒周期内刷新绑定，单份绑定默认有效期 90 秒；失效、失配或故障期间只按既有 BM25 继续服务且不编码、不搜索、不写库，复核成功后自动恢复。该周期与寿命不新增环境变量；测试装配可注入更短值。
+
+**在线依赖熔断**　当前候选通过服务端构造参数 `buildApp({ serviceCircuit: {} })` 启用，用 `serviceCircuit: false` 或省略该项对照原调用。测试可注入 `now` 单调时钟。阈值与冷却为固定参数，应用重建后重新计数。部署模板和环境变量暂无启用项。状态与出站记录见[熔断排障](troubleshooting.md#在线服务熔断)。
 
 同层 `CHAT_MODE=preset` 与 `POLICY_ANSWER_CHAIN=simplified` 冲突并拒绝启动；显式 deepseek 缺 Key 也拒绝。切换到 preset 时较低优先级的真实模式从属默认项不继承。历史 rewrite、candidate 和策略对照仍由评测入口支持。预计算路径留空表示在线编码，显式失效路径的处理见向量部署说明。
 

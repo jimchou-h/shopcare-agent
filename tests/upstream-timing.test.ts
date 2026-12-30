@@ -6,7 +6,6 @@ import { createSiliconFlowRerank } from '../src/server/faq/hybrid';
 import { createDeepSeekClient } from '../src/server/deepseek/client';
 import {
   enterWithRequestTiming,
-  markBudgetDenied,
   recordUpstream,
   sanitizeAttributes,
   upstreamTimingAttributes,
@@ -329,17 +328,15 @@ describe('并发问段隔离与聚合', () => {
 
   it('预算拦截不计作已发出，单列为 budgetRejectedCalls', () => {
     const log = enterWithRequestTiming();
-    markBudgetDenied();
-    // 适配器在 fetch 被拦截后仍会在 finally 补记；改写为 budget_rejected 且清耗时。
+    // 从适配器的单次终态采集预算拒绝。即使 finally 给了本地耗时，也不纳入上游聚合。
     withUpstreamOperation('query_embed', () => {
-      recordUpstream({ headersMs: 3, completeMs: 500, result: 'unavailable' });
+      recordUpstream({ headersMs: 3, completeMs: 500, result: 'budget_rejected' });
     });
     const attrs = upstreamTimingAttributes('retrieval.candidates', log);
     expect(attrs.budgetRejectedCalls).toBe(1);
     expect(attrs.queryEncodeCalls).toBeUndefined();
     expect(attrs.queryEncodeHeadersMs).toBeUndefined();
     expect(attrs.queryEncodeCompleteMs).toBeUndefined();
-    // 被拒原因仍是稳定枚举，不是适配器误报的 unavailable。
     expect(attrs.queryEncodeReason).toBe('budget_rejected');
   });
 

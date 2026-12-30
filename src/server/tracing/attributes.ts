@@ -95,6 +95,8 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'generationResult',
   'streamStatus',
   'documentEncodeCalls',
+  'localDocumentEncodeCalls',
+  'localQueryEncodeCalls',
   'documentEncodeHeadersMs',
   'documentEncodeCompleteMs',
   'budgetRejectedCalls',
@@ -108,7 +110,14 @@ export const ALLOWED_ATTRIBUTE_KEYS: ReadonlySet<string> = new Set([
   'generationHeadersMs',
   'generationFirstContentMs',
   'generationCompleteMs',
+  'generationOutboundCalls',
   'firstDeltaMs',
+  // 熔断只导出固定操作和判定，以及实际出站次数。
+  'circuitOperation',
+  'circuitState',
+  'circuitSettlement',
+  'circuitOutboundCount',
+  'circuitTransition',
   // 上下文改写只记固定组别、实际路径、降级原因、目标条款 ID、计数与耗时。
   'contextualAssignedGroup',
   'contextualActualGroup',
@@ -198,6 +207,9 @@ export const VALIDATION_PROBLEMS: readonly ValidationProblem[] = [
  * 通配符会让 `rerank_zhangsan`、`embedding_sk_live_...` 这类串混进来，因此不用前缀匹配。
  */
 const STABLE_REASONS: ReadonlySet<string> = new Set([
+  'service_circuit_open',
+  'cache_dependency_degraded',
+  'cache_client_cancelled',
   'timeout',
   'auth',
   'quota',
@@ -405,6 +417,8 @@ const NONNEGATIVE_MS_KEYS: ReadonlySet<string> = new Set([
 ]);
 /** 实际发出次数只接受非负安全整数；零表示该阶段确无外呼。 */
 const CALL_COUNT_KEYS: ReadonlySet<string> = new Set([
+  'circuitOutboundCount',
+  'generationOutboundCalls',
   'contextualListCount',
   'contextualQueryEncodeCount',
   'vectorEncodeCalls',
@@ -413,11 +427,15 @@ const CALL_COUNT_KEYS: ReadonlySet<string> = new Set([
   'vectorRawHits',
   'vectorCandidateCount',
   'documentEncodeCalls',
+  'localDocumentEncodeCalls',
+  'localQueryEncodeCalls',
   'queryEncodeCalls',
   'budgetRejectedCalls'
 ]);
 
 const VECTOR_FAILURES: ReadonlySet<string> = new Set([
+  'service_circuit_open',
+  'cancelled',
   'timeout',
   'auth',
   'quota',
@@ -484,7 +502,19 @@ const CONTEXTUAL_DEGRADATIONS: ReadonlySet<string> = new Set([
   'rewrite_side_failed'
 ]);
 
+const CIRCUIT_VALUES: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['circuitOperation', new Set([
+    'document_embed', 'query_embed', 'rerank', 'milvus_search', 'intent_classify', 'generation',
+    'order_status', 'order_item_after_sales', 'order_item_eligibility'
+  ])],
+  ['circuitState', new Set(['closed', 'open', 'half_open'])],
+  ['circuitSettlement', new Set(['success', 'failure', 'neutral', 'auth_rejected', 'short_circuit'])],
+  ['circuitTransition', new Set(['opened', 'reopened', 'closed'])]
+]);
+
 function restrictedString(key: string, value: string): string | undefined | null {
+  const circuitValues = CIRCUIT_VALUES.get(key);
+  if (circuitValues) return circuitValues.has(value) ? value : undefined;
   if (key === 'contextualAssignedGroup' || key === 'contextualActualGroup') {
     return CONTEXTUAL_GROUPS.has(value) ? value : undefined;
   }
@@ -649,6 +679,7 @@ export function sanitizeAttributes(input: Readonly<Record<string, unknown>>): Tr
     if (!ALLOWED_ATTRIBUTE_KEYS.has(key)) {
       continue;
     }
+    if (CIRCUIT_VALUES.has(key) && typeof value !== 'string') continue;
     if (key === 'modelPlanKind') {
       if (value === 'single' || value === 'multiple' || value === 'too_many' || value === 'uncertain') output[key] = value;
       continue;

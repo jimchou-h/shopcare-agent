@@ -12,6 +12,7 @@ import {
 } from './config.js';
 import { injectCspNonce } from './http/csp.js';
 import { applyFilingFooter, renderFilingFooter } from './http/site-filing.js';
+import { prepareLocalEmbeddingDeployment } from './local-embedding-deployment.js';
 
 // 构建产物由 Vite 输出到 dist/web，生产环境由 Fastify 同源提供，
 // 避免前后端跨域并确保页面和 API 使用同一个访问地址。
@@ -21,9 +22,16 @@ const indexHtmlPath = join(webRoot, 'index.html');
 async function main(): Promise<void> {
   const envPath = fileURLToPath(new URL('../../.env', import.meta.url));
   const managedDev = import.meta.url.endsWith('/index.ts') && process.argv.includes('--managed-dev');
-  if (!managedDev) loadLocalEnv(envPath);
+  const checkLocalDeployment = process.argv.includes('--check-local-embedding-deployment');
+  const strictLocalDeployment = checkLocalDeployment || process.argv.includes('--local-embedding-deployment');
+  if (!managedDev && !strictLocalDeployment) loadLocalEnv(envPath);
   const env = managedDev ? resolveDevelopmentEnvironment(envPath) : process.env;
   const config = loadDeploymentConfig(env);
+  const prepared = strictLocalDeployment ? await prepareLocalEmbeddingDeployment(config, env) : {};
+  if (checkLocalDeployment) {
+    console.log('local_embedding_deployment_ready');
+    return;
+  }
   const footer = renderFilingFooter(env.ICP_FILING_NUMBER);
   if (managedDev) config.databasePath = env.DATABASE_PATH?.trim() || undefined;
   const port = Number(env.PORT ?? 3000);
@@ -32,6 +40,7 @@ async function main(): Promise<void> {
   // 生产默认启用语义安全 B。情绪 A/B 由应用装配读取部署配置；安全 B0 同时关闭情绪。
   const app = buildApp({
     config,
+    ...prepared,
     production: true,
     logStartup: true,
     semanticSafetyEnabled: true

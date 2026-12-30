@@ -4,3 +4,7 @@ scripts/eval/dataset/*.json text eol=lf
 tests/fixtures/evaluation/security-v4/*.json text eol=lf
 tests/fixtures/evaluation/security-v4/*.md text eol=lf
 openspec/changes/archive/2026-12-26-add-emotion-aware-response/dev-v[123].json text eol=lf
+
+# 离线知识快照按原始字节验收，冻结材料使用 LF。
+content/knowledge/** text eol=lf
+content/chunking/** text eol=lf

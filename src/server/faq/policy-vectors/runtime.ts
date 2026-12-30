@@ -3,7 +3,7 @@ import type { FaqEntry, PolicyIndex } from '../corpus/build.js';
 import { redactPolicyText } from '../../guardrails/redact.js';
 import { entryText, type VectorIndex } from '../vector.js';
 import { publicEntries } from './artifact.js';
-import { verifyPolicyVectorFile } from './verify.js';
+import { verifyPolicyVectorFile, type VerifyPolicyVectorFileOptions } from './verify.js';
 import {
   POLICY_VECTOR_ERROR_CODES,
   type PolicyVectorArtifact,
@@ -98,7 +98,9 @@ export interface LoadRuntimePolicyVectorIndexOptions {
   /** 当前公开语料索引；校验只比对元数据，不把语料原文写入索引。 */
   index: PolicyIndex;
   /** 服务端实际编码配置；不匹配即视作不可用，禁止按长度混用向量。 */
-  expected?: { model?: string; dimensions?: number };
+  expected?: VerifyPolicyVectorFileOptions['expected'];
+  /** 来自独立发布记录；严格入口必填。 */
+  expectedSha256?: string;
 }
 
 /**
@@ -114,7 +116,8 @@ export function loadRuntimePolicyVectorIndex(
     return { status: 'unset' };
   }
   const result = verifyPolicyVectorFile(options.path, options.index, {
-    ...(options.expected ? { expected: options.expected } : {})
+    expected: options.expected,
+    expectedSha256: options.expectedSha256
   });
   if (!result.ok) {
     return unavailable(result.code);

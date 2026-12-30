@@ -53,6 +53,8 @@ export async function collectWholePolicyReply(
   let answer = '';
   let problem: GenerationProblem | undefined;
   let protectionFailed = false;
+  let completed = false;
+  let invalidQuestionQuote = false;
 
   function append(sentence: string): boolean {
     // 可脱敏内容已由 sanitizeOutboundText 处理；这里再核对本帧和累计正文的每个实际可见前缀。
@@ -71,6 +73,19 @@ export async function collectWholePolicyReply(
     return true;
   }
 
+  function completeReply(): boolean {
+    if (!completed && !signal.aborted && sources.size && missingDetails.size) {
+      // 缺证提示使用固定句式，短语仅从本轮脱敏原问取值。
+      const quoted = [...missingDetails].filter(Boolean);
+      const message = quoted.length ? `关于「${quoted.join('」「')}」，现有政策没有说明。` : '其余所问事项，现有政策没有说明。';
+      if (!append(sanitizeOutboundText(message, protectedSegments))) {
+        append('其余事项缺少政策依据。');
+      }
+    }
+    completed = true;
+    return !protectionFailed && !problem && !invalidQuestionQuote && (sources.size > 0 || missingDetails.size > 0);
+  }
+
   const telemetry = await generate({
     wholeQuestion: true,
     items: [{ id, question, candidates }],
@@ -79,7 +94,9 @@ export async function collectWholePolicyReply(
     if (record.id !== id || signal.aborted) return;
     if (record.status === 'insufficient_evidence') {
       const quote = record.questionQuote?.trim();
-      missingDetails.add(quote && quote.length <= 80 && question.includes(quote) ? quote : '');
+      const located = quote && quote.length <= 80 && question.includes(quote);
+      if (record.questionQuote !== undefined && !located) invalidQuestionQuote = true;
+      missingDetails.add(located ? quote : '');
       return;
     }
 
@@ -109,20 +126,12 @@ export async function collectWholePolicyReply(
     sentences.add(key);
     sources.set(validation.source.id, validation.source);
     for (const diagnostic of validation.diagnostics ?? []) diagnostics.add(diagnostic);
-  }, signal);
+  }, signal, completeReply);
 
   if (signal.aborted || (!sources.size && !missingDetails.size && !problem)) {
     throw new DeepSeekError(signal.aborted ? 'unavailable' : 'invalid_response');
   }
-  // 保留已经核验的片段。缺证提示使用固定句式，短语仅从本轮脱敏原问取值。
-  if (sources.size && missingDetails.size) {
-    const quoted = [...missingDetails].filter(Boolean);
-    const message = quoted.length ? `关于「${quoted.join('」「')}」，现有政策没有说明。` : '其余所问事项，现有政策没有说明。';
-    const safeMessage = sanitizeOutboundText(message, protectedSegments);
-    if (!append(safeMessage)) {
-      append('其余事项缺少政策依据。');
-    }
-  }
+  completeReply();
   // 出口保护失败时不能把已发出的安全前缀当作完整答复缓存或回放。
   return {
     answer,
@@ -148,6 +157,7 @@ export async function streamVerifiedPolicyReply(
   const deferred: MultiGenerationItem[] = [];
   let activeIndex = 0;
   let published = '';
+  let invalid = false;
 
   function verify(record: MultiGenerationItem, item: ReplyEvidence): boolean {
     const previous = accepted.get(record.id);
@@ -156,17 +166,20 @@ export async function streamVerifiedPolicyReply(
       return true;
     }
     if (previous && (previous.status !== 'answered' || previous.faqId !== record.faqId)) {
+      invalid = true;
       return false;
     }
     const sentence = policySentence(record.answer, protectedSegments);
     const evidenceQuote = sanitizeOutboundText(record.evidenceQuote, protectedSegments);
     if (!sentence || !evidenceQuote) {
+      invalid = true;
       if (!rejected.has(record.id)) rejected.set(record.id, record);
       return false;
     }
     const safe = { ...record, answer: sentence, evidenceQuote };
     const validation = validateGeneration(safe, item.entries, item.allowedEntryIds);
     if (!validation.ok || !sourceFieldsSafe(validation.source, protectedSegments)) {
+      invalid = true;
       if (!rejected.has(record.id)) rejected.set(record.id, safe);
       return false;
     }
@@ -174,13 +187,16 @@ export async function streamVerifiedPolicyReply(
     const answer = (previous?.answer ?? '') + sentence;
     const key = `${record.faqId}\u0000${sentence.replace(/\s+/gu, '')}`;
     const itemKey = `${record.id}\u0000${key}`;
-    if (answer.length > MAX_POLICY_ANSWER_LENGTH || acceptedSentences.has(itemKey)) {
+    if (acceptedSentences.has(itemKey)) return false;
+    if (answer.length > MAX_POLICY_ANSWER_LENGTH) {
+      invalid = true;
       return false;
     }
     if (!publishedSentences.has(key)) {
       const next = published + sentence;
       // 避免连读两个片段后重新组成个人信息、受保护串或地址。
       if (!isSafeOutboundText(sentence, protectedSegments) || !isSafeOutboundText(next, protectedSegments)) {
+        invalid = true;
         if (!rejected.has(record.id)) rejected.set(record.id, safe);
         return false;
       }
@@ -207,19 +223,25 @@ export async function streamVerifiedPolicyReply(
     if (verify(record, evidence[index]!)) activeIndex = index;
   }
 
+  function completeReply(): boolean {
+    for (const pending of deferred.splice(0)) receive(pending, true);
+    return !invalid && accepted.size === evidence.length;
+  }
+
   let telemetry: MultiGeneration['telemetry'];
   let interruption: DeepSeekError | undefined;
   try {
     telemetry = await generate(
       { items: evidence.map(({ id, question, candidates }) => ({ id, question, candidates })) },
       receive,
-      output.signal
+      output.signal,
+      completeReply
     );
   } catch (error) {
     interruption = error instanceof DeepSeekError ? error : new DeepSeekError('unavailable');
   }
 
-  for (const pending of deferred) receive(pending, true);
+  completeReply();
   const items = evidence.flatMap(({ id }) => {
     const item = accepted.get(id) ?? rejected.get(id);
     return item ? [item] : [];

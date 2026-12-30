@@ -171,6 +171,9 @@ export interface ServerConfig {
   policyAnswerChain?: PolicyAnswerChain;
   /** 硅基流动 Key；只在服务端构造向量适配器时使用，不进入对外响应。 */
   siliconFlowApiKey?: string;
+  /** 仅显式 local 使用本地权重，未指定继续按云端凭证装配。 */
+  embeddingProvider?: 'local';
+  localEmbeddingCacheDir?: string;
   /** 向量模型名；缺省使用 BAAI/bge-large-zh-v1.5。 */
   embeddingModel?: string;
   /** 预计算政策向量文件路径；未设置或空串时沿用逐次在线编码，作为回滚路径。 */
@@ -579,6 +582,26 @@ export function loadDeploymentConfig(env: NodeJS.ProcessEnv = process.env): Serv
   return config;
 }
 
+export const LOCAL_EMBEDDING_MODEL = 'Xenova/bge-small-zh-v1.5';
+export const LOCAL_EMBEDDING_DIMENSIONS = 512;
+
+/** 构建、校验与服务只按显式配置选择空间，不凭环境中是否有 Key 猜测提供方。 */
+export function parseEmbeddingConfig(env: NodeJS.ProcessEnv): Pick<ServerConfig,
+  'embeddingProvider' | 'embeddingModel' | 'localEmbeddingCacheDir'> {
+  const provider = env.EMBEDDING_PROVIDER?.trim().toLowerCase() || 'siliconflow';
+  const model = env.EMBEDDING_MODEL?.trim();
+  if (provider === 'siliconflow') return model ? { embeddingModel: model } : {};
+  if (provider !== 'local') throw new ConfigError('EMBEDDING_PROVIDER 只支持 local 或 siliconflow。');
+  if (model && model !== LOCAL_EMBEDDING_MODEL) {
+    throw new ConfigError('本地 EMBEDDING_MODEL 只支持 Xenova/bge-small-zh-v1.5。');
+  }
+  return {
+    embeddingProvider: 'local',
+    embeddingModel: LOCAL_EMBEDDING_MODEL,
+    localEmbeddingCacheDir: env.LOCAL_EMBEDDING_CACHE_DIR?.trim() || 'reports/models'
+  };
+}
+
 /** 本地默认把演示状态写到工作目录下的 data，容器部署会覆盖为数据卷路径。 */
 export const DEFAULT_DATABASE_PATH = 'data/shopcare.sqlite';
 
@@ -679,10 +702,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     throw new ConfigError('CHAT_MODE=preset 时 POLICY_ANSWER_CHAIN 只支持 legacy。请修改模式或链路。');
   }
   const siliconFlowApiKey = env.SILICONFLOW_API_KEY?.trim() || undefined;
-  const embeddingModel = env.EMBEDDING_MODEL?.trim() || undefined;
+  const embedding = parseEmbeddingConfig(env);
   // 空串按未设置处理：显式撤销路径并重启即可回到逐次在线编码的原路线。
   const policyVectorIndexPath = env.POLICY_VECTOR_INDEX_PATH?.trim() || undefined;
   const policyVectorBackend = parsePolicyVectorBackend(env.POLICY_VECTOR_BACKEND);
+  if (embedding.embeddingProvider === 'local' && policyVectorBackend === 'milvus') {
+    throw new ConfigError('EMBEDDING_PROVIDER=local 只支持 memory 后端。');
+  }
   const milvusVector = policyVectorBackend === 'milvus'
     ? parseMilvusVectorConfig(env, policyVectorIndexPath)
     : undefined;
@@ -704,7 +730,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       ...(retrievalStrategy ? { retrievalStrategy } : {}),
       ...(policyAnswerChain ? { policyAnswerChain } : {}),
       ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
-      ...(embeddingModel ? { embeddingModel } : {}),
+      ...embedding,
       ...(policyVectorIndexPath ? { policyVectorIndexPath } : {}),
       ...(policyVectorBackend ? { policyVectorBackend } : {}),
       ...(milvusVector ? { milvusVector } : {}),
@@ -734,7 +760,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(retrievalStrategy ? { retrievalStrategy } : {}),
     ...(policyAnswerChain ? { policyAnswerChain } : {}),
     ...(siliconFlowApiKey ? { siliconFlowApiKey } : {}),
-    ...(embeddingModel ? { embeddingModel } : {}),
+    ...embedding,
     ...(policyVectorIndexPath ? { policyVectorIndexPath } : {}),
     ...(policyVectorBackend ? { policyVectorBackend } : {}),
     ...(milvusVector ? { milvusVector } : {}),

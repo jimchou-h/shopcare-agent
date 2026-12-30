@@ -1,16 +1,32 @@
+import { z } from 'zod';
 import type { RankedCandidate } from './bm25.js';
 import { redactPolicyText } from '../guardrails/redact.js';
+import { ModelBudgetExhaustedError } from '../model-budget-error.js';
+import {
+  currentServiceRequestSignal,
+  executeWithServiceCircuit,
+  isServiceConnectionError,
+  serviceCircuitHttpSettlement,
+  ServiceCircuitOpenError,
+  type ServiceCircuits,
+  type ServiceCircuitSettlement
+} from '../service-circuit.js';
 import {
   elapsedMs,
   errorResult,
   httpStatusResult,
   recordUpstream,
+  suppressUpstreamTiming,
   withUpstreamCall
 } from '../tracing/timing.js';
 
 const SILICONFLOW_RERANK_URL = 'https://api.siliconflow.cn/v1/rerank';
 const DEFAULT_RERANK_MODEL = 'BAAI/bge-reranker-v2-m3';
 const DEFAULT_TIMEOUT_MS = 15_000;
+const rerankResponseSchema = z.object({
+  results: z.array(z.unknown().refine((row) => row !== null && row !== undefined)).nullish()
+});
+const rerankRowSchema = z.object({ index: z.number(), relevance_score: z.number() });
 
 /** 普通政策简化链路的精排输入上限。模型仍最多接收五条有效政策。 */
 export const POLICY_RERANK_POOL = 10;
@@ -88,6 +104,7 @@ export interface SiliconFlowRerankOptions {
   model?: string;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
+  serviceCircuits?: ServiceCircuits;
 }
 
 /** 创建硅基流动 Rerank 适配器；查询先脱敏，Key 只进服务端请求头。 */
@@ -99,51 +116,81 @@ export function createSiliconFlowRerank(options: SiliconFlowRerankOptions): Rera
   return {
     model,
     rank: async (query, documents) => {
-      const started = performance.now();
-      let headersMs: number | undefined;
-      let result: ReturnType<typeof errorResult> = 'ok';
-      let timedOut = false;
-      const controller = new AbortController();
-      const timer = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, timeoutMs);
-      try {
-        const response = await doFetch(SILICONFLOW_RERANK_URL, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${options.apiKey}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            model,
-            query: redactPolicyText(query),
-            documents: [...documents],
-            top_n: documents.length,
-            return_documents: false
-          }),
-          signal: controller.signal
-        });
-        headersMs = elapsedMs(started);
-        if (!response.ok) {
-          result = httpStatusResult(response.status);
-          throw new Error(`rerank_http_${response.status}`);
-        }
-        const body = (await response.json()) as {
-          results?: Array<{ index?: number; relevance_score?: number }>;
-        };
-        return (body.results ?? [])
-          .filter((row) => typeof row.index === 'number' && typeof row.relevance_score === 'number')
-          .map((row) => ({ index: row.index!, relevance: row.relevance_score! }));
-      } catch (error) {
-        if (result === 'ok') {
-          result = timedOut ? 'timeout' : errorResult(error);
-        }
-        throw error;
-      } finally {
-        clearTimeout(timer);
-        recordUpstream({ headersMs, completeMs: elapsedMs(started), result });
+      const caller = options.serviceCircuits ? currentServiceRequestSignal() : undefined;
+      if (caller?.aborted) {
+        suppressUpstreamTiming();
+        throw new Error('rerank_cancelled');
       }
+      return executeWithServiceCircuit(options.serviceCircuits, 'rerank', async (attempt) => {
+        const started = performance.now();
+        let headersMs: number | undefined;
+        let result: ReturnType<typeof errorResult> = 'ok';
+        let timedOut = false;
+        let settlement: ServiceCircuitSettlement = 'neutral';
+        let outboundCount = 0;
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs);
+        try {
+          outboundCount = 1;
+          const response = await doFetch(SILICONFLOW_RERANK_URL, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${options.apiKey}`,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              model,
+              query: redactPolicyText(query),
+              documents: [...documents],
+              top_n: documents.length,
+              return_documents: false
+            }),
+            signal: caller ? AbortSignal.any([caller, controller.signal]) : controller.signal
+          });
+          headersMs = elapsedMs(started);
+          if (!response.ok) {
+            result = httpStatusResult(response.status);
+            settlement = serviceCircuitHttpSettlement(response.status);
+            throw new Error(`rerank_http_${response.status}`);
+          }
+          const body = rerankResponseSchema.safeParse(await response.json());
+          if (!body.success) {
+            result = 'invalid_response';
+            throw new Error('rerank_invalid_response');
+          }
+          const rows = body.data.results ?? [];
+          const rankings = rows.flatMap((row) => {
+            const parsed = rerankRowSchema.safeParse(row);
+            return parsed.success ? [{ index: parsed.data.index, relevance: parsed.data.relevance_score }] : [];
+          });
+          if (rankings.length > 0 && rankings.length === rows.length &&
+              new Set(rankings.map((row) => row.index)).size === rankings.length &&
+              rankings.every((row) => Number.isInteger(row.index) && row.index >= 0 &&
+                row.index < documents.length && Number.isFinite(row.relevance))) {
+            settlement = 'success';
+          }
+          return rankings;
+        } catch (error) {
+          if (error instanceof ModelBudgetExhaustedError) {
+            outboundCount = 0;
+            result = 'budget_rejected';
+          } else if (timedOut || isServiceConnectionError(error)) {
+            settlement = 'failure';
+          }
+          if (result === 'ok') {
+            result = timedOut ? 'timeout' : errorResult(error);
+          }
+          throw error;
+        } finally {
+          clearTimeout(timer);
+          attempt.settle(caller?.aborted ? 'neutral' : settlement, outboundCount);
+          if (caller?.aborted && outboundCount > 0) result = 'cancelled';
+          recordUpstream({ headersMs, completeMs: elapsedMs(started), result });
+        }
+      });
     }
   };
 }
@@ -250,6 +297,7 @@ export async function rerankCandidates(
       applied: true
     };
   } catch (error) {
+    if (error instanceof ServiceCircuitOpenError) return failure(error.message);
     return failure(error instanceof Error ? error.message : '重排服务异常');
   }
 }

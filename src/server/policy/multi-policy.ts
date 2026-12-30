@@ -226,7 +226,8 @@ function validateOne(item: ItemEvidence, found: MultiGeneration['items'][number]
 function answerFromGeneration(
   item: ItemEvidence,
   generation: MultiGeneration | undefined,
-  trace: RequestTrace
+  trace: RequestTrace,
+  checked: ReadonlyMap<MultiGeneration['items'][number], PolicyItem | undefined>
 ): PolicyItem {
   if (!generation) {
     return unavailable(item.id, item.labels, 'generation_unavailable');
@@ -239,7 +240,7 @@ function answerFromGeneration(
   // 重复 ID 时保留第一条通过核验的结果；只有重复项本身被丢弃。
   let firstInvalid: PolicyItem | undefined;
   for (const found of matches) {
-    const result = validateOne(item, found);
+    const result = checked.get(found) ?? validateOne(item, found);
     if (!result) {
       continue;
     }
@@ -369,6 +370,7 @@ export async function runMultiPolicy(
 
   const ready = items.filter((item) => !item.failed && item.entries.length > 0);
   let generation: MultiGeneration | undefined;
+  const checked = new Map<MultiGeneration['items'][number], PolicyItem | undefined>();
   let generationFailure: Extract<PolicyItem, { status: 'unavailable' }>['reason'] | undefined;
   if (ready.length > 0) {
     const generate = deps.generate?.generateMulti;
@@ -394,7 +396,14 @@ export async function runMultiPolicy(
           }
         } else if (generate) {
           generation = await generate({
-            items: input.map(({ id, question, candidates }) => ({ id, question, candidates }))
+            items: input.map(({ id, question, candidates }) => ({ id, question, candidates })),
+            verify: (result) => result.items.every((entry) => {
+              const item = ready.find(({ id }) => id === entry.id);
+              const validation = item ? validateOne(item, entry) : undefined;
+              checked.set(entry, validation);
+              return validation?.status === 'answered' ||
+                (validation?.status === 'insufficient_evidence' && validation.reason !== 'invalid_evidence');
+            })
           });
         }
         const usage = generation?.telemetry;
@@ -441,7 +450,7 @@ export async function runMultiPolicy(
     if (generationFailure && !generation?.items.some((result) => result.id === item.id)) {
       return unavailable(item.id, item.labels, generationFailure);
     }
-    return answerFromGeneration(byId(item.id), generation, trace);
+    return answerFromGeneration(byId(item.id), generation, trace, checked);
   }) as [PolicyItem, PolicyItem];
 
   return { status: 'multi_policy', schemaVersion: 2, items: resultItems };

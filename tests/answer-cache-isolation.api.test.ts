@@ -98,6 +98,62 @@ function recording() {
 }
 
 describe('缓存隔离与自动失效（#55）', () => {
+  it('熔断 AC6：降级答复不创建公共缓存，既有命中不占用精排探测', async () => {
+    const { store, seed } = memoryStore();
+    const { records, tracer } = recording();
+    const generate = generator(returnWindow.answer);
+    let rerankDown = false;
+    const provider = vi.fn<typeof fetch>(async (_url, request) => {
+      if (rerankDown) return new Response(null, { status: 503 });
+      const { documents } = JSON.parse(String(request?.body)) as { documents: string[] };
+      return Response.json({ results: documents.map((_entry, index) => ({ index, relevance_score: 1 })) });
+    });
+    vi.stubGlobal('fetch', provider);
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek',
+        deepseekApiKey: 'test-model-key',
+        retrievalStrategy: 'rrf-rerank',
+        policyAnswerChain: 'simplified',
+        rerankEnabled: true,
+        databasePath: ':memory:',
+        answerCache: config,
+        siliconFlowApiKey: 'test-retrieval-key'
+      },
+      serviceCircuit: { now: () => 0 },
+      generate,
+      embeddingClient: { model: 'test-embedding', dimensions: 4, embed: async (inputs) => inputs.map(() => [1, 0, 0, 0]) },
+      handoffClassifier: { classify: async () => 'policy' },
+      answerCacheStore: store,
+      tracer
+    });
+    const question = '退货期限是多久？';
+    try {
+      expect(await ask(app, question)).toMatchObject({ status: 'answered', source: { id: returnWindow.id } });
+      expect(store.set).toHaveBeenCalledTimes(1);
+      const warmed = [...seed.entries()];
+      seed.clear();
+      rerankDown = true;
+      for (let i = 0; i < 4; i += 1) {
+        expect(await ask(app, question)).toMatchObject({ status: 'answered', source: { id: returnWindow.id } });
+      }
+      expect(provider).toHaveBeenCalledTimes(4);
+      expect(store.set).toHaveBeenCalledTimes(1);
+      expect(generate.generate).toHaveBeenCalledTimes(5);
+      expect(records.at(-1)?.spans).toEqual(expect.arrayContaining([expect.objectContaining({
+        name: 'cache.lookup', attributes: { decision: 'skip', reason: 'cache_dependency_degraded' }
+      })]));
+      for (const [key, payload] of warmed) seed.set(key, payload);
+      expect(await ask(app, question)).toMatchObject({ status: 'answered', source: { id: returnWindow.id } });
+      expect(records.at(-1)?.spans.some((span) => span.name === 'dependency.circuit')).toBe(false);
+      expect(provider).toHaveBeenCalledTimes(4);
+      expect(generate.generate).toHaveBeenCalledTimes(5);
+    } finally {
+      await app.close();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each(['timeout', 'invalid-citation'] as const)('生成%s不写缓存', async (failure) => {
     const { store } = memoryStore();
     const generate = { generate: vi.fn(async () => {

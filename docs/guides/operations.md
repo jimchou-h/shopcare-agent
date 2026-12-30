@@ -26,6 +26,8 @@ docker compose up --build -d
 
 预计算索引的[只读挂载与回滚](../architecture/policy-vectors.md#6-回滚)与可选的 [Milvus 在线降级](../architecture/vector-store.md#在线绑定降级与恢复)各有前提。
 
+选择本地 BGE 时，按[本地编码容器流程](local-embedding.md#在容器中使用本地编码)单独构建和预检 app 镜像。恢复时使用原 Compose 参数和环境文件只重建 app，并核对健康、出处和旧检索路线。
+
 服务就绪后：
 
 - 问答页面：<http://localhost:3000>

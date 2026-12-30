@@ -5,7 +5,7 @@ import {
 } from '../policy/answer-question.js';
 import { CANDIDATE_BUDGET } from '../chat/candidate-evidence.js';
 import { FAQ_CORPUS, type FaqEntry } from '../faq/corpus.js';
-import { DeepSeekError } from '../deepseek/client.js';
+import { DeepSeekError, type DeepSeekGeneration } from '../deepseek/client.js';
 import { redactPolicyText } from '../guardrails/redact.js';
 import { isSafeOutboundText, sanitizeOutboundText } from '../guardrails/output-protection.js';
 import {
@@ -119,7 +119,7 @@ async function generateJoint(
   factsText: string,
   deps: AnswerChatDeps,
   context: ContextualQueryContext | undefined,
-  onSentence: (sentence: string, source: FaqSource) => void
+  onSentence: (sentence: string, source: FaqSource) => boolean
 ): Promise<JointGenerationResult> {
   const sentences: string[] = [];
   const sources: FaqSource[] = [];
@@ -127,6 +127,7 @@ async function generateJoint(
   let rejectedPolicy = 0;
   let policyAnswered = false;
   let problem: GenerationProblem | undefined;
+  let invalidOutput = false;
   const factsKey = factKey(factsText);
 
   const accept = (generator: {
@@ -168,13 +169,18 @@ async function generateJoint(
     }
     // 已核验正文一律可发布；仅跳过与本轮商品事实逐字重复的复述，不按来源类型丢弃。
     const sentence = asSentence(validation.answer);
-    if (!sentence || sentences.includes(sentence)) return;
+    if (!sentence) {
+      invalidOutput = true;
+      return;
+    }
+    if (sentences.includes(sentence)) return;
     const key = factKey(sentence);
     if (key && factsKey.includes(key)) return;
     if ((source.kind ?? 'faq') !== 'product') policyAnswered = true;
     sentences.push(sentence);
-    onSentence(sentence, source);
+    if (!onSentence(sentence, source)) invalidOutput = true;
   };
+  const verified = () => !problem && !invalidOutput && (sources.length > 0 || refused);
 
   const candidates = units.map((unit) => ({
     faqId: unit.id,
@@ -205,19 +211,24 @@ async function generateJoint(
           }
           accept(item);
         },
-        signal
+        signal,
+        verified
       );
     } else if (deps.generate) {
+      let validated = false;
+      const receive = (generation: DeepSeekGeneration) => {
+        if (generation.status === 'answered') accept(generation);
+        else refused = true;
+        validated = true;
+        return verified();
+      };
       const generation = await deps.generate.generate({
         question: modelQuestion,
         candidates,
+        verify: receive,
         ...(context ? { context } : {})
       });
-      if (generation.status === 'answered') {
-        accept(generation);
-      } else {
-        refused = true;
-      }
+      if (!validated) receive(generation);
     } else {
       refused = true;
     }
@@ -379,11 +390,11 @@ export async function answerProductPolicyQuestion(
 
   const chunks: string[] = [];
   let published = '';
-  const emit = (text: string): void => {
-    if (!text) return;
+  const emit = (text: string): boolean => {
+    if (!text) return false;
     // 核对每个实际可见前缀与累计正文，避免相邻帧接缝重新拼出受保护信息。
     const next = published + (chunks.length > 0 ? '\n' : '') + text;
-    if (!isSafeOutboundText(next)) return;
+    if (!isSafeOutboundText(next)) return false;
     if (chunks.length > 0) {
       chunks.push('\n');
       deps.policyReply?.onText('\n');
@@ -391,6 +402,7 @@ export async function answerProductPolicyQuestion(
     chunks.push(text);
     published = next;
     deps.policyReply?.onText(text);
+    return true;
   };
 
   // 商品事实先于政策条件陈述：规格与配件都来自本型号同一目录版本。
@@ -400,7 +412,7 @@ export async function answerProductPolicyQuestion(
   const started = performance.now();
   const generated = await generateJoint(
     question, units, allowedIds, facts, deps, collected.contextualPlan?.context,
-    (sentence) => { emit(sentence); }
+    emit
   );
   deps.trace?.addSpan(
     'generation.answer',

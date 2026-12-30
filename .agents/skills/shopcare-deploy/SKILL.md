@@ -46,6 +46,8 @@ ssh @options $target "cd $dir && git -c safe.directory=$dir status -sb && docker
 
 ## 三、切换与验收
 
+如授权采用[本地 BGE 覆盖](../../../docs/guides/local-embedding.md#在容器中使用本地编码)，先核对同版隔离验收、候选镜像 ID、模型四文件、独立发布摘要和合并后的 app 挂载。用严格预检命令确认就绪，再按原项目只重建 app。问答需核对出处与实际索引来源。预存恢复参数可直接启动旧 app，即使候选覆盖文件无法解析也能恢复。
+
 - 从当前 .env 生成权限 600 的候选文件，只更新 SERVICE_VERSION 和本次获授权的字段，保留原备案号 ICP_FILING_NUMBER、访问模式、预算、追踪、向量路径、缓存与凭证。复查未发生并行修改。用新 Compose 和候选环境执行 `config --quiet` 并仅核对必要字段，备份和工具密钥不得进入构建上下文。
 - 目标仍匹配时在服务器执行 `git merge --ff-only <目标SHA>`，原子替换候选环境文件，给验过的镜像打上 Compose 使用的标签。复用现有项目名、配置文件、profile 和卷。仅使用 Compose 内置 Redis 时加 cache profile，例如 `docker compose --profile cache up -d --no-build --pull never --wait --wait-timeout 80 orders-mcp app`，使用外部 Redis 或无缓存时去掉缓存 profile，保留原有其他 profile。仅调整已支持的页脚配置时只重建 app。禁止 down -v、清理卷或重置工作树。
 - 检查 app 与 orders-mcp 健康且镜像 ID 正确，缓存按原配置运行，SQLite quick_check 和迁移版本正确。核对 `127.0.0.1:<实际映射端口>/healthz` 和实际反代入口。沿用实际配置的站点入口和协议。公网检查首页、/index.html、/agent、JS 和 CSS 返回 200，配置备案号时核对每页出现一次且链接 https://beian.miit.gov.cn/ 。不要把环境变量存在当成 Langfuse 已收到数据，也不要把静态页健康当成真实模型对话通过。

@@ -3,14 +3,10 @@ import { redactPolicyText } from '../guardrails/redact.js';
 import {
   DeepSeekError,
   DEFAULT_MODEL,
-  DEEPSEEK_ENDPOINT
+  readDeepSeekCompletion,
+  requestDeepSeek
 } from '../deepseek/client.js';
-import {
-  elapsedMs,
-  errorResult,
-  httpStatusResult,
-  recordUpstream
-} from '../tracing/timing.js';
+import type { ServiceCircuits } from '../service-circuit.js';
 import type {
   IntentClassifier,
   IntentClassifierInput,
@@ -53,12 +49,6 @@ const emotionSafetyClassificationSchema = z
     emotion: z.unknown().optional()
   })
   .strict();
-
-const completionSchema = z.object({
-  choices: z
-    .array(z.object({ message: z.object({ content: z.string() }) }))
-    .min(1)
-});
 
 const SYSTEM_PROMPT = [
   '你是售后意图分类器。只输出 JSON：{"intent":"policy|exchange|address|return_request|handoff|order_query|product_qa|product_policy_qa|clarify|chitchat|complaint"}。',
@@ -128,6 +118,7 @@ export interface HandoffClassifierOptions {
   timeoutMs?: number;
   endpoint?: string;
   model?: string;
+  serviceCircuits?: ServiceCircuits;
   /** 语义安全版提示与严格解析；默认 false，仅服务端装配开启。 */
   safetyEnabled?: boolean;
   /** 情绪策略 B：同次安全分类附加可选当轮情绪，调用者显式选择。 */
@@ -143,101 +134,46 @@ export interface SafetyClassification {
 
 /** 用同一个服务端 Key 对脱敏问句分类。上游错误和合法澄清分别由路由处理。 */
 export function createHandoffClassifier(options: HandoffClassifierOptions) {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const timeoutMs = options.timeoutMs ?? 8_000;
-  const endpoint = options.endpoint ?? DEEPSEEK_ENDPOINT;
+  const request = {
+    ...options,
+    fetchImpl: options.fetchImpl ?? fetch,
+    timeoutMs: options.timeoutMs ?? 8_000,
+    operation: 'intent_classify' as const
+  };
   const model = options.model ?? DEFAULT_MODEL;
   const safetyEnabled = options.safetyEnabled === true;
   const emotionEnabled = options.emotionEnabled === true;
 
-  /** 两个版本共用同一脱敏请求体，只切换服务端系统提示。 */
-  async function requestCompletion(
+  /** 安全门所需的结构必须实际通过才结算成功；缺字段的 HTTP 200 保持中立。 */
+  function requestClassification<T>(
     context: IntentClassifierInput,
-    systemPrompt: string
-  ): Promise<unknown> {
-    const started = performance.now();
-    let headersMs: number | undefined;
-    let result: ReturnType<typeof errorResult> = 'ok';
-    const controller = new AbortController();
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, timeoutMs);
-    try {
-      const response = await fetchImpl(endpoint, {
-        method: 'POST',
-        redirect: 'error',
-        signal: controller.signal,
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${options.apiKey}`
-        },
-        body: JSON.stringify({
-          model,
-          stream: false,
-          thinking: { type: 'disabled' },
-          temperature: 0,
-          max_tokens: 64,
-          response_format: { type: 'json_object' },
-          messages: [
-            { role: 'system', content: systemPrompt },
-            {
-              role: 'user',
-              content: JSON.stringify({
-                question: redactPolicyText(context.question),
-                flowState: context.flowState,
-                hasSession: context.hasSession,
-                // 只在有已核实提示时附带：没有提示的请求体与旧版逐字一致。
-                ...(context.contextHint ? { contextHint: context.contextHint } : {})
-              })
-            }
-          ]
-        })
-      });
-      headersMs = elapsedMs(started);
-      if (response.status === 401 || response.status === 403) {
-        result = 'auth';
-        throw new DeepSeekError('auth');
-      }
-      if (response.status === 402 || response.status === 429) {
-        result = 'quota';
-        throw new DeepSeekError('quota');
-      }
-      if (!response.ok) {
-        result = httpStatusResult(response.status);
-        throw new DeepSeekError('unavailable');
-      }
-      let payload: unknown;
-      try {
-        payload = await response.json();
-      } catch {
-        throw new DeepSeekError(timedOut ? 'timeout' : 'invalid_response');
-      }
-      const completion = completionSchema.safeParse(payload);
-      if (!completion.success) {
-        throw new DeepSeekError('invalid_response');
-      }
-      const content = completion.data.choices[0]?.message.content;
-      if (!content) {
-        throw new DeepSeekError('invalid_response');
-      }
-      let raw: unknown;
-      try {
-        raw = JSON.parse(content);
-      } catch {
-        throw new DeepSeekError('invalid_response');
-      }
-      return raw;
-    } catch (error) {
-      if (result === 'ok') {
-        result = timedOut ? 'timeout' : errorResult(error);
-      }
-      throw error;
-    } finally {
-      clearTimeout(timer);
-      recordUpstream({ operation: 'intent_classify', headersMs, completeMs: elapsedMs(started), result });
-    }
+    systemPrompt: string,
+    parse: (raw: unknown) => T
+  ): Promise<T> {
+    return requestDeepSeek(request, {
+      model,
+      stream: false,
+      thinking: { type: 'disabled' },
+      temperature: 0,
+      max_tokens: 64,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        {
+          role: 'user',
+          content: JSON.stringify({
+            question: redactPolicyText(context.question),
+            flowState: context.flowState,
+            hasSession: context.hasSession,
+            // 只在有已核实提示时附带：没有提示的请求体与旧版逐字一致。
+            ...(context.contextHint ? { contextHint: context.contextHint } : {})
+          })
+        }
+      ]
+    }, async (response, observer) => {
+      const { raw } = await readDeepSeekCompletion(response, observer.onReadError);
+      return { value: parse(raw), valid: true };
+    });
   }
 
   function asContext(input: IntentClassifierInput | string): IntentClassifierInput {
@@ -251,16 +187,11 @@ export function createHandoffClassifier(options: HandoffClassifierOptions) {
     input: IntentClassifierInput | string
   ): Promise<SafetyClassification> {
     const schema = emotionEnabled ? emotionSafetyClassificationSchema : safetyClassificationSchema;
-    const parsed = schema.safeParse(
-      await requestCompletion(
-        asContext(input),
-        emotionEnabled ? EMOTION_SAFETY_SYSTEM_PROMPT : SAFETY_SYSTEM_PROMPT
-      )
-    );
-    if (!parsed.success) {
-      throw new DeepSeekError('invalid_response');
-    }
-    return parsed.data;
+    return requestClassification(asContext(input), emotionEnabled ? EMOTION_SAFETY_SYSTEM_PROMPT : SAFETY_SYSTEM_PROMPT, (raw) => {
+      const parsed = schema.safeParse(raw);
+      if (!parsed.success) throw new DeepSeekError('invalid_response');
+      return parsed.data;
+    });
   }
 
   async function classify(input: IntentClassifierInput | string): Promise<IntentName> {
@@ -272,16 +203,15 @@ export function createHandoffClassifier(options: HandoffClassifierOptions) {
       }
       return checked.intent;
     }
-    const raw = await requestCompletion(asContext(input), SYSTEM_PROMPT);
-    const parsed = classificationSchema.safeParse(raw);
-    if (!parsed.success) {
+    return requestClassification(asContext(input), SYSTEM_PROMPT, (raw) => {
+      const parsed = classificationSchema.safeParse(raw);
+      if (!parsed.success) throw new DeepSeekError('invalid_response');
+      if (parsed.data.intent) return parsed.data.intent;
+      if (parsed.data.decision === 'handoff') return 'handoff';
+      if (parsed.data.decision === 'continue_route') return 'policy';
+      if (parsed.data.decision === 'clarify') return 'clarify';
       throw new DeepSeekError('invalid_response');
-    }
-    if (parsed.data.intent) return parsed.data.intent;
-    if (parsed.data.decision === 'handoff') return 'handoff';
-    if (parsed.data.decision === 'continue_route') return 'policy';
-    if (parsed.data.decision === 'clarify') return 'clarify';
-    throw new DeepSeekError('invalid_response');
+    });
   }
 
   return (safetyEnabled

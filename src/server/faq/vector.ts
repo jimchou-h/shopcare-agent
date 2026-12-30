@@ -1,11 +1,22 @@
 import { z } from 'zod';
 import type { FaqEntry } from './corpus/build.js';
 import { redactPolicyText } from '../guardrails/redact.js';
+import { ModelBudgetExhaustedError } from '../model-budget-error.js';
 import type { RankedCandidate } from './bm25.js';
 import {
+  currentServiceRequestSignal,
+  executeWithServiceCircuit,
+  isServiceConnectionError,
+  serviceCircuitHttpSettlement,
+  type ServiceCircuits,
+  type ServiceCircuitSettlement
+} from '../service-circuit.js';
+import {
+  currentUpstreamOperation,
   elapsedMs,
   httpStatusResult,
   recordUpstream,
+  suppressUpstreamTiming,
   withUpstreamCall,
   type UpstreamResult
 } from '../tracing/timing.js';
@@ -38,6 +49,7 @@ export interface EmbeddingFailure {
 
 /** 可替换的向量适配器接口：后续接入硅基流动向量库或其它服务只需换实现。 */
 export interface EmbeddingClient {
+  readonly provider?: 'siliconflow' | 'local';
   readonly model: string;
   readonly dimensions: number;
   embed: (inputs: readonly string[]) => Promise<number[][]>;
@@ -59,6 +71,8 @@ export interface SiliconFlowEmbeddingsOptions {
   timeoutMs?: number;
   /** 测试注入的 fetch 替身；生产使用全局 fetch。 */
   fetchImpl?: typeof fetch;
+  /** 应用装配才传入，离线构建保持原调用。 */
+  serviceCircuits?: ServiceCircuits;
 }
 
 /** 供应商响应是外部输入：先按 schema 解成 unknown，再核对序号排列。 */
@@ -97,83 +111,106 @@ export function createSiliconFlowEmbeddings(
       if (inputs.length === 0) {
         return [];
       }
-      // 单调时钟从真正调用前开始；响应头与正文完成分开记，缺测不留 0。
-      const started = performance.now();
-      let headersMs: number | undefined;
-      let result: UpstreamResult = 'ok';
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const response = await doFetch(SILICONFLOW_EMBEDDINGS_URL, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${options.apiKey}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            model,
-            // 与检索侧共用脱敏边界：个人信息与地址原文不得离开服务端。
-            input: inputs.map(redactPolicyText),
-            encoding_format: 'float',
-            ...(sendDimensions ? { dimensions } : {})
-          }),
-          signal: controller.signal
-        });
-        // fetch 解析即收到响应头；此后才开始读取正文。
-        headersMs = elapsedMs(started);
-        if (!response.ok) {
-          const { status } = response;
-          result = httpStatusResult(status);
-          if (status === 401 || status === 403) throw new EmbeddingError('auth');
-          if (status === 402 || status === 429) throw new EmbeddingError('quota');
-          throw new EmbeddingError('unavailable');
-        }
-        const body = embeddingResponseSchema.safeParse(await response.json());
-        if (!body.success) {
-          throw new EmbeddingError('invalid_response');
-        }
-        const rows = body.data.data ?? [];
-        if (rows.length !== inputs.length) {
-          throw new EmbeddingError('invalid_response');
-        }
-        // 序号是乱序响应唯一的绑定依据；缺失、重复、越界都不能按位置补零猜测。
-        const seen = new Set<number>();
-        for (const row of rows) {
-          const { index } = row;
-          if (
-            index === undefined ||
-            index >= inputs.length ||
-            seen.has(index)
-          ) {
+      const operation = currentUpstreamOperation();
+      const circuits = operation === 'query_embed' || operation === 'document_embed' ? options.serviceCircuits : undefined;
+      const caller = circuits ? currentServiceRequestSignal() : undefined;
+      if (caller?.aborted) {
+        suppressUpstreamTiming();
+        throw new EmbeddingError('unavailable');
+      }
+      return executeWithServiceCircuit(circuits, operation === 'document_embed' ? 'document_embed' : 'query_embed', async (attempt) => {
+        // 单调时钟从真正调用前开始；响应头与正文完成分开记，缺测不留 0。
+        const started = performance.now();
+        let headersMs: number | undefined;
+        let result: UpstreamResult = 'ok';
+        let settlement: ServiceCircuitSettlement = 'neutral';
+        let outboundCount = 0;
+        let timedOut = false;
+        const controller = new AbortController();
+        const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+        try {
+          outboundCount = 1;
+          const response = await doFetch(SILICONFLOW_EMBEDDINGS_URL, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${options.apiKey}`,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              model,
+              // 与检索侧共用脱敏边界：个人信息与地址原文不得离开服务端。
+              input: inputs.map(redactPolicyText),
+              encoding_format: 'float',
+              ...(sendDimensions ? { dimensions } : {})
+            }),
+            signal: caller ? AbortSignal.any([caller, controller.signal]) : controller.signal
+          });
+          // fetch 解析即收到响应头；此后才开始读取正文。
+          headersMs = elapsedMs(started);
+          if (!response.ok) {
+            const { status } = response;
+            result = httpStatusResult(status);
+            settlement = serviceCircuitHttpSettlement(status);
+            if (status === 401 || status === 403) throw new EmbeddingError('auth');
+            if (status === 402 || status === 429) throw new EmbeddingError('quota');
+            throw new EmbeddingError('unavailable');
+          }
+          const body = embeddingResponseSchema.safeParse(await response.json());
+          if (!body.success) {
             throw new EmbeddingError('invalid_response');
           }
-          seen.add(index);
+          const rows = body.data.data ?? [];
+          if (rows.length !== inputs.length) {
+            throw new EmbeddingError('invalid_response');
+          }
+          // 序号是乱序响应唯一的绑定依据；缺失、重复、越界都不能按位置补零猜测。
+          const seen = new Set<number>();
+          for (const row of rows) {
+            const { index } = row;
+            if (
+              index === undefined ||
+              index >= inputs.length ||
+              seen.has(index)
+            ) {
+              throw new EmbeddingError('invalid_response');
+            }
+            seen.add(index);
+          }
+          const vectors = new Array<number[]>(inputs.length);
+          for (const row of rows) {
+            vectors[row.index!] = row.embedding ?? [];
+          }
+          if (vectors.some((vector) => !vector || vector.length === 0)) {
+            throw new EmbeddingError('invalid_response');
+          }
+          if (vectors.every((vector) => vector.length === dimensions)) settlement = 'success';
+          return vectors;
+        } catch (error) {
+          if (error instanceof ModelBudgetExhaustedError) {
+            outboundCount = 0;
+            result = 'budget_rejected';
+          } else if (timedOut || isServiceConnectionError(error)) {
+            settlement = 'failure';
+          }
+          if (result === 'ok') {
+            if (error instanceof EmbeddingError) result = error.reason;
+            else result = error instanceof Error && error.name === 'AbortError' ? 'timeout' : 'unavailable';
+          }
+          if (error instanceof EmbeddingError) {
+            throw error;
+          }
+          if (error instanceof Error && error.name === 'AbortError') {
+            throw new EmbeddingError('timeout');
+          }
+          throw new EmbeddingError('unavailable');
+        } finally {
+          clearTimeout(timer);
+          attempt.settle(caller?.aborted ? 'neutral' : settlement, outboundCount);
+          if (caller?.aborted && outboundCount > 0) result = 'cancelled';
+          // 正文读完（或失败）即结算 completeMs；结果只记稳定枚举。
+          recordUpstream({ headersMs, completeMs: elapsedMs(started), result });
         }
-        const vectors = new Array<number[]>(inputs.length);
-        for (const row of rows) {
-          vectors[row.index!] = row.embedding ?? [];
-        }
-        if (vectors.some((vector) => !vector || vector.length === 0)) {
-          throw new EmbeddingError('invalid_response');
-        }
-        return vectors;
-      } catch (error) {
-        if (result === 'ok') {
-          if (error instanceof EmbeddingError) result = error.reason;
-          else result = error instanceof Error && error.name === 'AbortError' ? 'timeout' : 'unavailable';
-        }
-        if (error instanceof EmbeddingError) {
-          throw error;
-        }
-        if (error instanceof Error && error.name === 'AbortError') {
-          throw new EmbeddingError('timeout');
-        }
-        throw new EmbeddingError('unavailable');
-      } finally {
-        clearTimeout(timer);
-        // 正文读完（或失败）即结算 completeMs；结果只记稳定枚举。
-        recordUpstream({ headersMs, completeMs: elapsedMs(started), result });
-      }
+      });
     }
   };
 }

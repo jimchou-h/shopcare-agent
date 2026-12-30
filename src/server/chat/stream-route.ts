@@ -116,6 +116,7 @@ export function registerChatStreamRoute(app: FastifyInstance, deps: ChatRouteDep
 
     // 阶段监听拿到的是 sanitizeAttributes 之后的脱敏副本；这里再按键名白名单过滤。
     const onSpan: SpanListener = (name, attributes, durationMs, status) => {
+      if (name === 'dependency.circuit') return;
       const parsed = chatStageEventSchema.safeParse({
         type: 'stage',
         sequence: allocateSequence(name, status, attributes),

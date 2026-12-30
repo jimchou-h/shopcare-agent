@@ -1,4 +1,5 @@
 import type { MilvusVectorConfig } from '../../config.js';
+import { isServiceConnectionError, type ServiceCircuitSettlement } from '../../service-circuit.js';
 import {
   assertVectorStoreRequest,
   parseVectorStoreHits,
@@ -192,6 +193,17 @@ function assertMilvusResponseOk(
   throw new VectorStoreError(mapped, errorMessage(mapped));
 }
 
+/** SDK 拒绝的 gRPC 状态和本地超时有明确来源，普通 Milvus 错误码仍走原降级。 */
+function milvusSearchSettlement(error: unknown): ServiceCircuitSettlement | undefined {
+  if (error instanceof VectorStoreError && error.code === VECTOR_STORE_ERROR_CODES.timeout) return 'failure';
+  if (isServiceConnectionError(error)) return 'failure';
+  if (!error || typeof error !== 'object' || !('code' in error)) return undefined;
+  const code = String(error.code);
+  if (['4', '8', '13', '14', 'DEADLINE_EXCEEDED', 'RESOURCE_EXHAUSTED', 'INTERNAL', 'UNAVAILABLE'].includes(code)) return 'failure';
+  if (['7', '16', 'PERMISSION_DENIED', 'UNAUTHENTICATED'].includes(code)) return 'auth_rejected';
+  return undefined;
+}
+
 function withDeadline<T>(timeoutMs: number, run: () => Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
@@ -377,7 +389,7 @@ export function createMilvusVectorStore(options: CreateMilvusVectorStoreOptions)
         throw mapped;
       }
     },
-    async search(binding, request) {
+    async search(binding, request, control) {
       assertVectorStoreRequest(request);
       if (closed) {
         throw new VectorStoreError(VECTOR_STORE_ERROR_CODES.closed, errorMessage(VECTOR_STORE_ERROR_CODES.closed));
@@ -388,14 +400,19 @@ export function createMilvusVectorStore(options: CreateMilvusVectorStoreOptions)
           errorMessage(VECTOR_STORE_ERROR_CODES.bindingMismatch)
         );
       }
+      let settlement: ServiceCircuitSettlement | undefined;
+      let dispatched = false;
       try {
+        control?.signal?.throwIfAborted();
         const active = await ensureClient();
         const searchParams = config.index.type === 'HNSW' && config.index.ef !== undefined
           ? { ef: config.index.ef }
           : {};
-        const response = await withDeadline(
-          config.timeoutMs,
-          () => active.search({
+        const response = await withDeadline(config.timeoutMs, () => {
+          control?.signal?.throwIfAborted();
+          dispatched = true;
+          control?.onOutbound();
+          return active.search({
             collection_name: binding.physicalName,
             db_name: config.database,
             anns_field: 'vector',
@@ -405,8 +422,11 @@ export function createMilvusVectorStore(options: CreateMilvusVectorStoreOptions)
             params: searchParams,
             output_fields: ['clause_id'],
             timeout: config.timeoutMs
-          })
-        );
+          });
+        }).catch((error: unknown) => {
+          settlement = milvusSearchSettlement(error);
+          throw error;
+        });
         assertMilvusResponseOk(response, 'unavailable');
         const rawResults = (response as { results?: unknown }).results;
         return { hits: parseVectorStoreHits(normalizeMilvusSearchResults(rawResults), request) };
@@ -415,7 +435,8 @@ export function createMilvusVectorStore(options: CreateMilvusVectorStoreOptions)
         if (mapped.code === VECTOR_STORE_ERROR_CODES.timeout) {
           await resetClient();
         }
-        throw mapped;
+        if (dispatched && mapped.code === VECTOR_STORE_ERROR_CODES.permissionDenied) settlement = 'auth_rejected';
+        throw settlement ? new VectorStoreError(mapped.code, mapped.message, settlement) : mapped;
       }
     },
     async inspectBinding(binding): Promise<VectorStoreBindingInspection> {

@@ -1,0 +1,6 @@
+sku_id,model,spec_key,label,value,unit,notes
+l1,L1,battery-life,单次续航,6,小时,"耳机充满后的一次使用。
+中途无法回盒补电时按此口径。"
+l1,L1,case-battery-life,充电盒总续航,24,小时,包含充电盒安排的多次补电
+l1-pro,L1 Pro,battery-life,单次续航,8,小时,只计一次使用
+l1-pro,L1 Pro,case-battery-life,充电盒总续航,32,小时,"携盒并能回盒补电时阅读，和单次续航分列。"

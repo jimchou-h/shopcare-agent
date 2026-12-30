@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { z } from 'zod';
-import { loadLocalEnv } from '../../config.js';
+import { ConfigError, LOCAL_EMBEDDING_DIMENSIONS, loadLocalEnv, parseEmbeddingConfig } from '../../config.js';
+import { createLocalEmbeddings } from '../local-embedding.js';
 import { loadPolicyIndex } from '../corpus/build.js';
 import {
   createSiliconFlowEmbeddings,
@@ -31,10 +32,9 @@ const optionalSetting = z.preprocess(
   z.string().trim().min(1).optional()
 );
 
-/** 服务端模型配置无需密钥即可读取；维度沿用在线适配器的首版默认值。 */
+/** 只有云端构建需要凭证，校验与本地构建不解析 Key。 */
 const envSchema = z.object({
-  SILICONFLOW_API_KEY: optionalSetting,
-  EMBEDDING_MODEL: optionalSetting
+  SILICONFLOW_API_KEY: optionalSetting
 });
 
 function fail(code: PolicyVectorErrorCode, message: string): never {
@@ -66,14 +66,13 @@ function currentIndex() {
 async function build(file: string): Promise<void> {
   // 构建是一次性发布操作，允许读取部署方本地 .env；校验路径绝不加载凭证。
   loadLocalEnv(resolve(process.cwd(), '.env'));
-  const env = envSchema.parse(process.env);
-  if (!env.SILICONFLOW_API_KEY) {
-    fail(POLICY_VECTOR_ERROR_CODES.missingApiKey, '构建需要服务端 SILICONFLOW_API_KEY');
-  }
-  const client = createSiliconFlowEmbeddings({
-    apiKey: env.SILICONFLOW_API_KEY,
-    ...(env.EMBEDDING_MODEL ? { model: env.EMBEDDING_MODEL } : {})
-  });
+  const config = parseEmbeddingConfig(process.env);
+  const client = config.embeddingProvider === 'local'
+    ? createLocalEmbeddings(config.localEmbeddingCacheDir)
+    : createSiliconFlowEmbeddings({
+        apiKey: envSchema.parse(process.env).SILICONFLOW_API_KEY ?? fail(POLICY_VECTOR_ERROR_CODES.missingApiKey, '构建需要服务端 SILICONFLOW_API_KEY'),
+        model: config.embeddingModel
+      });
   const report = await buildAndPublishPolicyVectors({
     index: currentIndex(),
     client,
@@ -83,11 +82,17 @@ async function build(file: string): Promise<void> {
 }
 
 function verify(file: string): void {
-  const env = envSchema.parse(process.env);
+  const config = parseEmbeddingConfig(process.env);
+  const expectedSha256 = process.env.POLICY_VECTOR_INDEX_SHA256;
+  if (expectedSha256 !== undefined && !/^[a-f0-9]{64}$/iu.test(expectedSha256)) {
+    fail(POLICY_VECTOR_ERROR_CODES.invalidArguments, 'POLICY_VECTOR_INDEX_SHA256 必须是 64 位十六进制摘要。');
+  }
   const result = verifyPolicyVectorFile(resolve(process.cwd(), file), currentIndex(), {
+    expectedSha256,
     expected: {
-      model: env.EMBEDDING_MODEL ?? DEFAULT_EMBEDDING_MODEL,
-      dimensions: DEFAULT_EMBEDDING_DIMENSIONS
+      provider: config.embeddingProvider ?? 'siliconflow',
+      model: config.embeddingModel ?? DEFAULT_EMBEDDING_MODEL,
+      dimensions: config.embeddingProvider === 'local' ? LOCAL_EMBEDDING_DIMENSIONS : DEFAULT_EMBEDDING_DIMENSIONS
     }
   });
   // 命令行只输出核验摘要：不外显向量值、正文或凭证，完整制品仅供 1.2 内存中加载。
@@ -95,6 +100,7 @@ function verify(file: string): void {
     ? {
         ok: true as const,
         corpusVersion: result.artifact.corpusVersion,
+        encodingVersion: result.artifact.encodingVersion,
         corpusFingerprint: result.artifact.corpusFingerprint,
         inputDigest: result.artifact.inputDigest,
         provider: result.artifact.provider,
@@ -119,8 +125,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       verify(parsed.file);
     }
   } catch (error) {
-    const known = error instanceof PolicyVectorError;
-    const code = known ? error.code : POLICY_VECTOR_ERROR_CODES.ioFailed;
+    const known = error instanceof PolicyVectorError || error instanceof ConfigError;
+    const fallback = error instanceof ConfigError ? POLICY_VECTOR_ERROR_CODES.invalidArguments : POLICY_VECTOR_ERROR_CODES.ioFailed;
+    const code = error instanceof PolicyVectorError ? error.code : fallback;
     const message = known ? error.message : '命令执行失败';
     process.stderr.write(`${JSON.stringify({ ok: false, code, message })}\n`);
     process.exitCode = 1;

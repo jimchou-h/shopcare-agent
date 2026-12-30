@@ -1,8 +1,9 @@
 import type { ChatResponse } from '../../shared/chat.js';
-import type {
-  DeepSeekGeneration,
-  DeepSeekGenerator,
-  GenerationTelemetry
+import {
+  DeepSeekError,
+  type DeepSeekGeneration,
+  type DeepSeekGenerator,
+  type GenerationTelemetry
 } from '../deepseek/client.js';
 import { policyDetailNotSpecified } from '../faq/answer.js';
 import { FAQ_CORPUS, FAQ_CORPUS_VERSION, type FaqEntry } from '../faq/corpus.js';
@@ -11,7 +12,7 @@ import { sanitizeOutboundText } from '../guardrails/output-protection.js';
 import type { VerifiedIntent } from '../policy-intent/types.js';
 import type { GenerationReasonCode } from '../tracing/index.js';
 import { confirmedConditionsAllow } from '../chat/candidate-evidence.js';
-import { validateGeneration, type GenerationProblem } from './validate-generation.js';
+import { validateGeneration, type GenerationProblem, type GenerationValidation } from './validate-generation.js';
 import { collectWholePolicyReply, type PolicyReplyOutput } from './policy-reply-stream.js';
 import type { ContextualQueryContext } from './contextual-query-rewrite.js';
 
@@ -102,18 +103,25 @@ export async function answerWithSimplifiedChain(
     return { status: 'insufficient_evidence', message: '证据不足。' };
   }
 
-  // 名单直接来自这次 generate 调用的入参，顺序与模型实际看到的一致。
   const generationCandidates = candidates.map((entry) => ({
     faqId: entry.id,
     title: entry.title,
     questionExamples: [...entry.questions],
     excerpt: entry.excerpt
   }));
-  input.onCall?.(generationCandidates.map((entry) => entry.faqId));
   const allowedEntryIds = candidates
     .filter((entry) => confirmedConditionsAllow(entry, input.verifiedIntent))
     .map((entry) => entry.id);
   const question = redactPolicyText(input.question);
+  let validation: GenerationValidation | undefined;
+  function validateAnswer(generated: Extract<DeepSeekGeneration, { status: 'answered' }>): GenerationValidation {
+    const protectedGeneration = redactGeneration(generated);
+    if (protectedGeneration.status !== 'answered' || !protectedGeneration.answer || !protectedGeneration.evidenceQuote) {
+      return { ok: false, problem: 'answer_invalid' };
+    }
+    return validateGeneration(protectedGeneration, candidates, allowedEntryIds);
+  }
+  let outbound = true;
   let generation: DeepSeekGeneration;
   try {
     if (input.generate.streamPolicy) {
@@ -146,11 +154,20 @@ export async function answerWithSimplifiedChain(
     generation = await input.generate.generate({
       question,
       candidates: generationCandidates,
+      verify: (generated) => {
+        if (generated.status === 'insufficient_evidence') return true;
+        validation = validateAnswer(generated);
+        return validation.ok && Boolean(sanitizeOutboundText(validation.answer));
+      },
       ...(input.context ? { context: input.context } : {})
     });
-  } catch {
+  } catch (error) {
+    outbound = !(error instanceof DeepSeekError && error.outbound === false);
     input.onGenerationOutcome?.('upstream_error');
     throw new SimplifiedUpstreamError();
+  } finally {
+    // 本地拦截没有实际入模名单，错误阶段仍可用独立熔断记录定位。
+    if (outbound) input.onCall?.(generationCandidates.map((entry) => entry.faqId));
   }
 
   // 遥测与业务结果来自同一次调用：拒答、核验失败与正常回答都记同一份用量，
@@ -163,11 +180,7 @@ export async function answerWithSimplifiedChain(
     return insufficient(input, generation.reason === 'policy_detail_not_specified');
   }
 
-  const protectedGeneration = redactGeneration(generation);
-  if (protectedGeneration.status !== 'answered' || !protectedGeneration.answer || !protectedGeneration.evidenceQuote) {
-    return rejectedCitation(input, 'answer_invalid');
-  }
-  const validation = validateGeneration(protectedGeneration, candidates, allowedEntryIds);
+  validation ??= validateAnswer(generation);
   if (validation.ok) {
     const answer = sanitizeOutboundText(validation.answer);
     if (!answer) return rejectedCitation(input, 'answer_invalid');

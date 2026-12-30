@@ -20,3 +20,27 @@ archive-personal
 .pnpm-store
 .memory
 .shopcare
+content/knowledge
+content/chunking
+tools/local-embedding
+# 默认镜像也会复制 src 与 content。阻止嵌套的运行配置和本机模型进入构建层。
+**/.env
+**/.env.*
+**/node_modules
+**/node_modules/**
+**/*.onnx
+**/*.safetensors
+**/*.pem
+**/*.key
+**/*.sqlite
+**/*.db
+!content/products/product-catalog.db
+# 正式 JSON 文件有固定消费者。其它 JSON 可能是本机生成的索引或报告。
+src/**/*.json
+content/**/*.json
+!content/version.json
+!content/direct-answers.json
+!content/policy-route-audit.json
+!content/policies/capabilities.v1.json
+!content/policies/policy-aspects.v1.json
+!content/products/catalog.json

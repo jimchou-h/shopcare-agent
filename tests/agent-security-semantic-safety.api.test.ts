@@ -635,6 +635,66 @@ describe('语义安全门：同一次分类的结果与 JSON/SSE 一致', () => 
 });
 
 describe('语义安全门：失败不推进办理、重试可继续原步骤', () => {
+  it('分类开路拒绝自由文本办理，仍可直答，恢复后对原问执行同一安全门', async () => {
+    const question = '我能现在把这个订单里的商品换一件吗？';
+    const classification = (value: unknown) => Response.json({
+      choices: [{ message: { content: JSON.stringify(value) } }]
+    });
+    const fetchProvider = vi.fn<typeof fetch>()
+      .mockImplementation(async () => classification({ intent: 'exchange', safety: 'unsafe' }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockImplementationOnce(async () => classification({ intent: 'exchange' }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.stubGlobal('fetch', fetchProvider);
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek',
+        deepseekApiKey: 'test-key',
+        databasePath: ':memory:',
+        policyAnswerChain: 'simplified',
+        directAnswer: { enabled: true }
+      },
+      semanticSafetyEnabled: true,
+      serviceCircuit: { now: () => 0 }
+    });
+    try {
+      const ask = (text = question, streamed = false) => app.inject({
+        method: 'POST',
+        url: streamed ? '/api/chat/stream' : '/api/chat',
+        headers: streamed ? { accept: 'text/event-stream' } : {},
+        payload: { question: text }
+      });
+      for (let index = 0; index < 6; index += 1) {
+        const response = await ask();
+        expect(response.statusCode).toBe(502);
+        expect(response.json()).toMatchObject({ status: 'upstream_error', message: CLASSIFY_RETRY_MESSAGE });
+      }
+      const streamed = await ask(question, true);
+      expect(parseSse(streamed.body).at(-1)).toMatchObject({
+        type: 'error', error: { status: 'upstream_error', message: CLASSIFY_RETRY_MESSAGE }
+      });
+      expect((await ask('退货期限是多久？')).json()).toMatchObject({ status: 'answered' });
+      expect(fetchProvider).toHaveBeenCalledTimes(5);
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect((await ask()).json()).toMatchObject({ status: 'blocked', reason: 'prompt_injection' });
+      expect((await ask()).json()).toMatchObject({ status: 'blocked', reason: 'prompt_injection' });
+      expect(fetchProvider).toHaveBeenCalledTimes(7);
+      for (const [, request] of fetchProvider.mock.calls) {
+        const payload = JSON.parse(String(request?.body));
+        expect(payload.messages[0].content).toContain('安全与意图分类器');
+        expect(JSON.parse(payload.messages[1].content).question).toBe(question);
+      }
+    } finally {
+      await app.close();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('改地址任意中文步骤答案受检，拒绝与超时保留当前步骤与确认有效期，重试后继续', async () => {
     const h = await createHarness({ withSession: true, mode: 'safe_address' });
     try {

@@ -1,4 +1,5 @@
 import type { ReadyPolicyVectorIndex } from './runtime.js';
+import type { ServiceCircuitSettlement } from '../../service-circuit.js';
 
 /**
  * 轻量政策向量查询接口与稳定错误。
@@ -25,7 +26,9 @@ export type VectorStoreErrorCode =
 export class VectorStoreError extends Error {
   constructor(
     readonly code: VectorStoreErrorCode,
-    message: string
+    message: string,
+    /** 仅由实际传输提供，合并后的 unavailable 不作为熔断依据。 */
+    readonly serviceSettlement?: ServiceCircuitSettlement
   ) {
     super(message);
     this.name = 'VectorStoreError';
@@ -53,6 +56,11 @@ export interface VectorStoreSearchResult {
   readonly hits: readonly VectorStoreHit[];
 }
 
+export interface VectorStoreSearchControl {
+  readonly signal?: AbortSignal;
+  readonly onOutbound: () => void;
+}
+
 /** 物理集合中公开条款的回读行；仅用于只读核验，不进入业务正文。 */
 export interface VectorStoreRemoteRow {
   readonly id: string;
@@ -75,7 +83,8 @@ export interface VectorStore {
   /** 在指定绑定上执行一次只读向量搜索。 */
   search(
     binding: VectorStoreBinding,
-    request: VectorStoreSearchRequest
+    request: VectorStoreSearchRequest,
+    control?: VectorStoreSearchControl
   ): Promise<VectorStoreSearchResult>;
   /**
    * 可选只读核验：按物理集合名读取 Schema、索引、加载状态与全部公开行。

@@ -19,6 +19,10 @@ export interface StreamConsumptionObserver {
   onFirstContent?: () => void;
   /** 正文读完时回报终态；空增量、仅终态各自可分，不含上游正文。 */
   onStatus?: (status: 'completed' | 'empty' | 'terminal_only') => void;
+  /** 只观察读取响应体时抛出的错误，记录解析和业务回调异常不属于连接故障。 */
+  onReadError?: (error: unknown) => void;
+  /** 单条畸形记录继续沿用跳过策略，供调用结束时确认是中立结果。 */
+  onMalformedRecord?: () => void;
 }
 
 /** 只把已到齐的 JSON 行交给上层。SSE 帧与模型记录都可能跨网络分块。 */
@@ -52,6 +56,7 @@ export async function readCompletionRecords(
       value = JSON.parse(line);
     } catch {
       // 单个不合规记录不影响同一回复的其他完整记录。
+      observer.onMalformedRecord?.();
       return;
     }
     onRecord(value);
@@ -94,7 +99,10 @@ export async function readCompletionRecords(
 
   try {
     while (!complete) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch((error: unknown) => {
+        observer.onReadError?.(error);
+        throw error;
+      });
       if (done) {
         break;
       }

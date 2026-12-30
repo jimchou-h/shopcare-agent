@@ -327,6 +327,72 @@ describe('add-vector-store C · 共享政策召回与绑定', () => {
     }
   });
 
+  it.each([false, true])('熔断 AC3：Milvus 无绑定优先，已核验但开路时仍跳过编码（开启 %s）', async (enabled) => {
+    const fixture = setupVectorProject();
+    cleanup.push(() => fixture.cleanup());
+    await publishVersion(fixture, 'circuit', keywordEmbedding());
+    const config = {
+      ...loadConfig({ CHAT_MODE: 'preset', POLICY_VECTOR_BACKEND: 'milvus', ...readerEnv(fixture) }),
+      retrievalStrategy: 'vector' as const,
+      databasePath: ':memory:'
+    };
+    const target = config.milvusVector!;
+    const store = createMilvusVectorStore({ config: target, loadSdk: async () => fixture.fake.sdk });
+    const embedding = keywordEmbedding();
+    const runtime = createOnlinePolicyVectorRuntime({
+      store,
+      target,
+      index: POLICY_INDEX,
+      model: embedding.model,
+      dimensions: embedding.dimensions,
+      recheckIntervalMs: 60_000
+    });
+    const observations: RetrievalObservation[] = [];
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let monotonic = 0;
+    const app = buildApp({
+      config,
+      embeddingClient: embedding,
+      onlinePolicyVectorRuntime: runtime,
+      serviceCircuit: enabled ? { now: () => monotonic } : false,
+      observeRoute: (entry) => observations.push(entry)
+    });
+    let searches = 0;
+    const failSearch = () => fixture.fake.state.failNext('search', () => {
+      searches += 1;
+      throw Object.assign(new Error('test upstream unavailable'), { code: 14 });
+    });
+    try {
+      for (let i = 0; i < 3; i += 1) {
+        expect((await runtime.checkNow()).ok).toBe(true);
+        failSearch();
+        expect((await ask(app)).json()).toMatchObject({ status: 'answered', source: { id: 'faq-exchange-window' } });
+        monotonic += 1_000;
+      }
+      expect((await ask(app)).json()).toMatchObject({ status: 'answered' });
+      expect(observations.at(-1)?.vector).toMatchObject({ encodeCalls: 0, searchCalls: 0, actualBackend: 'bm25' });
+      expect(observations.at(-1)?.reason).not.toContain('service_circuit_open');
+      expect((await runtime.checkNow()).ok).toBe(true);
+      fixture.fake.state.failNext('search', () => { searches += 1; });
+      expect((await ask(app)).json()).toMatchObject({ status: 'answered', source: { id: 'faq-exchange-window' } });
+      expect(embedding.calls).toHaveLength(enabled ? 3 : 4);
+      expect(searches).toBe(enabled ? 3 : 4);
+      if (enabled) {
+        expect(observations.at(-1)?.vector).toMatchObject({ encodeCalls: 0, searchCalls: 0, failure: 'service_circuit_open' });
+        monotonic += 30_000;
+        await vi.advanceTimersByTimeAsync(30_000);
+        const recovered = await ask(app, QUESTION, '/api/chat/stream');
+        expect(parseSseFinal(recovered.body)).toMatchObject({ status: 'answered', source: { id: 'faq-exchange-window' } });
+        expect(searches).toBe(4);
+        expect(observations.at(-1)?.vector).toMatchObject({ encodeCalls: 1, searchCalls: 1, actualBackend: 'milvus' });
+      }
+    } finally {
+      await app.close();
+      await runtime.close();
+      vi.useRealTimers();
+    }
+  });
+
   it('AC-C1：JSON/SSE 走已验物理绑定，只编码问题、引用本地原文且与 Memory 同结果', async () => {
     const fixture = setupVectorProject();
     cleanup.push(() => fixture.cleanup());

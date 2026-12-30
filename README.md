@@ -50,11 +50,13 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 部署与排障 | [Docker 部署](docs/guides/operations.md#docker-部署) · [HTTPS 回复整段出现时检查代理缓冲](docs/guides/operations.md#开放-https-入口) · [按 Trace ID 查一轮请求](docs/guides/troubleshooting.md#本地按-trace-id-回读) · [复核未解决反馈](docs/guides/operations.md#未解决反馈) |
 | 理解架构与案例 | [项目架构](ARCHITECTURE.md) · [前后端工程速查](docs/guides/engineering-reference.md) · [Agent 设计与流程图](docs/agent-design/README.md) · [历史实验与反例](docs/evaluation/experiments.md) |
 | 运行评测 | [跑离线快速集并查看报告](docs/evaluation/evaluation.md#客服评测基线) · [售后任务如何计量](docs/evaluation/task-baseline.md#结果怎么看) · [复算向量库基准](docs/evaluation/vector-benchmark.md#按运行目录复算报告) |
-| 维护向量服务 | [排查 Milvus 在线降级](docs/architecture/vector-store.md#在线绑定降级与恢复) · [回滚预计算制品](docs/architecture/policy-vectors.md#6-回滚) |
+| 维护向量服务 | [本地中文 Embedding](docs/guides/local-embedding.md) · [排查 Milvus 在线降级](docs/architecture/vector-store.md#在线绑定降级与恢复) · [回滚预计算制品](docs/architecture/policy-vectors.md#6-回滚) |
 | 查看升级与交付记录 | [更新日志与升级注意事项](CHANGELOG.md) · [活动变更](openspec/changes/) · [变更归档](openspec/changes/archive/) |
 | 查产品规则与计划 | [产品与验收基线](openspec/product-scope.md) · [生效规格](openspec/specs/) · [路线图](openspec/roadmap.md) |
 
 整合检查使用 `pnpm lint`。维护链接与索引时运行 `pnpm check:docs` 和 `pnpm check:structure`，见[检查说明](docs/guides/development.md#检查)。
+
+[离线知识快照](docs/guides/knowledge-ingestion.md)提供七类合成资料的导入、原文定位和版本回读。用[离线切分基准](docs/guides/chunking-benchmark.md)检查同篇文档的切口和检索证据。
 
 ## 文件职责索引
 
@@ -72,7 +74,10 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [CHANGELOG.md](CHANGELOG.md) | 重要功能变化、升级提醒与发布记录 |
 | [CONTEXT.md](CONTEXT.md) | 领域术语表：顾客咨询、咨询焦点与办理对象的口径 |
 | [Dockerfile](Dockerfile) | 应用镜像构建步骤与运行入口 |
+| [Dockerfile.local-embedding](Dockerfile.local-embedding) | Linux amd64 本地编码应用镜像 |
+| [Dockerfile.local-embedding.dockerignore](Dockerfile.local-embedding.dockerignore) | 本地编码镜像的构建上下文白名单 |
 | [docker-compose.yml](docker-compose.yml) | app、orders-mcp 与可选 redis 的服务编排 |
+| [compose.local-embedding.yaml](compose.local-embedding.yaml) | app 的本地编码镜像、只读挂载与资源上限 |
 | [compose.vector.yaml](compose.vector.yaml) | 独立本机 Milvus、etcd、MinIO 与可选 Attu 的隔离编排，固定镜像且不共用业务卷 |
 | [package.json](package.json) | 包命令、依赖与引擎版本清单 |
 | [eslint.config.cjs](eslint.config.cjs) | 按执行环境配置 JS、TS 和 React 检查，见[检查说明](docs/guides/development.md#检查) |
@@ -98,7 +103,10 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | 文件 | 职责 |
 | --- | --- |
 | [index.ts](src/server/index.ts) | 生产启动入口，读取配置并启动 Fastify |
+| [local-embedding-deployment.ts](src/server/local-embedding-deployment.ts) | 核验本地模型与索引，预热后向应用提供同一客户端和索引 |
 | [app.ts](src/server/app.ts) | 应用装配：构建依赖并注册 JSON、SSE 等路由；真实部署默认随语义安全分类读当轮情绪，支持独立回退 |
+| [service-circuit.ts](src/server/service-circuit.ts) | 在线依赖按应用实例与固定操作隔离，接入 Opossum 控制冷却和单笔恢复 |
+| [model-budget-error.ts](src/server/model-budget-error.ts) | 模型调用预算在出站前拒绝时供供应商客户端识别的稳定错误类型 |
 | [config.ts](src/server/config.ts) | 环境变量解析、校验与部署模式默认值，包括当轮情绪策略的服务端覆盖 |
 
 </details>
@@ -191,6 +199,7 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | [policy-route-audit.ts](src/server/faq/policy-route-audit.ts) | 可跳过分类的审核问法清单 |
 | [retrieve.ts](src/server/faq/retrieve.ts) | FAQ 检索与条款适用判定 |
 | [validate.ts](src/server/faq/validate.ts) | 语料关联一致性校验 |
+| [local-embedding.ts](src/server/faq/local-embedding.ts) | 校验本地 BGE 权重并用 ONNX 批量编码 512 维归一化向量 |
 | [vector.ts](src/server/faq/vector.ts) | 硅基流动向量适配器与精确余弦 |
 
 </details>
@@ -517,7 +526,15 @@ DEEPSEEK_API_KEY=替换为你的密钥
 | --- | --- |
 | [dev.mjs](scripts/dev.mjs) | 按本地模式预检配置，分进程启动订单工具、聊天服务与 Vite |
 | [build-products.ts](scripts/build-products.ts) | 商品目录构建脚本 |
+| [knowledge.ts](scripts/knowledge.ts) | 离线知识快照的构建、按摘要查阅和原文区间 CLI |
+| [contract.ts](scripts/knowledge/contract.ts) | 快照与文档字段、版本枚举和规范化规则 |
+| [files.ts](scripts/knowledge/files.ts) | 从固定根读取有大小上限、无链接的文件 |
+| [ingest.ts](scripts/knowledge/ingest.ts) | 批量校验合成资料清单与来源并聚合诊断 |
+| [product-material.ts](scripts/knowledge/product-material.ts) | 核对合成商品资料与只读权威目录并标记 CSV 表头和数据行 |
+| [snapshot.ts](scripts/knowledge/snapshot.ts) | 原子登记不可变快照、验证整包和按文档范围回读 |
+| [structure.ts](scripts/knowledge/structure.ts) | 提取 Markdown 章节、块和对应原文区间 |
 | [smoke.mjs](scripts/smoke.mjs) | 容器就绪与问答冒烟检查 |
+| [verify-local-embedding-deployment.mjs](scripts/verify-local-embedding-deployment.mjs) | 本地编码镜像的离线发布、容量与恢复验收 |
 | [verify-local.mjs](scripts/verify-local.mjs) | 本机 MCP 链路端到端检查 |
 | [check-structure.mjs](scripts/check-structure.mjs) | 只读核对 README 文件索引与工作树是否一致 |
 | [check-docs.mjs](scripts/check-docs.mjs) | 只读检查现行 Markdown 引用并单列归档内部的历史问题。 |
@@ -534,6 +551,21 @@ DEEPSEEK_API_KEY=替换为你的密钥
 
 | 文件 | 职责 |
 | --- | --- |
+| [embed-chunking.ts](scripts/bench/embed-chunking.ts) | 将冻结快照的句子区间与本机模型输出绑定为切分实验输入 |
+| [chunking.ts](scripts/bench/chunking.ts) | 离线切分基准命令入口，生成计划、运行、查阅与复算 |
+| [archive.ts](scripts/bench/chunking/archive.ts) | 冻结运行产物摘要，拒绝读取未完成或已被替换的行集 |
+| [boundaries.ts](scripts/bench/chunking/boundaries.ts) | 识别自然段、句末和子句切口，分级回退至码点 |
+| [cuts.ts](scripts/bench/chunking/cuts.ts) | 用统一原文区间表示组装九种切法，分别保留子块和父块 |
+| [materials.ts](scripts/bench/chunking/materials.ts) | 保留 FAQ 问答归属、表格行和可回读前缀 |
+| [metrics.ts](scripts/bench/chunking/metrics.ts) | 按固定题单和三轮原始耗时聚合指标，执行相对基线门槛 |
+| [plan.ts](scripts/bench/chunking/plan.ts) | 固定快照、题集、版本、Token 单位与语义输入元数据 |
+| [questions.ts](scripts/bench/chunking/questions.ts) | 验证公开题集摘要、分母和金标区间的版本及适用日 |
+| [report.ts](scripts/bench/chunking/report.ts) | 检查计划和执行行完整性，由首轮证据与三轮明细生成报告 |
+| [retrieval.ts](scripts/bench/chunking/retrieval.ts) | 按适用条件建 BM25 索引，稳定取前五并组装预算内上下文 |
+| [run.ts](scripts/bench/chunking/run.ts) | 单并发预热与轮转计时，持久化、复算及查阅实验结果 |
+| [scoring.ts](scripts/bench/chunking/scoring.ts) | 按同版原文区间去重，分别结算召回和可见证据 |
+| [semantic.ts](scripts/bench/chunking/semantic.ts) | 核对离线向量与有序切句的绑定，按邻句余弦决定边界 |
+| [token.ts](scripts/bench/chunking/token.ts) | 以固定 Token 词表计量并在原文 Unicode 边界切分 |
 | [vector-store.ts](scripts/bench/vector-store.ts) | 显式离线 CLI，启动基准、输出运行状态并按已登记运行 ID 恢复清理 |
 | [vector-plan.ts](scripts/bench/vector-plan.ts) | 解析作用域参数，冻结规模、查询组、超时、并发和轮转协议 |
 | [compose.vector-bench.yaml](scripts/bench/compose.vector-bench.yaml) | 固定基准用 Milvus、etcd 和 MinIO 镜像、容器配额、专用网络与数据卷 |

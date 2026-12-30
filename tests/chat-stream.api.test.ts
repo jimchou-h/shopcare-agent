@@ -401,6 +401,173 @@ describe('SSE 进度与遥测开关', () => {
 
 
 describe('SSE 回退可见性', () => {
+  it('正文后上游掉线以一个错误结束，生成熔断由 JSON 与 SSE 共用', async () => {
+    const question = '换货期限是多久？';
+    const evidenceQuote = '顾客自签收商品之日起 7 天内（含第 7 天）可提交换货申请';
+    const record = {
+      id: 'q1',
+      status: 'answered',
+      faqId: windowEntry.id,
+      evidenceQuote,
+      answer: '签收后 7 天内（含第 7 天）可申请换货。'
+    };
+    const contentFrame = (item: unknown) => `data: ${JSON.stringify({
+      choices: [{ delta: { content: `${JSON.stringify(item)}\n` }, finish_reason: null }]
+    })}\n\n`;
+    const headers = { 'content-type': 'text/event-stream' };
+    const complete = (item: unknown) => new Response(
+      `${contentFrame(item)}data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n`,
+      { headers }
+    );
+    let sent = false;
+    const disconnected = new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent) {
+          controller.error(new TypeError('terminated', { cause: { code: 'UND_ERR_SOCKET' } }));
+          return;
+        }
+        sent = true;
+        controller.enqueue(new TextEncoder().encode(contentFrame(record)));
+      }
+    }, { highWaterMark: 0 }), { headers });
+    let finishProbe!: (response: Response) => void;
+    const heldProbe = new Promise<Response>((resolve) => { finishProbe = resolve; });
+    let notifyProbe!: () => void;
+    const probeStarted = new Promise<void>((resolve) => { notifyProbe = resolve; });
+    const fetchProvider = vi.fn<typeof fetch>()
+      .mockImplementation(async () => complete(record))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(disconnected)
+      .mockImplementationOnce(async () => complete({ ...record, evidenceQuote: '合成伪引文' }))
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockImplementationOnce(() => {
+        notifyProbe();
+        return heldProbe;
+      });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.stubGlobal('fetch', fetchProvider);
+    const app = buildApp({
+      config: {
+        chatMode: 'deepseek',
+        deepseekApiKey: 'test-key',
+        databasePath: ':memory:',
+        policyAnswerChain: 'simplified'
+      },
+      serviceCircuit: { now: () => 0 },
+      handoffClassifier: { classify: async () => 'policy' }
+    });
+    try {
+      const ask = (streamed = false) => app.inject({
+        method: 'POST',
+        url: streamed ? '/api/chat/stream' : '/api/chat',
+        headers: streamed ? { accept: 'text/event-stream', [CHAT_ANSWER_STREAM_HEADER]: '1' } : {},
+        payload: { question }
+      });
+      expect((await ask()).statusCode).toBe(502);
+      const events = parseEvents((await ask(true)).body);
+      expect(events.filter((event) => event.type === 'answer_delta')).toMatchObject([{ text: record.answer }]);
+      expect(events.filter((event) => event.type === 'final' || event.type === 'error')).toMatchObject([
+        { type: 'error', error: { status: 'upstream_error' } }
+      ]);
+      expect(fetchProvider).toHaveBeenCalledTimes(2);
+      expect((await ask()).json()).toMatchObject({ status: 'insufficient_evidence' });
+      expect((await ask()).statusCode).toBe(502);
+      expect((await ask()).statusCode).toBe(502);
+      const short = parseEvents((await ask(true)).body);
+      expect(short.at(-1)).toMatchObject({ type: 'error', error: { status: 'upstream_error' } });
+      const failed = short.find((event) => event.type === 'stage' && event.stage === 'generation.answer' && event.status === 'failed');
+      expect(failed).toMatchObject({ type: 'stage', attributes: { generationReasonCode: 'upstream_error' } });
+      if (failed?.type === 'stage') {
+        expect(failed.attributes.modelInputCandidateIds).toBeUndefined();
+        expect(failed.attributes.generationCompleteMs).toBeUndefined();
+      }
+      expect(fetchProvider).toHaveBeenCalledTimes(4);
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      const probe = ask();
+      await probeStarted;
+      const blocked = await Promise.all(Array.from({ length: 9 }, () => ask(true)));
+      expect(blocked.every(({ body }) => parseEvents(body).at(-1)?.type === 'error')).toBe(true);
+      expect(fetchProvider).toHaveBeenCalledTimes(5);
+      finishProbe(complete({ id: 'q1', status: 'insufficient_evidence' }));
+      expect((await probe).json()).toMatchObject({ status: 'insufficient_evidence' });
+      expect(parseEvents((await ask(true)).body).at(-1)).toMatchObject({ type: 'final', response: { status: 'answered' } });
+      expect(fetchProvider).toHaveBeenCalledTimes(6);
+      for (const [, request] of fetchProvider.mock.calls) {
+        const { messages } = JSON.parse(String(request?.body));
+        const original = JSON.parse(messages[1].content).items[0];
+        expect(original.question).toBe(question);
+        expect(original.candidates).toEqual(expect.arrayContaining([expect.objectContaining({ faqId: windowEntry.id })]));
+      }
+    } finally {
+      finishProbe(new Response(null, { status: 503 }));
+      await app.close();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('顾客取消半开 JSON 请求后，下一笔可经 SSE 重新探测', async () => {
+    const fetchLocal = fetch;
+    const question = '换货期限是多久？';
+    const cancel = new AbortController();
+    let notifyProbe!: () => void;
+    const probeStarted = new Promise<void>((resolve) => { notifyProbe = resolve; });
+    let notifyAbort!: () => void;
+    const probeAborted = new Promise<void>((resolve) => { notifyAbort = resolve; });
+    const fetchProvider = vi.fn<typeof fetch>()
+      .mockImplementation(async () => new Response([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: '{"id":"q1","status":"insufficient_evidence"}\n' } }] })}`,
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+        'data: [DONE]', ''
+      ].join('\n\n')))
+      .mockImplementationOnce(async () => new Response(null, { status: 503 }))
+      .mockImplementationOnce(async () => new Response(null, { status: 503 }))
+      .mockImplementationOnce(async () => new Response(null, { status: 503 }))
+      .mockImplementationOnce(async (_url, request) => new Promise<Response>((_resolve, reject) => {
+        const signal = request!.signal!;
+        signal.addEventListener('abort', () => {
+          notifyAbort();
+          reject(signal.reason);
+        }, { once: true });
+        notifyProbe();
+      }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.stubGlobal('fetch', fetchProvider);
+    const app = buildApp({
+      config: { chatMode: 'deepseek', deepseekApiKey: 'test-key', databasePath: ':memory:', policyAnswerChain: 'simplified' },
+      serviceCircuit: { now: () => 0 },
+      handoffClassifier: { classify: async () => 'policy' }
+    });
+    try {
+      const ask = (url = '/api/chat') => app.inject({ method: 'POST', url, payload: { question } });
+      const address = await app.listen({ port: 0, host: '127.0.0.1' });
+      for (let index = 0; index < 3; index += 1) expect((await ask()).statusCode).toBe(502);
+      await vi.advanceTimersByTimeAsync(30_000);
+      const pending = fetchLocal(`${address}/api/chat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ question }),
+        signal: cancel.signal
+      });
+      const aborted = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      await probeStarted;
+      cancel.abort();
+      await aborted;
+      await probeAborted;
+      expect(parseEvents((await ask('/api/chat/stream')).body).at(-1)).toMatchObject({
+        type: 'final', response: { status: 'insufficient_evidence' }
+      });
+      expect((await ask()).json()).toMatchObject({ status: 'insufficient_evidence' });
+      expect(fetchProvider).toHaveBeenCalledTimes(6);
+    } finally {
+      cancel.abort();
+      await app.close();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('简化链路生成故障时返回可重试错误，生成阶段不带回退标记', async () => {
     const app = buildApp({
       config: {

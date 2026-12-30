@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { DatabaseSync } from 'node:sqlite';
-import { markBudgetDenied } from '../tracing/timing.js';
+import { ModelBudgetExhaustedError } from '../model-budget-error.js';
 
 export interface ModelBudgetLimits {
   maxConcurrent: number;
@@ -48,10 +48,7 @@ export function createModelBudget(db: DatabaseSync, limits: ModelBudgetLimits, n
         if (round.denied || (!round.acquired && active >= limits.maxConcurrent) ||
             !consume.get(day, limits.dailyCalls)) {
           round.denied = true;
-          // 预算拦截不是一次真实外呼：只打请求级标记供追踪把这次尝试记为
-          // budget_rejected，不计响应头/完整耗时，也不算进"已发出的调用"。
-          markBudgetDenied();
-          throw new Error('model_budget_exhausted');
+          throw new ModelBudgetExhaustedError();
         }
         if (!round.acquired) {
           round.acquired = true;

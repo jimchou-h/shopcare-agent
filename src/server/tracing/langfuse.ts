@@ -68,6 +68,9 @@ function requestStatus(attributes: TraceAttributes): SpanStatus {
  * 子 Span 失败、请求 Span 成功，正好符合排障时的预期。
  */
 function stageStatus(attributes: TraceAttributes): SpanStatus {
+  if (attributes.circuitSettlement === 'auth_rejected') {
+    return { code: SpanStatusCode.ERROR, message: 'upstream_auth' };
+  }
   const { status } = attributes;
   const { outcome } = attributes;
   const failed =
@@ -134,11 +137,11 @@ const LANGFUSE_OBSERVATION_TYPE_GENERATION = 'generation';
 /**
  * 生成阶段映射到 Langfuse Generation 的原生属性。
  *
- * 只有真实模型调用才有 generation.answer 阶段，因此该阶段统一标记为 GENERATION；
- * 模型名与用量经客户端和允许列表双重校验，这里只做字段映射，不写问句、输出正文
- * 或凭证。usage_details 是 JSON 字符串——OpenTelemetry 属性不接受嵌套对象。
+ * 已确认零出站的业务阶段仍为普通 Span，缺少出站采集的旧记录沿用原映射。
+ * 模型名与用量经客户端和允许列表双重校验。usage_details 使用 JSON 字符串。
  */
 function generationOtelAttributes(attributes: TraceAttributes): Record<string, string> {
+  if (attributes.generationOutboundCalls === 0) return {};
   const native: Record<string, string> = {
     'langfuse.observation.type': LANGFUSE_OBSERVATION_TYPE_GENERATION
   };

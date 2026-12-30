@@ -1,0 +1,11 @@
+sku_id,model,accessory_key,name,quantity,unit,notes
+l1,L1,charging-case,充电盒,1,个,标准版包装内的充电盒
+l1,L1,usb-c-cable,USB-C 充电线,1,根,仅按 L1 这一款的原装目录核对
+l1,L1,silicone-ear-tips,硅胶耳塞,3,副,"尺寸 S/M/L。
+各尺寸的左右耳塞合计为一副。"
+l1,L1,manual,说明书,1,份,说明书单独计数
+l1-pro,L1 Pro,charging-case,充电盒,1,个,L1 Pro 包装内的充电盒
+l1-pro,L1 Pro,magnetic-cable,磁吸充电线,1,根,和 L1 的 USB-C 充电线分开清点
+l1-pro,L1 Pro,memory-foam-ear-tips,记忆海绵耳塞,3,副,尺寸 S/M/L
+l1-pro,L1 Pro,portable-pouch,便携收纳袋,1,个,清点时先倒出里面的其他部件
+l1-pro,L1 Pro,manual,说明书,1,份,说明书单独计数

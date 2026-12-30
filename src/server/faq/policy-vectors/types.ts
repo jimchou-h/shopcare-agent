@@ -3,7 +3,7 @@ import { z } from 'zod';
 /** 首版制品格式：拼接、脱敏或字段含义变化时提升版本并重建全部向量。 */
 export const POLICY_VECTOR_FORMAT_VERSION = 1;
 export const POLICY_VECTOR_ENCODING_VERSION = 1;
-/** 构建与在线检索当前共用硅基流动适配器，禁止按长度混用其它供应商的向量。 */
+/** 历史制品与 Milvus 仍使用硅基流动。显式本地制品只允许由本地空间消费。 */
 export const POLICY_VECTOR_PROVIDER = 'siliconflow';
 /** 与在线配置同用的首版文件大小上限（16 MiB）；超限在解析前拒绝。 */
 export const POLICY_VECTOR_MAX_BYTES = 16 * 1024 * 1024;
@@ -29,6 +29,7 @@ export const POLICY_VECTOR_ERROR_CODES = {
   artifactMalformed: 'policy_vector_artifact_malformed',
   artifactMismatch: 'policy_vector_artifact_mismatch',
   checksumMismatch: 'policy_vector_checksum_mismatch',
+  fileDigestMismatch: 'policy_vector_file_digest_mismatch',
   artifactTooLarge: 'policy_vector_artifact_too_large',
   outputConflict: 'policy_vector_output_conflict',
   verificationFailed: 'policy_vector_verification_failed',
@@ -69,7 +70,7 @@ export const policyVectorArtifactSchema = z
     corpusVersion: z.string().min(1),
     corpusFingerprint: z.string().regex(HEX_128),
     inputDigest: z.string().regex(HEX_256),
-    provider: z.literal(POLICY_VECTOR_PROVIDER),
+    provider: z.enum([POLICY_VECTOR_PROVIDER, 'local']),
     model: z.string().min(1),
     dimensions: z.number().int().positive(),
     builtAt: z.string().regex(ISO_DATE),

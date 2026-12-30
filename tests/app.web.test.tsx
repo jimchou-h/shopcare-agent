@@ -456,15 +456,17 @@ flowStep: null
     expect(screen.queryByTestId('answer-text')).not.toBeInTheDocument();
   });
 
-  it('重试发送失败请求的原问题，而不是等待期间编辑的草稿', async () => {
+  it('收到部分正文和 SSE 错误时保留原问题与未发送草稿，恢复后只重试原问题', async () => {
     const originalQuestion = '换货期限是多久？';
-    let rejectFirst!: (reason?: unknown) => void;
-    const firstAttempt = new Promise<never>((_resolve, reject) => {
-      rejectFirst = reject;
-    });
+    const traceId = 'a'.repeat(32);
+    const delta = '请先核对商品签收日期。';
+    let upstream!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({ start: (controller) => { upstream = controller; } });
+    const encoder = new TextEncoder();
+    const send = (event: Record<string, unknown>) => upstream.enqueue(encoder.encode(`data: ${JSON.stringify({ ...event, traceId })}\n\n`));
     const fetchMock = vi
       .fn()
-      .mockReturnValueOnce(firstAttempt)
+      .mockResolvedValueOnce(new Response(stream, { headers: { 'x-shopcare-trace-id': traceId } }))
       .mockResolvedValueOnce(sseResponse(answered));
     stubGlobal('fetch', fetchMock);
 
@@ -474,13 +476,19 @@ flowStep: null
 
     await user.type(input, originalQuestion);
     await user.click(screen.getByRole('button', { name: '查询' }));
+    send({ type: 'answer_delta', text: delta });
 
     await user.clear(input);
     await user.type(input, '退货期限是多久？');
 
-    rejectFirst(new TypeError('network down'));
+    send({ type: 'error', error: { status: 'upstream_error', message: '生成服务暂时不可用，请稍后重试。' } });
+    upstream.close();
 
-    expect(await screen.findByTestId('request-failed')).toHaveTextContent('未完成的问题');
+    const failed = await screen.findByTestId('request-failed');
+    expect(failed).toHaveTextContent('未完成的问题');
+    expect(failed).toHaveTextContent('生成服务暂时不可用，请稍后重试。');
+    expect(failed).toHaveTextContent(delta);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     // 失败卡片展示实际提交的问题，输入框保留顾客后来编辑的草稿。
     expect(screen.getByTestId('failed-question')).toHaveTextContent(originalQuestion);
     expect(input).toHaveValue('退货期限是多久？');

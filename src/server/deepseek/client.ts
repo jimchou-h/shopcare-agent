@@ -2,9 +2,15 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { PolicyItemId } from '../../shared/chat.js';
 import { maskOutboundText } from '../guardrails/output-protection.js';
+import { ModelBudgetExhaustedError } from '../model-budget-error.js';
 import type { ContextualQueryContext } from '../policy/contextual-query-rewrite.js';
+import {
+  currentServiceRequestSignal, executeWithServiceCircuit, isServiceConnectionError,
+  serviceCircuitHttpSettlement, ServiceCircuitOpenError,
+  type ServiceCircuits, type ServiceCircuitSettlement
+} from '../service-circuit.js';
 import { readCompletionRecords } from './stream-output.js';
-import { elapsedMs, errorResult, httpStatusResult, recordUpstream } from '../tracing/timing.js';
+import { elapsedMs, errorResult, httpStatusResult, recordUpstream, suppressUpstreamTiming } from '../tracing/timing.js';
 
 /** DeepSeek 官方 Chat Completions 端点；部署 Key 只会出现在这里的鉴权头。 */
 export const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
@@ -134,7 +140,7 @@ export type DeepSeekFailureReason =
 
 /** 把上游差异收敛成稳定原因，路由和降级逻辑不再解析提供商原文。 */
 export class DeepSeekError extends Error {
-  constructor(readonly reason: DeepSeekFailureReason) {
+  constructor(readonly reason: DeepSeekFailureReason, readonly outbound?: false) {
     super(`DeepSeek 请求失败：${reason}`);
     this.name = 'DeepSeekError';
   }
@@ -204,13 +210,16 @@ export interface DeepSeekGenerator {
     question: string;
     candidates: readonly EvidenceCandidate[];
     context?: ContextualQueryContext;
+    /** 复用调用方的依据核验，决定本次响应能否清除熔断计数。 */
+    verify?: (generation: DeepSeekGeneration) => boolean;
   }) => Promise<DeepSeekGeneration>;
   /** 双诉求共享回答调用；未实现的客户端不会对 v2 请求开放多诉求。 */
-  generateMulti?: (input: MultiGenerationInput) => Promise<MultiGeneration>;
+  generateMulti?: (input: MultiGenerationInput & { verify?: (generation: MultiGeneration) => boolean }) => Promise<MultiGeneration>;
   streamPolicy?: (
     input: MultiGenerationInput,
     onItem: (item: MultiGenerationItem) => void,
-    signal: AbortSignal
+    signal: AbortSignal,
+    verifyCompletedReply?: () => boolean
   ) => Promise<GenerationTelemetry | undefined>;
 }
 
@@ -220,6 +229,7 @@ export interface DeepSeekClientOptions {
   timeoutMs?: number;
   endpoint?: string;
   model?: string;
+  serviceCircuits?: ServiceCircuits;
 }
 
 /**
@@ -350,324 +360,249 @@ export const ANSWER_PROMPT_FINGERPRINT = createHash('sha256')
   .digest('hex')
   .slice(0, 16);
 
-/**
- * 创建服务端 DeepSeek 客户端。
- *
- * 超时覆盖请求与响应体读取；网络错误、HTTP 状态和结构问题都转换为稳定原因。
- * Key 只写入发往官方端点的 Authorization 头，不进入请求体或错误信息。
- */
-export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGenerator {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const endpoint = options.endpoint ?? DEEPSEEK_ENDPOINT;
-  const model = options.model ?? DEFAULT_MODEL;
+interface DeepSeekRequestObserver {
+  onReadError(error: unknown): void;
+  onFirstContent(): void;
+  onStatus(status: 'completed' | 'empty' | 'terminal_only'): void;
+}
 
-  return {
-    async streamPolicy(input, onItem, signal) {
+type DeepSeekRequestOptions = Omit<DeepSeekClientOptions, 'timeoutMs'> & {
+  timeoutMs: number;
+  operation: 'intent_classify' | 'generation';
+  signal?: AbortSignal;
+};
+
+/**
+ * 每次获准的调用只有一笔终态。预算、本地取消和验证错误既不累计失败，也不清除失败历史。
+ * HTTP 状态、请求与响应体读取是传输边界，模型解析和业务回调不作为断线证据。
+ */
+export async function requestDeepSeek<T>(
+  options: DeepSeekRequestOptions,
+  payload: Record<string, unknown>,
+  consume: (response: Response, observer: DeepSeekRequestObserver) => Promise<{ value: T; valid: boolean }>
+): Promise<T> {
+  const requestSignal = currentServiceRequestSignal();
+  const callerSignal = requestSignal && options.signal
+    ? AbortSignal.any([requestSignal, options.signal])
+    : requestSignal ?? options.signal;
+  if (callerSignal?.aborted) {
+    suppressUpstreamTiming(options.operation);
+    throw new DeepSeekError('unavailable', false);
+  }
+
+  const { operation, timeoutMs, apiKey, fetchImpl = fetch, endpoint = DEEPSEEK_ENDPOINT } = options;
+  const body = JSON.stringify(payload);
+  try {
+    return await executeWithServiceCircuit(options.serviceCircuits, operation, async (attempt) => {
       const started = performance.now();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const signal = callerSignal ? AbortSignal.any([controller.signal, callerSignal]) : controller.signal;
       let headersMs: number | undefined;
       let firstContentMs: number | undefined;
-      let result: ReturnType<typeof errorResult> = 'ok';
       let streamStatus: 'completed' | 'empty' | 'terminal_only' | 'no_body' | 'cancelled' | 'timeout' | undefined;
-      const controller = new AbortController();
-      let timedOut = false;
-      const timer = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, timeoutMs);
+      let result: ReturnType<typeof errorResult> = 'ok';
+      let settlement: ServiceCircuitSettlement = 'neutral';
+      let outboundCount = 1;
+      const onReadError = (error: unknown) => {
+        if (isServiceConnectionError(error)) settlement = 'failure';
+      };
+
       try {
         const response = await fetchImpl(endpoint, {
           method: 'POST',
           redirect: 'error',
-          signal: AbortSignal.any([controller.signal, signal]),
-          headers: {
-            'content-type': 'application/json',
-            authorization: `Bearer ${options.apiKey}`
-          },
-          body: JSON.stringify({
-            model,
-            stream: true,
-            stream_options: { include_usage: true },
-            thinking: { type: 'disabled' },
-            temperature: 0,
-            max_tokens: 768,
-            response_format: { type: 'text' },
-            messages: [
-              { role: 'system', content: systemPromptOf(input.wholeQuestion ? WHOLE_POLICY_STREAM_PROMPT : POLICY_STREAM_PROMPT, input.context) },
-              {
-                role: 'user',
-                content: JSON.stringify({
-                  items: maskedGenerationItems(input.items),
-                  ...(input.context ? { context: contextualPayload(input.context) } : {})
-                })
-              }
-            ]
-          })
+          signal,
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+          body
+        }).catch((error: unknown) => {
+          if (error instanceof ModelBudgetExhaustedError) {
+            outboundCount = 0;
+            result = 'budget_rejected';
+          } else {
+            onReadError(error);
+          }
+          throw error;
         });
         headersMs = elapsedMs(started);
-        if (response.status === 401 || response.status === 403) {
-          result = 'auth';
-          throw new DeepSeekError('auth');
+        signal.throwIfAborted();
+        if (!response.ok) {
+          settlement = serviceCircuitHttpSettlement(response.status);
+          result = httpStatusResult(response.status);
+          if (response.status === 401 || response.status === 403) throw new DeepSeekError('auth');
+          if (response.status === 402 || response.status === 429) throw new DeepSeekError('quota');
+          throw new DeepSeekError('unavailable');
         }
-        if (response.status === 402 || response.status === 429) {
-          result = 'quota';
-          throw new DeepSeekError('quota');
-        }
-        if (!response.ok || !response.body) {
+        if (payload.stream && !response.body) {
           result = httpStatusResult(response.status);
           throw new DeepSeekError('unavailable');
         }
-        const telemetry = await readCompletionRecords(response.body, (record) => {
-          const parsed = multiGenerationItemSchema.safeParse(record);
-          if (parsed.success && !signal.aborted) {
-            onItem(parsed.data);
-          }
-        }, {
-          // 首个非空模型内容相对调用起点计时；只记一次，不携带任何文本。
+        const { value, valid } = await consume(response, {
+          onReadError,
           onFirstContent: () => { firstContentMs ??= elapsedMs(started); },
           onStatus: (status) => { streamStatus = status; }
         });
-        return parseTelemetry(telemetry);
+        signal.throwIfAborted();
+        if (valid) settlement = 'success';
+        return value;
       } catch (error) {
-        if (result === 'ok') {
-          result = errorResult(error, timedOut || signal.aborted);
+        if (result === 'ok') result = errorResult(error, controller.signal.aborted || !!callerSignal?.aborted);
+        if (payload.stream) {
+          if (callerSignal?.aborted) streamStatus = 'cancelled';
+          else if (controller.signal.aborted) streamStatus = 'timeout';
+          else if (result === 'invalid_response') streamStatus = 'no_body';
         }
-        if (timedOut) {
-          streamStatus = 'timeout';
-        } else if (signal.aborted) {
-          streamStatus = 'cancelled';
-        } else if (result === 'invalid_response') {
-          streamStatus = 'no_body';
-        }
-        if (error instanceof DeepSeekError) {
-          throw error;
-        }
-        if (timedOut || signal.aborted) {
-          throw new DeepSeekError(timedOut ? 'timeout' : 'unavailable');
-        }
+        if (outboundCount === 0) throw new DeepSeekError('unavailable', false);
+        if (callerSignal?.aborted) throw new DeepSeekError('unavailable');
+        if (controller.signal.aborted) throw new DeepSeekError('timeout');
+        if (error instanceof DeepSeekError) throw error;
         throw new DeepSeekError(error instanceof SyntaxError || error instanceof z.ZodError
-          ? 'invalid_response'
-          : 'unavailable');
+          ? 'invalid_response' : 'unavailable');
       } finally {
         clearTimeout(timer);
+        if (callerSignal?.aborted || outboundCount === 0) settlement = 'neutral';
+        else if (controller.signal.aborted) settlement = 'failure';
+        attempt.settle(settlement, outboundCount);
         recordUpstream({
-          operation: 'generation',
-headersMs,
-firstContentMs,
+          operation,
+          headersMs,
+          firstContentMs,
           completeMs: elapsedMs(started),
-result,
+          result,
           ...(streamStatus ? { streamStatus } : {})
         });
       }
+    });
+  } catch (error) {
+    if (!(error instanceof ServiceCircuitOpenError)) throw error;
+    suppressUpstreamTiming(operation);
+    throw new DeepSeekError('unavailable', false);
+  }
+}
+
+/** 在真正读取响应体的边界观察断线；外层 JSON 和模型 JSON 的结构错误保持中立。 */
+export async function readDeepSeekCompletion(
+  response: Response,
+  onReadError: (error: unknown) => void
+): Promise<{ raw: unknown; telemetry: GenerationTelemetry | undefined }> {
+  let envelope: unknown;
+  try {
+    envelope = await response.json();
+  } catch (error) {
+    onReadError(error);
+    throw new DeepSeekError('invalid_response');
+  }
+  const completion = completionSchema.safeParse(envelope);
+  const content = completion.success ? completion.data.choices[0]?.message.content : undefined;
+  if (!completion.success || !content) throw new DeepSeekError('invalid_response');
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(content);
+  } catch {
+    throw new DeepSeekError('invalid_response');
+  }
+  return { raw, telemetry: parseTelemetry(completion.data) };
+}
+
+/**
+ * 创建服务端 DeepSeek 客户端。普通与流式生成共用同一操作槽。
+ * Key 只写入发往官方端点的 Authorization 头，不进入请求体或错误信息。
+ */
+export function createDeepSeekClient(options: DeepSeekClientOptions): DeepSeekGenerator {
+  const request = { ...options, fetchImpl: options.fetchImpl ?? fetch, timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS, operation: 'generation' as const };
+  const model = options.model ?? DEFAULT_MODEL;
+  const common = { model, thinking: { type: 'disabled' }, temperature: 0 };
+
+  return {
+    streamPolicy(input, onItem, signal, verifyCompletedReply) {
+      return requestDeepSeek({ ...request, signal }, {
+        ...common,
+        stream: true,
+        stream_options: { include_usage: true },
+        max_tokens: 768,
+        response_format: { type: 'text' },
+        messages: [
+          { role: 'system', content: systemPromptOf(input.wholeQuestion ? WHOLE_POLICY_STREAM_PROMPT : POLICY_STREAM_PROMPT, input.context) },
+          {
+            role: 'user',
+            content: JSON.stringify({
+              items: maskedGenerationItems(input.items),
+              ...(input.context ? { context: contextualPayload(input.context) } : {})
+            })
+          }
+        ]
+      }, async (response, observer) => {
+        let validRecords = 0;
+        let malformed = false;
+        const telemetry = await readCompletionRecords(response.body!, (record) => {
+          const parsed = multiGenerationItemSchema.safeParse(record);
+          if (!parsed.success || !input.items.some((item) => item.id === parsed.data.id)) {
+            malformed = true;
+          }
+          if (parsed.success && !signal.aborted) {
+            validRecords += 1;
+            onItem(parsed.data);
+          }
+        }, { ...observer, onMalformedRecord: () => { malformed = true; } });
+        return {
+          value: parseTelemetry(telemetry),
+          valid: !malformed && validRecords > 0 && (!options.serviceCircuits || (verifyCompletedReply?.() ?? true))
+        };
+      });
     },
-    async generate({ question, candidates, context }) {
-      const started = performance.now();
-      let headersMs: number | undefined;
-      let result: ReturnType<typeof errorResult> = 'ok';
-      const controller = new AbortController();
-      let timedOut = false;
-      // 超时到点后标记并中止请求，让网络等待和响应体读取都受同一个超时约束。
-      const timer = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, timeoutMs);
-
-      try {
-        const response = await fetchImpl(endpoint, {
-          method: 'POST',
-          redirect: 'error',
-          signal: controller.signal,
-          headers: {
-            'content-type': 'application/json',
-            authorization: `Bearer ${options.apiKey}`
-          },
-          body: JSON.stringify({
-            model,
-            stream: false,
-            // 关闭思考，避免推理过程拖慢响应并挤占有限输出预算。
-            thinking: { type: 'disabled' },
-            temperature: 0,
-            max_tokens: 512,
-            response_format: { type: 'json_object' },
-            messages: [
-              { role: 'system', content: systemPromptOf(SYSTEM_PROMPT, context) },
-              // buildUserPrompt 只序列化公开的候选描述与摘录，不带内部关键词或访客凭证。
-              { role: 'user', content: buildUserPrompt(question, candidates, context) }
-            ]
-          })
-        });
-        headersMs = elapsedMs(started);
-
-        // 鉴权失败（Key 无效或无权访问）单独归类，便于上层区分是否配置问题。
-        if (response.status === 401 || response.status === 403) {
-          result = 'auth';
-          throw new DeepSeekError('auth');
-        }
-        // 配额耗尽或触发限流与真正的服务不可用分开报，便于重试策略判断。
-        if (response.status === 402 || response.status === 429) {
-          result = 'quota';
-          throw new DeepSeekError('quota');
-        }
-        // 其余非 2xx 状态统一归为上游不可用，走降级路径。
-        if (!response.ok) {
-          result = httpStatusResult(response.status);
-          throw new DeepSeekError('unavailable');
-        }
-
-        let payload: unknown;
-        try {
-          // 读取响应体也在超时范围内。
-          payload = await response.json();
-        } catch {
-          // 读取失败时按超时与否区分：超时是外部故障，否则是上游返回了非 JSON 内容。
-          throw new DeepSeekError(timedOut ? 'timeout' : 'invalid_response');
-        }
-
-        const completion = completionSchema.safeParse(payload);
-        // 上游外壳结构不符合预期（无 choices/正文），归为无效响应，不再继续解析。
-        if (!completion.success) {
-          throw new DeepSeekError('invalid_response');
-        }
-
-        const content = completion.data.choices[0]?.message.content;
-        // 首个候选没有正文，说明模型没给出可解析的内容。
-        if (!content) {
-          throw new DeepSeekError('invalid_response');
-        }
-
-        let raw: unknown;
-        try {
-          // 正文必须是模型按约定输出的 JSON 字符串，解析失败即视为无效响应。
-          raw = JSON.parse(content);
-        } catch {
-          throw new DeepSeekError('invalid_response');
-        }
-
+    generate({ question, candidates, context, verify }) {
+      return requestDeepSeek(request, {
+        ...common,
+        stream: false,
+        max_tokens: 512,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemPromptOf(SYSTEM_PROMPT, context) },
+          { role: 'user', content: buildUserPrompt(question, candidates, context) }
+        ]
+      }, async (response, observer) => {
+        const { raw, telemetry } = await readDeepSeekCompletion(response, observer.onReadError);
         const generation = deepseekGenerationSchema.safeParse(raw);
-        // 模型输出必须是「回答」或「证据不足」两种受控结构之一，否则不让其进入回答流程。
-        if (!generation.success) {
-          throw new DeepSeekError('invalid_response');
-        }
-
-        // 遥测与业务结果来自同一次调用，随结果一起返回；非法元数据只省略字段，不影响业务。
-        const telemetry = parseTelemetry(completion.data);
-        if (generation.data.status === 'insufficient_evidence') {
-          // 旧响应可能省略原因，但真实模型已经明确表示原文不足，应沿用这个结论。
-          return {
-            status: 'insufficient_evidence',
-            reason: 'policy_detail_not_specified',
-            ...(telemetry ? { telemetry } : {})
-          };
-        }
-        return telemetry ? { ...generation.data, telemetry } : generation.data;
-      } catch (error) {
-        if (result === 'ok') {
-          result = errorResult(error, timedOut);
-        }
-        // 已归类的受控错误原样上抛；网络中断等未归类异常按是否超时收敛成稳定原因。
-        if (error instanceof DeepSeekError) {
-          throw error;
-        }
-        throw new DeepSeekError(timedOut ? 'timeout' : 'unavailable');
-      } finally {
-        clearTimeout(timer);
-        recordUpstream({ operation: 'generation', headersMs, completeMs: elapsedMs(started), result });
-      }
+        if (!generation.success) throw new DeepSeekError('invalid_response');
+        // 兼容省略原因的旧模型结构，其明确拒答的含义相同。
+        const normalized = generation.data.status === 'insufficient_evidence'
+          ? { ...generation.data, reason: 'policy_detail_not_specified' as const }
+          : generation.data;
+        const value = telemetry ? { ...normalized, telemetry } : normalized;
+        return { value, valid: !options.serviceCircuits || (verify?.(value) ?? true) };
+      });
     },
-    async generateMulti(input) {
-      const started = performance.now();
-      let headersMs: number | undefined;
-      let result: ReturnType<typeof errorResult> = 'ok';
-      const controller = new AbortController();
-      let timedOut = false;
-      const timer = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, timeoutMs);
-      try {
-        const response = await fetchImpl(endpoint, {
-          method: 'POST',
-          redirect: 'error',
-          signal: controller.signal,
-          headers: {
-            'content-type': 'application/json',
-            authorization: `Bearer ${options.apiKey}`
-          },
-          body: JSON.stringify({
-            model,
-            stream: false,
-            thinking: { type: 'disabled' },
-            temperature: 0,
-            max_tokens: 768,
-            response_format: { type: 'json_object' },
-            messages: [
-              { role: 'system', content: systemPromptOf(MULTI_SYSTEM_PROMPT, input.context) },
-              {
-                role: 'user',
-                content: JSON.stringify({
-                  ...(input.context ? { context: contextualPayload(input.context) } : {}),
-                  items: maskedGenerationItems(input.items)
-                })
-              }
-            ]
-          })
-        });
-        headersMs = elapsedMs(started);
-        if (response.status === 401 || response.status === 403) {
-          result = 'auth';
-          throw new DeepSeekError('auth');
-        }
-        if (response.status === 402 || response.status === 429) {
-          result = 'quota';
-          throw new DeepSeekError('quota');
-        }
-        if (!response.ok) {
-          result = httpStatusResult(response.status);
-          throw new DeepSeekError('unavailable');
-        }
-        let payload: unknown;
-        try {
-          payload = await response.json();
-        } catch {
-          throw new DeepSeekError(timedOut ? 'timeout' : 'invalid_response');
-        }
-        const completion = completionSchema.safeParse(payload);
-        if (!completion.success) {
-          throw new DeepSeekError('invalid_response');
-        }
-        const content = completion.data.choices[0]?.message.content;
-        if (!content) {
-          throw new DeepSeekError('invalid_response');
-        }
-        let raw: unknown;
-        try {
-          raw = JSON.parse(content);
-        } catch {
-          throw new DeepSeekError('invalid_response');
-        }
+    generateMulti(input) {
+      return requestDeepSeek(request, {
+        ...common,
+        stream: false,
+        max_tokens: 768,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemPromptOf(MULTI_SYSTEM_PROMPT, input.context) },
+          {
+            role: 'user',
+            content: JSON.stringify({
+              ...(input.context ? { context: contextualPayload(input.context) } : {}),
+              items: maskedGenerationItems(input.items)
+            })
+          }
+        ]
+      }, async (response, observer) => {
+        const { raw, telemetry } = await readDeepSeekCompletion(response, observer.onReadError);
         const parsed = multiGenerationSchema.safeParse(raw);
-        if (!parsed.success) {
-          throw new DeepSeekError('invalid_response');
-        }
-        // 单个子项字段非法只是这一项不可用；其余通过校验的子项照常进入逐项核验。
-        const items = parsed.data.items
-          .map((entry) => multiGenerationItemSchema.safeParse(entry))
-          .filter((checked): checked is z.ZodSafeParseSuccess<z.infer<typeof multiGenerationItemSchema>> => checked.success)
-          .map((checked) => checked.data);
-        const telemetry = parseTelemetry(completion.data);
-        return telemetry ? { items, telemetry } : { items };
-      } catch (error) {
-        if (result === 'ok') {
-          result = errorResult(error, timedOut);
-        }
-        if (error instanceof DeepSeekError) {
-          throw error;
-        }
-        throw new DeepSeekError(timedOut ? 'timeout' : 'unavailable');
-      } finally {
-        clearTimeout(timer);
-        recordUpstream({ operation: 'generation', headersMs, completeMs: elapsedMs(started), result });
-      }
+        if (!parsed.success) throw new DeepSeekError('invalid_response');
+        // 保留原先的逐项核验与部分响应，畸形项只让本次熔断结算中立。
+        const items = parsed.data.items.flatMap((entry) => {
+          const checked = multiGenerationItemSchema.safeParse(entry);
+          return checked.success ? [checked.data] : [];
+        });
+        const value = telemetry ? { items, telemetry } : { items };
+        const valid = items.length === parsed.data.items.length && items.length === input.items.length &&
+          input.items.every(({ id }) => items.some((item) => item.id === id));
+        return { value, valid: valid && (!options.serviceCircuits || (input.verify?.(value) ?? true)) };
+      });
     }
   };
 }

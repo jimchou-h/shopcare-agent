@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { ServiceCircuitOpenError, type ServiceCircuitEvent } from '../service-circuit.js';
 import type {
   RequestTrace,
   SpanName,
@@ -67,10 +68,13 @@ export interface UpstreamTimingEvent {
 /** 单次请求的分段日志；适配器写入，导出层读取后即丢弃。 */
 export class RequestTimingLog {
   readonly events: UpstreamTimingEvent[] = [];
+  /** 已知在本地被拒的生成，按问段保留，和没有采集记录区分。 */
+  readonly unsentGenerationLabels = new Set<string | undefined>();
+  trace?: RequestTrace;
   /** 本轮向量索引来源；同一请求多个问段共用。 */
   indexSource?: IndexSource;
-  /** 本轮是否已被预算拦截；拦截后外呼不算已发出。 */
-  budgetDenied = false;
+  /** 由本地适配器入口采集，与供应商调用耗时独立。 */
+  localEmbeddingCalls = { document: 0, query: 0 };
 
   observe(event: UpstreamTimingEvent): void {
     // 只保留有限非负的耗时；异常值按缺测处理，不写 0 冒充观测结果。
@@ -105,6 +109,11 @@ const logStorage = new AsyncLocalStorage<RequestTimingLog>();
 const labelStorage = new AsyncLocalStorage<string>();
 const operationStorage = new AsyncLocalStorage<UpstreamOperation>();
 
+/** 向量客户端根据本次已登记的用途选择查询或文档熔断槽。 */
+export function currentUpstreamOperation(): UpstreamOperation | undefined {
+  return operationStorage.getStore();
+}
+
 /**
  * 本次外呼的采集标记：官方适配器在消费点写入观测后置位，
  * 外层替身包装据此判断是否还需要补记，避免同一次调用被记两遍。
@@ -129,6 +138,19 @@ export function enterWithRequestTiming(): RequestTimingLog {
 /** 当前请求的分段日志；没有追踪作用域时返回 undefined，写入自然被丢弃。 */
 export function currentTimingLog(): RequestTimingLog | undefined {
   return logStorage.getStore();
+}
+
+/** 记录本请求的熔断决议时刻，不使用合成上游耗时。 */
+export function recordServiceCircuit(event: ServiceCircuitEvent): void {
+  const trace = currentTimingLog()?.trace;
+  if (!trace?.enabled) return;
+  trace.addSpan('dependency.circuit', {
+    circuitOperation: event.operation,
+    circuitState: event.state,
+    circuitSettlement: event.settlement,
+    circuitOutboundCount: event.outboundCount,
+    ...(event.transition ? { circuitTransition: event.transition } : {})
+  }, 0, undefined, event.settlement === 'auth_rejected' ? 'failed' : 'completed');
 }
 
 /** 标记并发问段；包裹单个问段的检索与生成，事件自动带上该标识。 */
@@ -159,6 +181,7 @@ export async function withUpstreamCall<T>(
     try {
       return await run();
     } catch (error) {
+      if (error instanceof ServiceCircuitOpenError) suppressUpstreamTiming();
       result = errorResult(error);
       throw error;
     } finally {
@@ -170,6 +193,13 @@ export async function withUpstreamCall<T>(
       }
     }
   });
+}
+
+/** 本地拒绝没有上游耗时；将本次采集标记为已处理，防止外层补记。 */
+export function suppressUpstreamTiming(operation = currentUpstreamOperation()): void {
+  const state = callStateStorage.getStore();
+  if (state) state.recorded = true;
+  if (operation === 'generation') currentTimingLog()?.unsentGenerationLabels.add(labelStorage.getStore());
 }
 
 /** 适配器在消费点写入一次外呼观测。未进入请求作用域时静默丢弃。 */
@@ -188,25 +218,14 @@ export function recordUpstream(
   if (state) {
     state.recorded = true;
   }
-  // 预算拦截的 fetch 从未到供应商；即使适配器在 finally 里补记，也要改记为
-  // budget_rejected 且清掉耗时，保证"被拒尝试"与"真实发出的调用"分开。
-  if (log.budgetDenied) {
-    log.observe({ operation: operation ?? 'generation', ...(label ? { label } : {}), result: 'budget_rejected' });
-    log.budgetDenied = false;
-    return;
-  }
   if (!operation) {
     return;
   }
-  log.observe({ ...rest, operation, ...(label ? { label } : {}) });
-}
-
-/** 由预算适配器在本轮拒绝外呼时调用；不改变业务，只影响追踪归因。 */
-export function markBudgetDenied(): void {
-  const log = logStorage.getStore();
-  if (log) {
-    log.budgetDenied = true;
-  }
+  const scope = { operation, ...(label ? { label } : {}) };
+  // 预算拒绝由本次适配器独立报告，同轮其他调用可能仍在等待真实上游。
+  log.observe(rest.result === 'budget_rejected'
+    ? { ...scope, result: rest.result }
+    : { ...rest, ...scope });
 }
 
 /** 记录本轮索引来源；供 retrieval.candidates 的 Span 使用。 */
@@ -215,6 +234,15 @@ export function recordIndexSource(source: IndexSource): void {
   if (log) {
     log.indexSource = source;
   }
+}
+
+/** 本地适配器每次收到非空批次时记录。预热无请求作用域，不计入访客轨迹。 */
+export function recordLocalEmbeddingCall(): void {
+  const log = logStorage.getStore();
+  const operation = operationStorage.getStore();
+  if (!log) return;
+  if (operation === 'document_embed') log.localEmbeddingCalls.document += 1;
+  if (operation === 'query_embed') log.localEmbeddingCalls.query += 1;
 }
 
 /** 单调时钟下的已耗毫秒；异常值按缺测返回 undefined。 */
@@ -318,6 +346,9 @@ export function upstreamTimingAttributes(
     const rejected = allGeneration.filter((event) => event.result === 'budget_rejected').length;
     put('budgetRejectedCalls', rejected || undefined);
     const events = allGeneration.filter((event) => event.result !== 'budget_rejected');
+    if (allGeneration.length > 0 || log.unsentGenerationLabels.has(itemId)) {
+      put('generationOutboundCalls', events.length);
+    }
     put('generationHeadersMs', maxMs(events, 'headersMs'));
     put('generationCompleteMs', maxMs(events, 'completeMs'));
     const firstContent = events
@@ -334,8 +365,8 @@ export function upstreamTimingAttributes(
 /**
  * 把分段观测合并进追踪句柄。
  *
- * 只增强 addSpan 的属性，不触碰计时与状态：显式属性优先，避免覆盖业务已经
- * 写好的结论。进入请求作用域由 start 触发，因此同一请求内的适配器都能写入。
+ * 保留业务阶段和耗时。已确认零出站时清掉本阶段的模型遥测和实际入模名单。
+ * 进入请求作用域由 start 触发，因此同一请求内的适配器都能写入。
  */
 export function wrapTraceWithTiming(trace: RequestTrace): RequestTrace {
   return {
@@ -348,7 +379,15 @@ export function wrapTraceWithTiming(trace: RequestTrace): RequestTrace {
         currentTimingLog(),
         typeof itemId === 'string' ? itemId : undefined
       );
-      trace.addSpan(name, { ...extras, ...attributes }, durationMs, endedAt, status);
+      const merged = { ...extras, ...attributes };
+      if (extras.generationOutboundCalls === 0) {
+        merged.generationOutboundCalls = 0;
+        for (const key of [
+          'model', 'inputTokens', 'outputTokens', 'modelInputCandidateIds',
+          'generationHeadersMs', 'generationFirstContentMs', 'generationCompleteMs', 'generationResult', 'streamStatus'
+        ]) delete merged[key];
+      }
+      trace.addSpan(name, merged, durationMs, endedAt, status);
     },
     startSpan: (name, attributes) => trace.startSpan(name, attributes),
     setAttribute: (name, value) => trace.setAttribute(name, value),
@@ -358,6 +397,8 @@ export function wrapTraceWithTiming(trace: RequestTrace): RequestTrace {
       // 让四种路径在导出记录里都能对上；有观测时不覆盖具体来源。
       if (trace.enabled && log) {
         trace.setAttribute('indexSource', log.indexSource ?? 'unused');
+        trace.setAttribute('localDocumentEncodeCalls', log.localEmbeddingCalls.document);
+        trace.setAttribute('localQueryEncodeCalls', log.localEmbeddingCalls.query);
       }
       trace.end();
     }
@@ -369,8 +410,10 @@ export function withUpstreamTiming(tracer: SupportTracer): SupportTracer {
   return {
     mode: tracer.mode,
     start(input) {
-      enterWithRequestTiming();
-      return wrapTraceWithTiming(tracer.start(input));
+      const log = enterWithRequestTiming();
+      const trace = wrapTraceWithTiming(tracer.start(input));
+      log.trace = trace;
+      return trace;
     },
     shutdown: () => tracer.shutdown()
   };

@@ -4,6 +4,14 @@ import type { FaqEntry, PolicyIndex } from '../corpus/build.js';
 import type { RankedCandidate } from '../bm25.js';
 import { EmbeddingError, type EmbeddingClient } from '../vector.js';
 import { withUpstreamCall } from '../../tracing/timing.js';
+import {
+  currentServiceRequestSignal,
+  executeWithServiceCircuit,
+  ServiceCircuitOpenError,
+  type ServiceCircuitAttempt,
+  type ServiceCircuits,
+  type ServiceCircuitSettlement
+} from '../../service-circuit.js';
 import { inputDigestOf } from './artifact.js';
 import {
   computePolicyPublishIdentity,
@@ -21,6 +29,7 @@ import {
   type VectorStore,
   type VectorStoreBindingInspection,
   type VectorStoreHit,
+  type VectorStoreSearchControl,
   type VectorStoreSearchRequest,
   type VectorStoreSearchResult
 } from './store.js';
@@ -81,6 +90,8 @@ const STABLE_VECTOR_FAILURES: ReadonlySet<string> = new Set([
   'unavailable',
   'invalid_response',
   'dimension_mismatch',
+  'service_circuit_open',
+  'cancelled',
   'corpus_mismatch',
   'index_mismatch',
   'fingerprint_mismatch',
@@ -169,7 +180,7 @@ export interface OnlinePolicyVectorRuntime {
   /** 立即执行一次只读复核（测试和受控恢复使用）。 */
   checkNow(): Promise<PolicyVectorBindingOutcome>;
   /** 在给定绑定上执行一次有期限的只读搜索。 */
-  search(binding: PolicyVectorBindingView, request: VectorStoreSearchRequest): Promise<VectorStoreSearchResult>;
+  search(binding: PolicyVectorBindingView, request: VectorStoreSearchRequest, control?: VectorStoreSearchControl): Promise<VectorStoreSearchResult>;
   /** 请求期发现故障或非法结果时撤销当前绑定，等待下一次计划复核恢复。 */
   invalidate(detail: string): void;
 }
@@ -181,6 +192,7 @@ class BindingProbeError extends Error {
 }
 
 function detailFromError(error: unknown): string {
+  if (error instanceof ServiceCircuitOpenError) return 'service_circuit_open';
   if (error instanceof BindingProbeError) return error.detail;
   if (error instanceof VectorStoreError) return error.code;
   if (error instanceof VectorPublishError) {
@@ -193,9 +205,13 @@ function detailFromError(error: unknown): string {
 function withDeadline<T>(
   timeoutMs: number,
   detail: string,
-  run: () => Promise<T>
+  run: () => Promise<T>,
+  signal?: AbortSignal,
+  onTimeout?: () => void
 ): Promise<T> {
+  if (signal?.aborted) return Promise.reject(signal.reason);
   let timer: NodeJS.Timeout | undefined;
+  let onAbort: (() => void) | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       reject(
@@ -203,10 +219,14 @@ function withDeadline<T>(
           ? new VectorStoreError(VECTOR_STORE_ERROR_CODES.timeout, '向量服务请求超时。')
           : new BindingProbeError(detail)
       );
+      onTimeout?.();
     }, timeoutMs);
+    onAbort = () => reject(signal?.reason);
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
-  return Promise.race([run(), deadline]).finally(() => {
+  return Promise.race([Promise.resolve().then(run), deadline]).finally(() => {
     if (timer) clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener('abort', onAbort);
   }) as Promise<T>;
 }
 
@@ -440,18 +460,27 @@ export function createOnlinePolicyVectorRuntime(
 
   const search = async (
     binding: PolicyVectorBindingView,
-    request: VectorStoreSearchRequest
+    request: VectorStoreSearchRequest,
+    control?: VectorStoreSearchControl
   ): Promise<VectorStoreSearchResult> => {
     if (closed) {
       throw new VectorStoreError(VECTOR_STORE_ERROR_CODES.closed, '向量存储已关闭。');
     }
+    const timeout = control ? new AbortController() : undefined;
+    const searchControl = control && timeout ? {
+      ...control,
+      signal: control.signal ? AbortSignal.any([control.signal, timeout.signal]) : timeout.signal
+    } : undefined;
     try {
       return await withDeadline(
         options.target.timeoutMs,
         'vector_store_timeout',
-        () => options.store.search({ physicalName: binding.physicalName }, request)
+        () => options.store.search({ physicalName: binding.physicalName }, request, searchControl),
+        control?.signal,
+        () => timeout?.abort()
       );
     } catch (error) {
+      if (control?.signal?.aborted) throw error;
       if (error instanceof VectorStoreError) throw error;
       if (error instanceof BindingProbeError) {
         if (error.detail === 'vector_store_timeout') {
@@ -529,6 +558,7 @@ export interface OnlinePolicyVectorQueryOptions {
   readonly corpusVersion: string;
   readonly queries: readonly string[];
   readonly budget?: number;
+  readonly serviceCircuits?: ServiceCircuits;
 }
 
 export interface OnlinePolicyVectorQueryOutcome {
@@ -636,69 +666,103 @@ export async function searchOnlinePolicyVectors(
     ...meta,
     bindingId: binding.publishId,
     indexType: binding.indexType,
-    recheckMs: binding.verificationMs,
-    encodeCalls: 1,
-    encodedQueries: queries.length
+    recheckMs: binding.verificationMs
   };
+  const circuits = options.serviceCircuits;
+  const caller = circuits ? currentServiceRequestSignal() : undefined;
   let vectors: number[][];
+  let encodingStarted = false;
   try {
+    caller?.throwIfAborted();
+    // 无绑定按原流程先返回。已知开路或正在探测时无需付费编码，实际探测权在搜索前再领取。
+    circuits?.rejectIfBlocked('milvus_search');
+    encodingStarted = true;
     vectors = await encodeQueries(queries, options.embeddingClient, binding.dimensions);
+    meta = { ...meta, encodeCalls: 1, encodedQueries: queries.length };
   } catch (error) {
-    const reason = error instanceof EmbeddingError ? error.reason : '向量适配器异常';
+    let reason = '向量适配器异常';
+    if (error instanceof ServiceCircuitOpenError) reason = 'service_circuit_open';
+    else if (caller?.aborted) reason = 'cancelled';
+    else if (error instanceof EmbeddingError) reason = error.reason;
+    if (encodingStarted && !(error instanceof ServiceCircuitOpenError)) {
+      meta = { ...meta, encodeCalls: 1, encodedQueries: queries.length };
+    }
     meta = { ...meta, actualBackend: 'bm25', result: 'degraded', failure: reason };
     return { candidates: empty(), used: false, reason, meta };
   }
-  const hitLists: VectorStoreHit[][] = [];
-  let searchMs = 0;
-  const searchStarted = performance.now();
   try {
-    for (const vector of vectors) {
-      meta = { ...meta, searchCalls: meta.searchCalls + 1 };
-      const response = await options.runtime.search(binding, { vector, topK: budget });
-      if (!response || !Array.isArray(response.hits)) {
-        throw new VectorStoreError(VECTOR_STORE_ERROR_CODES.invalidResponse, '向量搜索结果结构不合法。');
-      }
-      hitLists.push([...response.hits]);
-    }
-  } catch (error) {
-    searchMs = Number((performance.now() - searchStarted).toFixed(3));
-    const detail = detailFromError(error);
-    options.runtime.invalidate(detail);
-    meta = { ...meta, searchMs, actualBackend: 'bm25', result: 'degraded', failure: detail };
-    return { candidates: empty(), used: false, reason: policyVectorUnavailableReason(detail), meta };
-  }
-  searchMs = Number((performance.now() - searchStarted).toFixed(3));
-  const rawHitCount = hitLists.reduce((sum, hits) => sum + hits.length, 0);
-  try {
-    const publicById = new Map(
-      options.corpus
-        .filter((entry) => entry.access !== 'restricted')
-        .map((entry) => [entry.id, entry])
-    );
-    const candidates = hitLists.map((hits) =>
-      mapHitsToCandidates(hits, publicById, options.corpusVersion, budget));
+    caller?.throwIfAborted();
+    const searchBatch = (attempt: ServiceCircuitAttempt) =>
+      searchVectorBatch(options, binding, vectors, budget, caller, (updates) => { meta = { ...meta, ...updates }; }, attempt);
+    const candidates = vectors.length
+      ? await executeWithServiceCircuit(circuits, 'milvus_search', searchBatch)
+      : [];
     meta = {
       ...meta,
-      searchMs,
-      rawHitCount,
       candidateCount: candidates.reduce((sum, list) => sum + list.length, 0),
       actualBackend: 'milvus',
       result: 'ok'
     };
     return { candidates, used: true, meta };
   } catch (error) {
-    const detail = detailFromError(error);
-    options.runtime.invalidate(detail);
+    const detail = caller?.aborted ? 'cancelled' : detailFromError(error);
+    if (detail !== 'service_circuit_open' && detail !== 'cancelled') options.runtime.invalidate(detail);
     meta = {
       ...meta,
-      searchMs,
-      rawHitCount,
-      candidateCount: 0,
       actualBackend: 'bm25',
       result: 'degraded',
       failure: detail
     };
     return { candidates: empty(), used: false, reason: policyVectorUnavailableReason(detail), meta };
+  }
+}
+
+async function searchVectorBatch(
+  options: OnlinePolicyVectorQueryOptions,
+  binding: PolicyVectorBindingView,
+  vectors: readonly number[][],
+  budget: number,
+  caller: AbortSignal | undefined,
+  update: (meta: Partial<OnlineVectorMeta>) => void,
+  attempt: ServiceCircuitAttempt
+): Promise<RankedCandidate[][]> {
+  const started = performance.now();
+  const hits: VectorStoreHit[][] = [];
+  let searchCalls = 0;
+  let outboundCount = 0;
+  let settlement: ServiceCircuitSettlement = 'neutral';
+  let mapping = false;
+  const control = options.serviceCircuits
+    ? { signal: caller, onOutbound: () => { outboundCount += 1; } }
+    : undefined;
+  try {
+    for (const vector of vectors) {
+      searchCalls += 1;
+      const response = await options.runtime.search(binding, { vector, topK: budget }, control);
+      if (!response || !Array.isArray(response.hits)) {
+        throw new VectorStoreError(VECTOR_STORE_ERROR_CODES.invalidResponse, '向量搜索结果结构不合法。');
+      }
+      hits.push([...response.hits]);
+    }
+    mapping = true;
+    update({ rawHitCount: hits.reduce((sum, list) => sum + list.length, 0) });
+    const publicById = new Map(options.corpus.filter((entry) => entry.access !== 'restricted')
+      .map((entry) => [entry.id, entry]));
+    const candidates = hits.map((list) => mapHitsToCandidates(list, publicById, options.corpusVersion, budget));
+    if (outboundCount > 0) settlement = 'success';
+    return candidates;
+  } catch (error) {
+    if (mapping) update({ candidateCount: 0 });
+    if (outboundCount > 0 && error instanceof VectorStoreError) {
+      settlement = error.serviceSettlement ?? (error.code === VECTOR_STORE_ERROR_CODES.timeout ? 'failure' : 'neutral');
+    }
+    throw error;
+  } finally {
+    update({
+      searchCalls: control ? outboundCount : searchCalls,
+      ...(outboundCount > 0 || !control ? { searchMs: Number((performance.now() - started).toFixed(3)) } : {})
+    });
+    attempt.settle(caller?.aborted ? 'neutral' : settlement, outboundCount);
   }
 }
 

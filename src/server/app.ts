@@ -42,6 +42,7 @@ import {
   FAQ_CORPUS_VERSION,
   POLICY_INDEX
 } from './faq/corpus.js';
+import { createLocalEmbeddings } from './faq/local-embedding.js';
 import {
   createSiliconFlowEmbeddings,
   DEFAULT_EMBEDDING_DIMENSIONS,
@@ -71,6 +72,8 @@ import { DEFAULT_RATE_LIMIT, createRateLimiter } from './http/rate-limit.js';
 import { createOrderToolClient, createReturnToolClient, type OrderToolClient, type ReturnToolClient } from './orders-mcp/client.js';
 import { createLocalOrderToolClient } from './orders-mcp/local-client.js';
 import { createTracing, withUpstreamTiming, type SupportTracer } from './tracing/index.js';
+import { createServiceCircuits } from './service-circuit.js';
+import { recordServiceCircuit } from './tracing/timing.js';
 import { createAfterSalesSwitch } from './flows/after-sales-switch.js';
 import { createReturnStore } from './returns/store.js';
 import { createReturnSubmissionStore } from './returns/submission-store.js';
@@ -81,7 +84,7 @@ export interface BuildAppOptions {
   config?: ServerConfig;
   /** 受控替身；未提供且处于真实模式时使用官方客户端。 */
   generate?: DeepSeekGenerator;
-  /** 向量适配器替身；未提供且有硅基流动 Key 时构造官方适配器。 */
+  /** 测试注入优先，其余按本地模型或硅基流动凭证装配。 */
   embeddingClient?: EmbeddingClient;
   /** 实例级预计算索引加载结果替身；未提供时按配置路径在启动时只读加载一次。 */
   policyVectorIndex?: PolicyVectorIndexLoad;
@@ -116,6 +119,8 @@ export interface BuildAppOptions {
   addressStore?: AddressStore;
   /** 可控时钟，用于验证会话过期和容器重建后的恢复。 */
   now?: () => number;
+  /** 服务端对照装配。启用时每实例单独计数，测试可注入单调时钟。 */
+  serviceCircuit?: { now?: () => number } | false;
   /** 公开接口限流参数；测试可调小窗口和额度，生产使用默认值。 */
   rateLimit?: { limit?: number; windowMs?: number };
   /** 追踪器替身；未提供时按配置构造，默认关闭。 */
@@ -239,7 +244,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           strategy: config.retrievalStrategy,
           answerChain: config.policyAnswerChain,
           rerankEnabled: config.rerankEnabled,
-          embeddingModel: config.embeddingModel,
+          embeddingModel: config.embeddingProvider === 'local' ? 'local/' + config.embeddingModel : config.embeddingModel,
           rerankModel: config.rerankModel,
           serviceVersion: config.answerCache.serviceVersion ?? config.serviceVersion
         }),
@@ -257,6 +262,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     : undefined;
   const budgetedFetch = modelBudget?.wrapFetch(fetch);
   if (modelBudgetDb) app.addHook('onClose', async () => modelBudgetDb.close());
+  const serviceCircuits = options.serviceCircuit ? createServiceCircuits({
+    ...options.serviceCircuit,
+    onEvent: recordServiceCircuit
+  }) : undefined;
+  if (serviceCircuits) app.addHook('onClose', async () => serviceCircuits.close());
 
   let { generate } = options;
   // 只有真实模式且外部没注入替身时才准备官方客户端；预置模式不触碰密钥。
@@ -266,23 +276,31 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       throw new ConfigError('真实模式缺少必填环境变量 DEEPSEEK_API_KEY。');
     }
     // createDeepSeekClient 建立服务端直达官方端点的生成器，Key 只留在服务端。
-    generate = createDeepSeekClient({ apiKey: config.deepseekApiKey, fetchImpl: budgetedFetch });
+    generate = createDeepSeekClient({ apiKey: config.deepseekApiKey, fetchImpl: budgetedFetch, serviceCircuits });
   }
 
-  // 向量策略需要服务端适配器；没有 Key 时保持 undefined，问答层会降级到 BM25。
+  // 显式本地优先于云端凭证，推理失败交给既有 BM25 降级。
   // 测试可注入替身验证真实调用路径，Key 只进请求头不进入响应。
-  const embeddingClient =
-    options.embeddingClient ??
-    (config.siliconFlowApiKey
-      ? createSiliconFlowEmbeddings({
-          apiKey: config.siliconFlowApiKey,
-          fetchImpl: budgetedFetch,
-          ...(config.embeddingModel ? { model: config.embeddingModel } : {})
-        })
-      : undefined);
+  let embeddingClient = options.embeddingClient;
+  if (!embeddingClient && config.embeddingProvider === 'local') {
+    embeddingClient = createLocalEmbeddings(config.localEmbeddingCacheDir);
+  } else if (!embeddingClient && config.siliconFlowApiKey) {
+    embeddingClient = createSiliconFlowEmbeddings({
+      apiKey: config.siliconFlowApiKey,
+      fetchImpl: budgetedFetch,
+      serviceCircuits,
+      ...(config.embeddingModel ? { model: config.embeddingModel } : {})
+    });
+  }
 
   // 预计算索引只在显式配置路径时于启动时只读加载一次：校验失败保持不可用，
   // 绝不在访客请求内重建或外呼。模型与维度按实际查询适配器核对，禁止混用向量空间。
+  // 无凭证时仍按部署配置核对制品，避免把跨模型文件判为可用。
+  const expectedEmbedding = {
+    provider: embeddingClient?.provider ?? 'siliconflow',
+    model: embeddingClient?.model ?? config.embeddingModel ?? DEFAULT_EMBEDDING_MODEL,
+    dimensions: embeddingClient?.dimensions ?? DEFAULT_EMBEDDING_DIMENSIONS
+  } as const;
   const policyVectorIndex =
     options.policyVectorIndex ??
     (config.milvusVector
@@ -290,9 +308,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       : loadRuntimePolicyVectorIndex({
           path: config.policyVectorIndexPath,
           index: POLICY_INDEX,
-          ...(embeddingClient
-            ? { expected: { model: embeddingClient.model, dimensions: embeddingClient.dimensions } }
-            : {})
+          expected: expectedEmbedding
         }));
   // 显式 Milvus 只构造只读适配器；工厂不导入 SDK，首次读写绑定或搜索时才连接。
   const vectorStore =
@@ -305,8 +321,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           store: vectorStore,
           target: config.milvusVector,
           index: POLICY_INDEX,
-          model: embeddingClient?.model ?? config.embeddingModel ?? DEFAULT_EMBEDDING_MODEL,
-          dimensions: embeddingClient?.dimensions ?? DEFAULT_EMBEDDING_DIMENSIONS,
+          model: expectedEmbedding.model,
+          dimensions: expectedEmbedding.dimensions,
           ...(options.policyVectorRecheckIntervalMs !== undefined
             ? { recheckIntervalMs: options.policyVectorRecheckIntervalMs }
             : {}),
@@ -334,6 +350,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       ? createSiliconFlowRerank({
           apiKey: config.siliconFlowApiKey,
           fetchImpl: budgetedFetch,
+          serviceCircuits,
           ...(config.rerankModel ? { model: config.rerankModel } : {})
         })
       : undefined);
@@ -415,6 +432,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           endpoint: config.orderMcpUrl,
           internalToken: config.mcpInternalToken ?? '',
           delegationSecret: config.delegationSecret ?? '',
+          serviceCircuits,
           ...(config.orderToolTimeoutMs ? { timeoutMs: config.orderToolTimeoutMs } : {})
         })
       : createLocalOrderToolClient(repository));
@@ -535,6 +553,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       return createHandoffClassifier({
         apiKey: config.deepseekApiKey,
         fetchImpl: budgetedFetch,
+        serviceCircuits,
         // 情绪 A/B 的生产分类使用真机对照的模型。其余客户端保持各自默认值。
         ...(productionSemanticClassifier ? { model: 'deepseek-flash' } : {}),
         ...(semanticSafetyEnabled ? { safetyEnabled: true } : {}),
@@ -549,6 +568,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       strategy: config.retrievalStrategy,
       answerChain: config.policyAnswerChain,
       embeddingClient,
+      serviceCircuits,
       rerankEnabled: config.rerankEnabled,
       rerankClient,
       rerankCandidatePool,
@@ -579,6 +599,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     handoffStore,
     rateLimiter: chatRateLimiter,
     modelBudget,
+    serviceCircuits,
     orderToolClient,
     addressStore,
     returnStore,

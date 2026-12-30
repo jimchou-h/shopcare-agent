@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -242,6 +243,32 @@ function drillConfig(dir: string) {
 }
 
 describe('隔离发布的构建与镜像契约', () => {
+  it('独立发布摘要拦截同元数据且自校验通过的文件替换', async () => {
+    const dir = isolatedDir();
+    const path = join(dir, 'policy.json');
+    const client = cliCompatibleClient();
+    await buildAndPublishPolicyVectors({ index: POLICY_INDEX, client, outputPath: path });
+    const expectedSha256 = createHash('sha256').update(readFileSync(path)).digest('hex');
+    const options = { path, index: POLICY_INDEX, expectedSha256 };
+    expect(loadRuntimePolicyVectorIndex(options).status).toBe('ready');
+
+    const replacement = join(dir, 'replacement.json');
+    await buildAndPublishPolicyVectors({
+      index: POLICY_INDEX,
+      outputPath: replacement,
+      client: {
+        ...client,
+        embed: async (inputs) => (await client.embed(inputs)).map((row) => row.map((value) => -value))
+      }
+    });
+    writeFileSync(path, readFileSync(replacement));
+    expect(loadRuntimePolicyVectorIndex({ path, index: POLICY_INDEX }).status).toBe('ready');
+    expect(loadRuntimePolicyVectorIndex(options)).toMatchObject({
+      status: 'unavailable',
+      code: 'policy_vector_file_digest_mismatch'
+    });
+  });
+
   it('普通构建不调用向量构建命令，编译产物包含可直接调用的 CLI', () => {
     // dist 由 beforeAll 按需编译就位；这里只校验产物与构建契约本身。
     // 普通构建的无密钥证据由 package.json/Dockerfile 契约与独立 pnpm build 验证。

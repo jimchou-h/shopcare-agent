@@ -192,7 +192,7 @@ export interface VerifyArtifactOptions {
   bytes?: number;
   maxBytes?: number;
   /** 服务端实际模型与维度；离线校验无需密钥即可从环境变量读取。 */
-  expected?: { model?: string; dimensions?: number };
+  expected?: { provider?: PolicyVectorArtifact['provider']; model?: string; dimensions?: number };
 }
 
 /** 对已解析的制品和当前语料做完整核对，返回全部可诊断原因。 */
@@ -252,6 +252,9 @@ export function verifyArtifact(
   }
   if (artifact.inputDigest !== inputDigestOf(index)) {
     reasons.push('inputDigest 与当前公开语料、访问范围或有效期不一致');
+  }
+  if (options.expected?.provider && artifact.provider !== options.expected.provider) {
+    reasons.push('provider 与当前服务端提供方不一致');
   }
   if (options.expected?.model && artifact.model !== options.expected.model) {
     reasons.push('model 与当前服务端模型配置不一致');

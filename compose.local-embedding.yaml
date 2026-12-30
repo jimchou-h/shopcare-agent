@@ -1,0 +1,30 @@
+services:
+  app:
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: Dockerfile.local-embedding
+    image: "shopcare-agent-local-embedding:${LOCAL_EMBEDDING_IMAGE_VERSION:?指定本地应用镜像版本}"
+    command: ["node", "dist/server/index.js", "--local-embedding-deployment"]
+    cpus: 2.0
+    mem_limit: 1g
+    environment:
+      EMBEDDING_PROVIDER: "${EMBEDDING_PROVIDER-local}"
+      POLICY_VECTOR_BACKEND: "${POLICY_VECTOR_BACKEND-memory}"
+      LOCAL_EMBEDDING_CACHE_DIR: "${LOCAL_EMBEDDING_CACHE_DIR-/opt/shopcare/models}"
+      SHOPCARE_PREVIOUS_POLICY_VECTOR_INDEX_PATH: "${POLICY_VECTOR_INDEX_PATH:-}"
+      POLICY_VECTOR_INDEX_PATH: /opt/shopcare/vectors/policy.json
+      POLICY_VECTOR_INDEX_SHA256: "${POLICY_VECTOR_INDEX_SHA256:?填写独立发布记录的索引 SHA-256}"
+    volumes:
+      - type: bind
+        source: "${LOCAL_EMBEDDING_MODEL_ROOT:?指定仓库外模型目录}"
+        target: /opt/shopcare/models
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${LOCAL_EMBEDDING_INDEX_FILE:?指定仓库外索引文件}"
+        target: /opt/shopcare/vectors/policy.json
+        read_only: true
+        bind:
+          create_host_path: false

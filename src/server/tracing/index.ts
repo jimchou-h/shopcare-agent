@@ -31,7 +31,6 @@ export {
   withUpstreamTiming,
   wrapTraceWithTiming,
   currentTimingLog,
-  markBudgetDenied,
   recordIndexSource,
   recordUpstream,
   RequestTimingLog,

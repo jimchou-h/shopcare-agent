@@ -106,6 +106,16 @@ grep -F '<trace-id>' trace.log | sed -n 's/^\[server\] //p' | jq .
 
 开启答案缓存时，`cache.lookup` 的 `decision` 为 `hit`（命中）、`miss`（未命中）、`skip`（资格不足或未生成）、`write`（已写入）或 `error`（读取故障）；`reason` 只使用固定枚举：`cache_hit`、`cache_miss`、`cache_ineligible`、`cache_unavailable`、`cache_read_failed`、`cache_read_timeout`、`cache_invalid_payload`、`cache_stale`、`cache_expired`、`cache_clause_unavailable`、`cache_clause_inapplicable`、`cache_clause_expired`、`cache_content_changed`、`cache_stored`、`cache_not_generated`、`cache_write_failed`、`cache_write_timeout`。其中 `cache_read_timeout` / `cache_write_timeout` 表示等待预算耗尽（底层写入可能最终生效），`cache_unavailable` 表示缓存未连接或已断开，不按普通未命中统计；`cache_read_failed` 表示存储异常。命中轮在分类之前短路，因此没有检索、分类与生成阶段；该阶段不记录问句、完整键、缓存值或 Redis 地址。
 
+## 在线服务熔断
+
+在 `local` 或 Langfuse 轨迹中查看 `dependency.circuit`。每条记录给出固定的 `circuitOperation`、许可前的 `circuitState`、`circuitSettlement` 与真实出站数 `circuitOutboundCount`。第三次计入的连续失败标为 `opened`。冷却后的自然请求以 `half_open` 进入，失败记 `reopened`，合法完成记 `closed`。`short_circuit` 的出站数为 0，没有供应商耗时或 Token。`auth_rejected` 可独立检索，Langfuse 将其标为 `upstream_auth`。取消与授权拒绝释放探测名额，合规的 `not_found` 或 `blocked` 可以证明服务已恢复。缓存命中、直答与无绑定阶段不会占用保护槽。
+
+失败阈值为最近 30 秒左开右闭窗口内连续三次。Milvus 失效会先撤销已核验绑定，默认每 30 秒后台复核。低并发下可能先由无绑定保护跳过编码，累计未达熔断阈值。若同一时间窗内已达到阈值，重新取得绑定后仍先检查搜索熔断；开路期间向量编码与搜索次数均为 0。后台 Alias 复核沿用原定时与只读权限。
+
+Milvus 的出站数按应用实际调用 SDK `search` 的次数计算。SDK 内部已有的 gRPC 重试沿用原配置，更细的传输次数需对照 Milvus 的服务端指标。每个在线搜索批次只结算一次熔断结果。
+
+已识别的 DNS、连接中断、主机或网络不可达按同一套 Fetch/Node 错误码结算。MCP 仍按握手、RPC 和响应流的实际终态判定。演示模型预算拒绝在客户端传输前发生，并发问段各自记录中立、零出站。
+
 ## 向量后端排障路径
 
 同一公开问句（如「换货期限是多久？」）可按 `indexSource` 与向量字段区分四类结果：
@@ -182,7 +192,9 @@ Span 状态按实际结果设置，不是一律 `OK`：
 
 子阶段的时间在导出时会被夹紧到根 Span 区间 `[startedAt, startedAt + durationMs]`：先夹结束，再夹起点，保证非负数且不晚于结束。这样反推起点与根开始之间约 1 ms 的时钟精度偏差不会画出「子阶段早于父请求」的时间线；原本落在区间内的阶段（含并行重叠）保持原样，本地 JSONL 里的 `endedAt` 与 `durationMs` 也仍是原始计时。
 
-真实模型调用的 `shopcare.generation.answer` 会额外映射为 Langfuse 的 Generation 观测（原生属性 `langfuse.observation.type` 取值小写 `generation`），写入原生字段：`langfuse.observation.model.name` 是供应商回传并校验过的模型名，`langfuse.observation.usage_details` 是 `{"input":N,"output":M}` 形式的 token 计数。模型名只接受登记的官方名（`deepseek-chat`、`deepseek-reasoner`、`deepseek-flash`），模型标识或用量非法时只省略对应遥测字段、不让有效回答降级；输入、输出计数必须同时为非负安全整数（零合法），缺失或非法时不编造计数。用量归属单次调用：回答被证据拒绝并回退时仍只有一条生成观测，带同一份模型与用量；简化版 C 的成功、模型拒答与引用核验失败分支同样带上这一次调用的 `model`、`inputTokens`、`outputTokens`，不会只记业务结论。预置模式不发模型请求，没有生成阶段与用量。
+`generationOutboundCalls` 记录生成阶段已观测的出站次数。熔断或本地预算拒绝时，该值为 0，`shopcare.generation.answer` 保留业务状态和本地耗时，以普通 Span 导出。该阶段省略实际入模名单、模型、用量和上游耗时。字段缺失的历史记录沿用原映射。
+
+实际发出的生成调用（包括供应商失败）会额外映射为 Langfuse 的 Generation 观测（原生属性 `langfuse.observation.type` 取值小写 `generation`），写入原生字段：`langfuse.observation.model.name` 是供应商回传并校验过的模型名，`langfuse.observation.usage_details` 是 `{"input":N,"output":M}` 形式的 token 计数。模型名只接受登记的官方名（`deepseek-chat`、`deepseek-reasoner`、`deepseek-flash`），模型标识或用量非法时只省略对应遥测字段、不让有效回答降级；输入、输出计数必须同时为非负安全整数（零合法），缺失或非法时不编造计数。用量归属单次调用：回答被证据拒绝并回退时仍只有一条生成观测，带同一份模型与用量；简化版 C 的成功、模型拒答与引用核验失败分支同样带上这一次调用的 `model`、`inputTokens`、`outputTokens`，不会只记业务结论。预置模式不发模型请求，没有生成阶段与用量。
 
 ### 受控实例复验
 

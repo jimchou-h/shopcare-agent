@@ -48,6 +48,7 @@ import { rewritePolicyQuery } from './query-rewrite.js';
 import type { RetrievalRoute, RouteObserver } from '../chat/retrieval-route.js';
 import type { EvidenceReasonCode, RequestTrace } from '../tracing/index.js';
 import { recordIndexSource } from '../tracing/timing.js';
+import { ServiceCircuitOpenError, type ServiceCircuits } from '../service-circuit.js';
 import type { PolicyReplyOutput } from './policy-reply-stream.js';
 
 /** 脱敏原问以及召回和筛选后的名单，供调用方记录，观测结果不参与答复。 */
@@ -82,6 +83,7 @@ export interface AnswerChatDeps {
   answerChain?: PolicyAnswerChain;
   /** 硅基流动向量适配器；缺失或失败时向量策略降级到 BM25。 */
   embeddingClient?: EmbeddingClient;
+  serviceCircuits?: ServiceCircuits;
   /**
    * 实例级预计算文档向量索引的启动加载结果；未设置时沿用逐次在线构建。
    * 只提供文档向量，不授予访问权；注入语料与索引语料不一致时禁止复用。
@@ -222,7 +224,8 @@ async function retrieveVectorCandidates(
       embeddingClient: deps.embeddingClient,
       corpus,
       corpusVersion: FAQ_CORPUS_VERSION,
-      queries
+      queries,
+      serviceCircuits: deps.serviceCircuits
     });
     return {
       lists: outcome.used ? outcome.candidates : empty(),
@@ -273,8 +276,14 @@ async function retrieveVectorCandidates(
     const countingClient: EmbeddingClient = {
       ...client,
       embed: async (inputs) => {
-        queryEncodeCalls += 1;
-        return client.embed(inputs);
+        try {
+          const vectors = await client.embed(inputs);
+          queryEncodeCalls += 1;
+          return vectors;
+        } catch (error) {
+          if (!(error instanceof ServiceCircuitOpenError)) queryEncodeCalls += 1;
+          throw error;
+        }
       }
     };
     const lists = queries.length === 1
@@ -296,19 +305,20 @@ async function retrieveVectorCandidates(
       }
     };
   } catch (error) {
-    const failure = stableVectorFailure(
-      error instanceof EmbeddingError ? error.reason : '向量适配器异常'
-    );
+    let reason = '向量适配器异常';
+    if (error instanceof ServiceCircuitOpenError) reason = 'service_circuit_open';
+    else if (error instanceof EmbeddingError) reason = error.reason;
+    const failure = stableVectorFailure(reason);
     return {
       lists: empty(),
       used: false,
-      reason: error instanceof EmbeddingError ? error.reason : '向量适配器异常',
+      reason,
       meta: {
         backend: 'memory',
         actualBackend: 'bm25',
         encodeCalls: queryEncodeCalls,
         searchCalls,
-        searchMs: Number((performance.now() - searchStarted).toFixed(3)),
+        ...(error instanceof ServiceCircuitOpenError ? {} : { searchMs: Number((performance.now() - searchStarted).toFixed(3)) }),
         result: 'degraded',
         failure
       }

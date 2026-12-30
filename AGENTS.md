@@ -33,6 +33,9 @@ If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is 
 | `src/shared/` | 前后端共用的站内契约与校验 |
 | `scripts/eval/` | 客服评测、回归与报告 |
 | `scripts/bench/` | 离线基准与隔离实验 |
+| `scripts/bench/chunking/` | 合成知识文档切分、词法检索与来源区间复算 |
+| `tools/local-embedding/` | 宿主机可选 ONNX 推理依赖和独立锁文件 |
+| `scripts/knowledge/` | 离线合成资料导入、原文定位与快照回读 |
 | `tests/` | 业务行为与工程回归 |
 | `openspec/` | 产品目标、变更与行为规格 |
 

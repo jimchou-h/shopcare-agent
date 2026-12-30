@@ -118,7 +118,7 @@ export async function buildPolicyVectorArtifact(
     corpusVersion: index.version,
     corpusFingerprint: index.fingerprint,
     inputDigest: inputDigestOf(index),
-    provider: POLICY_VECTOR_PROVIDER,
+    provider: client.provider ?? POLICY_VECTOR_PROVIDER,
     model: client.model,
     dimensions: client.dimensions,
     builtAt,

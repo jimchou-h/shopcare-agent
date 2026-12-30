@@ -32,19 +32,30 @@ export interface CatalogImportResult {
   counts?: { products: number; specs: number; accessories: number };
 }
 
-interface ParsedRow {
+export interface CsvRecord {
   values: string[];
   /** 记录起始的原始行号（1 起）；带引号换行时仍指向该记录第一行。 */
   line: number;
+  lastLine: number;
+  start: number;
+  end: number;
+}
+
+export class CsvParseError extends Error {
+  constructor(readonly line: number, message: string) {
+    super(message);
+  }
 }
 
 /** RFC4180 解析：支持 BOM、CRLF、引号、字段内逗号/换行与 `""` 转义。 */
-function parseRows(text: string): ParsedRow[] {
-  const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-  const rows: ParsedRow[] = [];
+function parseRows(text: string, strict = false): CsvRecord[] {
+  const bomWidth = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  const source = text.slice(bomWidth);
+  const rows: CsvRecord[] = [];
   let row: string[] = [];
   let field = '';
   let quoted = false;
+  let rowStart = 0;
   let justClosedQuote = false;
   let line = 1;
   let rowLine = 1;
@@ -55,7 +66,13 @@ function parseRows(text: string): ParsedRow[] {
     field = '';
   };
   const flushRow = (): void => {
-    rows.push({ values: row, line: rowLine });
+    rows.push({
+      values: row,
+      line: rowLine,
+      lastLine: line,
+      start: rowStart + bomWidth,
+      end: index + bomWidth
+    });
     row = [];
     rowLine = line;
   };
@@ -67,7 +84,7 @@ function parseRows(text: string): ParsedRow[] {
       if (char === ',' || char === '\r' || char === '\n') {
         justClosedQuote = false;
       } else {
-        throw new Error('CSV 引号闭合后存在非法字符');
+        throw new CsvParseError(line, 'CSV 引号闭合后存在非法字符');
       }
     }
     if (quoted) {
@@ -82,15 +99,18 @@ function parseRows(text: string): ParsedRow[] {
         index += 1;
         continue;
       }
-      if (char === '\n') line += 1;
+      if (char === '\n' || (strict && char === '\r' && source[index + 1] !== '\n')) line += 1;
       field += char;
       index += 1;
       continue;
     }
-    if (char === '"' && field.length === 0) {
-      quoted = true;
-      index += 1;
-      continue;
+    if (char === '"') {
+      if (field.length === 0) {
+        quoted = true;
+        index += 1;
+        continue;
+      }
+      if (strict) throw new CsvParseError(line, 'CSV 未加引号字段中存在引号');
     }
     if (char === ',') {
       flushField();
@@ -104,21 +124,36 @@ function parseRows(text: string): ParsedRow[] {
       line += 1;
       rowLine = line;
       index += width;
+      rowStart = index;
       continue;
     }
     field += char;
     index += 1;
   }
-  if (quoted) throw new Error('CSV 引号未闭合');
-  if (field.length > 0 || row.length > 0) {
+  if (quoted) throw new CsvParseError(rowLine, 'CSV 引号未闭合');
+  if (field.length > 0 || row.length > 0 || (strict && justClosedQuote)) {
     flushField();
     flushRow();
   }
   // 只忽略行尾空行；数据行里的空字段仍交给校验报错。
-  while (rows.length > 1 && rows[rows.length - 1]!.values.every((entry) => entry.trim() === '')) {
+  while (rows.length > 1) {
+    const last = rows[rows.length - 1]!;
+    const blank = strict
+      ? last.start === last.end
+      : last.values.every((entry) => entry.trim() === '');
+    if (!blank) break;
     rows.pop();
   }
   return rows;
+}
+
+/**
+ * 严格读取 CSV，返回解码字段、物理行号和原字符串的 UTF-16 左闭右开区间。
+ * 区间不含记录末尾的换行，包含带引号字段内的换行。
+ * 引号格式无效时抛出带行号的 CsvParseError。
+ */
+export function parseCsvRecords(text: string): CsvRecord[] {
+  return parseRows(text, true);
 }
 
 /** 公开的 CSV 解析入口：返回不含行号的二维表，便于单独核对解析规则。 */
@@ -150,7 +185,7 @@ type FileKey = keyof typeof HEADERS;
 
 interface Table {
   file: string;
-  rows: ParsedRow[];
+  rows: CsvRecord[];
   columns: Map<string, number>;
 }
 
@@ -161,8 +196,13 @@ interface Table {
  * 成对可选列（商品的 `family_id` 与 `variant`）只允许「都有」或「都没有」：
  * 旧七列表头按两列都为空处理，只出现一列时指出文件、表头行号与成对要求。
  */
-function readTable(text: string, key: FileKey, file: string, problems: string[]): Table | undefined {
-  let parsed: ParsedRow[];
+function readTable(
+  text: string,
+  key: FileKey,
+  file: string,
+  problems: string[]
+): Table | undefined {
+  let parsed: CsvRecord[];
   try {
     parsed = parseRows(text);
   } catch (error) {
@@ -214,7 +254,7 @@ function readTable(text: string, key: FileKey, file: string, problems: string[])
   return { file, rows, columns };
 }
 
-function cell(table: Table, row: ParsedRow, column: string): string {
+function cell(table: Table, row: CsvRecord, column: string): string {
   return row.values[table.columns.get(column)!]?.trim() ?? '';
 }
 

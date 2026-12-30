@@ -13,6 +13,10 @@
 - 订单库（SQLite/`shopcare-data` 卷）、Redis 与 `orders-mcp` 服务配置保持原样；演练用临时 SQLite 文件，不打开真实订单库，也不配置 `REDIS_URL`。
 - 全程使用同一个应用镜像标签（如 `shopcare-agent:local`）。发布步骤只重启容器，不执行 `docker build` 或带 `--build` 的 compose 命令。
 
+以下命令对应默认云端提供方。宿主机离线使用[本地 BGE](../guides/local-embedding.md)时，构建和校验须同时指定本地提供方，512 维文件独立保存。
+
+可选本地应用镜像使用[独立的发布与恢复流程](../guides/local-embedding.md#在容器中使用本地编码)。严格启动从发布记录接收 `POLICY_VECTOR_INDEX_SHA256`，对随后解析的同一份字节核验整文件摘要。核验与预热都通过后才监听。
+
 ## 1. 普通构建不需要向量密钥
 
 在干净终端执行（Git Bash 语法；即使 `.env` 里留有 Key，普通构建也不会加载它发外呼）：

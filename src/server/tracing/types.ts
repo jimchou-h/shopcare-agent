@@ -35,6 +35,7 @@ export type SpanName =
   | 'evidence.decision'
   | 'direct.answer'
   | 'cache.lookup'
+  | 'dependency.circuit'
   | 'generation.answer'
   | 'business.order_query'
   | 'business.exchange_confirm'
